@@ -212,10 +212,20 @@ fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_short
     assert!(h.app.chat.preferences.reading().density == super::Density::Compact);
     h.shortcut(Shortcut::command(','));
     h.click(Role::RadioButton, "外观");
-    h.click(Role::RadioButton, "ICA 黑");
+    h.click(Role::Button, "深色配色");
+    h.settle();
+    h.click(Role::MenuItem, "ICA 黑");
+    h.settle();
     let black = h.ctx.theme().background;
     assert_ne!(old_dark, black);
+    h.ctx.set_system_dark(false);
     h.click(Role::RadioButton, "系统");
+    h.settle();
+    h.click(Role::Button, "系统 · 浅色配色");
+    h.settle();
+    h.click(Role::MenuItem, "ICA 白");
+    h.settle();
+    let white = h.ctx.theme().background;
     h.click(Role::SpinButton, "字号");
     h.key(Key::SelectAll);
     h.type_text("18");
@@ -226,6 +236,7 @@ fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_short
     h.ctx.set_system_dark(false);
     h.frame();
     assert!(!h.ctx.theme().is_dark());
+    assert_eq!(h.ctx.theme().background, white);
     assert_eq!(
         h.app.chat.preferences.colors(*h.ctx.theme()).sidebar,
         h.ctx.theme().surface
@@ -233,6 +244,13 @@ fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_short
     h.ctx.set_system_dark(true);
     h.frame();
     assert!(h.ctx.theme().is_dark());
+    assert_eq!(h.ctx.theme().background, black);
+    h.shortcut(Shortcut::command(','));
+    h.click(Role::RadioButton, "外观");
+    h.click(Role::Button, "系统 · 深色配色");
+    h.settle();
+    h.click(Role::MenuItem, "蓝灰");
+    h.click(Role::Button, "取消");
     assert_eq!(h.ctx.theme().background, black);
     h.click(Role::MultilineTextInput, "消息输入框");
     h.type_text("草稿");

@@ -19,8 +19,22 @@ pub fn theme(dark: bool) -> Theme {
     }
 }
 
-/// 取自 Icalingua++ 的 vac-mod/themes/index.js 中的 dark 配色。
-pub fn ica_black_theme() -> Theme {
+/// 取自 Icalingua++ 的 vac-mod/themes/index.js 中的深浅配色。
+pub fn ica_theme(dark: bool) -> Theme {
+    if !dark {
+        return Theme {
+            background: Color::hex(0xf8f9fa),
+            surface: Color::hex(0xffffff),
+            foreground: Color::hex(0x0a0a0a),
+            muted: Color::hex(0xe5effa),
+            muted_foreground: Color::hex(0x596269),
+            border: Color::hex(0xe1e4e8),
+            ..Theme::light()
+                .with_base_color(BaseColor::Neutral)
+                .with_radius(9)
+                .with_accent(Color::hex(0x1976d2))
+        };
+    }
     Theme {
         background: Color::hex(0x131415),
         surface: Color::hex(0x181a1b),
@@ -47,8 +61,19 @@ pub struct ChatColors {
 }
 
 impl ChatColors {
-    pub fn new(t: Theme, ica_black: bool) -> Self {
-        if t.is_dark() && ica_black {
+    pub fn new(t: Theme, ica: bool) -> Self {
+        if ica && !t.is_dark() {
+            return Self {
+                rail: t.background,
+                sidebar: t.surface,
+                selected: t.muted,
+                received: t.surface,
+                sent: Color::hex(0xccf2cf),
+                footer: t.background,
+                input: t.surface,
+            };
+        }
+        if ica {
             return Self {
                 rail: Color::hex(0x000000),
                 sidebar: Color::hex(0x0d0e0f),
