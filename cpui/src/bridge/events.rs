@@ -14,6 +14,18 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
+// 排序时同时携带原始字段，避免每个会话都重新遍历整份快照。
+fn room_updates(data: &Value, full: bool) -> Option<Vec<(WireRoom, &Value)>> {
+    let rows = if full {
+        data.as_array()?.as_slice()
+    } else {
+        std::slice::from_ref(data)
+    };
+    rows.iter()
+        .map(|raw| Some((WireRoom::deserialize(raw).ok()?, raw)))
+        .collect()
+}
+
 impl Bridge {
     fn reset_features(&mut self, account: usize, removed: bool) {
         self.updates.retain(|update| match update {
@@ -90,7 +102,10 @@ impl Bridge {
             }
             return;
         }
-        let raw = (ready || matches!(event.kind, Event::OnlineData(_))).then(|| event.clone());
+        // 会话快照由本模块完整消费，其他功能不需要再暂存一份全量 JSON。
+        let raw = ((ready || matches!(event.kind, Event::OnlineData(_)))
+            && !matches!(event.kind, Event::SetAllRooms(_) | Event::UpdateRoom(_)))
+        .then(|| event.clone());
         self.apply_event(account, ready, event, rooms, selected, status, groups);
         if let Some(ev) = raw
             && let Some(uin) = self.account_uid(account)
@@ -230,27 +245,22 @@ impl Bridge {
             },
             Event::SetAllRooms(_) | Event::UpdateRoom(_) => {
                 let full = matches!(event.kind, Event::SetAllRooms(_));
-                let parsed = if full {
-                    Vec::<WireRoom>::deserialize(data)
-                } else {
-                    WireRoom::deserialize(data).map(|r| vec![r])
-                };
-                let Ok(mut list) = parsed else {
+                let Some(mut list) = room_updates(data, full) else {
                     notice("会话列表格式无效");
                     return;
                 };
                 if full {
-                    let keep: HashSet<_> = list.iter().map(|r| r.room_id).collect();
+                    let keep: HashSet<_> = list.iter().map(|(r, _)| r.room_id).collect();
                     session.rooms.retain(|id, _| keep.contains(id));
                     let locals: HashSet<_> = session.rooms.values().map(|c| c.local_id).collect();
                     let before = rooms.len();
                     rooms.retain(|r| r.account != account || locals.contains(&r.id));
                     self.media_changed |= rooms.len() != before;
-                    list.sort_by_key(|r| std::cmp::Reverse((r.index, r.utime)));
+                    list.sort_by_key(|(r, _)| std::cmp::Reverse((r.index, r.utime)));
                 }
                 let mut indices: HashMap<_, _> =
                     rooms.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
-                for wire in list {
+                for (wire, raw) in list {
                     let state = session.rooms.entry(wire.room_id).or_insert_with(|| {
                         self.next_room += 1;
                         Conversation {
@@ -284,30 +294,14 @@ impl Bridge {
                     room.pinned = wire.index > 0;
                     room.priority = wire.priority;
                     room.muted = wire.priority < 3;
-                    if let Some(raw_list) = data.as_array()
-                        && let Some(raw_room) = raw_list.iter().find(|item| {
-                            item.get("roomId").and_then(Value::as_i64) == Some(wire.room_id)
-                        })
-                    {
-                        if let Some(mode) = raw_room.get("notifyMode").and_then(Value::as_u64) {
-                            room.notify_mode = mode as u8;
-                        }
-                        if let Some(ad) = raw_room.get("autoDownload").and_then(Value::as_bool) {
-                            room.auto_download = Some(ad);
-                        }
-                        if let Some(dp) = raw_room.get("downloadPath").and_then(Value::as_str) {
-                            room.download_path = Some(dp.to_owned());
-                        }
-                    } else if !full {
-                        if let Some(mode) = data.get("notifyMode").and_then(Value::as_u64) {
-                            room.notify_mode = mode as u8;
-                        }
-                        if let Some(ad) = data.get("autoDownload").and_then(Value::as_bool) {
-                            room.auto_download = Some(ad);
-                        }
-                        if let Some(dp) = data.get("downloadPath").and_then(Value::as_str) {
-                            room.download_path = Some(dp.to_owned());
-                        }
+                    if let Some(mode) = raw.get("notifyMode").and_then(Value::as_u64) {
+                        room.notify_mode = mode as u8;
+                    }
+                    if let Some(ad) = raw.get("autoDownload").and_then(Value::as_bool) {
+                        room.auto_download = Some(ad);
+                    }
+                    if let Some(dp) = raw.get("downloadPath").and_then(Value::as_str) {
+                        room.download_path = Some(dp.to_owned());
                     }
                     if wire.utime >= room.activity_ms {
                         room.counted_through_ms = wire.utime;

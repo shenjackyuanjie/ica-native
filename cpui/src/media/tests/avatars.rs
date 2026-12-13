@@ -14,6 +14,58 @@ fn official_source_uses_only_a_positive_sender_or_signed_room_id() {
 }
 
 #[test]
+fn a_large_group_list_only_requests_avatars_near_the_viewport() {
+    use crate::{App, ica::BridgeEvent, model::Chat};
+    use cpui_test::{Harness, Setup};
+    use serde_json::json;
+
+    let (bridge, _commands) = Bridge::simulated(1);
+    let rooms: Vec<_> = (1..=1000)
+        .map(|i| {
+            json!({
+                "roomId":-i, "roomName":"测试群", "index":0, "unreadCount":0,
+                "priority":1, "utime":i, "lastMessage":{}
+            })
+        })
+        .collect();
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        json!([{"uin":1,"online":true}]),
+    ));
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "setAllRooms",
+        json!([rooms]),
+    ));
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    cpui::doctest::update(|control| cpui::App::update(&mut app, control));
+    assert_eq!(app.chat.rooms.len(), 1000);
+    let mut h = Harness::with(Setup::new().size(1180, 780), app);
+    // 失败的模拟请求也会进入冷却缓存，和在途请求一起代表实际申请过的身份。
+    let count = |app: &App| {
+        let state = app.chat.bridge.as_ref().unwrap().avatars.0.borrow();
+        let c = state.as_ref().unwrap();
+        assert!(c.pending.len() <= 3);
+        c.entries.len() + c.pending.len()
+    };
+    for _ in 0..24 {
+        h.frame();
+    }
+    let first = count(&h.app);
+    assert!((1..=24).contains(&first), "首屏不应预取整份群列表");
+    h.scroll_at((202.0, 398.0), 0.0, 1400.0);
+    for _ in 0..24 {
+        h.frame();
+    }
+    let next = count(&h.app);
+    assert!(next > first && next <= 48, "滚动后只应增加视口附近的头像");
+}
+
+#[test]
 fn visible_avatars_are_deduplicated_and_discarded_on_disable_or_sign_out() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
