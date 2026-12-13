@@ -1,11 +1,7 @@
 //! 普通正文保留原生选择和复制。富文本处理链接及 @，图片表情用同一行的可换行容器。
 
 use super::content::{self, Part};
-use crate::{
-    composer::faces,
-    model::Message,
-    preferences::{Density, Reading},
-};
+use crate::{composer::faces, model::Message, preferences::Reading};
 use cpui::{Response, Ui};
 
 pub fn show(
@@ -16,7 +12,7 @@ pub fn show(
     mut menu: impl FnMut(&mut Ui<'_>, &Response),
 ) -> Option<i64> {
     let text = &message.text;
-    let plain = reading.density == Density::Plain;
+    let plain = reading.density.text_only();
     let compact = reading.density.compact();
     let pangu_spacing = reading.pangu_spacing;
     let (size, height): (u32, u32) = if compact { (14, 20) } else { (15, 23) };

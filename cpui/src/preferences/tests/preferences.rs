@@ -380,3 +380,38 @@ fn avatar_opt_out_survives_restart_and_does_not_disable_demo_pictures() {
     fs::remove_file(dir.join("bridge.json")).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn classic_transcript_aligns_both_senders_and_keeps_the_second_message_actionable() {
+    let mut app = App::default();
+    let room = app.chat.room_mut();
+    room.messages = [("同伴", "收到", false), ("我", "稍后见", true)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (author, text, mine))| Message {
+            id: i as u64 + 1,
+            sender_id: i as i64 + 2,
+            author: author.into(),
+            text: text.into(),
+            mine,
+            time: "12:00".into(),
+            ..Default::default()
+        })
+        .collect();
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    h.click(Role::RadioButton, "外观");
+    h.click(Role::RadioButton, "QQ 2008");
+    h.click(Role::Button, "完成");
+    h.settle();
+    let author = h.get(Role::Label, "同伴").rect();
+    let incoming = h.get(Role::Label, "收到").rect();
+    let outgoing = h.get(Role::Label, "稍后见").rect();
+    assert!(incoming.y > author.y && incoming.x > author.x);
+    assert!((incoming.x - outgoing.x).abs() < 1.0);
+    h.secondary_click(Role::Label, "稍后见");
+    h.settle();
+    h.click(Role::MenuItem, "回复");
+    assert_eq!(h.app.chat.room().reply.as_ref().unwrap().id, 2);
+}

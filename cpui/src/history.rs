@@ -243,7 +243,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     selection: &mut room.selection,
                                     group: room.group,
                                     hide_images: chat.preferences.hide_images
-                                        || reading.density == Density::Plain,
+                                        || reading.density.text_only(),
                                     pending: None,
                                 },
                             ) {

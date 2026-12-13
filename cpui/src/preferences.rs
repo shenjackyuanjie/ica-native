@@ -117,9 +117,14 @@ pub enum Density {
     Comfortable,
     Compact,
     Plain,
+    Qq2008,
 }
 
 impl Density {
+    pub fn text_only(self) -> bool {
+        matches!(self, Self::Plain | Self::Qq2008)
+    }
+
     pub fn compact(self) -> bool {
         self != Self::Comfortable
     }

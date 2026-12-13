@@ -266,14 +266,26 @@ impl Editor {
         ui.text(tr.preferences_font_hint).muted().text_sm();
         let r = &mut self.draft.reading;
         ui.text(tr.preferences_density).font_medium();
-        ui.segmented(&mut r.density)
-            .w_fill()
-            .aria_label(tr.preferences_density)
-            .children(|g| {
-                g.item(Density::Comfortable, tr.preferences_density_comfortable);
-                g.item(Density::Compact, tr.preferences_density_compact);
-                g.item(Density::Plain, tr.preferences_density_plain);
-            });
+        let choices = [
+            (Density::Comfortable, tr.preferences_density_comfortable),
+            (Density::Compact, tr.preferences_density_compact),
+            (Density::Plain, tr.preferences_density_plain),
+            (Density::Qq2008, "QQ 2008"),
+        ];
+        if narrow {
+            ui.select(&mut r.density, &choices)
+                .w_fill()
+                .aria_label(tr.preferences_density);
+        } else {
+            ui.segmented(&mut r.density)
+                .w_fill()
+                .aria_label(tr.preferences_density)
+                .children(|g| {
+                    for (density, name) in choices {
+                        g.item(density, name);
+                    }
+                });
+        }
         ui.switch(&mut r.merge, tr.preferences_merge)
             .tooltip(tr.preferences_merge_hint);
         ui.row().w_fill().items_center().gap(8).children(|ui| {
