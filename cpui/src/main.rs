@@ -36,7 +36,7 @@ mod windows;
 use std::path::PathBuf;
 
 use bridge::{Bridge, config};
-use cpui::{AppControl, Appearance, Bitmap, Options, Ui, Window};
+use cpui::{AppControl, Appearance, Bitmap, Locale, Options, Ui, Window};
 use model::Chat;
 
 pub type StopGetter = tokio::sync::oneshot::Receiver<()>;
@@ -142,6 +142,7 @@ fn options() -> Options {
         .min_size(380, 480)
         .centered()
         .appearance(Appearance::Light)
+        .locale(Locale::zh_cn())
         .themes(shell::theme(false), shell::theme(true));
     if let Ok(icon) = image::load_from_memory(include_bytes!("../../assets/png/icon_512x512.png")) {
         let rgba = icon.into_rgba8();

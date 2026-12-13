@@ -224,7 +224,8 @@ impl Viewer {
             Options::new("查看图片")
                 .size(860, 640)
                 .min_size(400, 250)
-                .centered(),
+                .centered()
+                .locale(cpui::Locale::zh_cn()),
         );
     }
 

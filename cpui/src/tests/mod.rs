@@ -280,3 +280,21 @@ fn revoking_an_album_while_away_only_removes_the_original_accounts_tiles() {
             .any(|label| label.name() == Some("消息已撤回"))
     );
 }
+
+#[test]
+fn framework_controls_use_simplified_chinese_locale() {
+    assert_eq!(crate::options().locale, cpui::Locale::zh_cn());
+    let mut h = Harness::with(Setup::new().size(920, 640), App::default());
+    let first_room = h.app.chat.rooms[0].name.clone();
+    h.click(Role::TextInput, "搜索会话");
+    h.type_text("绝对不存在的会话名XYZ");
+    h.settle();
+    assert!(h.find(Role::Button, &first_room).is_none());
+    assert!(h.find(Role::Button, "Clear").is_none());
+    h.click(Role::Button, "清除");
+    h.settle();
+    assert!(h.find(Role::Button, &first_room).is_some());
+    h.secondary_click(Role::MultilineTextInput, "消息输入框");
+    assert!(h.find(Role::MenuItem, "Select All").is_none());
+    assert!(h.find(Role::MenuItem, "全选").is_some());
+}

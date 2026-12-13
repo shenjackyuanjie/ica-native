@@ -188,6 +188,9 @@ pub fn incoming(chat: &mut Chat, index: usize) {
 
 /// 主窗、独立聊天窗与图片查看器共享 CPUI 外观；侧栏与输入栏快捷修改也要保存。
 pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
+    if ui.locale() != cpui::Locale::zh_cn() {
+        ui.set_locale(cpui::Locale::zh_cn());
+    }
     let current = Settings::current(chat);
     let p = &mut chat.preferences;
     if std::mem::take(&mut p.apply_display) {

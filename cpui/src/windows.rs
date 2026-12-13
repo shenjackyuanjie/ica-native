@@ -67,7 +67,10 @@ pub fn open_at(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let room = &chat.rooms[index];
     let room_id = room.id;
     let key = window(room_id);
-    let options = Options::new(&room.name).size(760, 720).min_size(380, 480);
+    let options = Options::new(&room.name)
+        .size(760, 720)
+        .min_size(380, 480)
+        .locale(cpui::Locale::zh_cn());
     chat.windows.chats.insert(
         key,
         Detached {
