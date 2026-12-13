@@ -222,7 +222,6 @@ pub fn payload_values(payload: &Payload) -> Vec<JsonValue> {
             values.clone()
         }
         Payload::Binary(bytes) => vec![json!(bytes.to_vec())],
-        _ => Vec::new(),
     }
 }
 
