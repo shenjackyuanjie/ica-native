@@ -47,6 +47,8 @@ const MAX_RECONNECT_BACKOFF_SECS: u64 = 30;
 pub enum ConnectionSignal {
     /// 主连接已断开，主循环应退出内层循环并安排重连。
     Disconnected,
+    /// 本轮连接已经通过 Bridge 鉴权，重连计数可以清零。
+    Authenticated,
 }
 
 /// GUI 侧发起、由 IO 线程执行的一条命令。
