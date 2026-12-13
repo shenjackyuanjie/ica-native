@@ -247,7 +247,20 @@ pub async fn run_bridge(
             );
         }
 
-        builder = builder.on("authSucceed", make_event_cb("authSucceed"));
+        builder = builder.on("authSucceed", {
+            let signal_tx = connection_signal_tx.clone();
+            let tx = event_tx.clone();
+            let bridge_id = bridge_key.clone();
+            move |payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
+                let signal_tx = signal_tx.clone();
+                let tx = tx.clone();
+                let bridge_id = bridge_id.clone();
+                Box::pin(async move {
+                    let _ = signal_tx.send(ConnectionSignal::Authenticated);
+                    emit_ui_event(&tx, &bridge_id, "authSucceed", payload_to_json(&payload));
+                })
+            }
+        });
         builder = builder.on("authFailed", make_event_cb("authFailed"));
         builder = builder.on("message", make_event_cb("message"));
         builder = builder.on("onlineData", make_event_cb("onlineData"));
@@ -290,7 +303,6 @@ pub async fn run_bridge(
                     elapsed = ?start_connect_time.elapsed(),
                     "Socket.IO 已连接"
                 );
-                reconnect_attempt = 0;
                 emit_ui_event(&event_tx, &bridge_key, "socketConnected", JsonValue::Null);
                 client
             }
@@ -366,9 +378,13 @@ pub async fn run_bridge(
                 }
                 Some(signal) = connection_signal_rx.recv() => {
                     match signal {
-                        // 只有这一种内部控制信号；保留枚举是为了将来扩展其它信号时有编译提示。
                         ConnectionSignal::Disconnected => {
                             break true;
+                        }
+                        // 鉴权通过才算一次真正可用的连接；Bridge 会在 authFailed 后立刻断开，
+                        // 只有在 authSucceed 时清零，重连次数上限对反复被拒才有效。
+                        ConnectionSignal::Authenticated => {
+                            reconnect_attempt = 0;
                         }
                     }
                 }
