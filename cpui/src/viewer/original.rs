@@ -1,0 +1,94 @@
+//! 打开预览才升级原图；左右翻页只浏览缓存，避免扫过相册触发整批下载。
+
+use super::Opened;
+use crate::{
+    media::{Quality, Request, Stamp},
+    model::{Chat, Picture},
+};
+use cpui::Ui;
+
+pub struct Preview {
+    stamp: Stamp,
+    loading: bool,
+    error: Option<&'static str>,
+}
+
+impl Preview {
+    pub fn new(pic: &Picture) -> Option<Self> {
+        pic.preview.as_ref()?;
+        Some(Self {
+            stamp: pic.remote.as_ref()?.stamp(),
+            loading: pic.loading,
+            error: pic.error,
+        })
+    }
+
+    pub fn matches(&self, pic: &Picture) -> bool {
+        pic.remote
+            .as_ref()
+            .is_some_and(|remote| self.stamp.matches(remote))
+    }
+
+    pub fn controls(&self, ui: &mut Ui<'_>) -> bool {
+        if self.loading {
+            ui.spinner();
+            ui.text("正在加载原图").text_sm();
+            false
+        } else if let Some(reason) = self.error {
+            ui.button("重试原图").small().tooltip(reason).clicked()
+        } else {
+            ui.button("查看原图").small().clicked()
+        }
+    }
+}
+
+/// 即使用户切换账号、会话排序变化，也只使用打开时的消息和图片代际。
+fn request(chat: &mut Chat) -> Result<(), &'static str> {
+    let Some(Opened {
+        origin,
+        slot,
+        preview: Some(preview),
+        ..
+    }) = &mut chat.viewer.opened
+    else {
+        return Ok(());
+    };
+    if preview.loading {
+        return Ok(());
+    }
+    let room = chat
+        .rooms
+        .iter_mut()
+        .find(|r| r.account == origin.account && r.id == origin.room)
+        .ok_or("原会话已关闭")?;
+    let pic = room
+        .messages
+        .iter()
+        .find(|m| m.id == origin.message && !m.hidden && !m.system)
+        .and_then(|m| m.images.get(*slot))
+        .filter(|p| preview.matches(p) && p.preview.is_some())
+        .ok_or("图片已失效")?;
+    if !pic.loading {
+        chat.bridge.as_mut().ok_or("当前不在线")?.load_picture(
+            room,
+            Request {
+                message: origin.message,
+                index: *slot,
+                quality: Quality::Original,
+            },
+        )?;
+    }
+    preview.loading = true;
+    Ok(())
+}
+
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+    chat.viewer
+        .show(ui, &chat.rooms, chat.preferences.reading());
+    if std::mem::take(&mut chat.viewer.request_original) {
+        if let Err(error) = request(chat) {
+            ui.toast(error).warning();
+        }
+        ui.request_repaint();
+    }
+}

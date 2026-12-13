@@ -51,12 +51,33 @@ async fn classic_group_query_is_preserved_without_nt_fallback() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let handle = BridgeHandle::new("1".into(), tx);
     let result = remote
-        .recover(&handle, |actual| {
+        .recover(&handle, Quality::Preview, |actual| {
+            if actual.as_str() == url.replace("/0?", "/720?") {
+                return ready(Ok(None));
+            }
             assert!(actual.as_str() == url);
-            ready(Ok(None))
+            ready(Ok(Some(vec![1])))
+        })
+        .await
+        .unwrap();
+    assert_eq!(result, (vec![1], Quality::Original));
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn preview_preserves_encoded_fields_and_does_not_retry_transport_errors() {
+    let remote = Remote::parse(&format!("{URL}&Spec=198&spec=0&x=a%20b")).unwrap();
+    let (tx, _) = mpsc::unbounded_channel();
+    let handle = BridgeHandle::new("1".into(), tx);
+    let mut calls = 0;
+    let result = remote
+        .recover(&handle, Quality::Preview, |url| {
+            calls += 1;
+            assert_eq!(url.as_str(), format!("{URL}&spec=720&x=a%20b"));
+            ready(Err("无法下载"))
         })
         .await;
-    assert!(result.is_err() && rx.try_recv().is_err());
+    assert!(result.is_err() && calls == 1);
 }
 
 #[tokio::test]
@@ -80,15 +101,20 @@ async fn expired_link_can_only_refresh_the_original_picture_once() {
         }
     });
     let result = remote
-        .recover(&handle, |url| {
-            ready(Ok((url.as_str() == new).then_some(vec![1, 2, 3])))
+        .recover(&handle, Quality::Original, |url| {
+            ready(Ok(
+                (url.as_str() == format!("{new}&spec=0")).then_some(vec![1, 2, 3])
+            ))
         })
         .await
         .unwrap();
-    assert_eq!(result, [1, 2, 3]);
+    assert_eq!(result, (vec![1, 2, 3], Quality::Original));
     let rejected = remote
-        .recover(&handle, |url| {
-            assert!(url.as_str() == URL, "禁止请求刷新后身份不匹配的地址");
+        .recover(&handle, Quality::Original, |url| {
+            assert!(
+                url.as_str() == format!("{URL}&spec=0"),
+                "禁止请求刷新后身份不匹配的地址"
+            );
             ready(Ok(None))
         })
         .await;

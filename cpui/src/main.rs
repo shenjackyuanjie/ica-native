@@ -109,7 +109,7 @@ impl cpui::App for App {
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
         preferences::sync(ui, &mut self.chat);
         if ui.window() == viewer::window() {
-            self.chat.viewer.show(ui, &self.chat.rooms);
+            viewer::show(ui, &mut self.chat);
             return;
         }
         if ui.window() != Window::MAIN {

@@ -12,7 +12,7 @@ mod transport;
 
 use crate::groups::Groups;
 use crate::ica::{BridgeEvent, BridgeHandle, IcaCommand};
-use crate::media::Loader;
+use crate::media::{Loader, Quality, Request};
 #[cfg(test)]
 use crate::model::Picture;
 use crate::model::{Message, Room};
@@ -333,27 +333,22 @@ impl Bridge {
             handle.clone(),
             self.wake.clone(),
             room,
-            message_id,
-            index,
+            Request {
+                message: message_id,
+                index,
+                quality: Quality::Original,
+            },
         )
     }
 
-    pub fn load_picture(&mut self, room: &mut Room, message_id: u64, index: usize) -> Outcome {
+    pub fn load_picture(&mut self, room: &mut Room, request: Request) -> Outcome {
         let (handle, _, _) = target(&mut self.sessions, room)?;
-        if !room
-            .messages
-            .iter()
-            .any(|m| m.id == message_id && !m.system)
-        {
-            return Err("图片已失效");
-        }
         self.loader.request(
             &self.runtime,
             handle.clone(),
             self.wake.clone(),
             room,
-            message_id,
-            index,
+            request,
         )
     }
 

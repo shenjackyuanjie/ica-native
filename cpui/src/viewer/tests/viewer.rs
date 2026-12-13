@@ -14,14 +14,16 @@ impl App for Preview {
         if self.0.viewer.opened.is_none() {
             history::show(ui, &mut self.0);
         } else {
-            self.0.viewer.show(ui, &self.0.rooms);
+            self.0
+                .viewer
+                .show(ui, &self.0.rooms, self.0.preferences.reading());
         }
     }
 }
 
 impl App for super::Viewer {
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        self.show(ui, &[]);
+        self.show(ui, &[], Default::default());
     }
 }
 
@@ -106,6 +108,41 @@ fn sync(chat: &mut Chat) {
 }
 
 #[test]
+fn preview_waits_for_its_original_before_enabling_copy_and_save() {
+    let mut h = gallery();
+    let pic = &mut h.app.0.room_mut().messages[0].images[0];
+    pic.preview = pic.bytes.take();
+    pic.remote = crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo");
+    h.frame();
+    h.click(Role::Image, "消息图片");
+    h.settle();
+    assert!(std::mem::take(&mut h.app.0.viewer.request_original));
+    assert!(
+        h.shortcut(cpui::Shortcut::command('c'))
+            .clipboard_image
+            .is_none()
+    );
+    assert!(h.find(Role::Button, "保存图片").is_none());
+    h.app.0.room_mut().messages[0].images[0].error = Some("网络中断");
+    sync(&mut h.app.0);
+    h.frame();
+    h.click(Role::Button, "重试原图");
+    assert!(h.app.0.viewer.request_original);
+    let pic = &mut h.app.0.room_mut().messages[0].images[0];
+    pic.preview = None;
+    pic.error = None;
+    pic.bytes = Some((&include_bytes!("../../demo/summit.png")[..]).into());
+    sync(&mut h.app.0);
+    h.settle();
+    let (w, h) = h
+        .click(Role::Button, "复制图片")
+        .clipboard_image
+        .unwrap()
+        .size();
+    assert!(w < h, "复制的应是升级后的竖图，而不是横向预览");
+}
+
+#[test]
 fn replacing_or_hiding_a_photo_invalidates_the_open_window_and_thumbnail() {
     let mut h = gallery();
     let original = h.only(Role::Image).rect();
@@ -169,7 +206,8 @@ fn paging_stays_with_loaded_photos_in_the_original_room_and_prunes_hidden_messag
     h.click_at((first.x + first.w / 2.0, first.y + first.h / 2.0));
     h.settle();
     h.get(Role::Label, "1 / 2");
-    h.key(cpui::Key::Right);
+    h.scroll_at((200.0, 300.0), 80.0, 0.0);
+    h.scroll_at((200.0, 300.0), 55.0, 0.0);
     h.settle();
     assert_eq!(h.app.0.viewer.opened.as_ref().unwrap().origin.message, 3);
     h.app.0.room_mut().messages[0].hidden = true;

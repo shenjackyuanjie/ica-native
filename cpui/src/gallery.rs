@@ -157,9 +157,7 @@ fn is_gif(pic: &Picture) -> bool {
     if let Some(bytes) = &pic.bytes {
         return bytes.starts_with(b"GIF8");
     }
-    pic.remote
-        .as_ref()
-        .is_some_and(crate::media::Remote::is_gif)
+    pic.gif
 }
 
 fn is_video(file_type: &str, name: &str) -> bool {
@@ -359,6 +357,11 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                     if kind == "image" || kind.starts_with("image/") {
                         let mut pic = crate::bridge::picture(&file.url, &mut remaining);
                         pic.sticker = stickers.next().unwrap_or(pic.sticker);
+                        pic.gif = kind == "image/gif"
+                            || file
+                                .name
+                                .as_deref()
+                                .is_some_and(|n| n.to_ascii_lowercase().ends_with(".gif"));
                         let e_kind = if is_gif(&pic) {
                             Kind::Animated
                         } else {
@@ -479,7 +482,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         .collect();
                     match save_gallery_images(folder, &filtered) {
                         Ok(0) => {
-                            ui.toast("当前筛选下没有已加载的本地图片可保存").warning();
+                            ui.toast("没有可保存的原图，请先点开大图加载").warning();
                         }
                         Ok(n) => {
                             ui.toast(format!("已批量保存 {n} 张图片")).success();
@@ -558,7 +561,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         });
                 }
                 ui.flow().w_fill().gap(8).items_center().children(|ui| {
-                    if ui.button("批量保存已加载图片").outline().small().clicked() {
+                    if ui.button("批量保存已加载原图").outline().small().clicked() {
                         trigger_batch_save = true;
                     }
                     if online
@@ -635,7 +638,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                 .items_center()
                                 .children(|ui| {
                                     if let Some(pic) = &entry.picture {
-                                        if let Some(bytes) = &pic.bytes {
+                                        if let Some(bytes) = pic.display_bytes() {
                                             if let Some(bitmap) = chat.gallery.images.get(bytes) {
                                                 let (bw, bh) = bitmap.size();
                                                 let scale =
@@ -684,7 +687,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     if let (Some(pic), Some(msg_id), Some(slot)) =
                                         (&entry.picture, entry.local_msg_id, entry.slot)
                                     {
-                                        if pic.bytes.is_some() {
+                                        if pic.display_bytes().is_some() {
                                             if ui.button("查看大图").outline().small().clicked()
                                                 && let Some(msg) = chat.rooms[index]
                                                     .messages
@@ -699,7 +702,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                                 .button(if pic.loading {
                                                     "加载中…"
                                                 } else {
-                                                    "加载原图"
+                                                    "加载图片"
                                                 })
                                                 .outline()
                                                 .small()

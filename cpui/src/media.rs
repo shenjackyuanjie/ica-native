@@ -10,7 +10,7 @@ pub mod visual;
 
 use crate::ica::BridgeHandle;
 use crate::model::{Picture, Room};
-pub use nt::Remote;
+pub use nt::{Remote, Stamp};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::{
     runtime::Runtime,
@@ -23,7 +23,19 @@ const CACHE_BYTES: usize = 64 * 1024 * 1024;
 const CACHE_IMAGES: usize = 32;
 const TIMEOUT: Duration = Duration::from_secs(35);
 
-type Loaded = Result<Arc<[u8]>, &'static str>;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Quality {
+    Preview,
+    Original,
+}
+
+pub struct Request {
+    pub message: u64,
+    pub index: usize,
+    pub quality: Quality,
+}
+
+type Loaded = Result<(Arc<[u8]>, Quality), &'static str>;
 
 #[derive(Clone)]
 struct Target {
@@ -44,6 +56,14 @@ fn picture(room: &mut Room, message: u64, index: usize) -> Option<&mut Picture> 
 }
 
 impl Target {
+    fn same_slot(&self, other: &Self) -> bool {
+        self.account == other.account
+            && self.room == other.room
+            && self.remote_room == other.remote_room
+            && self.message == other.message
+            && self.index == other.index
+    }
+
     fn find<'a>(&self, rooms: &'a mut [Room]) -> Option<&'a mut Picture> {
         let room = rooms.iter_mut().find(|r| {
             r.account == self.account && r.id == self.room && r.remote_id == self.remote_room
@@ -95,17 +115,29 @@ impl Loader {
         handle: BridgeHandle,
         wake: Arc<dyn Fn() + Send + Sync>,
         room: &mut Room,
-        message_id: u64,
-        index: usize,
+        request: Request,
     ) -> Result<(), &'static str> {
+        let Request {
+            message: message_id,
+            index,
+            quality,
+        } = request;
         let (account, id, remote_room) = (room.account, room.id, room.remote_id);
         if handle.bridge_key() != account.to_string() {
             return Err("图片来源账号不匹配");
         }
         let pic = picture(room, message_id, index).ok_or("消息图片已失效")?;
-        if pic.loading || pic.bytes.is_some() {
+        if pic.loading
+            || pic.bytes.is_some()
+            || (quality == Quality::Preview && pic.preview.is_some())
+        {
             return Ok(());
         }
+        let quality = if pic.sticker || pic.gif {
+            Quality::Original
+        } else {
+            quality
+        };
         let remote = pic.remote.clone().ok_or("不支持此图片来源")?;
         // 完成但尚未轮询的字节同样占用名额；取消后仍在解码的工作持有许可。
         let busy = "图片加载繁忙，请稍后重试";
@@ -127,7 +159,7 @@ impl Loader {
         #[cfg(test)]
         let stalled = self.stalled_timeout;
         let job = runtime.spawn(async move {
-            let transfer = remote.load(handle, slot);
+            let transfer = remote.load(handle, slot, quality);
             let deadline = TIMEOUT;
             #[cfg(test)]
             let (deadline, transfer) = (stalled.unwrap_or(deadline), async move {
@@ -164,9 +196,18 @@ impl Loader {
             };
             pic.loading = false;
             match outcome {
-                Ok(bytes) => {
+                Ok((bytes, quality)) => {
+                    // 原图替换预览，只计费一次；旧队列项不可在稍后淘汰新图。
+                    self.cached
+                        .retain(|(target, _)| !target.same_slot(&job.target));
                     self.cached.push_back((job.target.clone(), bytes.len()));
-                    pic.bytes = Some(bytes);
+                    match quality {
+                        Quality::Preview => pic.preview = Some(bytes),
+                        Quality::Original => {
+                            pic.preview = None;
+                            pic.bytes = Some(bytes);
+                        }
+                    }
                 }
                 Err(error) => pic.error = Some(error),
             }
@@ -189,6 +230,7 @@ impl Loader {
             total -= size;
             if let Some(pic) = target.find(rooms) {
                 pic.bytes = None;
+                pic.preview = None;
             }
         }
     }
@@ -202,6 +244,7 @@ impl Loader {
                     if pic.remote.is_some() {
                         pic.loading = false;
                         pic.bytes = None;
+                        pic.preview = None;
                         pic.error = None;
                     }
                 }

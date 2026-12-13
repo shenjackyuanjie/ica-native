@@ -74,7 +74,7 @@ fn viewer_can_pause_and_resume_a_synthetic_gif() {
             } else {
                 assert!(ui.theme().motion > 0.0, "未启用动效");
             }
-            self.viewer.show(ui, &[]);
+            self.viewer.show(ui, &[], Default::default());
         }
     }
     let message = Message {

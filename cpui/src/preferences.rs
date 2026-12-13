@@ -139,6 +139,9 @@ pub struct Reading {
     pub extra_gap: u8,
     pub disable_links: bool,
     pub pangu_spacing: bool,
+    pub original_images: bool,
+    pub single_image: bool,
+    pub disable_gestures: bool,
 }
 
 // 旧版顶层 compact 只是布尔开关。读入后统一使用新的阅读设置。

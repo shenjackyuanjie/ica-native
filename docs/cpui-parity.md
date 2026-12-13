@@ -204,7 +204,8 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 ### 基线后的图片浏览进展（不回填基线分数）
 
 - **D13 / D14 / D15**：对照 Icalingua++ `5317e0a0`。[图片分类](../cpui/src/media/visual.rs) 识别协议表情标记、表情地址及 GIF/WebP 尺寸；[相册](../cpui/src/gallery.rs) 的普通图片与表情分开筛选，动图分类仍可交叉查看。月份和分类也限制批量保存及相册翻页范围。
-- [查看器回归](../cpui/src/viewer/tests/viewer.rs) 覆盖同一会话跨消息切换、重复图片定位和隐藏失效。仅浏览已加载内容，不自动下载；本次未接入 QQ 缩略图与原图切换。
+- [查看器回归](../cpui/src/viewer/tests/viewer.rs) 覆盖同一会话跨消息切换、重复图片定位和隐藏失效。翻页只使用已加载内容。
+- **G05 / D13 / D15**：对照 `c02537dd` 的 `qqImageUrl.ts` 与 `SettingsView.vue`。[下载器](../cpui/src/media/nt.rs) 在原有 HTTPS 图源范围内优先请求 720，点开[大图](../cpui/src/viewer/original.rs)后升级原图，表情和已标记 GIF 除外。消息偏好支持单图模式和触摸板开关；仍使用内置查看器，未接系统查看器。
 
 ### 基线后的外观进展（不回填基线分数）
 
