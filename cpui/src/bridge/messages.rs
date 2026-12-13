@@ -307,6 +307,13 @@ pub fn apply_extras(room: &mut Room, raw_messages: &[Value]) {
             continue;
         }
         if let Some(raw) = by_id.get(&msg.remote_id) {
+            for (pic, sticker) in msg
+                .images
+                .iter_mut()
+                .zip(crate::media::visual::stickers(raw))
+            {
+                pic.sticker = sticker;
+            }
             msg.markdown = raw
                 .get("markdown")
                 .and_then(Value::as_bool)

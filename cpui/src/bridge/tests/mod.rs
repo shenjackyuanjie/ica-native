@@ -440,3 +440,20 @@ fn send_command_and_raw_events_respect_identity_account_selection_and_queue_boun
             .all(|(uin, _)| *uin != 2)
     );
 }
+
+#[test]
+fn mixed_attachments_keep_photo_and_sticker_metadata_on_their_image_slots() {
+    let mut f = Fixture::new();
+    f.chat.select(1);
+    let mut source = wire("混合附件", 1);
+    source["files"] = json!([
+        {"type":"text/plain", "name":"说明.txt"},
+        {"type":"image/gif", "url":"data:image/gif;base64,AQID", "width":1280, "height":720},
+        {"type":"image/png", "url":"data:image/png;base64,AQID", "subType":"sticker"},
+        {"type":"image/webp", "url":"data:image/webp;base64,AQID", "width":128, "height":128}
+    ]);
+    f.emit(2, "addMessage", json!([{"roomId":-7,"message":source}]));
+    let pictures = &f.chat.room().messages[0].images;
+    assert!(!pictures[0].sticker, "大尺寸 GIF 录屏应留在图片中");
+    assert!(pictures[1].sticker && pictures[2].sticker);
+}

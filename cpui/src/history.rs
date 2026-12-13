@@ -226,6 +226,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                 },
                                 avatar,
                                 media::Photo {
+                                    messages: &room.messages,
                                     origin: Origin {
                                         account: room.account,
                                         room: room.id,

@@ -201,6 +201,11 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 | G17 | P2 | Aria2 远程下载 | 待核 | — |
 | G18 | P2 | 防误触退出快捷键设置 | 待核 | — |
 
+### 基线后的图片浏览进展（不回填基线分数）
+
+- **D13 / D14 / D15**：对照 Icalingua++ `5317e0a0`。[图片分类](../cpui/src/media/visual.rs) 识别协议表情标记、表情地址及 GIF/WebP 尺寸；[相册](../cpui/src/gallery.rs) 的普通图片与表情分开筛选，动图分类仍可交叉查看。月份和分类也限制批量保存及相册翻页范围。
+- [查看器回归](../cpui/src/viewer/tests/viewer.rs) 覆盖同一会话跨消息切换、重复图片定位和隐藏失效。仅浏览已加载内容，不自动下载；本次未接入 QQ 缩略图与原图切换。
+
 ### 基线后的外观进展（不回填基线分数）
 
 - **G01**：[外观页](../cpui/src/preferences/dialog.rs) 支持「系统、深色、浅色」。[偏好与快捷键](../cpui/src/preferences.rs) 沿用旧版深浅选择，并将系统模式交给 CPUI 随系统变化。

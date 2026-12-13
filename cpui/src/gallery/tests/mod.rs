@@ -1,4 +1,4 @@
-use super::{Category, Kind, collect_entries};
+use super::{Kind, collect_entries};
 use crate::App;
 use crate::ica::types::files::MessageFile;
 use crate::model::{Chat, Message, Picture, Room};
@@ -93,7 +93,15 @@ fn gallery_filters_categories_months_and_jumps_to_loaded_message() {
     h.settle();
     h.get(Role::Label, "共 4 项");
 
-    h.app.chat.gallery.category = Category::Video;
+    h.click(Role::RadioButton, "表情");
+    h.settle();
+    h.get(Role::Label, "共 1 项");
+    h.get(Role::Label, "[表情] 图片 #1");
+    h.click(Role::RadioButton, "图片");
+    h.settle();
+    h.get(Role::Label, "共 1 项");
+    h.get(Role::Label, "[图片] 图片 #1");
+    h.click(Role::RadioButton, "视频");
     h.settle();
     h.get(Role::Label, "共 1 项");
     h.get(Role::Label, "[视频] clip.mp4");
