@@ -18,14 +18,14 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
-tokio = { version = "1.53", features = ["full"] }
+tokio = { version = "1.54", features = ["full"] }
 futures-util = "0.3"
 tracing = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 urlencoding = "2.1"
 cpal = "0.17"
 rodio = { version = "0.22", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac"] }
-rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", rev = "d88ea153c32633c235b5034395b2e80b1d58c2bd", default-features = false, features = [
+rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", rev = "f469abdd6bd1ee05ba16ad2ad24c32279a9a7090", default-features = false, features = [
     "async",
     "rustls-tls-native-roots",
 ] }
