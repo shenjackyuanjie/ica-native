@@ -158,7 +158,7 @@ impl Preferences {
             .editor
             .as_ref()
             .map_or(self.display, |e| e.draft.display);
-        shell::ChatColors::new(theme, display.ica_black)
+        shell::ChatColors::new(theme, display.ica(theme.is_dark()))
     }
 
     pub fn reading(&self) -> Reading {
@@ -185,6 +185,8 @@ struct Display {
     dark: Option<bool>,
     #[serde(default)]
     ica_black: bool,
+    #[serde(default)]
+    ica_white: bool,
     zoom: Zoom,
     font: Font,
     reduce_motion: bool,
@@ -241,10 +243,14 @@ enum Alerts {
 }
 
 impl Display {
+    fn ica(self, dark: bool) -> bool {
+        if dark { self.ica_black } else { self.ica_white }
+    }
+
     fn apply(self, ui: &mut Ui<'_>) {
         let theme = |dark| {
-            let mut theme = if dark && self.ica_black {
-                shell::ica_black_theme()
+            let mut theme = if self.ica(dark) {
+                shell::ica_theme(dark)
             } else {
                 shell::theme(dark)
             };

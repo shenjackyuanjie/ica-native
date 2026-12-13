@@ -11,7 +11,7 @@ pub use actions::{event, mark_read, options};
 mod tests;
 
 use cpui::{Color, Gradient, IconName, Key, Shortcut, Theme, Ui};
-pub use palette::{ChatColors, ica_black_theme, theme};
+pub use palette::{ChatColors, ica_theme, theme};
 
 use crate::groups::Filter;
 use crate::model::{Chat, Room};

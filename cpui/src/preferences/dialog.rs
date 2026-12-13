@@ -1,5 +1,5 @@
-use super::{Alerts, Chat, DIALOG, Density, Font, Language, SendKey, Settings, Zoom};
-use cpui::{Shortcut, Ui};
+use super::{Alerts, Chat, DIALOG, Density, Display, Font, Language, SendKey, Settings, Zoom};
+use cpui::{IconName, Shortcut, Ui};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -59,7 +59,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 impl Editor {
     fn show(&mut self, ui: &mut Ui<'_>, warning: Option<&str>) -> bool {
         let tr = crate::i18n::text(ui);
-        let height = (ui.window_size().1 - 144.0).clamp(218.0, 502.0);
+        let height = (ui.window_size().1 - 144.0).clamp(218.0, 452.0);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
             ui.segmented(&mut self.page)
                 .w_fill()
@@ -138,28 +138,98 @@ impl Editor {
         }
     }
 
+    fn theme(ui: &mut Ui<'_>, d: &mut Display) {
+        let tr = crate::i18n::text(ui);
+        let system_dark = ui.theme().is_dark();
+        let palette = |dark| {
+            if dark {
+                (
+                    tr.preferences_dark_palette,
+                    tr.preferences_dark_slate,
+                    tr.preferences_dark_black,
+                )
+            } else {
+                (
+                    tr.preferences_light_palette,
+                    tr.preferences_light_default,
+                    tr.preferences_light_white,
+                )
+            }
+        };
+        let dark = d.dark.unwrap_or(system_dark);
+        let (_, standard, ica) = palette(dark);
+        ui.row().w_fill().items_center().children(|ui| {
+            ui.text(tr.preferences_theme).font_medium();
+            ui.spacer();
+            ui.text(if d.ica(dark) { ica } else { standard })
+                .text_sm()
+                .muted();
+        });
+        ui.row().w_fill().children(|ui| {
+            let width = ui.available_width();
+            ui.segmented(&mut d.dark)
+                .w_fill()
+                .aria_label(tr.preferences_theme)
+                .children(|g| {
+                    g.item(None, tr.preferences_theme_system);
+                    g.item(Some(true), tr.preferences_theme_dark);
+                    g.item(Some(false), tr.preferences_theme_light);
+                });
+            // 配色按钮独立于分段选择。系统项沿用当前生效的明暗，不写死模式。
+            for (index, mode) in [None, Some(true), Some(false)].into_iter().enumerate() {
+                if mode.is_none() && d.dark.is_some() {
+                    continue;
+                }
+                let dark = mode.unwrap_or(system_dark);
+                let (label, standard, ica) = palette(dark);
+                let name = if mode.is_none() {
+                    format!("{} · {label}", tr.preferences_theme_system)
+                } else {
+                    label.to_owned()
+                };
+                let right = width * (2 - index) as f32 / 3.0 + 3.0;
+                ui.key(("theme-palette", mode, dark), |ui| {
+                    let trigger = ui
+                        .row()
+                        .absolute()
+                        .right(right)
+                        .inset_y(0)
+                        .items_center()
+                        .children(|ui| {
+                            ui.button(&name)
+                                .ghost()
+                                .small()
+                                .icon(IconName::ChevronDown)
+                                .icon_only()
+                                .tooltip(&name)
+                                .response()
+                        });
+                    ui.dropdown_menu(&trigger).children(|ui| {
+                        ui.menu_label(label);
+                        for (use_ica, title) in [(false, standard), (true, ica)] {
+                            if ui
+                                .menu_item(title)
+                                .when(d.ica(dark) == use_ica, |item| item.icon(IconName::Check))
+                                .clicked()
+                            {
+                                d.dark = mode;
+                                if dark {
+                                    d.ica_black = use_ica;
+                                } else {
+                                    d.ica_white = use_ica;
+                                }
+                            }
+                        }
+                    });
+                });
+            }
+        });
+    }
+
     fn display(&mut self, ui: &mut Ui<'_>) {
         let tr = crate::i18n::text(ui);
         let d = &mut self.draft.display;
-        ui.text(tr.preferences_theme).font_medium();
-        ui.segmented(&mut d.dark)
-            .w_fill()
-            .aria_label(tr.preferences_theme)
-            .children(|g| {
-                g.item(None, tr.preferences_theme_system);
-                g.item(Some(true), tr.preferences_theme_dark);
-                g.item(Some(false), tr.preferences_theme_light);
-            });
-        ui.row().w_fill().items_center().gap(12).children(|ui| {
-            ui.text(tr.preferences_dark_palette).font_medium();
-            ui.segmented(&mut d.ica_black)
-                .w_fill()
-                .aria_label(tr.preferences_dark_palette)
-                .children(|g| {
-                    g.item(false, tr.preferences_dark_slate);
-                    g.item(true, tr.preferences_dark_black);
-                });
-        });
+        Self::theme(ui, d);
         let narrow = ui.available_width() < 24.0 * ui.theme().font_size;
         let px = Font::pixels(ui);
         ui.row().w_fill().items_center().gap(8).children(|ui| {
