@@ -3,6 +3,11 @@ name = "ica-native"
 version = "0.1.22"
 edition = "2024"
 
+[workspace]
+members = ["cpui"]
+default-members = ["."]
+resolver = "3"
+
 [dependencies]
 eframe = { version = "0.36", default-features = false, features = [
     "accesskit",

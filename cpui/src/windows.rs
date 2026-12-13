@@ -1,0 +1,141 @@
+//! 独立聊天窗只记录会话键和焦点。消息、草稿与历史锚点始终归属原会话。
+
+#[cfg(test)]
+#[path = "windows/tests/windows.rs"]
+mod tests;
+
+use std::collections::HashMap;
+
+use cpui::{IconName, Options, Ui, Window};
+
+use crate::{composer, history, lookup, message_ops, model::Chat, shell};
+
+#[derive(Default)]
+pub struct Windows {
+    chats: HashMap<Window, Detached>,
+}
+
+struct Detached {
+    room_id: i64,
+    focus: bool,
+}
+
+impl Windows {
+    pub fn retain(&mut self, open: &[Window]) {
+        self.chats.retain(|window, _| open.contains(window));
+    }
+}
+
+fn window(room_id: i64) -> Window {
+    Window::named(("chat", room_id))
+}
+
+/// 列表可能重排；子窗口找不到原会话时绝不能回退到主窗口的发送目标。
+pub fn index(chat: &Chat, window: Window) -> Option<usize> {
+    if window == Window::MAIN {
+        return chat.rooms.get(chat.selected).map(|_| chat.selected);
+    }
+    let id = chat.windows.chats.get(&window)?.room_id;
+    chat.rooms.iter().position(|room| room.id == id)
+}
+
+pub fn focus(chat: &mut Chat, window: Window) -> &mut bool {
+    if window == Window::MAIN {
+        return &mut chat.focus_composer;
+    }
+    &mut chat
+        .windows
+        .chats
+        .get_mut(&window)
+        .expect("已解析聊天窗口")
+        .focus
+}
+
+pub fn detached(ui: &Ui<'_>, chat: &Chat) -> bool {
+    ui.is_window_open(window(chat.room().id))
+}
+
+pub fn open(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let room = chat.room();
+    let room_id = room.id;
+    let key = window(room_id);
+    let options = Options::new(&room.name).size(760, 720).min_size(380, 480);
+    chat.windows.chats.insert(
+        key,
+        Detached {
+            room_id,
+            focus: true,
+        },
+    );
+    // CPUI 对已存在的同名窗口执行恢复并聚焦，不创建第二份编辑器。
+    ui.open_window(key, options);
+}
+
+/// 主窗在子窗存在时让出编辑器；关闭后沿用同一份草稿和锚点。
+pub fn body(ui: &mut Ui<'_>, chat: &mut Chat) {
+    if detached(ui, chat) {
+        chat.focus_composer = true;
+        ui.column().fill().center().gap(12).children(|ui| {
+            ui.icon(IconName::ExternalLink).size(30);
+            ui.text("会话已在独立窗口中打开").muted();
+            if ui.button("前往独立窗口").outline().clicked() {
+                open(ui, chat);
+            }
+        });
+    } else {
+        conversation(ui, chat, chat.selected);
+    }
+}
+
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let Some(index) = index(chat, ui.window()) else {
+        ui.close_window();
+        return;
+    };
+    let t = ui.theme();
+    ui.column().fill().bg(t.background).children(|ui| {
+        ui.row()
+            .w_fill()
+            .h(62)
+            .px(16)
+            .gap(10)
+            .bg(t.surface)
+            .children(|ui| {
+                let room = &chat.rooms[index];
+                ui.set_title(&room.name);
+                shell::avatar(ui, &room.avatar, room.color, 36.0);
+                ui.column().w_fill().gap(3).children(|ui| {
+                    ui.text(&room.name).font_semibold().truncate();
+                    ui.text(if room.group { "群聊" } else { "私聊" })
+                        .text_sm()
+                        .muted();
+                });
+                lookup::button(ui, chat);
+                if ui.button("收回主窗口").ghost().clicked() {
+                    ui.close_window();
+                }
+            });
+        if chat.bridge.is_some() {
+            ui.text(&chat.status)
+                .text_sm()
+                .muted()
+                .truncate()
+                .tooltip(&chat.status);
+        }
+        conversation(ui, chat, index);
+    });
+}
+
+fn conversation(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
+    lookup::show(ui, chat);
+    ui.column().fill().children(|ui| history::show(ui, chat));
+    if message_ops::show(ui, chat) {
+        return;
+    }
+    let surface = ui.theme().surface;
+    ui.column()
+        .w_fill()
+        .h(composer::height(&chat.rooms[index]))
+        .bg(surface)
+        .children(|ui| composer::show(ui, chat));
+}

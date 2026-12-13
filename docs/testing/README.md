@@ -2,6 +2,40 @@
 
 ica-native 的自动化测试统一通过 `cargo test` 执行，包括业务规则、协议兼容、错误处理和无窗口 GUI 回归。回归是测试目的，不是另一套执行机制；项目没有运行时自测开关，也不会为测试启动真实客户端或连接真实 Bridge。
 
+## CPUI 离线测试
+
+在仓库根目录运行 `cargo test` 默认只测原版 `ica-native`。依赖已缓存时，以下命令分别离线测试 CPUI 和整个工作区：
+
+```powershell
+cargo test --offline --release --locked -p ica-cpui
+cargo test --offline --release --locked --workspace
+```
+
+多账号切换、同号会话隔离及服务器分组更新用模拟数据验证。人工复查只用 `--demo`，不传 `--bridge`。以下 PowerShell 示例用同一独立目录启动两次，避免读写日常分组：
+
+```powershell
+$previousGroups = $env:ICA_CPUI_GROUPS_DIR
+try {
+    $env:ICA_CPUI_GROUPS_DIR = Join-Path (Get-Location) ("target/demo-groups-" + [guid]::NewGuid())
+    foreach ($run in 1..2) {
+        cargo run --offline --release --locked -p ica-cpui -- --demo
+        if ($LASTEXITCODE -ne 0) { throw "第 $run 次启动失败" }
+    }
+} finally {
+    $env:ICA_CPUI_GROUPS_DIR = $previousGroups
+}
+```
+
+- 首次启动后，用底部 `Edit` 新建分组，勾选部分会话并保存。点新组，检查会话范围和未读徽标；切换浅深主题、缩短窗口并滚动，确认头像和 `Edit` 固定。关闭主窗口。
+- 再次启动后，确认分组及成员仍在。用偏好设置隐藏再显示分组栏，然后点 `Edit` →「恢复默认分组」→「确认恢复」，检查回到内置演示分组。
+- 用「独立窗口打开」一个会话并留草稿，在主窗口切到另一会话发送模拟消息。收回独立窗口后，确认草稿还在、消息只出现在目标会话。
+- 按 `Ctrl+F` 搜索已加载消息，缩窄窗口后切换匹配项。右键多选，检查「复制所选」的文本顺序，取消多选不应丢失草稿。
+- 打开演示图片，检查缩放和「适应窗口」。在主窗口偏好设置中启用「隐藏会话预览」，确认列表隐藏正文，打开会话仍能继续编辑草稿。
+- 在长会话顶部点「加载更早消息」，检查原来阅读的消息是否仍在原位；回到底部后用「离线演示 → 模拟一条来信」检查是否跟随新消息。
+- 用回车确认中文输入法候选词，检查是否误发。模拟输入和 Bridge 事件不能替代实机 IME 或真实服务验证。
+
+下文以原版 `ica-native` 为例。
+
 ## 窗口拖拽缩放诊断
 
 出现窗口放大后右侧或底部黑屏时，可启用只记录几何数据的本地日志。该开关默认关闭，不改变重绘调度，不记录账号、聊天或输入内容；不要用它代替真实窗口复现。

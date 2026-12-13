@@ -1,0 +1,297 @@
+//! 仅用内存命令通道模拟传输；不读取本机配置，不创建任何 Socket.IO 连接。
+
+use super::*;
+use crate::model::Chat;
+use serde_json::{Value, json};
+use std::sync::mpsc as signal;
+
+struct Fixture {
+    chat: Chat,
+    wake: signal::Receiver<()>,
+    first: mpsc::UnboundedReceiver<IcaCommand>,
+    second: mpsc::UnboundedReceiver<IcaCommand>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let (tx, wake) = signal::channel();
+        let mut bridge = Bridge::new(Arc::new(move || {
+            let _ = tx.send(());
+        }))
+        .unwrap();
+        // 两个同名连接、一个已禁用连接。配置名称和地址都不能作为跨账号路由依据。
+        let row = |host: &str| {
+            format!(
+                "[[bridges]]\nname = '同名'\nurl = 'wss://{host}.invalid'\nprivate_key = '{}'\n",
+                "00".repeat(32)
+            )
+        };
+        let configs = config::parse(&format!(
+            "{}enable = false\n{}{}",
+            row("disabled"),
+            row("first"),
+            row("second")
+        ))
+        .unwrap();
+        let [first_config, second_config] = configs.bridges.as_slice() else {
+            panic!("只应启用两个连接")
+        };
+        assert!(first_config.url.contains("first") && second_config.url.contains("second"));
+        let (_, first) = bridge.register(first_config.name.parse().unwrap(), None);
+        let (_, second) = bridge.register(second_config.name.parse().unwrap(), None);
+        let mut fixture = Self {
+            chat: Chat::new(Some(bridge)),
+            wake,
+            first,
+            second,
+        };
+        for account in [1, 2] {
+            fixture.emit(
+                account,
+                "onlineData",
+                json!([{"uin":account,"online":true}]),
+            );
+            fixture.emit(
+                account,
+                "setAllRooms",
+                json!([[{
+                    "roomId":-7,"roomName":"示例群","index":0,"unreadCount":0,
+                    "priority":1,"utime":1,"lastMessage":{}
+                }]]),
+            );
+        }
+        fixture
+    }
+
+    fn emit(&mut self, account: usize, name: &str, data: Value) -> bool {
+        let chat = &mut self.chat;
+        let bridge = chat.bridge.as_mut().unwrap();
+        bridge
+            .events
+            .send(BridgeEvent::from_protocol(account.to_string(), name, data))
+            .unwrap();
+        self.wake
+            .recv_timeout(Duration::from_secs(3))
+            .expect("事件到达应主动唤醒 UI");
+        bridge.poll(
+            &mut chat.rooms,
+            &mut chat.selected,
+            &mut chat.status,
+            &mut chat.groups,
+        )
+    }
+}
+
+#[test]
+fn original_http_endpoints_keep_their_transport_and_api_prefix() {
+    let row = |url: &str| {
+        format!(
+            "[[bridges]]\nname = '演示'\nurl = '{url}'\nprivate_key = '{}'\n",
+            "00".repeat(32)
+        )
+    };
+    let http = "http://localhost:1234/prefix/";
+    let https = "https://example.invalid:8443/sock%20path?mode=test";
+    let mut source = row(http);
+    source.push_str(&row(https));
+    let config = config::parse(&source).unwrap();
+    assert_eq!(config.bridges[0].url, http);
+    assert_eq!(config.bridges[1].url, https);
+
+    // 任何启用项出错均应在启动前拒绝整份配置，不能回显地址中的敏感片段。
+    for invalid in ["http:///private-marker", "ftp://private-marker.invalid"] {
+        let rejected = config::parse(&(source.clone() + &row(invalid)));
+        let error = rejected.err().expect("不能把非法地址交给传输层");
+        assert!(!error.contains("private-marker"));
+    }
+}
+
+fn wire(id: &str, seconds: i64) -> Value {
+    json!({"_id":id, "username":"示例用户", "senderId":2, "content":"示例", "time":1_700_000_000 + seconds})
+}
+
+#[test]
+fn queued_groups_bind_to_confirmed_account_not_a_same_numbered_room() {
+    use crate::groups::Filter;
+
+    let mut f = Fixture::new();
+    f.emit(2, "socketDisconnected", Value::Null);
+    f.emit(2, "authSucceed", Value::Null);
+    let snapshot = json!([[{"name":"外拍", "rooms":[-7], "includeAllPersonal":true}]]);
+    f.emit(2, "setAllChatGroups", snapshot.clone());
+    assert!(f.chat.groups.custom(2).is_empty());
+    f.emit(2, "onlineData", json!([{"uin":2,"online":true}]));
+    assert!(f.chat.groups.custom(1).is_empty());
+    let groups = &mut f.chat.groups;
+    assert!(groups.select(2, Filter::Custom(0)));
+    assert_eq!(groups.visible(2, &f.chat.rooms, "", false), [1]);
+    let mut mention = wire("提醒", 1);
+    mention["senderId"] = json!(9);
+    mention["at"] = json!(true);
+    f.emit(2, "addMessage", json!([{"roomId":-7,"message":mention}]));
+    assert_eq!(f.chat.groups.unread(2, &f.chat.rooms, Filter::Custom(0)), 1);
+    f.emit(2, "syncRead", json!([-7]));
+    mention["_id"] = json!("普通");
+    mention["at"] = json!(false);
+    f.emit(2, "addMessage", json!([{"roomId":-7,"message":mention}]));
+    assert_eq!(f.chat.groups.unread(2, &f.chat.rooms, Filter::Custom(0)), 0);
+    f.emit(2, "onlineData", json!([{"uin":3,"online":true}]));
+    f.emit(2, "setAllChatGroups", snapshot);
+    assert!(f.chat.groups.custom(2).is_empty());
+}
+
+#[test]
+fn same_room_and_message_ids_stay_separate_across_accounts_and_page_overlap() {
+    let mut f = Fixture::new();
+    assert_ne!(f.chat.rooms[0].id, f.chat.rooms[1].id);
+    assert!(matches!(
+        f.first.try_recv(),
+        Ok(IcaCommand::FetchMessages(-7))
+    ));
+    f.emit(
+        2,
+        "addMessage",
+        json!([{"roomId":-7,"message":wire("共享", 2)}]),
+    );
+    assert!(f.chat.room().messages.is_empty());
+    f.chat.select(1);
+    assert!(matches!(
+        f.second.try_recv(),
+        Ok(IcaCommand::FetchMessages(-7))
+    ));
+    let snapshot = json!([{"roomId":-7, "messages":[wire("甲",1),wire("共享",2)]}]);
+    f.emit(1, "setMessages", snapshot.clone());
+    f.emit(2, "setMessages", snapshot);
+    assert!(!f.chat.rooms[0].messages[1].mine);
+    assert!(f.chat.room().messages[1].mine);
+    f.chat.load_older();
+    f.chat.load_older();
+    assert!(
+        matches!(f.second.try_recv(), Ok(IcaCommand::FetchOlderMessages {room_id:-7,before_time:1_700_000_001_000,before_id}) if before_id=="甲")
+    );
+    assert!(f.second.try_recv().is_err());
+    f.emit(
+        2,
+        "appendOlderMessages",
+        json!([{"roomId":-7,"messages":[wire("旧",1),wire("甲",1)]}]),
+    );
+    assert_eq!(
+        f.chat
+            .room()
+            .messages
+            .iter()
+            .map(|m| m.remote_id.as_str())
+            .collect::<Vec<_>>(),
+        ["旧", "甲", "共享"]
+    );
+    assert_eq!(f.chat.rooms[0].messages.len(), 2);
+    // 即使协议消息 ID 与房间号都相同，另一账号的引用也不能带入当前发送。
+    let reply = Message {
+        text: "引用回复".into(),
+        ..Default::default()
+    };
+    f.chat.rooms[1].reply = Some(f.chat.rooms[0].messages[1].clone());
+    assert!(!f.chat.send(reply.clone()));
+    assert!(f.first.try_recv().is_err() && f.second.try_recv().is_err());
+    f.chat.room_mut().reply = Some(f.chat.room().messages[2].clone());
+    assert!(f.chat.send(reply));
+    assert!(
+        matches!(f.second.try_recv(), Ok(IcaCommand::SendMessage(m)) if m.reply_to.as_ref().is_some_and(|r| r.msg_id == "共享"))
+    );
+    f.chat.room_mut().draft.text = "旧草稿".into();
+    f.emit(2, "socketDisconnected", Value::Null);
+    f.emit(2, "authSucceed", Value::Null);
+    let late = json!([{"roomId":-7, "message":wire("迟到", 5)}]);
+    f.emit(2, "addMessage", late.clone());
+    assert_eq!(f.chat.room().messages.len(), 3);
+    assert!(f.emit(2, "onlineData", json!([{"uin":3,"online":true}])));
+    f.emit(2, "setAllRooms", json!([[{"roomId":-7,"roomName":"新账号","index":0,"unreadCount":0,"priority":1,"utime":1,"lastMessage":{}}]]));
+    f.emit(2, "addMessage", late);
+    assert_eq!(f.chat.rooms.len(), 1);
+    assert_eq!(f.chat.room().account, 1);
+    assert!(f.chat.room().draft.is_empty());
+}
+
+#[test]
+fn one_submission_one_command_and_no_replay_on_failure_or_disconnect() {
+    let mut f = Fixture::new();
+    f.chat.select(1);
+    let _ = f.first.try_recv();
+    let _ = f.second.try_recv();
+    let message = Message {
+        text: "待发消息".into(),
+        ..Default::default()
+    };
+    assert!(f.chat.send(message.clone()));
+    assert!(f.chat.room().messages.is_empty());
+    assert!(
+        matches!(f.second.try_recv(),Ok(IcaCommand::SendMessage(m)) if m.room_id == -7 && m.content == message.text)
+    );
+    f.chat.select(0);
+    let failed = json!({"kind":"sendMessage", "roomId":-7, "message":"模拟敏感错误"});
+    f.emit(2, "commandFailed", failed.clone());
+    assert!(!f.chat.status.contains("模拟敏感错误"));
+    assert_eq!(f.chat.rooms[1].draft.text, message.text);
+    assert!(f.chat.room().draft.is_empty());
+    f.chat.select(1);
+    assert!(f.chat.send(message.clone()));
+    assert!(matches!(
+        f.second.try_recv(),
+        Ok(IcaCommand::SendMessage(_))
+    ));
+    f.chat.room_mut().draft.text = "新输入".into();
+    f.emit(2, "commandFailed", failed);
+    assert_eq!(f.chat.room().draft.text, "新输入");
+    f.emit(2, "socketDisconnected", Value::Null);
+    assert!(!f.chat.send(message.clone()));
+    assert!(f.first.try_recv().is_err() && f.second.try_recv().is_err());
+    // 只完成了服务鉴权，尚未确认当前登录账号时不能沿用旧身份发送。
+    f.emit(2, "authSucceed", Value::Null);
+    assert!(!f.chat.send(message));
+    assert!(f.second.try_recv().is_err());
+    f.emit(
+        2,
+        "addMessage",
+        json!([{"roomId":-7,"message":wire("同账号",3)}]),
+    );
+    assert!(f.chat.room().messages.is_empty());
+    f.emit(2, "onlineData", json!([{"uin":2,"online":true}]));
+    assert!(f.chat.room().messages[0].mine);
+    assert_eq!(f.chat.room().draft.text, "新输入");
+    assert!(matches!(
+        f.second.try_recv(),
+        Ok(IcaCommand::FetchMessages(-7))
+    ));
+    assert!(f.second.try_recv().is_err());
+}
+
+#[test]
+fn stale_history_and_replayed_messages_cannot_restore_hidden_media_or_quotes() {
+    let mut f = Fixture::new();
+    let mut photo = wire("图片", 1);
+    photo["file"] = json!({"type":"image", "url":"data:image/png;base64,AQID"});
+    let mut quote = wire("引用", 2);
+    quote["replyMessage"] = json!({"_id":"图片", "content":"旧内容", "username":"甲"});
+    let snapshot = json!([{"roomId":-7,"messages":[photo,quote]}]);
+    f.emit(1, "setMessages", snapshot.clone());
+    f.emit(2, "setMessages", snapshot.clone());
+    let original = f.chat.room().messages[0].clone();
+    assert!(original.image.is_some() && f.chat.room().messages[1].quote.is_some());
+    f.chat.room_mut().reply = Some(original.clone());
+
+    let mut hidden = snapshot.clone();
+    hidden[0]["messages"][0]["hide"] = json!(true);
+    assert!(f.emit(1, "setMessages", hidden));
+    assert!(f.chat.room().reply.is_none());
+    f.emit(1, "addMessage", json!([{"roomId":-7,"message":photo}]));
+    f.emit(1, "setMessages", snapshot);
+    let messages = &f.chat.room().messages;
+    assert_eq!(messages[0].id, original.id);
+    assert!(messages[0].system && messages[0].image.is_none() && messages[1].quote.is_none());
+    assert!(f.chat.rooms[1].messages[0].image.is_some());
+    photo["_id"] = json!("闪照");
+    photo["flash"] = json!(true);
+    f.emit(1, "addMessage", json!([{"roomId":-7,"message":photo}]));
+    let last = f.chat.room().messages.last().unwrap();
+    assert!(last.system && last.image.is_none() && !last.text.contains("示例"));
+}
