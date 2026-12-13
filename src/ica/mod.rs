@@ -205,9 +205,11 @@ pub async fn run_bridge(
         {
             // 断开回调只负责通知主循环“这条连接已经断了”，
             // 真正的 UI 状态更新和重连调度由主循环统一处理。
+            // Socket.IO 的断开是库生命周期事件 `Event::Close`（`"close"`），不是自定义事件
+            // `"disconnect"`；库内的自动重连由主循环取代，所以一并关掉。
             let signal_tx = connection_signal_tx.clone();
             builder = builder.on(
-                "disconnect",
+                Event::Close,
                 move |_payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
                     let signal_tx = signal_tx.clone();
                     Box::pin(async move {
@@ -280,7 +282,7 @@ pub async fn run_bridge(
         builder = builder.on("login-error", make_event_cb("login-error"));
         builder = builder.on("login-slider", make_event_cb("login-slider"));
 
-        let client = match builder.connect().await {
+        let client = match builder.reconnect(false).connect().await {
             Ok(client) => {
                 tracing::info!(
                     bridge = %bridge_key,
