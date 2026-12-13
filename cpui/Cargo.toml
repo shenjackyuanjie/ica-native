@@ -25,7 +25,7 @@ chrono = { version = "0.4", features = ["serde"] }
 urlencoding = "2.1"
 cpal = "0.17"
 rodio = { version = "0.22", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac"] }
-rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", rev = "fa73b3797b7439444532c64eeee106453df9e3db", default-features = false, features = [
+rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", rev = "d88ea153c32633c235b5034395b2e80b1d58c2bd", default-features = false, features = [
     "async",
     "rustls-tls-native-roots",
 ] }
