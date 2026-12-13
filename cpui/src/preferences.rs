@@ -7,7 +7,7 @@ mod storage;
 mod tests;
 
 use chrono::{Local, Timelike};
-use cpui::{Appearance, Attention, IconName, Locale, Shortcut, TextScale, Ui, Window};
+use cpui::{Appearance, Attention, IconName, Locale, Shortcut, TextScale, Theme, Ui, Window};
 use serde::{Deserialize, Serialize};
 
 use crate::{composer::SendKey, model::Chat, shell};
@@ -153,6 +153,14 @@ fn read_layout<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Reading, D::Er
 }
 
 impl Preferences {
+    pub fn colors(&self, theme: Theme) -> shell::ChatColors {
+        let display = self
+            .editor
+            .as_ref()
+            .map_or(self.display, |e| e.draft.display);
+        shell::ChatColors::new(theme, display.ica_black)
+    }
+
     pub fn reading(&self) -> Reading {
         self.editor
             .as_ref()
@@ -175,6 +183,8 @@ pub fn toggle_theme(ui: &mut Ui<'_>, chat: &mut Chat) {
 struct Display {
     // 沿用旧 JSON 的固定深浅布尔值，null 表示由系统决定。
     dark: Option<bool>,
+    #[serde(default)]
+    ica_black: bool,
     zoom: Zoom,
     font: Font,
     reduce_motion: bool,
@@ -233,7 +243,11 @@ enum Alerts {
 impl Display {
     fn apply(self, ui: &mut Ui<'_>) {
         let theme = |dark| {
-            let mut theme = shell::theme(dark);
+            let mut theme = if dark && self.ica_black {
+                shell::ica_black_theme()
+            } else {
+                shell::theme(dark)
+            };
             if self.reduce_motion {
                 theme.motion = 0.0;
             }

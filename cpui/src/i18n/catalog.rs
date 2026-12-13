@@ -28,6 +28,9 @@ translations! {
     // 偏好设置：外观页
     preferences_theme: ["主题", "主題", "Theme", "テーマ", "테마"],
     preferences_theme_system: ["系统", "系統", "System", "システム", "시스템"],
+    preferences_dark_palette: ["深色配色", "深色配色", "Dark palette", "ダーク配色", "다크 색상"],
+    preferences_dark_slate: ["蓝灰", "藍灰", "Slate", "ブルーグレー", "청회색"],
+    preferences_dark_black: ["ICA 黑", "ICA 黑", "ICA Black", "ICA ブラック", "ICA 블랙"],
     preferences_theme_light: ["浅色", "淺色", "Light", "ライト", "라이트"],
     preferences_theme_dark: ["深色", "深色", "Dark", "ダーク", "다크"],
     preferences_font: ["字号", "字級", "Text size", "文字サイズ", "글자 크기"],

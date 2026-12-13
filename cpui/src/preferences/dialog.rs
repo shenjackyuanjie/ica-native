@@ -59,7 +59,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 impl Editor {
     fn show(&mut self, ui: &mut Ui<'_>, warning: Option<&str>) -> bool {
         let tr = crate::i18n::text(ui);
-        let height = (ui.window_size().1 - 144.0).clamp(218.0, 452.0);
+        let height = (ui.window_size().1 - 144.0).clamp(218.0, 502.0);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
             ui.segmented(&mut self.page)
                 .w_fill()
@@ -150,6 +150,16 @@ impl Editor {
                 g.item(Some(true), tr.preferences_theme_dark);
                 g.item(Some(false), tr.preferences_theme_light);
             });
+        ui.row().w_fill().items_center().gap(12).children(|ui| {
+            ui.text(tr.preferences_dark_palette).font_medium();
+            ui.segmented(&mut d.ica_black)
+                .w_fill()
+                .aria_label(tr.preferences_dark_palette)
+                .children(|g| {
+                    g.item(false, tr.preferences_dark_slate);
+                    g.item(true, tr.preferences_dark_black);
+                });
+        });
         let narrow = ui.available_width() < 24.0 * ui.theme().font_size;
         let px = Font::pixels(ui);
         ui.row().w_fill().items_center().gap(8).children(|ui| {

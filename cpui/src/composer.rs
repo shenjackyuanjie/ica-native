@@ -273,6 +273,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         send = false;
     }
     let theme = ui.theme();
+    let colors = chat.preferences.colors(theme);
     ui.key(("composer", id), |ui| {
         ui.column().fill().px(16).py(10).children(|ui| {
             ui.column()
@@ -281,6 +282,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 .py(9)
                 .gap(6)
                 .rounded_lg()
+                .bg(colors.input)
                 .bordered()
                 .focus_within(|s| s.border(1, theme.accent).ring(2, theme.ring))
                 .children(|ui| {

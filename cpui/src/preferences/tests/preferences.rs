@@ -207,10 +207,14 @@ fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_short
     };
     let mut h = start();
     assert!(h.ctx.theme().is_dark());
+    let old_dark = h.ctx.theme().background;
     assert!(h.ctx.theme().font_size > 15.0);
     assert!(h.app.chat.preferences.reading().density == super::Density::Compact);
     h.shortcut(Shortcut::command(','));
     h.click(Role::RadioButton, "外观");
+    h.click(Role::RadioButton, "ICA 黑");
+    let black = h.ctx.theme().background;
+    assert_ne!(old_dark, black);
     h.click(Role::RadioButton, "系统");
     h.click(Role::SpinButton, "字号");
     h.key(Key::SelectAll);
@@ -222,9 +226,14 @@ fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_short
     h.ctx.set_system_dark(false);
     h.frame();
     assert!(!h.ctx.theme().is_dark());
+    assert_eq!(
+        h.app.chat.preferences.colors(*h.ctx.theme()).sidebar,
+        h.ctx.theme().surface
+    );
     h.ctx.set_system_dark(true);
     h.frame();
     assert!(h.ctx.theme().is_dark());
+    assert_eq!(h.ctx.theme().background, black);
     h.click(Role::MultilineTextInput, "消息输入框");
     h.type_text("草稿");
     h.shortcut(Shortcut::command('=').shift());
