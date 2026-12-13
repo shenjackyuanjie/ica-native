@@ -7,6 +7,41 @@
 - 标题和正文都使用中文；标题说明改动结果，避免泛泛而谈。
 - 提交必须包含详细正文：空一行后用列表说明改动内容、原因或影响，以及已执行的验证。
 
+### AI 协作者署名
+
+提交里有 AI 模型参与（写代码、审查、跑验证、整理文档都算），**必须**用 `Co-authored-by` 标出来。不要把 AI 的产出记在人名下，也不要图省事省略，署名是日后回溯“这段是谁写的、哪个模型生成的”的唯一依据。
+
+```text
+Co-authored-by: <模型标识> <模型标识@厂商域名>
+```
+
+- 多个模型参与就写多行，放在提交正文末尾的 trailer 区（GitHub 靠这个统计贡献）。整批提交保持同一组署名，不要挑着加。
+- `<模型标识>` 用小写连字符拼接「厂商-模型-变体」，不要出现空格和大写。带空格的 `GPT 6 Luna` 这类写法会让 trailer 解析和 mailmap 都对不上。
+- 邮箱域名按厂商固定：OpenAI 用 `@openai.com`、Anthropic 用 `@anthropic.com`、DeepSeek 用 `@deepseek.com`、StepFun 用 `@stepfun.com`。不要用 `@example.invalid` 之类的占位域名，那等于没署名。
+- 真人协作者不适用这条：`KODU16` 这种 `Co-authored-by` 是真人往来，照常保留。
+
+当前生效的写法（新模型按同一规则推名字，并补进这张表）：
+
+| 模型 | 署名 |
+| --- | --- |
+| OpenAI GPT（具体版本不可识别时） | `openai-gpt <openai-gpt@openai.com>` |
+| GPT-6.2 Sol | `gpt-6.2-sol <gpt-6.2-sol@openai.com>` |
+| GPT-6.2 Astra | `gpt-6.2-astra <gpt-6.2-astra@openai.com>` |
+| GPT-6.3 Astra | `gpt-6.3-astra <gpt-6.3-astra@openai.com>` |
+| Claude Opus 4.7 | `claude-opus-4-7 <claude-opus-4-7@anthropic.com>` |
+| Claude Opus 5.5 | `claude-opus-5-5 <claude-opus-5-5@anthropic.com>` |
+| DeepSeek Flash | `deepseek-flash <deepseek-flash@deepseek.com>` |
+| Step 5 Max | `step-5-max <step-5-max@stepfun.com>` |
+| Step 5 Preview | `step-5-preview <step-5-preview@stepfun.com>` |
+| Gemini 4 Neon | `gemini-4-neon <gemini-4-neon@google.com>` |
+| Gemini 4 Hydrogen | `gemini-4-hydrogen <gemini-4-hydrogen@google.com>` |
+
+署名要落到**具体模型**上。`Copilot`、`Codex`、`Claude Code` 这类产品名和代理名都不算，它们只是入口，换个后端就换了模型，挂上去说不清到底是谁在干活。历史上 `Codex GPT-5.5` 和 `GPT-5.5` 分裂成两条就是这么来的。被它们调起来跑的那个具体模型才该署名；认不出底层模型时按厂商-模型写，别拿产品名顶替。
+
+同一个模型固定用同一种写法。历史上 `step5preview` 与 `step-5-preview` 并存、`deepseek-v4-1-flash` 用 `example.invalid` 占位，除了让统计碎成一地没有别的作用。自己是什么模型就用什么标识署名，不要借用别人的模型名。
+
+存量提交不回填，这条只管新提交。
+
 ## 更新日志
 
 - 修改功能、修复缺陷或调整用户可见行为后，必须同步更新 `CHANGELOG.md`。
