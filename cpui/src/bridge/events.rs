@@ -24,6 +24,7 @@ impl Bridge {
     ) {
         let current = rooms.get(*selected).map(|r| r.id);
         self.sessions.remove(&account);
+        self.loader.cancel(account, rooms);
         groups.remove_account(account);
         rooms.retain(|r| r.account != account);
         self.media_changed = true;
@@ -338,21 +339,21 @@ impl Bridge {
                         room.loading = false;
                         notice("加载失败，请重试");
                     }
-                    Some("sendMessage" | "sendImageMessage") => {
+                    Some("sendMessage" | "sendImageMessage" | "sendMultiImageMessage") => {
                         if let Some(Pending::Single {
                             text,
-                            image,
+                            images,
                             reply_id,
                         }) = state.pending.take()
                             && room.reply.is_none()
-                            && room.draft.restore(text, image)
+                            && room.draft.restore(text, images)
                         {
                             // 发送期间原消息可能已修订或撤回，不能恢复过期引用。
                             room.reply = reply_id.and_then(|id| {
                                 room.messages
                                     .iter()
                                     .find(|m| m.id == id && !m.system)
-                                    .cloned()
+                                    .map(|m| m.as_reference())
                             });
                             notice("草稿已恢复，请核实记录后再发送");
                         } else {
@@ -364,6 +365,10 @@ impl Bridge {
             }
             Event::MessageError(_) | Event::NotifyError(_) => notice("服务端报告错误，请核实记录"),
             _ => {}
+        }
+        if ready && !(session.ready && session.identity_confirmed) {
+            self.loader.cancel(account, rooms);
+            self.media_changed = true;
         }
         if !ready && session.ready && session.identity_confirmed {
             self.refresh_windows = true;

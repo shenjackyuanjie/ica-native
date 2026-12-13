@@ -1,0 +1,208 @@
+//! 只响应显式点击。任务和缓存归属于原始消息中的一个图片槽，不依赖当前窗口。
+
+mod nt;
+#[cfg(test)]
+#[path = "media/tests/mod.rs"]
+mod tests;
+
+use crate::ica::BridgeHandle;
+use crate::model::{Picture, Room};
+pub use nt::Remote;
+use std::{collections::VecDeque, sync::Arc, time::Duration};
+use tokio::{
+    runtime::Runtime,
+    sync::{Semaphore, oneshot},
+    task::AbortHandle,
+};
+
+const MAX_PENDING: usize = 3;
+const CACHE_BYTES: usize = 64 * 1024 * 1024;
+const CACHE_IMAGES: usize = 32;
+const TIMEOUT: Duration = Duration::from_secs(35);
+
+type Loaded = Result<Arc<[u8]>, &'static str>;
+
+#[derive(Clone)]
+struct Target {
+    account: usize,
+    room: i64,
+    remote_room: i64,
+    message: u64,
+    index: usize,
+    stamp: nt::Stamp,
+}
+
+fn picture(room: &mut Room, message: u64, index: usize) -> Option<&mut Picture> {
+    room.messages
+        .iter_mut()
+        .find(|m| m.id == message && !m.system)?
+        .images
+        .get_mut(index)
+}
+
+impl Target {
+    fn find<'a>(&self, rooms: &'a mut [Room]) -> Option<&'a mut Picture> {
+        let room = rooms.iter_mut().find(|r| {
+            r.account == self.account && r.id == self.room && r.remote_id == self.remote_room
+        })?;
+        let pic = picture(room, self.message, self.index)?;
+        // 同 ID 的编辑或重新下发即使 URL 相同，也不能接收上一代任务的结果。
+        self.stamp.matches(pic.remote.as_ref()?).then_some(pic)
+    }
+}
+
+struct Pending {
+    target: Target,
+    result: oneshot::Receiver<Loaded>,
+    abort: AbortHandle,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.abort.abort();
+    }
+}
+
+pub struct Loader {
+    // 离线回归只挂起本次模拟传输，仍经过与实际请求相同的超时、唤醒和回收逻辑。
+    #[cfg(test)]
+    stalled_timeout: Option<Duration>,
+    pending: Vec<Pending>,
+    slots: Arc<Semaphore>,
+    // 编码数据只放在消息中；记录淘汰顺序与计费长度，不为已撤回图片续命。
+    cached: VecDeque<(Target, usize)>,
+}
+
+impl Default for Loader {
+    fn default() -> Self {
+        Self {
+            #[cfg(test)]
+            stalled_timeout: None,
+            pending: Vec::new(),
+            slots: Arc::new(Semaphore::new(MAX_PENDING)),
+            cached: VecDeque::new(),
+        }
+    }
+}
+
+impl Loader {
+    pub fn request(
+        &mut self,
+        runtime: &Runtime,
+        handle: BridgeHandle,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        room: &mut Room,
+        message_id: u64,
+        index: usize,
+    ) -> Result<(), &'static str> {
+        let (account, id, remote_room) = (room.account, room.id, room.remote_id);
+        if handle.bridge_key() != account.to_string() {
+            return Err("图片来源账号不匹配");
+        }
+        let pic = picture(room, message_id, index).ok_or("消息图片已失效")?;
+        if pic.loading || pic.bytes.is_some() {
+            return Ok(());
+        }
+        let remote = pic.remote.clone().ok_or("不支持此图片来源")?;
+        // 完成但尚未轮询的字节同样占用名额；取消后仍在解码的工作持有许可。
+        let busy = "图片加载繁忙，请稍后重试";
+        if self.pending.len() >= MAX_PENDING {
+            return Err(busy);
+        }
+        let slot = self.slots.clone().try_acquire_owned().map_err(|_| busy)?;
+        pic.loading = true;
+        pic.error = None;
+        let target = Target {
+            account,
+            room: id,
+            remote_room,
+            message: message_id,
+            index,
+            stamp: remote.stamp(),
+        };
+        let (tx, result) = oneshot::channel();
+        #[cfg(test)]
+        let stalled = self.stalled_timeout;
+        let job = runtime.spawn(async move {
+            let transfer = remote.load(handle, slot);
+            let deadline = TIMEOUT;
+            #[cfg(test)]
+            let (deadline, transfer) = (stalled.unwrap_or(deadline), async move {
+                if stalled.is_some() {
+                    std::future::pending::<()>().await;
+                }
+                transfer.await
+            });
+            let outcome = tokio::time::timeout(deadline, transfer)
+                .await
+                .unwrap_or(Err("图片加载超时"));
+            if tx.send(outcome).is_ok() {
+                wake();
+            }
+        });
+        self.pending.push(Pending {
+            target,
+            result,
+            abort: job.abort_handle(),
+        });
+        Ok(())
+    }
+
+    pub fn poll(&mut self, rooms: &mut [Room]) -> bool {
+        let mut changed = false;
+        self.pending.retain_mut(|job| {
+            let Some(pic) = job.target.find(rooms).filter(|p| p.loading) else {
+                return false;
+            };
+            let outcome = match job.result.try_recv() {
+                Ok(result) => result,
+                Err(oneshot::error::TryRecvError::Empty) => return true,
+                Err(oneshot::error::TryRecvError::Closed) => Err("图片任务中断"),
+            };
+            pic.loading = false;
+            match outcome {
+                Ok(bytes) => {
+                    self.cached.push_back((job.target.clone(), bytes.len()));
+                    pic.bytes = Some(bytes);
+                }
+                Err(error) => pic.error = Some(error),
+            }
+            changed = true;
+            false
+        });
+        if changed {
+            self.evict(rooms);
+        }
+        changed
+    }
+
+    fn evict(&mut self, rooms: &mut [Room]) {
+        self.cached.retain(|(target, _)| !target.stamp.expired());
+        let mut total: usize = self.cached.iter().map(|(_, size)| size).sum();
+        while self.cached.len() > CACHE_IMAGES || total > CACHE_BYTES {
+            let Some((target, size)) = self.cached.pop_front() else {
+                break;
+            };
+            total -= size;
+            if let Some(pic) = target.find(rooms) {
+                pic.bytes = None;
+            }
+        }
+    }
+
+    pub fn cancel(&mut self, account: usize, rooms: &mut [Room]) {
+        self.pending.retain(|job| job.target.account != account);
+        self.cached.retain(|(key, _)| key.account != account);
+        for room in rooms.iter_mut().filter(|r| r.account == account) {
+            for msg in &mut room.messages {
+                for pic in &mut msg.images {
+                    if pic.remote.is_some() {
+                        pic.loading = false;
+                        pic.bytes = None;
+                        pic.error = None;
+                    }
+                }
+            }
+        }
+    }
+}

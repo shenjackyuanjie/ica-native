@@ -13,6 +13,7 @@ mod history;
 #[path = "../../src/ica/mod.rs"]
 mod ica;
 mod lookup;
+mod media;
 mod message_ops;
 mod model;
 mod preferences;
@@ -82,7 +83,7 @@ impl cpui::App for App {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
         if ui.window() == viewer::window() {
-            self.chat.viewer.show(ui);
+            self.chat.viewer.show(ui, &self.chat.rooms);
             return;
         }
         if ui.window() != Window::MAIN {

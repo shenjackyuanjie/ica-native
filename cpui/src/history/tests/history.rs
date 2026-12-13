@@ -1,7 +1,7 @@
 use cpui::{App, Ui};
 use cpui_test::{Harness, Role, Setup};
 
-use crate::model::{Chat, Message, Room};
+use crate::model::{Chat, Message, Picture, Room};
 
 struct Timeline(Chat);
 
@@ -66,6 +66,49 @@ fn switching_rooms_keeps_the_reading_anchor_until_returning_to_latest() {
     h.settle();
     assert_eq!(h.app.0.room().unread, 0);
     assert!(h.find(Role::Label, &message(210).text).is_some());
+}
+
+#[test]
+fn retrying_an_image_keeps_the_caption_anchored_and_other_pictures_available() {
+    // 只解析匿名测试地址；无 Bridge，状态变化全部由内存夹具模拟。
+    let remote = crate::media::Remote::parse(
+        "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=demo&rkey=old",
+    )
+    .unwrap();
+    let mut chat = Chat::connecting();
+    let mut mixed = message(3);
+    mixed.images = vec![
+        Picture::local(&include_bytes!("../../demo/city.png")[..]),
+        Picture {
+            remote: Some(remote),
+            ..Default::default()
+        },
+    ];
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![mixed, message(4), message(5), message(6)],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(380, 450), Timeline(chat));
+    h.scroll_at((120.0, 160.0), 0.0, -2000.0);
+    h.settle();
+    let caption = h.get(Role::Label, "message 3").rect().y;
+    assert!(h.find(Role::Button, "加载图片 2/2").is_some());
+    h.app.0.room_mut().messages[0].images[1].loading = true;
+    h.frame();
+    assert!(h.find(Role::Button, "加载图片 2/2").is_none());
+    let second = &mut h.app.0.room_mut().messages[0].images[1];
+    second.loading = false;
+    second.error = Some("暂时不可用");
+    h.frame();
+    assert!(h.find(Role::Button, "重试加载 2/2").is_some());
+    assert!(h.find(Role::Image, "消息图片 1/2").is_some());
+    let second = &mut h.app.0.room_mut().messages[0].images[1];
+    second.error = None;
+    second.bytes = Some((&include_bytes!("../../demo/summit.png")[..]).into());
+    h.frame();
+    assert!(h.find(Role::Image, "消息图片 2/2").is_some());
+    assert!((h.get(Role::Label, "message 3").rect().y - caption).abs() < 1.0);
 }
 
 #[test]

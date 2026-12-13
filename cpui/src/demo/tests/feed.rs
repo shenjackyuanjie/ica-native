@@ -16,13 +16,13 @@ fn background_wake_finishes_the_right_picture_then_delivers_until_cancelled() {
         feed.poll(chat, || {});
     };
     let cover = |chat: &Chat| {
-        chat.rooms[0]
+        !chat.rooms[0]
             .messages
             .iter()
             .find(|m| m.remote_id == stories::COVER_ID)
             .unwrap()
-            .image
-            .is_some()
+            .images
+            .is_empty()
     };
     assert!(!cover(&chat));
     chat.load_older();

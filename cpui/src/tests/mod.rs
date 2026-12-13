@@ -1,6 +1,14 @@
-use crate::{App, model::Room};
+use crate::{
+    App,
+    bridge::Bridge,
+    ica::{BridgeEvent, IcaCommand},
+    model::{Chat, Picture, Room},
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use cpui::Key;
 use cpui_test::{Harness, Role, Setup};
+use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 #[test]
 fn narrow_navigation_keeps_drafts_and_sends_only_to_the_open_room() {
@@ -130,4 +138,145 @@ fn narrow_folder_edit_and_account_switch_keep_same_numbered_rooms_apart() {
     assert_eq!(h.app.chat.room().id, 2);
     assert_eq!(h.app.chat.rooms[0].draft.text, "未发草稿");
     assert!(h.app.chat.rooms.iter().all(|r| r.messages.is_empty()));
+}
+
+const PHOTOS: [&[u8]; 2] = [
+    include_bytes!("../demo/lake.png"),
+    include_bytes!("../demo/summit.png"),
+];
+
+fn inject(app: &mut App, account: usize, name: &str, data: Value) {
+    let bridge = app.chat.bridge.as_ref().unwrap();
+    bridge.inject(BridgeEvent::from_protocol(account.to_string(), name, data));
+    // Harness 只执行 UI 帧，显式走宿主更新，使收包与界面失效处理和正式入口一致。
+    cpui::doctest::update(|control| cpui::App::update(app, control));
+}
+
+fn photo_chat() -> (Harness<App>, Vec<UnboundedReceiver<IcaCommand>>) {
+    let (bridge, mut commands) = Bridge::simulated(2);
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        connect: None,
+        feed: Default::default(),
+    };
+    for account in [1, 2] {
+        inject(
+            &mut app,
+            account,
+            "onlineData",
+            json!([{"uin":account,"online":true}]),
+        );
+        inject(
+            &mut app,
+            account,
+            "setAllRooms",
+            json!([[{
+                "roomId":-7,"roomName":"城市摄影","priority":1,"utime":1,
+                "index":0,"unreadCount":0,"lastMessage":{}
+            }]]),
+        );
+        inject(
+            &mut app,
+            account,
+            "setMessages",
+            json!([{"roomId":-7,"messages":[]}]),
+        );
+    }
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::FetchMessages(-7))
+    ));
+    (Harness::with(Setup::new().size(960, 720), app), commands)
+}
+
+fn switch_account(h: &mut Harness<App>, account: usize) {
+    h.click(Role::Button, "切换账号");
+    h.click(Role::MenuItem, &format!("账号 {account}"));
+    h.settle();
+    assert_eq!(h.app.chat.room().account, account);
+}
+
+#[test]
+fn failed_album_returns_to_its_sender_and_retries_only_as_one_ordered_message() {
+    let (mut h, mut commands) = photo_chat();
+    let images = PHOTOS.map(Picture::local).into();
+    assert!(h.app.chat.room_mut().draft.restore(String::new(), images));
+    h.frame();
+    h.click(Role::MultilineTextInput, "消息输入框");
+    h.type_text("湖面和山顶");
+    h.click(Role::Button, "发送消息");
+    assert!(h.app.chat.room().draft.is_empty());
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SendMultiImageMessage { .. })
+    ));
+
+    switch_account(&mut h, 2);
+    h.type_text("另一账号的草稿");
+    inject(
+        &mut h.app,
+        1,
+        "commandFailed",
+        json!([{"kind":"sendMultiImageMessage","roomId":-7}]),
+    );
+    h.frame();
+    assert_eq!(h.app.chat.room().draft.text, "另一账号的草稿");
+    assert!(h.find(Role::Button, "移除图片 1").is_none());
+
+    switch_account(&mut h, 1);
+    assert!(h.find(Role::Button, "移除图片 2").is_some());
+    h.key(Key::Enter);
+    assert!(commands[0].try_recv().is_err());
+    h.click(Role::Button, "发送消息");
+    let IcaCommand::SendMultiImageMessage {
+        room_id,
+        content,
+        images,
+        ..
+    } = commands[0].try_recv().unwrap()
+    else {
+        panic!("图文重试必须使用同一条多图命令");
+    };
+    assert_eq!(room_id, -7);
+    assert_eq!(content, "湖面和山顶");
+    assert!(images.iter().map(|(_, bytes)| bytes.as_ref()).eq(PHOTOS));
+    assert!(commands.iter_mut().all(|rx| rx.try_recv().is_err()));
+}
+
+#[test]
+fn revoking_an_album_while_away_only_removes_the_original_accounts_tiles() {
+    let (mut h, _commands) = photo_chat();
+    let files = PHOTOS.map(|bytes| {
+        json!({
+            "type":"image", "url":format!("data:image/png;base64,{}", STANDARD.encode(bytes))
+        })
+    });
+    for account in [1, 2] {
+        inject(
+            &mut h.app,
+            account,
+            "addMessage",
+            json!([{"roomId":-7,"message":{
+                "_id":"album", "senderId":3, "username":"旅人", "time":1_700_000_000,
+                "content":format!("风光 {account}"), "files":files
+            }}]),
+        );
+    }
+    h.frame();
+    h.settle();
+    assert!(h.find(Role::Image, "消息图片 2/2").is_some());
+    switch_account(&mut h, 2);
+    inject(&mut h.app, 1, "deleteMessage", json!(["album"]));
+    h.frame();
+    h.settle();
+    assert!(h.find(Role::Label, "风光 2").is_some());
+    assert!(h.find(Role::Image, "消息图片 2/2").is_some());
+    switch_account(&mut h, 1);
+    assert!(h.find(Role::Label, "风光 1").is_none());
+    assert!(h.all(Role::Image).is_empty());
+    assert!(
+        h.all(Role::Label)
+            .iter()
+            .any(|label| label.name() == Some("消息已撤回"))
+    );
 }

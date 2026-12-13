@@ -121,12 +121,10 @@ fn bubble(
                         ui.text(quote).text_sm().muted().line_clamp(2);
                     });
             }
-            if let Some(bytes) = &message.image
-                && let Some(photo) = photo.show(ui, bytes, cap - 26.0)
-            {
-                ui.context_menu(&photo)
-                    .children(|ui| reply |= actions(ui, message, selection));
-            }
+            photo.show(ui, message, cap - 26.0, |ui, target, slot| {
+                ui.context_menu(target)
+                    .children(|ui| reply |= actions(ui, message, selection, Some(slot)));
+            });
             if let Some(file) = &message.file {
                 ui.row().items_center().gap(8).children(|ui| {
                     ui.icon(IconName::File).size(22).text_color(theme.accent);
@@ -141,11 +139,11 @@ fn bubble(
                     .selectable()
                     .response();
                 ui.context_menu(&body)
-                    .children(|ui| reply |= actions(ui, message, selection));
+                    .children(|ui| reply |= actions(ui, message, selection, None));
             }
         });
     ui.context_menu(&card)
-        .children(|ui| reply |= actions(ui, message, selection));
+        .children(|ui| reply |= actions(ui, message, selection, None));
     reply
 }
 
@@ -160,17 +158,23 @@ fn more(ui: &mut Ui<'_>, message: &Message, selection: &mut Selection) -> bool {
         .tooltip("复制或回复")
         .response();
     ui.dropdown_menu(&more)
-        .children(|ui| reply = actions(ui, message, selection));
+        .children(|ui| reply = actions(ui, message, selection, None));
     reply
 }
 
-fn actions(ui: &mut Ui<'_>, message: &Message, selection: &mut Selection) -> bool {
+fn actions(
+    ui: &mut Ui<'_>,
+    message: &Message,
+    selection: &mut Selection,
+    slot: Option<usize>,
+) -> bool {
     let reply = ui.menu_item("回复").icon(IconName::Undo).clicked();
     if !message.text.is_empty() && ui.menu_item("复制文本").icon(IconName::Copy).clicked() {
         ui.copy_text(&message.text);
         ui.toast("已复制文本");
     }
-    if let Some(bytes) = &message.image
+    if let Some(slot) = slot.or_else(|| (message.images.len() == 1).then_some(0))
+        && let Some(bytes) = message.images[slot].bytes.as_deref()
         && ui.menu_item("复制图片").icon(IconName::Image).clicked()
     {
         media::copy(ui, bytes);

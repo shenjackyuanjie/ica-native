@@ -3,7 +3,7 @@ use cpui_test::{Harness, Role, Setup};
 
 use crate::{
     history,
-    model::{Chat, Message, Room},
+    model::{Chat, Message, Picture, Room},
 };
 
 struct Preview(Chat);
@@ -14,14 +14,14 @@ impl App for Preview {
         if self.0.viewer.opened.is_none() {
             history::show(ui, &mut self.0);
         } else {
-            self.0.viewer.show(ui);
+            self.0.viewer.show(ui, &self.0.rooms);
         }
     }
 }
 
 impl App for super::Viewer {
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        self.show(ui);
+        self.show(ui, &[]);
     }
 }
 
@@ -34,7 +34,7 @@ fn gallery() -> Harness<Preview> {
         id: 5,
         messages: vec![Message {
             id: 1,
-            image: Some(LAKE.to_vec()),
+            images: vec![Picture::local(LAKE)],
             ..Default::default()
         }],
         ..Default::default()
@@ -70,6 +70,36 @@ fn opening_a_thumbnail_fits_the_window_and_copies_the_original_after_zoom() {
     assert_eq!(h.only(Role::Image).rect(), before);
 }
 
+#[test]
+fn gallery_uses_the_clicked_slot_and_skips_missing_images_in_both_directions() {
+    let mut h = gallery();
+    let msg = &mut h.app.0.room_mut().messages[0];
+    msg.text = "Lake and mountain".into();
+    msg.images.push(Picture::default());
+    msg.images
+        .push(Picture::local(&include_bytes!("../../demo/summit.png")[..]));
+    h.frame();
+    h.secondary_click(Role::Image, "消息图片 3/3");
+    let copied = h.click(Role::MenuItem, "复制图片");
+    let (width, height) = copied.clipboard_image.unwrap().size();
+    assert!(height > width);
+    h.click(Role::Image, "消息图片 3/3");
+    h.settle();
+    let portrait = h.only(Role::Image).rect();
+    assert!(portrait.h > portrait.w);
+    h.click(Role::Button, "上一张");
+    h.settle();
+    let landscape = h.only(Role::Image).rect();
+    assert!(landscape.w > landscape.h);
+    h.key(cpui::Key::Right);
+    h.settle();
+    assert_eq!(h.only(Role::Image).rect(), portrait);
+    let chat = &mut h.app.0;
+    chat.room_mut().messages[0].images.pop();
+    sync(chat);
+    assert!(chat.viewer.opened.is_none());
+}
+
 fn sync(chat: &mut Chat) {
     cpui::doctest::update(|app| chat.viewer.sync(app, &chat.rooms));
     chat.history.invalidate_images();
@@ -81,7 +111,8 @@ fn replacing_or_hiding_a_photo_invalidates_the_open_window_and_thumbnail() {
     let original = h.only(Role::Image).rect();
     h.click(Role::Image, "消息图片");
     let chat = &mut h.app.0;
-    chat.room_mut().messages[0].image = Some(include_bytes!("../../demo/summit.png").to_vec());
+    chat.room_mut().messages[0].images =
+        vec![Picture::local(&include_bytes!("../../demo/summit.png")[..])];
     sync(chat);
     assert!(chat.viewer.opened.is_none());
     h.frame();

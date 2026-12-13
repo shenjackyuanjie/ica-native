@@ -9,7 +9,8 @@ mod tests;
 
 use crate::groups::Groups;
 use crate::ica::{self, BridgeEvent, BridgeHandle, IcaCommand};
-use crate::model::{Message, Room};
+use crate::media::Loader;
+use crate::model::{Message, Picture, Room};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 use tokio::{
@@ -24,12 +25,15 @@ pub struct Bridge {
     pub group_options: config::GroupOptions,
     sessions: HashMap<usize, Session>,
     incoming: mpsc::Receiver<BridgeEvent>,
+    #[cfg(test)]
+    inject_tx: mpsc::Sender<BridgeEvent>,
     events: mpsc::UnboundedSender<BridgeEvent>,
     wake: Wake,
     next_room: i64,
     next_message: u64,
     next_request: u64,
     media_changed: bool,
+    loader: Loader,
     pub refresh_windows: bool,
     runtime: Runtime,
 }
@@ -61,7 +65,7 @@ struct Conversation {
 enum Pending {
     Single {
         text: String,
-        image: Option<Vec<u8>>,
+        images: Vec<Picture>,
         reply_id: Option<u64>,
     },
     Ambiguous,
@@ -107,6 +111,8 @@ impl Bridge {
             .map_err(|_| "无法启动 Bridge 线程")?;
         let (events, mut rx) = mpsc::unbounded_channel();
         let (tx, incoming) = mpsc::channel(256);
+        #[cfg(test)]
+        let inject_tx = tx.clone();
         let notify = wake.clone();
         runtime.spawn(async move {
             while let Some(event) = rx.recv().await {
@@ -120,12 +126,15 @@ impl Bridge {
             group_options: Default::default(),
             sessions: HashMap::new(),
             incoming,
+            #[cfg(test)]
+            inject_tx,
             events,
             wake,
             next_room: 0,
             next_message: 0,
             next_request: 0,
             media_changed: false,
+            loader: Loader::default(),
             refresh_windows: false,
             runtime,
         })
@@ -155,6 +164,20 @@ impl Bridge {
         (stopped, commands)
     }
 
+    #[cfg(test)]
+    pub fn simulated(accounts: usize) -> (Self, Vec<mpsc::UnboundedReceiver<IcaCommand>>) {
+        let mut bridge = Self::new(Arc::new(|| {})).unwrap();
+        let commands = (1..=accounts)
+            .map(|account| bridge.register(account, None).1)
+            .collect();
+        (bridge, commands)
+    }
+
+    #[cfg(test)]
+    pub fn inject(&self, event: BridgeEvent) {
+        self.inject_tx.try_send(event).expect("测试事件队列已满");
+    }
+
     /// 仅当已显示的媒体可能失效时才要求重新检查图窗和缩略图。
     pub fn poll(
         &mut self,
@@ -166,12 +189,34 @@ impl Bridge {
         self.refresh_windows = false;
         for _ in 0..128 {
             let Ok(event) = self.incoming.try_recv() else {
-                return std::mem::take(&mut self.media_changed);
+                break;
             };
             self.apply(event, rooms, selected, status, groups);
         }
-        (self.wake)();
+        if !self.incoming.is_empty() {
+            (self.wake)();
+        }
+        self.media_changed |= self.loader.poll(rooms);
         std::mem::take(&mut self.media_changed)
+    }
+
+    pub fn load_picture(&mut self, room: &mut Room, message_id: u64, index: usize) -> Outcome {
+        let (handle, _, _) = target(&mut self.sessions, room)?;
+        if !room
+            .messages
+            .iter()
+            .any(|m| m.id == message_id && !m.system)
+        {
+            return Err("图片已失效");
+        }
+        self.loader.request(
+            &self.runtime,
+            handle.clone(),
+            self.wake.clone(),
+            room,
+            message_id,
+            index,
+        )
     }
 
     pub fn fetch(&mut self, room: &mut Room, older: bool) -> Outcome {
@@ -228,7 +273,7 @@ impl Bridge {
         state.pending = Some(if state.pending.is_none() {
             Pending::Single {
                 text: message.text.clone(),
-                image: message.image.clone(),
+                images: message.images.clone(),
                 reply_id: room.reply.as_ref().map(|r| r.id),
             }
         } else {

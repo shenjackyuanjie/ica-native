@@ -1,7 +1,7 @@
 //! 只保留虚构的会话和随包插画。所有消息（包括文件分享）都不依赖外部资源。
 
 use super::{ARCHIVE, DEVELOPMENT, RESERVE, WALK};
-use crate::model::{Message, Room};
+use crate::model::{Message, Picture, Room};
 
 type Person = (&'static str, u32);
 const ME: Person = ("我", 0x4760D9);
@@ -34,7 +34,7 @@ fn say((name, color): Person, text: impl Into<String>) -> Message {
 
 fn picture(who: Person, caption: &str, bytes: &[u8]) -> Message {
     Message {
-        image: Some(bytes.to_vec()),
+        images: vec![Picture::local(bytes)],
         ..say(who, caption)
     }
 }
@@ -113,7 +113,10 @@ pub fn rooms() -> Vec<Room> {
                         ..say(ZHI, "湖边这张我也画完了，给你们看看。")
                     },
                     say(ME, "这张的颜色真好，连水里的碎光都画出来了。"),
-                    say(ZHI, "那就用它做第一张明信片啦！"),
+                    Message {
+                        images: [CITY, LAKE, SUMMIT].map(Picture::local).into(),
+                        ..say(ZHI, "桥、湖和远山，三张排在一起，哪张做封面？")
+                    },
                 ],
             )
         },

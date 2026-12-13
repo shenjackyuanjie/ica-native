@@ -1,0 +1,183 @@
+use super::*;
+use crate::model::Message;
+use tokio::sync::mpsc;
+
+fn room(account: usize) -> Room {
+    let remote = Remote::parse("https://gchat.qpic.cn/download?fileid=demo").unwrap();
+    Room {
+        account,
+        id: 8,
+        remote_id: -8,
+        messages: vec![Message {
+            id: 1,
+            images: vec![
+                Picture {
+                    remote: Some(remote),
+                    ..Default::default()
+                };
+                4
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+fn click(
+    loader: &mut Loader,
+    runtime: &Runtime,
+    room: &mut Room,
+    index: usize,
+) -> Result<(), &'static str> {
+    let (tx, _) = mpsc::unbounded_channel();
+    let handle = BridgeHandle::new(room.account.to_string(), tx);
+    loader.request(runtime, handle, Arc::new(|| {}), room, 1, index)
+}
+
+// 单线程运行时不推进网络任务，直接投递已完成的模拟结果。
+fn deliver(job: &mut Pending, outcome: Loaded) {
+    let (tx, rx) = oneshot::channel();
+    job.result = rx;
+    tx.send(outcome).unwrap();
+}
+
+#[test]
+fn failed_picture_retries_only_its_own_slot_and_cancel_drops_queued_results() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let mut loader = Loader::default();
+    let mut rooms = [room(1), room(2)];
+    let (wake, mut wakes) = mpsc::unbounded_channel();
+    let (tx, _) = mpsc::unbounded_channel();
+    let handle = BridgeHandle::new("1".into(), tx);
+    loader
+        .request(
+            &rt,
+            handle,
+            Arc::new(move || wake.send(()).unwrap()),
+            &mut rooms[0],
+            1,
+            1,
+        )
+        .unwrap();
+    click(&mut loader, &rt, &mut rooms[0], 1).unwrap();
+    assert_eq!(loader.pending.len(), 1);
+    // 测试构建拒绝真实传输，失败仍须唤醒 UI 并允许下一次点击。
+    rt.block_on(wakes.recv()).unwrap();
+    assert!(loader.poll(&mut rooms));
+    let pic = &rooms[0].messages[0].images[1];
+    assert!(!pic.loading && pic.error.is_some());
+    click(&mut loader, &rt, &mut rooms[0], 1).unwrap();
+    click(&mut loader, &rt, &mut rooms[1], 1).unwrap();
+    let tasks: Vec<_> = loader.pending.iter().map(|job| job.abort.clone()).collect();
+    let original = Arc::<[u8]>::from([7]);
+    let bytes = Arc::downgrade(&original);
+    for job in &mut loader.pending {
+        deliver(job, Ok(original.clone()));
+    }
+    drop(original);
+    loader.cancel(2, &mut rooms);
+    rooms.swap(0, 1);
+    assert!(loader.poll(&mut rooms));
+    let pics = &rooms[1].messages[0].images;
+    assert!(pics[1].error.is_none() && pics[1].bytes.as_deref() == Some(&[7]));
+    assert!(pics[0].bytes.is_none());
+    let cancelled = &rooms[0].messages[0].images[1];
+    assert!(cancelled.bytes.is_none() && !cancelled.loading);
+    rooms[1].messages.clear();
+    // 在同一运行时内让 abort 完成；不能关停运行时后再断言请求已释放。
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while tasks.iter().any(|job| !job.is_finished()) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("媒体任务取消后未能及时结束");
+    });
+    assert!(loader.pending.is_empty());
+    assert_eq!(loader.slots.available_permits(), MAX_PENDING);
+    assert!(bytes.upgrade().is_none(), "撤回后不可保留已下载字节");
+    assert!(
+        loader.cached.front().unwrap().0.stamp.expired(),
+        "撤回后不可保留签名"
+    );
+    // 继续使用同一运行时与加载器，新消息能立即获得全部并发名额。
+    rooms[1] = room(1);
+    for index in 0..MAX_PENDING {
+        click(&mut loader, &rt, &mut rooms[1], index).unwrap();
+    }
+    loader.cancel(1, &mut rooms);
+}
+
+#[test]
+fn timeout_releases_permits_and_source_without_restarting_the_runtime() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_time()
+        .build()
+        .unwrap();
+    let mut loader = Loader {
+        stalled_timeout: Some(Duration::from_millis(5)),
+        ..Loader::default()
+    };
+    let mut rooms = [room(1)];
+    let (wake, mut wakes) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let handle = BridgeHandle::new("1".into(), tx);
+    let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake.send(()).unwrap());
+    // 同一槽反复超时超过并发上限，若任何一次泄漏许可，后续请求就无法启动。
+    for _ in 0..=MAX_PENDING {
+        loader
+            .request(&rt, handle.clone(), notify.clone(), &mut rooms[0], 1, 0)
+            .unwrap();
+        rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(2), wakes.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        });
+        assert!(loader.poll(&mut rooms));
+        let pic = &rooms[0].messages[0].images[0];
+        assert!(!pic.loading && pic.error.is_some() && pic.bytes.is_none());
+        assert!(loader.pending.is_empty() && loader.cached.is_empty());
+        assert_eq!(loader.slots.available_permits(), MAX_PENDING);
+    }
+    let stamp = rooms[0].messages[0].images[0]
+        .remote
+        .as_ref()
+        .unwrap()
+        .stamp();
+    rooms[0].messages.clear();
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !stamp.expired() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("超时的传输仍持有被撤回的图片来源");
+    });
+}
+
+#[test]
+fn bounded_pending_jobs_cannot_overwrite_a_new_message_generation() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut loader = Loader::default();
+    let mut rooms = [room(1)];
+    for i in 0..MAX_PENDING {
+        click(&mut loader, &rt, &mut rooms[0], i).unwrap();
+    }
+    assert!(click(&mut loader, &rt, &mut rooms[0], MAX_PENDING).is_err());
+    assert!(!rooms[0].messages[0].images[MAX_PENDING].loading);
+    deliver(&mut loader.pending[0], Ok(Arc::from([1])));
+    rooms[0] = room(1);
+    rooms[0].messages[0].images[0].loading = true;
+    assert!(!loader.poll(&mut rooms));
+    assert!(loader.pending.is_empty());
+    assert!(rooms[0].messages[0].images[0].bytes.is_none());
+}

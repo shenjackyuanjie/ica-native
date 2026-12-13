@@ -2,6 +2,29 @@
 
 use crate::{bridge::Bridge, composer, demo, history::History, shell::Shell};
 use chrono::Local;
+use std::sync::Arc;
+
+pub const MAX_IMAGES: usize = 9;
+pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+
+/// 内嵌或本地图片共享编码数据。远程图只有用户明确请求后才会填充 bytes。
+#[derive(Clone, Default)]
+pub struct Picture {
+    pub bytes: Option<Arc<[u8]>>,
+    pub remote: Option<crate::media::Remote>,
+    pub loading: bool,
+    pub error: Option<&'static str>,
+}
+
+impl Picture {
+    pub fn local(bytes: impl Into<Arc<[u8]>>) -> Self {
+        Self {
+            bytes: Some(bytes.into()),
+            ..Default::default()
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Message {
@@ -9,16 +32,35 @@ pub struct Message {
     pub remote_id: String,
     pub timestamp_ms: i64,
     pub author: String,
+    /// 自己的气泡显示“我”；协议引用仍使用原始发言人名。
+    pub reply_author: Option<String>,
     pub avatar: String,
     pub color: u32,
     pub time: String,
     pub text: String,
     pub mine: bool,
-    pub image: Option<Vec<u8>>,
+    pub images: Vec<Picture>,
+    /// 只保留协议引用所需的文件描述，不回传原始图片地址或内嵌数据。
+    pub reply_files: Vec<crate::ica::types::files::MessageFile>,
     pub file: Option<String>,
     pub quote: Option<String>,
     pub quote_id: Option<String>,
     pub system: bool,
+}
+
+impl Message {
+    /// 编辑器只需引用身份和摘要，不能让草稿长期持有下载缓存。
+    pub fn as_reference(&self) -> Self {
+        Self {
+            id: self.id,
+            remote_id: self.remote_id.clone(),
+            author: self.author.clone(),
+            text: self.text.clone(),
+            images: vec![Picture::default(); self.images.len()],
+            file: self.file.clone(),
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -148,6 +190,15 @@ impl Chat {
             self.fetch(index, true);
         } else {
             demo::load_older(room);
+        }
+    }
+
+    pub fn load_picture(&mut self, room_index: usize, message_id: u64, index: usize) {
+        if let Some(bridge) = &mut self.bridge
+            && let Some(room) = self.rooms.get_mut(room_index)
+            && let Err(error) = bridge.load_picture(room, message_id, index)
+        {
+            self.status = error.into();
         }
     }
 

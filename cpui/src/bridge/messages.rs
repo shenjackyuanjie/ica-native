@@ -2,7 +2,8 @@
 
 use crate::ica::IcaCommand;
 use crate::ica::types::message::{At, Message as WireMessage, ReplyMessage, SendMessage};
-use crate::model::{Message, Room};
+use crate::media::Remote;
+use crate::model::{MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture, Room};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::collections::{HashMap, HashSet};
 
@@ -93,30 +94,102 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
         Some(ReplyMessage {
             msg_id: original.remote_id.clone(),
             content: original.text.clone(),
-            sender_name: original.author.clone(),
-            file: None,
-            files: Vec::new(),
+            sender_name: original
+                .reply_author
+                .as_ref()
+                .unwrap_or(&original.author)
+                .clone(),
+            file: original.reply_files.last().cloned(),
+            files: original.reply_files.clone(),
         })
     } else {
         None
     };
     let content = message.text.clone();
-    if let Some(bytes) = &message.image {
+    if message.images.is_empty() {
+        if content.trim().is_empty() {
+            return Err("请输入消息");
+        }
+        return Ok(IcaCommand::SendMessage(SendMessage::new(
+            content, remote, reply_to,
+        )));
+    }
+    if message.images.len() > MAX_IMAGES {
+        return Err("一次最多发送 9 张图片");
+    }
+    // 全部校验通过才构造一个发送命令；绝不把失败的图文退化成纯文本或拆单。
+    let mut total = 0;
+    let mut images = Vec::with_capacity(message.images.len());
+    for picture in &message.images {
+        let bytes = picture
+            .bytes
+            .as_ref()
+            .filter(|_| picture.remote.is_none())
+            .ok_or("请先添加本地图片")?;
+        if bytes.len() > MAX_IMAGE_BYTES || total + bytes.len() > MAX_TOTAL_BYTES {
+            return Err("图片超出单张或合计大小限制");
+        }
+        total += bytes.len();
         let format = image::guess_format(bytes).map_err(|_| "无法识别图片格式")?;
+        if !matches!(
+            format,
+            image::ImageFormat::Png
+                | image::ImageFormat::Jpeg
+                | image::ImageFormat::Gif
+                | image::ImageFormat::WebP
+        ) {
+            return Err("不支持的图片格式");
+        }
+        images.push((format.to_mime_type().to_owned(), bytes.clone()));
+    }
+    if images.len() == 1 {
+        let (image_type, image_data) = images.remove(0);
         Ok(IcaCommand::SendImageMessage {
             room_id: remote,
             content,
             reply_to,
             mentions: Vec::new(),
-            image_type: format.to_mime_type().into(),
-            image_data: bytes.as_slice().into(),
+            image_type,
+            image_data,
         })
-    } else if content.trim().is_empty() {
-        Err("请输入消息")
     } else {
-        Ok(IcaCommand::SendMessage(SendMessage::new(
-            content, remote, reply_to,
-        )))
+        Ok(IcaCommand::SendMultiImageMessage {
+            room_id: remote,
+            content,
+            reply_to,
+            mentions: Vec::new(),
+            images,
+        })
+    }
+}
+
+fn picture(url: &str, remaining: &mut usize) -> Picture {
+    let failed = |reason| Picture {
+        error: Some(reason),
+        ..Default::default()
+    };
+    if let Some(data) = url.strip_prefix("data:image/") {
+        let Some((_, encoded)) = data.split_once(";base64,") else {
+            return failed("图片编码无效");
+        };
+        let limit = MAX_IMAGE_BYTES.min(*remaining);
+        if encoded.len() > limit.div_ceil(3) * 4 {
+            return failed("图片过大");
+        }
+        return match STANDARD.decode(encoded) {
+            Ok(bytes) if !bytes.is_empty() && bytes.len() <= limit => {
+                *remaining -= bytes.len();
+                Picture::local(bytes)
+            }
+            _ => failed("图片数据无效"),
+        };
+    }
+    match Remote::parse(url) {
+        Some(remote) => Picture {
+            remote: Some(remote),
+            ..Default::default()
+        },
+        None => failed("不支持的图片来源"),
     }
 }
 
@@ -124,7 +197,8 @@ fn redact(message: &mut Message, placeholder: &str) {
     message.text = placeholder.into();
     message.quote = None;
     message.quote_id = None;
-    message.image = None;
+    message.images.clear();
+    message.reply_files.clear();
     message.file = None;
     message.system = true;
 }
@@ -141,7 +215,12 @@ fn convert(
         id,
         remote_id: wire.msg_id,
         timestamp_ms: wire.time.timestamp_millis(),
-        author: if mine { "我".into() } else { wire.sender_name },
+        author: if mine {
+            "我".into()
+        } else {
+            wire.sender_name.clone()
+        },
+        reply_author: mine.then_some(wire.sender_name),
         mine,
         color: if mine { 0x4760D9 } else { 0x368677 },
         time: wire.time_text.chars().take(5).collect(),
@@ -158,27 +237,41 @@ fn convert(
         && blocked.reason(remote, &reply.msg_id).is_none()
     {
         msg.quote_id = Some(reply.msg_id);
-        msg.quote = Some(format!("{}：{}", reply.sender_name, reply.content));
-    }
-    if let Some(file) = wire.files.first() {
-        // 不根据收到的任意地址发起网络或本地文件请求；内嵌图片可直接交给视图。
-        if let Some((_, data)) = file
-            .url
-            .strip_prefix("data:image/")
-            .and_then(|s| s.split_once(";base64,"))
-            && data.len() <= 16 * 1024 * 1024
+        let body = if reply.content.trim().is_empty()
+            && (reply.file.is_some() || !reply.files.is_empty())
         {
-            msg.image = STANDARD.decode(data).ok();
+            "[图片或附件]"
+        } else {
+            &reply.content
+        };
+        msg.quote = Some(format!("{}：{}", reply.sender_name, body));
+    }
+    let mut remaining = MAX_TOTAL_BYTES;
+    let mut files = Vec::new();
+    let mut omitted = 0;
+    for mut file in wire.files {
+        let kind = file.file_type.to_ascii_lowercase();
+        if kind == "image" || kind.starts_with("image/") {
+            if msg.images.len() >= MAX_IMAGES {
+                omitted += 1;
+                continue;
+            }
+            msg.images.push(picture(&file.url, &mut remaining));
+        } else if files.len() < MAX_IMAGES {
+            files.push(file.name.clone().unwrap_or_else(|| "附件".into()));
+        } else {
+            omitted += 1;
+            continue;
         }
-        if msg.image.is_none() {
-            msg.file = Some(file.name.clone().unwrap_or_else(|| {
-                if file.file_type.starts_with("image") {
-                    "图片".into()
-                } else {
-                    "附件".into()
-                }
-            }));
-        }
+        // 引用依赖原消息 ID 和附件描述。不要随引用重传内嵌图、外部 URL 或临时签名。
+        file.url = String::new();
+        msg.reply_files.push(file);
+    }
+    if omitted > 0 {
+        files.push(format!("另有 {omitted} 个附件未展示"));
+    }
+    if !files.is_empty() {
+        msg.file = Some(files.join("、"));
     }
     msg
 }
@@ -221,7 +314,7 @@ pub fn revised(room: &mut Room, index: usize) {
         .as_ref()
         .is_some_and(|reply| reply.id == message.id)
     {
-        room.reply = (!message.system).then(|| message.clone());
+        room.reply = (!message.system).then(|| message.as_reference());
     }
     if index + 1 == room.messages.len() {
         room.subtitle = message.text.chars().take(96).collect();
@@ -249,8 +342,8 @@ pub fn push(
         .position(|m| m.remote_id == wire.msg_id)
     {
         let updated = convert(wire, mine, room.messages[index].id, remote, blocked);
-        let removed_image = room.messages[index].image.is_some()
-            && (updated.system || room.messages[index].image != updated.image);
+        // 同一个稳定行键可能被更新成另一组图，必须清除其旧缩略图和原图。
+        let removed_image = !room.messages[index].images.is_empty();
         room.messages[index] = updated;
         revised(room, index);
         return removed_image;

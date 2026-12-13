@@ -39,7 +39,7 @@ enum Jump {
 
 impl History {
     pub fn invalidate_images(&mut self) {
-        self.images = media::Images::default();
+        self.images.prune();
     }
 
     pub fn jump_to_end(&mut self, room_id: i64) {
@@ -102,6 +102,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let room = &mut chat.rooms[room_index];
     let mut load = false;
     let mut reply = None;
+    let mut request = None;
     ui.key(("messages", room.id), |ui| {
         ui.column().fill().children(|ui| {
             if room.messages.is_empty() {
@@ -159,6 +160,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                         room: room.id,
                                         message: message.id,
                                     },
+                                    request: &mut request,
                                     images: &mut history.images,
                                     viewer: &mut chat.viewer,
                                 },
@@ -173,8 +175,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         });
     });
     if let Some(index) = reply {
-        room.reply = Some(room.messages[index].clone());
+        room.reply = Some(room.messages[index].as_reference());
         *windows::focus(chat, ui.window()) = true;
+    }
+    if let Some((message_id, slot)) = request {
+        chat.load_picture(room_index, message_id, slot);
     }
     if load {
         chat.load_older_at(room_index);

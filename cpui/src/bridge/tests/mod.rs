@@ -266,6 +266,58 @@ fn one_submission_one_command_and_no_replay_on_failure_or_disconnect() {
 }
 
 #[test]
+fn single_picture_reply_keeps_text_and_file_references_in_one_room_command() {
+    let mut f = Fixture::new();
+    f.chat.select(1);
+    let _ = f.first.try_recv();
+    let _ = f.second.try_recv();
+    let mut source = wire("图文原消息", 1);
+    source["files"] = json!([
+        {"type":"text/plain", "name":"札记.txt"},
+        {"type":"image", "url":"https://example.invalid/never-request"},
+        {"type":"IMAGE/png", "url":"data:image/png;base64,AQID"}
+    ]);
+    source["file"] = source["files"][2].clone();
+    f.emit(2, "addMessage", json!([{"roomId":-7,"message":source}]));
+    let original = &f.chat.room().messages[0];
+    assert_eq!(original.file.as_deref(), Some("札记.txt"));
+    assert_eq!(original.images.len(), 2);
+    assert!(original.images[0].remote.is_none() && original.images[0].error.is_some());
+    assert!(original.images[1].bytes.is_some());
+    f.chat.room_mut().reply = Some(original.as_reference());
+    let bytes = include_bytes!("../../demo/city.png").as_slice();
+    let mut outbound = Message {
+        text: "这张是桥边的晚霞".into(),
+        images: vec![Picture::local(bytes), Picture::default()],
+        ..Default::default()
+    };
+    // 失败时不能丢弃坏图后偷偷提交余下内容，也不能消耗引用。
+    assert!(!f.chat.send(outbound.clone()));
+    assert!(f.second.try_recv().is_err());
+    outbound.images.pop();
+    assert!(f.chat.send(outbound));
+    let IcaCommand::SendImageMessage {
+        room_id,
+        content,
+        reply_to: Some(reply),
+        image_type,
+        image_data,
+        ..
+    } = f.second.try_recv().unwrap()
+    else {
+        panic!("图文回复必须作为单条命令提交")
+    };
+    assert_eq!((room_id, content.as_str()), (-7, "这张是桥边的晚霞"));
+    assert_eq!(image_type, "image/png");
+    assert_eq!(image_data.as_ref(), bytes);
+    assert_eq!(reply.msg_id, "图文原消息");
+    assert_eq!(reply.sender_name, "示例用户");
+    assert_eq!(reply.files.len(), 3);
+    assert!(reply.files.iter().all(|entry| entry.url.is_empty()));
+    assert!(f.first.try_recv().is_err() && f.second.try_recv().is_err());
+}
+
+#[test]
 fn stale_history_and_replayed_messages_cannot_restore_hidden_media_or_quotes() {
     let mut f = Fixture::new();
     let mut photo = wire("图片", 1);
@@ -276,7 +328,7 @@ fn stale_history_and_replayed_messages_cannot_restore_hidden_media_or_quotes() {
     f.emit(1, "setMessages", snapshot.clone());
     f.emit(2, "setMessages", snapshot.clone());
     let original = f.chat.room().messages[0].clone();
-    assert!(original.image.is_some() && f.chat.room().messages[1].quote.is_some());
+    assert!(original.images[0].bytes.is_some() && f.chat.room().messages[1].quote.is_some());
     f.chat.room_mut().reply = Some(original.clone());
 
     let mut hidden = snapshot.clone();
@@ -287,11 +339,11 @@ fn stale_history_and_replayed_messages_cannot_restore_hidden_media_or_quotes() {
     f.emit(1, "setMessages", snapshot);
     let messages = &f.chat.room().messages;
     assert_eq!(messages[0].id, original.id);
-    assert!(messages[0].system && messages[0].image.is_none() && messages[1].quote.is_none());
-    assert!(f.chat.rooms[1].messages[0].image.is_some());
+    assert!(messages[0].system && messages[0].images.is_empty() && messages[1].quote.is_none());
+    assert!(f.chat.rooms[1].messages[0].images[0].bytes.is_some());
     photo["_id"] = json!("闪照");
     photo["flash"] = json!(true);
     f.emit(1, "addMessage", json!([{"roomId":-7,"message":photo}]));
     let last = f.chat.room().messages.last().unwrap();
-    assert!(last.system && last.image.is_none() && !last.text.contains("示例"));
+    assert!(last.system && last.images.is_empty() && !last.text.contains("示例"));
 }

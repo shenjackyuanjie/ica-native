@@ -57,7 +57,9 @@ impl Selection {
             text.push_str(&m.author);
             text.push(' ');
             text.push_str(&m.time);
-            if m.image.is_some() {
+            if m.images.len() > 1 {
+                text.push_str(&format!("\n[{} 张图片]", m.images.len()));
+            } else if !m.images.is_empty() {
                 text.push_str("\n[图片]");
             }
             if let Some(name) = &m.file {

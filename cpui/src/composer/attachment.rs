@@ -1,96 +1,167 @@
-//! 只响应本次选择、拖放或明确的粘贴意图。离线普通附件不读取文件内容。
+//! 将一次选择或拖入视作一个批次；任意一张失败时保留原草稿，不隐式发送部分图片。
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use crate::model::{MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Picture};
 use crate::viewer::decode;
 use cpui::{Bitmap, FileDialog, FileDialogOutcome, Ui};
 
-const MAX_BYTES: usize = 16 * 1024 * 1024;
 const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 
-pub enum Attachment {
-    Picture {
-        bytes: Vec<u8>,
-        preview: Bitmap,
-        label: String,
-    },
-    File(String),
+pub struct Pending {
+    pub bytes: Arc<[u8]>,
+    pub thumbnail: Bitmap,
+    pub label: String,
 }
 
-impl Attachment {
-    pub fn picture(bytes: Vec<u8>) -> Result<Self, &'static str> {
-        if bytes.len() > MAX_BYTES {
-            return Err("图片不能超过 16 MiB");
-        }
+impl Pending {
+    fn new(bytes: Arc<[u8]>) -> Result<Self, &'static str> {
         let image = decode(&bytes).ok_or("图片损坏、尺寸过大或格式不受支持")?;
         let label = format!(
-            "图片   {} × {}   ·   {} KiB",
+            "{} × {}   ·   {} KiB",
             image.width(),
             image.height(),
             bytes.len().div_ceil(1024)
         );
         let thumb = image.thumbnail(96, 96).into_rgba8();
-        let preview = Bitmap::from_rgba(thumb.width(), thumb.height(), thumb.into_raw())
+        let thumbnail = Bitmap::from_rgba(thumb.width(), thumb.height(), thumb.into_raw())
             .ok_or("无法生成图片预览")?;
-        Ok(Self::Picture {
+        Ok(Self {
             bytes,
-            preview,
+            thumbnail,
             label,
         })
     }
+}
 
-    fn load(path: &Path, picture: bool, offline: bool) -> Result<Self, &'static str> {
+#[derive(Default)]
+pub struct Attachments {
+    pub images: Vec<Pending>,
+    // 离线演示文件只记录名称，不读取内容，不与图片混发。
+    pub file: Option<String>,
+}
+
+impl Attachments {
+    pub fn is_empty(&self) -> bool {
+        self.file.is_none() && self.images.is_empty()
+    }
+
+    pub fn append(
+        &mut self,
+        batch: impl ExactSizeIterator<Item = Result<Arc<[u8]>, &'static str>>,
+    ) -> Result<(), &'static str> {
+        if self.file.is_some() {
+            return Err("请先移除普通文件");
+        }
+        if batch.len() + self.images.len() > MAX_IMAGES {
+            return Err("一条消息最多添加 9 张图片");
+        }
+        let mut size = self.images.iter().map(|p| p.bytes.len()).sum::<usize>();
+        let mut pending = Vec::with_capacity(batch.len());
+        for item in batch {
+            let bytes = item?;
+            if bytes.len() > MAX_IMAGE_BYTES {
+                return Err("单张图片不能超过 16 MiB");
+            }
+            size += bytes.len();
+            if size > MAX_TOTAL_BYTES {
+                return Err("图片合计不能超过 32 MiB");
+            }
+            pending.push(Pending::new(bytes)?);
+        }
+        self.images.extend(pending);
+        Ok(())
+    }
+
+    pub fn restore(&mut self, images: Vec<Picture>) -> bool {
+        self.append(
+            images
+                .into_iter()
+                .map(|p| p.bytes.filter(|_| p.remote.is_none()).ok_or("缺少原图")),
+        )
+        .is_ok()
+    }
+
+    fn load(
+        &mut self,
+        paths: &[PathBuf],
+        pictures: bool,
+        offline: bool,
+    ) -> Result<(), &'static str> {
+        if pictures {
+            return self.append(paths.iter().map(|path| read_image(path)));
+        }
+        if !offline {
+            return Err("当前连接仅支持图片附件");
+        }
+        let [path] = paths else {
+            return Err("普通文件仅支持单独添加");
+        };
+        if !self.is_empty() {
+            return Err("请先移除当前附件");
+        }
         if !path.is_file() {
             return Err("请选择一个可用文件");
         }
-        if !picture {
-            if !offline {
-                return Err("当前连接仅支持图片附件");
-            }
-            let name = path.file_name().ok_or("无法读取文件名")?;
-            return Ok(Self::File(name.to_string_lossy().into_owned()));
-        }
-        let mut bytes = Vec::new();
-        File::open(path)
-            .and_then(|file| file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
-            .map_err(|_| "图片无法读取")?;
-        Self::picture(bytes)
+        let name = path.file_name().ok_or("无法读取文件名")?;
+        self.file = Some(name.to_string_lossy().into_owned());
+        Ok(())
     }
+
+    pub fn incoming(
+        &mut self,
+        ui: &Ui<'_>,
+        id: i64,
+        offline: bool,
+    ) -> Option<Result<(), &'static str>> {
+        // 对话框按原会话寻址，切房后绝不把附件加到另一个会话。
+        for pictures in [true, false] {
+            match ui.file_dialog_outcome(("composer", id, pictures)) {
+                Some(FileDialogOutcome::Chosen(paths)) => {
+                    return Some(self.load(paths, pictures, offline));
+                }
+                Some(FileDialogOutcome::Unavailable) => {
+                    return Some(Err("无法打开文件选择器，可尝试拖入图片"));
+                }
+                _ => {}
+            }
+        }
+        let paths = &ui.input().dropped;
+        if paths.is_empty() {
+            return None;
+        }
+        let pictures = paths.iter().all(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+        });
+        Some(self.load(paths, pictures, offline))
+    }
+}
+
+fn read_image(path: &Path) -> Result<Arc<[u8]>, &'static str> {
+    if !path.is_file() {
+        return Err("请选择可用的图片文件");
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| {
+            file.take(MAX_IMAGE_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| "图片无法读取")?;
+    Ok(bytes.into())
 }
 
 pub fn choose(ui: &mut Ui<'_>, id: i64, picture: bool) {
-    let dialog = FileDialog::open_file();
     let dialog = if picture {
-        dialog.title("添加图片").filter("图片", EXTENSIONS)
+        FileDialog::open_files()
+            .title("添加图片")
+            .filter("图片", EXTENSIONS)
     } else {
-        dialog.title("添加文件（仅演示文件名）")
+        FileDialog::open_file().title("添加文件（仅演示文件名）")
     };
     ui.show_file_dialog(("composer", id, picture), dialog);
-}
-
-pub fn incoming(ui: &Ui<'_>, id: i64, offline: bool) -> Option<Result<Attachment, &'static str>> {
-    // 结果用原会话标识寻址，切换房间后绝不把附件加到另一个会话。
-    for picture in [true, false] {
-        match ui.file_dialog_outcome(("composer", id, picture)) {
-            Some(FileDialogOutcome::Chosen([path])) => {
-                return Some(Attachment::load(path, picture, offline));
-            }
-            Some(FileDialogOutcome::Unavailable) => {
-                return Some(Err("无法打开文件选择器，可尝试拖入图片"));
-            }
-            _ => {}
-        }
-    }
-    match ui.input().dropped.as_slice() {
-        [] => None,
-        [path] => {
-            let picture = path
-                .extension()
-                .and_then(|s| s.to_str())
-                .is_some_and(|ext| EXTENSIONS.iter().any(|&e| e.eq_ignore_ascii_case(ext)));
-            Some(Attachment::load(path, picture, offline))
-        }
-        _ => Some(Err("一次只能添加一个附件")),
-    }
 }

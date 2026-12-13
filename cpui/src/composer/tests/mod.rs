@@ -79,8 +79,39 @@ fn newline_preserves_cursor_and_undo_and_only_the_configured_chord_sends() {
     assert_eq!(sent[1].text, "下一条\n");
 }
 
+fn paste(h: &mut Harness<Editor>, red: u8) -> ClipboardImage {
+    let bitmap = Bitmap::from_rgba(1, 1, vec![red, 1, 2, 255]).unwrap();
+    let image = ClipboardImage::from_bitmap(&bitmap).unwrap();
+    h.app.clipboard = Some(image.clone());
+    h.shortcut(Shortcut::command('v'));
+    h.app.clipboard = None;
+    image
+}
+
 #[test]
-fn pasted_image_and_reply_stay_with_the_original_draft_until_sent() {
+fn invalid_batches_and_late_failures_cannot_replace_a_new_draft() {
+    let mut h = editor();
+    let first = paste(&mut h, 1);
+    let picture = Picture::local(first.into_png());
+    let draft = &mut h.app.chat.room_mut().draft;
+    let batch = [picture.bytes.clone().unwrap(), vec![1, 2, 3].into()];
+    assert!(draft.attachments.append(batch.into_iter().map(Ok)).is_err());
+    let many = vec![picture.bytes.clone().unwrap(); crate::model::MAX_IMAGES];
+    assert!(draft.attachments.append(many.into_iter().map(Ok)).is_err());
+    assert!(!draft.restore("旧消息".into(), vec![picture]));
+    assert_eq!(draft.message().images.len(), 1);
+    assert!(draft.text.is_empty());
+    h.click(Role::Button, "移除图片 1");
+    let draft = &mut h.app.chat.room_mut().draft;
+    assert!(draft.is_empty());
+    assert!(draft.restore("待核实".into(), vec![]));
+    h.key(Key::Enter);
+    assert!(h.app.chat.room().messages.is_empty());
+    assert_eq!(h.app.chat.room().draft.text, "待核实");
+}
+
+#[test]
+fn pasted_images_and_reply_stay_with_the_original_draft_until_sent() {
     let mut h = editor();
     h.app.chat.room_mut().messages.push(Message {
         id: 1,
@@ -90,11 +121,19 @@ fn pasted_image_and_reply_stay_with_the_original_draft_until_sent() {
     });
     h.shortcut(Shortcut::new(Key::Up).ctrl());
     h.type_text("见图");
-    let bitmap = Bitmap::from_rgba(1, 1, vec![0, 1, 2, 255]).unwrap();
-    let image = ClipboardImage::from_bitmap(&bitmap).unwrap();
-    h.app.clipboard = Some(image.clone());
-    h.shortcut(Shortcut::command('v'));
-    h.app.clipboard = None;
+    let first = paste(&mut h, 1);
+    paste(&mut h, 2);
+    let third = paste(&mut h, 3);
+    h.resize(360, 420);
+    h.settle();
+    h.click(Role::Button, "预览图片 2");
+    h.click(Role::Button, "返回编辑");
+    h.type_text("。");
+    assert_eq!(h.app.chat.room().draft.text, "见图。");
+    h.click(Role::Button, "预览图片 2");
+    h.settle();
+    h.click(Role::Button, "移除此图");
+    h.frame();
     h.app.chat.select(1);
     h.frame();
     assert!(h.app.chat.room().draft.is_empty() && h.app.chat.room().reply.is_none());
@@ -104,8 +143,11 @@ fn pasted_image_and_reply_stay_with_the_original_draft_until_sent() {
     let room = h.app.chat.room();
     let sent = room.messages.last().unwrap();
     assert_eq!(sent.quote.as_deref(), Some("甲：进展？"));
-    assert_eq!(sent.text, "见图");
-    assert_eq!(sent.image.as_deref(), Some(image.png()));
+    assert_eq!(sent.text, "见图。");
+    assert_eq!(room.messages.len(), 2, "图文必须合并为一条消息");
+    assert_eq!(sent.images.len(), 2);
+    assert_eq!(sent.images[0].bytes.as_deref(), Some(first.png()));
+    assert_eq!(sent.images[1].bytes.as_deref(), Some(third.png()));
     assert!(room.draft.is_empty() && room.reply.is_none());
     h.type_text("继续");
     assert_eq!(h.app.chat.room().draft.text, "继续");

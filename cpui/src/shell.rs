@@ -314,12 +314,14 @@ fn room_row(ui: &mut Ui<'_>, room: &Room, selected: bool, hide_previews: bool) -
                         }
                     });
                     ui.row().w_fill().gap(5).h(20).children(|ui| {
-                        let draft = !selected && !room.draft.text.trim().is_empty();
+                        let draft = !selected && !room.draft.is_empty();
                         if draft {
                             ui.text("草稿").text_color(t.danger).text_sm();
                         }
                         let summary = if hide_previews {
                             room_kind(room).to_owned()
+                        } else if draft && room.draft.text.trim().is_empty() {
+                            "[附件]".to_owned()
                         } else if draft {
                             excerpt(&room.draft.text)
                         } else {
@@ -368,7 +370,9 @@ fn preview(room: &Room) -> String {
     } else {
         String::new()
     };
-    if last.image.is_some() {
+    if last.images.len() > 1 {
+        s.push_str(&format!("[{} 张图片] ", last.images.len()));
+    } else if !last.images.is_empty() {
         s.push_str("[图片] ");
     }
     if let Some(file) = &last.file {

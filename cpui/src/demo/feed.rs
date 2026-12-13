@@ -3,7 +3,7 @@
 mod tests;
 
 use super::{WALK, incoming, stories};
-use crate::model::Chat;
+use crate::model::{Chat, Picture};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TrySendError};
 use std::thread;
 use std::time::Duration;
@@ -58,7 +58,7 @@ impl Feed {
                     .iter_mut()
                     .find(|m| m.remote_id == stories::COVER_ID)
             }) {
-                message.image = Some(stories::LAKE.to_vec());
+                message.images.push(Picture::local(stories::LAKE));
             }
             if !chat.auto_push {
                 self.clock = None;

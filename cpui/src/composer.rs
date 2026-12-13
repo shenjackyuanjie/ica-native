@@ -1,12 +1,13 @@
 //! 每个会话保存自己的草稿和编辑器身份，发送只在 Chat 接受后清空。
 mod attachment;
+mod preview;
 #[cfg(test)]
 #[path = "composer/tests/mod.rs"]
 mod tests;
 mod toolbar;
 
-use crate::model::{Chat, Message, Room};
-use attachment::Attachment;
+use crate::model::{Chat, Message, Picture, Room};
+use attachment::Attachments;
 use cpui::{IconName, Key, KeyCode, Mods, Response, Shortcut, Ui};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,7 +34,7 @@ impl SendKey {
 #[derive(Default)]
 pub struct Draft {
     pub text: String,
-    attachment: Option<Attachment>,
+    attachments: Attachments,
     editor: Option<Response>,
     composing: bool,
     // CPUI 0.3 不报告 key-up/repeat。失败后相同草稿只能手动重试或修改后再按回车。
@@ -42,52 +43,42 @@ pub struct Draft {
 
 impl Draft {
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.attachment.is_none() && !self.composing
+        self.text.is_empty() && self.attachments.is_empty() && !self.composing
     }
 
-    pub fn restore(&mut self, text: String, image: Option<Vec<u8>>) -> bool {
-        if !self.is_empty() {
+    pub fn restore(&mut self, text: String, images: Vec<Picture>) -> bool {
+        if !self.is_empty() || !self.attachments.restore(images) {
             return false;
         }
-        let Ok(attachment) = image.map(Attachment::picture).transpose() else {
-            return false;
-        };
         self.text = text;
-        self.attachment = attachment;
         self.retry = true;
         true
     }
 
-    fn attach(&mut self, ui: &mut Ui<'_>, item: Result<Attachment, &'static str>) {
-        match item {
-            Ok(attachment) if self.attachment.is_none() => {
-                self.attachment = Some(attachment);
-                self.retry = false;
-            }
-            Ok(_) => {
-                ui.toast("请先移除当前附件").warning();
-            }
-            Err(error) => {
-                ui.toast(error).warning();
-            }
+    fn attached(&mut self, ui: &mut Ui<'_>, result: Result<(), &'static str>) {
+        if let Err(error) = result {
+            ui.toast(error).warning();
+        } else {
+            self.retry = false;
         }
     }
 
     fn sendable(&self) -> bool {
-        !self.composing && (self.attachment.is_some() || !self.text.trim().is_empty())
+        !self.composing && (!self.attachments.is_empty() || !self.text.trim().is_empty())
     }
 
     fn message(&self) -> Message {
-        let mut message = Message {
+        Message {
             text: self.text.clone(),
+            images: self
+                .attachments
+                .images
+                .iter()
+                .map(|p| Picture::local(p.bytes.clone()))
+                .collect(),
+            file: self.attachments.file.clone(),
             ..Default::default()
-        };
-        match &self.attachment {
-            Some(Attachment::Picture { bytes, .. }) => message.image = Some(bytes.clone()),
-            Some(Attachment::File(name)) => message.file = Some(name.clone()),
-            None => {}
         }
-        message
     }
 }
 
@@ -104,13 +95,13 @@ fn move_reply(room: &mut Room, older: bool) {
     };
     if older {
         if let Some(message) = room.messages[..index].iter().rev().find(|m| !m.system) {
-            room.reply = Some(message.clone());
+            room.reply = Some(message.as_reference());
         }
     } else {
         room.reply = room.messages[index + 1..]
             .iter()
             .find(|m| !m.system)
-            .cloned();
+            .map(Message::as_reference);
     }
 }
 
@@ -161,8 +152,8 @@ pub fn height(room: &Room) -> f32 {
     134.0
         + extra_rows as f32 * 20.0
         + if room.reply.is_some() { 40.0 } else { 0.0 }
-        + if room.draft.attachment.is_some() {
-            48.0
+        + if !room.draft.attachments.is_empty() {
+            56.0
         } else {
             0.0
         }
@@ -184,8 +175,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let mut focus = std::mem::take(crate::windows::focus(chat, ui.window()));
     let room = &mut chat.rooms[index];
     let mut send = keyboard(ui, room, mode);
-    if let Some(item) = attachment::incoming(ui, id, offline) {
-        room.draft.attach(ui, item);
+    if let Some(result) = room.draft.attachments.incoming(ui, id, offline) {
+        room.draft.attached(ui, result);
         focus = true;
         send = false;
     }
@@ -220,7 +211,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     if editor.pasted()
                         && let Some(image) = ui.clipboard_image()
                     {
-                        draft.attach(ui, Attachment::picture(image.into_png()));
+                        let result = draft
+                            .attachments
+                            .append(std::iter::once(Ok(image.into_png().into())));
+                        draft.attached(ui, result);
                         send = false;
                     }
                     send |= toolbar::show(ui, room, offline, &mut chat.send_key, editor);
@@ -237,7 +231,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         draft.retry = !accepted;
         if accepted {
             draft.text.clear();
-            draft.attachment = None;
+            draft.attachments = Attachments::default();
         }
         ui.request_repaint();
     }
@@ -277,38 +271,6 @@ fn previews(ui: &mut Ui<'_>, room: &mut Room) -> bool {
             room.reply = None;
         }
     }
-    if let Some(item) = &room.draft.attachment {
-        let mut remove = false;
-        ui.row()
-            .w_fill()
-            .h(42)
-            .px(6)
-            .gap(8)
-            .items_center()
-            .bg_muted()
-            .rounded_md()
-            .children(|ui| {
-                match item {
-                    Attachment::Picture { preview, label, .. } => {
-                        let (w, h) = preview.size();
-                        let scale = 34.0 / w.max(h) as f32;
-                        ui.image(preview)
-                            .size(w as f32 * scale, h as f32 * scale)
-                            .alt("待发送图片");
-                        ui.text(label).text_sm().truncate().w_fill();
-                    }
-                    Attachment::File(name) => {
-                        ui.icon(IconName::File).text_color(accent);
-                        ui.text(name).text_sm().truncate().w_fill();
-                    }
-                }
-                remove = toolbar::icon(ui, IconName::Close, "移除附件").clicked();
-            });
-        if remove {
-            room.draft.attachment = None;
-            room.draft.retry = false;
-            focus = true;
-        }
-    }
+    focus |= preview::show(ui, room.id, &mut room.draft);
     focus
 }

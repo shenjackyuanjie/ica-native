@@ -12,7 +12,7 @@ use cpui::{
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use sha2::{Digest, Sha256};
 
-use crate::model::Room;
+use crate::model::{MAX_IMAGE_BYTES, Message, Room};
 
 pub fn window() -> Window {
     Window::named("viewer")
@@ -20,7 +20,7 @@ pub fn window() -> Window {
 
 /// 缩略图、待发送预览与大图共用同一套限制，在分配像素前同时检查边长和总量。
 pub fn decode(bytes: &[u8]) -> Option<DynamicImage> {
-    if bytes.len() > 16 * 1024 * 1024 {
+    if bytes.len() > MAX_IMAGE_BYTES {
         return None;
     }
     let mut reader = ImageReader::new(Cursor::new(bytes))
@@ -48,25 +48,104 @@ pub struct Origin {
     pub message: u64,
 }
 
+impl Origin {
+    fn find(self, rooms: &[Room]) -> Option<&Message> {
+        rooms
+            .iter()
+            .find(|room| room.account == self.account && room.id == self.room)?
+            .messages
+            .iter()
+            .find(|msg| msg.id == self.message && !msg.system)
+    }
+}
+
 struct Opened {
     origin: Origin,
+    slot: usize,
+    // 仅保留同条消息已加载的槽号；翻页不下载、不缓存其他原图。
+    loaded: Vec<usize>,
     digest: [u8; 32],
     bitmap: Bitmap,
 }
 
 impl Opened {
-    fn current(&self, rooms: &[Room]) -> bool {
-        let key = self.origin;
-        rooms
+    fn new(origin: Origin, message: &Message, slot: usize) -> Option<Self> {
+        let bytes = message.images.get(slot)?.bytes.as_deref()?;
+        let pixels = decode(bytes)?.into_rgba8();
+        let bitmap = Bitmap::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())?;
+        Some(Self {
+            origin,
+            slot,
+            bitmap,
+            digest: Sha256::digest(bytes).into(),
+            loaded: Self::slots(message),
+        })
+    }
+
+    fn slots(message: &Message) -> Vec<usize> {
+        message
+            .images
             .iter()
-            .find(|room| room.account == key.account && room.id == key.room)
-            .and_then(|room| {
-                room.messages
-                    .iter()
-                    .find(|msg| msg.id == key.message && !msg.system)
-            })
-            .and_then(|msg| msg.image.as_deref())
-            .is_some_and(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)) == self.digest)
+            .enumerate()
+            .filter_map(|(i, pic)| pic.bytes.as_ref().map(|_| i))
+            .collect()
+    }
+
+    fn refresh(&mut self, rooms: &[Room]) -> bool {
+        let Some(message) = self.origin.find(rooms) else {
+            return false;
+        };
+        let Some(bytes) = message
+            .images
+            .get(self.slot)
+            .and_then(|pic| pic.bytes.as_deref())
+        else {
+            return false;
+        };
+        if <[u8; 32]>::from(Sha256::digest(bytes)) != self.digest {
+            return false;
+        }
+        self.loaded = Self::slots(message);
+        true
+    }
+
+    fn navigation(&self, ui: &mut Ui<'_>) -> Option<usize> {
+        if self.loaded.len() < 2 {
+            return None;
+        }
+        let index = self.loaded.iter().position(|slot| *slot == self.slot)?;
+        let count = self.loaded.len();
+        let mut next = None;
+        ui.row()
+            .absolute()
+            .bottom(BAR + 12.0)
+            .inset_x(0)
+            .justify_center()
+            .children(|ui| {
+                ui.row()
+                    .rounded_full()
+                    .bg_surface()
+                    .shadow_sm()
+                    .items_center()
+                    .gap(8)
+                    .px(6)
+                    .py(2)
+                    .children(|ui| {
+                        if button(ui, "上一张", IconName::ChevronLeft) || ui.key_pressed(Key::Left)
+                        {
+                            next = Some(self.loaded[(index + count - 1) % count]);
+                        }
+                        ui.text(format_args!("{} / {}", index + 1, count))
+                            .tabular_nums(true)
+                            .tooltip("仅浏览这条消息中已加载的图片");
+                        if button(ui, "下一张", IconName::ChevronRight)
+                            || ui.key_pressed(Key::Right)
+                        {
+                            next = Some(self.loaded[(index + 1) % count]);
+                        }
+                    });
+            });
+        next
     }
 }
 
@@ -82,17 +161,11 @@ pub struct Viewer {
 const BAR: f32 = 56.0;
 
 impl Viewer {
-    pub fn open(&mut self, ui: &mut Ui<'_>, origin: Origin, bytes: &[u8]) {
-        *self = Self::default();
-        self.opened = decode(bytes).and_then(|image| {
-            let pixels = image.into_rgba8();
-            let bitmap = Bitmap::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())?;
-            Some(Opened {
-                origin,
-                digest: Sha256::digest(bytes).into(),
-                bitmap,
-            })
-        });
+    pub fn open(&mut self, ui: &mut Ui<'_>, origin: Origin, message: &Message, slot: usize) {
+        *self = Self {
+            opened: Opened::new(origin, message, slot),
+            ..Default::default()
+        };
         ui.open_window(
             window(),
             Options::new("查看图片")
@@ -113,19 +186,19 @@ impl Viewer {
     pub fn sync(&mut self, app: &mut AppControl<'_>, rooms: &[Room]) {
         if self
             .opened
-            .as_ref()
-            .is_some_and(|image| !image.current(rooms))
+            .as_mut()
+            .is_some_and(|image| !image.refresh(rooms))
         {
             self.opened = None;
             app.close_window(window());
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>) {
+    pub fn show(&mut self, ui: &mut Ui<'_>, rooms: &[Room]) {
         if ui.key_pressed(Key::Escape) {
             ui.close_window();
         }
-        let Some(Opened { bitmap, .. }) = &self.opened else {
+        let Some(opened) = &self.opened else {
             ui.column().fill().center().gap(16).children(|ui| {
                 ui.text("图片已损坏、格式不受支持或超过大小限制");
                 if ui.button("关闭").clicked() {
@@ -134,6 +207,8 @@ impl Viewer {
             });
             return;
         };
+        let bitmap = &opened.bitmap;
+        let mut switch = None;
         let (iw, ih) = bitmap.size();
         let (w, h) = ui.window_size();
         let h = (h - BAR).max(1.0);
@@ -239,8 +314,24 @@ impl Viewer {
                         ui.close_window();
                     }
                 });
+            switch = opened.navigation(ui);
         });
-        if let Some(next) = zoom {
+        if let Some(slot) = switch {
+            let Some(message) = opened.origin.find(rooms) else {
+                self.opened = None;
+                ui.close_window();
+                return;
+            };
+            if let Some(next) = Opened::new(opened.origin, message, slot) {
+                *self = Self {
+                    opened: Some(next),
+                    ..Default::default()
+                };
+                ui.request_repaint();
+            } else {
+                ui.toast("此图片暂时无法显示");
+            }
+        } else if let Some(next) = zoom {
             let next = next.clamp(fit, 8.0);
             // 以鼠标或捏合中心为缩放原点，避免放大后丢失正在看的细节。
             self.shift.0 +=
