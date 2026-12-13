@@ -6,7 +6,7 @@ use cpui::{IconName, Shortcut, Ui};
 
 use super::{Card, Page, State, View, details, open_by_res_id, open_manual};
 use crate::{
-    history::Images,
+    media::Thumbnails,
     model::{Chat, Message},
     windows,
 };
@@ -59,14 +59,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if mem::take(&mut view.opening) {
         ui.open_dialog(DIALOG);
     }
-    if view.loader.poll(slice::from_mut(&mut view.page.room)) {
-        view.images.prune();
-    }
+    view.loader.poll(slice::from_mut(&mut view.page.room));
     let mut action = Action::Close;
     ui.dialog(DIALOG).title("合并转发").children(|ui| {
         let height = (ui.window_size().1 - 144.).clamp(260., 580.);
         ui.column().w_fill().h(height).gap(8).children(|ui| {
-            action = view.contents(ui, chat.bridge.is_some());
+            action = view.contents(ui, chat.bridge.is_some(), &mut chat.thumbnails);
         });
     });
     match action {
@@ -209,10 +207,9 @@ impl View {
     fn cancel_images(&mut self) {
         let room = &mut self.page.room;
         self.loader.cancel(room.account, slice::from_mut(room));
-        self.images = Images::default();
     }
 
-    fn contents(&mut self, ui: &mut Ui<'_>, online: bool) -> Action {
+    fn contents(&mut self, ui: &mut Ui<'_>, online: bool, images: &mut Thumbnails) -> Action {
         let mut action = Action::None;
         let page = &mut self.page;
         let depth = self.parents.len() + 1;
@@ -268,7 +265,7 @@ impl View {
                 });
             }
             State::Ready => ui.key(page.token, |ui| {
-                page.list(ui, &mut self.images, &mut action, online);
+                page.list(ui, images, &mut action, online);
             }),
         }
         action
@@ -276,7 +273,13 @@ impl View {
 }
 
 impl Page {
-    fn list(&mut self, ui: &mut Ui<'_>, images: &mut Images, action: &mut Action, online: bool) {
+    fn list(
+        &mut self,
+        ui: &mut Ui<'_>,
+        images: &mut Thumbnails,
+        action: &mut Action,
+        online: bool,
+    ) {
         let messages = &self.room.messages;
         let mut jump = None;
         let highlight = ui.theme().accent.alpha(0.13);
@@ -375,7 +378,7 @@ impl Page {
 
 fn pictures(
     ui: &mut Ui<'_>,
-    images: &mut Images,
+    images: &mut Thumbnails,
     msg: &Message,
     action: &mut Action,
     online: bool,

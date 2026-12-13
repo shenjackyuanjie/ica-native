@@ -1,52 +1,16 @@
 //! 列表只为进入视口的图片解码；限制解码尺寸和常驻缩略图的数量。
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Weak};
-
+use crate::media::Thumbnails;
 use cpui::{Bitmap, ClipboardImage, CursorIcon, IconName, Response, Ui};
 use image::DynamicImage;
 
 use crate::model::{Message, Picture};
 use crate::viewer::{Origin, Viewer, decode};
 
-#[derive(Default)]
-pub struct Images {
-    thumbnails: VecDeque<(Weak<[u8]>, Option<Bitmap>)>,
-}
-
-impl Images {
-    // 撤回、替换或淘汰时立即释放失效缩略图；后续图片加载完毕不重解码其余卡片。
-    pub fn prune(&mut self) {
-        self.thumbnails
-            .retain(|(source, _)| source.strong_count() != 0);
-    }
-
-    // 只复用同一份编码数据的缩略图，不逐帧哈希或复制原图。
-    pub fn get(&mut self, bytes: &Arc<[u8]>) -> Option<Bitmap> {
-        let key = Arc::downgrade(bytes);
-        if let Some((_, image)) = self.thumbnails.iter().find(|(id, _)| id.ptr_eq(&key)) {
-            return image.clone();
-        }
-        let image = decode(bytes).and_then(|source| {
-            let thumb = if source.width() > 640 || source.height() > 640 {
-                source.thumbnail(640, 640)
-            } else {
-                source
-            };
-            bitmap(thumb)
-        });
-        if self.thumbnails.len() == 32 {
-            self.thumbnails.pop_front();
-        }
-        self.thumbnails.push_back((key, image.clone()));
-        image
-    }
-}
-
 pub struct Photo<'a> {
     pub origin: Origin,
     pub messages: &'a [Message],
-    pub images: &'a mut Images,
+    pub images: &'a mut Thumbnails,
     pub viewer: &'a mut Viewer,
     pub request: &'a mut Option<(u64, usize)>,
 }

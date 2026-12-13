@@ -2,6 +2,8 @@
 
 pub mod avatars;
 pub mod motion;
+mod thumbnails;
+pub use thumbnails::Thumbnails;
 mod nt;
 #[cfg(test)]
 #[path = "media/tests/mod.rs"]

@@ -9,7 +9,6 @@ mod media;
 #[path = "history/tests/history.rs"]
 mod tests;
 
-pub use media::Images;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -25,7 +24,6 @@ use crate::{
 #[derive(Default)]
 pub struct History {
     positions: HashMap<i64, Position>,
-    images: Images,
 }
 
 #[derive(Default)]
@@ -43,10 +41,6 @@ enum Jump {
 }
 
 impl History {
-    pub fn invalidate_images(&mut self) {
-        self.images.prune();
-    }
-
     pub fn jump_to_end(&mut self, room_id: i64) {
         self.positions.entry(room_id).or_default().jump = Some(Jump::End);
     }
@@ -235,7 +229,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                         message: message.id,
                                     },
                                     request: &mut request,
-                                    images: &mut history.images,
+                                    images: &mut chat.thumbnails,
                                     viewer: &mut chat.viewer,
                                 },
                                 actions::Actions {
