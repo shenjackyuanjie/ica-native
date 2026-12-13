@@ -137,3 +137,210 @@ fn demo_member_profile_inserts_a_mention_not_a_message() {
     assert!(h.app.chat.room().draft.text.contains(&expected));
     assert_eq!(h.app.chat.room().messages.len(), before);
 }
+
+#[test]
+fn group_moderation_and_dismiss_enforce_role_hierarchy_and_account_isolation() {
+    let (mut app, mut rx) = fixture();
+    let index = app.chat.selected;
+    let key = Key::of(app.chat.room());
+    let send_roster = |app: &mut App, rx: &mut UnboundedReceiver<IcaCommand>, my_role: &str| {
+        load_members(&mut app.chat, index, true).unwrap();
+        rx.try_recv().unwrap();
+        inject(
+            app,
+            1,
+            "groupMembersResponse",
+            json!({
+                "roomId": -7,
+                "members": [
+                    {"user_id": 11, "nickname": "我自己", "role": my_role},
+                    {"user_id": 33, "nickname": "目标成员", "role": "member"}
+                ]
+            }),
+        );
+    };
+
+    send_roster(&mut app, &mut rx[0], "member");
+    assert!(
+        manage::Action::WholeBan(true)
+            .run(&mut app.chat, key)
+            .is_err()
+    );
+    assert!(
+        manage::Action::Kick(33, false)
+            .run(&mut app.chat, key)
+            .is_err()
+    );
+    assert!(manage::Action::Leave(true).run(&mut app.chat, key).is_err());
+    assert!(rx[0].try_recv().is_err());
+
+    send_roster(&mut app, &mut rx[0], "admin");
+    manage::Action::WholeBan(true)
+        .run(&mut app.chat, key)
+        .unwrap();
+    assert!(matches!(
+        rx[0].try_recv(),
+        Ok(IcaCommand::SetGroupBan {
+            room_id: -7,
+            target_id: 0,
+            duration: 1
+        })
+    ));
+    manage::Action::Kick(33, true)
+        .run(&mut app.chat, key)
+        .unwrap();
+    match rx[0].try_recv().unwrap() {
+        IcaCommand::SocketApiCall {
+            event,
+            args,
+            expect_ack,
+        } => {
+            assert_eq!(event, "setGroupKick");
+            assert_eq!(args, vec![json!(7), json!(33), json!(true)]);
+            assert!(expect_ack);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+    assert!(manage::Action::Leave(true).run(&mut app.chat, key).is_err());
+
+    send_roster(&mut app, &mut rx[0], "owner");
+    manage::Action::Leave(true).run(&mut app.chat, key).unwrap();
+    match rx[0].try_recv().unwrap() {
+        IcaCommand::SocketApiCall {
+            event,
+            args,
+            expect_ack,
+        } => {
+            assert_eq!(event, "setGroupLeave");
+            assert_eq!(args, vec![json!(7), json!(true)]);
+            assert!(expect_ack);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+    assert!(rx[1].try_recv().is_err());
+}
+
+#[test]
+fn group_extras_handle_essence_honor_files_errors_and_csv_export_safety() {
+    let (mut app, mut rx) = fixture();
+    let index = app.chat.selected;
+    let key = Key::of(app.chat.room());
+
+    extras::fetch_files(&mut app.chat, key);
+    match rx[0].try_recv().unwrap() {
+        IcaCommand::FileManagerCall {
+            gin,
+            event,
+            args,
+            expect_ack,
+        } => {
+            assert_eq!((gin, event.as_str(), expect_ack), (7, "ls", true));
+            assert_eq!(args, vec![json!("/"), json!(0)]);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+    assert!(app.chat.directory.extras.files[&key].loading);
+    inject(
+        &mut app,
+        1,
+        "fileManagerResponse",
+        json!({"gin": 7, "event": "download", "ack": [{"name": "权限不足(403)", "url": "error"}]}),
+    );
+    let file_state = &app.chat.directory.extras.files[&key];
+    assert!(file_state.last_download_url.is_none());
+    assert!(
+        file_state
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("权限不足(403)"))
+    );
+    inject(
+        &mut app,
+        1,
+        "commandFailed",
+        json!({"kind": "fileManagerCall", "gin": 7, "message": "连接超时"}),
+    );
+    assert!(!app.chat.directory.extras.files[&key].loading);
+
+    extras::fetch_essence(&mut app.chat, key, 1);
+    let _ = rx[0].try_recv().unwrap();
+    assert!(app.chat.directory.extras.essence[&key].loading);
+    inject(
+        &mut app,
+        1,
+        "commandFailed",
+        json!({"kind": "socketApiCall", "event": "getGroupEssenceMessages", "message": "网络错误"}),
+    );
+    assert!(!app.chat.directory.extras.essence[&key].loading);
+
+    assert!(extras::set_essence(&mut app.chat, index, "msg-raw-1", true));
+    let _ = rx[0].try_recv().unwrap();
+    inject(
+        &mut app,
+        1,
+        "socketApiResponse",
+        json!({"event": "setGroupEssence", "ack": [{"ok": true}]}),
+    );
+    match rx[0].try_recv().unwrap() {
+        IcaCommand::SocketApiCall { event, args, .. } => {
+            assert_eq!(event, "getGroupEssenceMessages");
+            assert_eq!(args, vec![json!(7), json!(1), json!(20)]);
+        }
+        other => panic!("expected essence refresh, got: {other:?}"),
+    }
+    inject(
+        &mut app,
+        1,
+        "socketApiResponse",
+        json!({
+            "event": "getGroupEssenceMessages",
+            "ack": [{
+                "ok": true,
+                "isEnd": false,
+                "messages": [{
+                    "message_seq": 9001,
+                    "sender_name": "测试员",
+                    "sender_id": 42,
+                    "segments": [{"type": "text", "data": {"text": "精华内容"}}, {"type": "image"}]
+                }]
+            }]
+        }),
+    );
+    let ess = &app.chat.directory.extras.essence[&key];
+    assert!(!ess.is_end);
+    assert_eq!(ess.items.len(), 1);
+    assert_eq!(ess.items[0].msg_seq, Some(9001));
+    assert_eq!(ess.items[0].content, "精华内容[图片]");
+
+    let tmp_dir = std::env::temp_dir().join(format!("ica-dir-export-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let csv_path = tmp_dir.join("contacts.csv");
+    contacts::fetch(&mut app.chat, 1, true).unwrap();
+    let IcaCommand::FetchContacts { request_id } = rx[0].try_recv().unwrap() else {
+        panic!("expected FetchContacts");
+    };
+    inject(
+        &mut app,
+        1,
+        "contactsPartResponse",
+        json!({
+            "requestId": request_id,
+            "part": "friends",
+            "items": [{"uin": 10002, "nick": "+1+1", "remark": "@admin, \"quoted\""}]
+        }),
+    );
+    let rows = &app.chat.directory.contacts[&1].friends.rows;
+    extras::export_contacts_to(&csv_path, rows, false).unwrap();
+    let csv = std::fs::read_to_string(&csv_path).unwrap();
+    assert!(csv.contains("'+1+1"));
+    assert!(csv.contains("\"'@admin, \"\"quoted\"\"\""));
+    let members_csv = tmp_dir.join("members.csv");
+    let dangerous_member = Member::parse(&json!({"user_id": 10003, "nickname": "=CMD()"})).unwrap();
+    extras::export_members_to(&members_csv, &[dangerous_member]).unwrap();
+    assert!(
+        std::fs::read_to_string(&members_csv)
+            .unwrap()
+            .contains("'=CMD()")
+    );
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

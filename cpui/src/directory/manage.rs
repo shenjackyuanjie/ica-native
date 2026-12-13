@@ -7,12 +7,15 @@ pub enum Action {
     Sign,
     Poke(i64),
     Ban(i64, u64),
+    WholeBan(bool),
+    Kick(i64, bool),
+    Leave(bool),
 }
 impl Action {
     pub fn target(self) -> Option<i64> {
         match self {
-            Self::Sign => None,
-            Self::Poke(id) | Self::Ban(id, _) => Some(id),
+            Self::Sign | Self::WholeBan(_) | Self::Leave(_) => None,
+            Self::Poke(id) | Self::Ban(id, _) | Self::Kick(id, _) => Some(id),
         }
     }
     pub fn question(self) -> String {
@@ -21,6 +24,12 @@ impl Action {
             Self::Poke(_) => "确认戳一戳该成员？".into(),
             Self::Ban(_, 0) => "确认解除该成员禁言？".into(),
             Self::Ban(_, duration) => format!("确认将该成员禁言 {} 分钟？", duration / 60),
+            Self::WholeBan(true) => "确认开启全员禁言？开启后仅群主和管理员可发言。".into(),
+            Self::WholeBan(false) => "确认解除全员禁言？".into(),
+            Self::Kick(_, true) => "确认将该成员移出群聊并拒绝再次加群？".into(),
+            Self::Kick(_, false) => "确认将该成员移出群聊？".into(),
+            Self::Leave(true) => "确认解散该群？解散后不可恢复！".into(),
+            Self::Leave(false) => "确认退出该群？".into(),
         }
     }
     pub fn run(self, chat: &mut Chat, key: Key) -> Result<(), &'static str> {
@@ -32,24 +41,72 @@ impl Action {
             if uid == id {
                 return Err("不能对自己操作");
             }
-            if let Self::Ban(_, duration) = self {
+            if matches!(self, Self::Ban(..) | Self::Kick(..)) {
                 if let Some(reason) = denied(r, target, uid) {
                     return Err(reason);
                 }
-                if duration > crate::ica::GROUP_BAN_MAX_DURATION {
+                if let Self::Ban(_, duration) = self
+                    && duration > crate::ica::GROUP_BAN_MAX_DURATION
+                {
                     return Err("最长禁言 30 天");
                 }
             }
         }
-        chat.dispatch(index, |room_id| match self {
-            Self::Sign => IcaCommand::SendGroupSign { room_id },
-            Self::Poke(target_id) => IcaCommand::SendGroupPoke { room_id, target_id },
-            Self::Ban(target_id, duration) => IcaCommand::SetGroupBan {
+        if matches!(self, Self::WholeBan(_)) && !r.find(uid).is_some_and(|m| m.role_rank() > 0) {
+            return Err("仅群主或管理员可操作全员禁言");
+        }
+        if matches!(self, Self::Leave(true)) && !r.find(uid).is_some_and(|m| m.role_rank() >= 2) {
+            return Err("仅群主可解散群");
+        }
+        match self {
+            Self::Sign => chat.dispatch(index, |room_id| IcaCommand::SendGroupSign { room_id })?,
+            Self::Poke(target_id) => chat.dispatch(index, |room_id| IcaCommand::SendGroupPoke {
                 room_id,
                 target_id,
-                duration,
-            },
-        })?;
+            })?,
+            Self::Ban(target_id, duration) => {
+                chat.dispatch(index, |room_id| IcaCommand::SetGroupBan {
+                    room_id,
+                    target_id,
+                    duration,
+                })?;
+            }
+            Self::WholeBan(enable) => {
+                chat.dispatch(index, |room_id| IcaCommand::SetGroupBan {
+                    room_id,
+                    target_id: 0,
+                    duration: if enable { 1 } else { 0 },
+                })?;
+            }
+            Self::Kick(target_id, reject) => {
+                if !chat.send_command(
+                    Some(uid),
+                    IcaCommand::SocketApiCall {
+                        event: "setGroupKick".into(),
+                        args: vec![
+                            json!(key.remote.unsigned_abs()),
+                            json!(target_id),
+                            json!(reject),
+                        ],
+                        expect_ack: true,
+                    },
+                ) {
+                    return Err("移出群成员请求发送失败");
+                }
+            }
+            Self::Leave(dismiss) => {
+                if !chat.send_command(
+                    Some(uid),
+                    IcaCommand::SocketApiCall {
+                        event: "setGroupLeave".into(),
+                        args: vec![json!(key.remote.unsigned_abs()), json!(dismiss)],
+                        expect_ack: true,
+                    },
+                ) {
+                    return Err("退群/解散请求发送失败");
+                }
+            }
+        }
         let r = chat.directory.groups.get_mut(&key).unwrap();
         if let Self::Ban(id, duration) = self {
             r.ban = Some((id, duration));
@@ -122,6 +179,12 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
             if ui.button("复制号码").small().clicked() {
                 ui.copy_text(id.to_string());
             }
+            if ui.button("复制名称").small().clicked() {
+                ui.copy_text(m.name());
+            }
+            if ui.button("复制头像地址").small().clicked() {
+                ui.copy_text(super::extras::avatar_url(id, false));
+            }
             mention = ui.button("@ 提及").small().clicked();
             if uid != id && ui.window() == Window::MAIN {
                 direct = ui.button("私聊").small().clicked();
@@ -138,7 +201,7 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
         } else if let Some(reason) = denied(r, m, uid) {
             ui.text(reason).muted().text_sm();
         } else {
-            ui.row().gap(4).children(|ui| {
+            ui.flow().gap(4).children(|ui| {
                 for (label, seconds) in [
                     ("禁言 10 分钟", 600),
                     ("1 小时", 3600),
@@ -148,6 +211,12 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
                     if ui.button(label).small().clicked() {
                         action = Some(Action::Ban(id, seconds));
                     }
+                }
+                if ui.button("移出群聊").small().danger().clicked() {
+                    action = Some(Action::Kick(id, false));
+                }
+                if ui.button("移出并拒加").small().danger().clicked() {
+                    action = Some(Action::Kick(id, true));
                 }
             });
         }

@@ -1,6 +1,7 @@
 //! 通讯录与群资料。查询结果属于账号和协议房间，不属于当前选中的列表下标。
 mod board;
 mod contacts;
+pub mod extras;
 mod manage;
 #[path = "../../src/app/state/member.rs"]
 mod original;
@@ -12,6 +13,7 @@ use crate::{
     ica::{BridgeEvent, IcaCommand},
     model::{Chat, Room},
 };
+pub use extras::set_essence;
 use original::GroupMember;
 pub use panel::{details, open, profile, show};
 use serde_json::{Value, json};
@@ -25,6 +27,7 @@ pub struct Directory {
     contacts: HashMap<usize, contacts::Book>,
     groups: HashMap<Key, Roster>,
     boards: HashMap<Key, board::Board>,
+    pub extras: extras::GroupExtras,
     next: u64,
     panels: HashMap<cpui::Window, panel::Panel>,
 }
@@ -33,6 +36,7 @@ impl Directory {
         self.contacts.remove(&account);
         self.groups.retain(|key, _| key.account != account);
         self.boards.retain(|key, _| key.account != account);
+        self.extras.reset(account);
         self.panels.retain(|_, p| p.account != account);
     }
     fn request(&mut self) -> u64 {
@@ -42,20 +46,20 @@ impl Directory {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Key {
-    account: usize,
-    remote: i64,
-    local: i64,
+pub struct Key {
+    pub account: usize,
+    pub remote: i64,
+    pub local: i64,
 }
 impl Key {
-    fn of(room: &Room) -> Self {
+    pub fn of(room: &Room) -> Self {
         Self {
             account: room.account,
             remote: room.remote_id,
             local: room.id,
         }
     }
-    fn index(self, chat: &Chat) -> Option<usize> {
+    pub fn index(self, chat: &Chat) -> Option<usize> {
         chat.rooms.iter().position(|room| Self::of(room) == self)
     }
 }
@@ -161,6 +165,20 @@ pub fn members(chat: &Chat, index: usize) -> &[Member] {
 pub fn loading(chat: &Chat, index: usize) -> bool {
     roster(chat, index).is_some_and(|r| r.loading)
 }
+pub fn set_self_card(chat: &mut Chat, index: usize, card: String) {
+    let Some(room) = chat.rooms.get(index) else {
+        return;
+    };
+    let Some(uid) = chat.account_uid(room.account) else {
+        return;
+    };
+    let key = Key::of(room);
+    if let Some(r) = chat.directory.groups.get_mut(&key)
+        && let Some(m) = r.rows.iter_mut().find(|m| m.id == uid)
+    {
+        m.raw.card = card;
+    }
+}
 
 /// getGroupMembers 没有请求号。按群单飞，等待 Bridge 的 ACK 或超时事件，失败仅手动重试。
 pub fn load_members(chat: &mut Chat, index: usize, refresh: bool) -> Result<(), String> {
@@ -198,6 +216,20 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
             book.receive(data, name == "contactsPartFailed");
         }
         return;
+    }
+    if matches!(
+        name,
+        "fileManagerResponse" | "groupFileUploadCompleted" | "socketApiResponse"
+    ) || (name == "commandFailed"
+        && matches!(
+            data["kind"].as_str(),
+            Some("uploadGroupFile" | "fileManagerCall" | "socketApiCall")
+        ))
+    {
+        extras::on_event(chat, account, name, data);
+        if name != "commandFailed" {
+            return;
+        }
     }
     if !matches!(
         name,
@@ -244,7 +276,7 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
                 r.loading = false;
                 r.error = Some("成员加载失败，请刷新");
             }
-            Some("setGroupBan") if r.ban.is_some() => {
+            Some("setGroupBan") => {
                 r.ban = None;
                 r.note = Some("群管理请求失败，请核对权限");
             }

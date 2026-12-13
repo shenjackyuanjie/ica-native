@@ -203,3 +203,37 @@ fn text_menu_targets_the_chosen_message_not_the_last_one() {
     assert_eq!(reply.id, 2);
     assert!(h.app.0.focus_composer);
 }
+
+#[test]
+fn group_message_menu_triggers_set_essence_only_for_remote_group_messages() {
+    let mut chat = Chat::connecting();
+    let mut m = message(1);
+    m.remote_id = "remote-ess-1".into();
+    chat.rooms.push(Room {
+        id: 1,
+        remote_id: -99,
+        group: true,
+        messages: vec![m.clone()],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(420, 480), Timeline(chat));
+    h.secondary_click(Role::Label, &m.text);
+    h.click(Role::MenuItem, "设为群精华");
+    let key = crate::directory::Key::of(h.app.0.room());
+    assert_eq!(
+        h.app.0.directory.extras.essence[&key].items[0].msg_id,
+        "remote-ess-1"
+    );
+
+    let mut private_chat = Chat::connecting();
+    private_chat.rooms.push(Room {
+        id: 2,
+        remote_id: 99,
+        group: false,
+        messages: vec![m.clone()],
+        ..Default::default()
+    });
+    let mut ph = Harness::with(Setup::new().size(420, 480), Timeline(private_chat));
+    ph.secondary_click(Role::Label, &m.text);
+    assert!(ph.find(Role::MenuItem, "设为群精华").is_none());
+}

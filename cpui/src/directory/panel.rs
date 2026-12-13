@@ -2,9 +2,20 @@
 use super::manage::Action;
 use super::*;
 use crate::windows;
-use cpui::{Ui, Window};
+use cpui::{FileDialog, FileDialogOutcome, Ui, Window};
 
 const DIALOG: &str = "ica-directory";
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum GroupTab {
+    #[default]
+    Members,
+    Notices,
+    Files,
+    Essence,
+    Honor,
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub account: usize,
@@ -12,9 +23,11 @@ pub struct Panel {
     selected: Option<i64>,
     opening: bool,
     groups: bool,
-    notices: bool,
+    tab: GroupTab,
     query: String,
     page: usize,
+    remark_input: String,
+    nick_input: String,
     error: Option<String>,
     confirm: Option<Action>,
 }
@@ -36,24 +49,46 @@ pub fn open(chat: &mut Chat) {
     panel.fetch(chat, false);
     chat.directory.panels.insert(Window::MAIN, panel);
 }
+
+fn request_user_profile(chat: &mut Chat, account: usize, remote_id: i64) {
+    if chat.bridge.is_some()
+        && remote_id > 0
+        && let Some(uid) = chat.account_uid(account)
+    {
+        let _ = chat.send_command(
+            Some(uid),
+            IcaCommand::SocketApiCall {
+                event: "getUserProfile".into(),
+                args: vec![json!(remote_id)],
+                expect_ack: true,
+            },
+        );
+    }
+}
+
 pub fn details(ui: &Ui<'_>, chat: &mut Chat, index: usize) {
     if windows::index(chat, ui.window()) != Some(index) {
         return;
     }
     let room = &chat.rooms[index];
+    let account = room.account;
+    let remote_id = room.remote_id;
+    let is_group = room.group;
     let mut panel = Panel {
-        account: room.account,
+        account,
         key: Some(Key::of(room)),
         opening: true,
         ..Default::default()
     };
-    if room.group {
+    if is_group {
         panel.error = load_members(chat, index, false).err();
     } else {
         panel.fetch(chat, false);
+        request_user_profile(chat, account, remote_id);
     }
     chat.directory.panels.insert(ui.window(), panel);
 }
+
 pub fn profile(ui: &Ui<'_>, chat: &mut Chat, index: usize, user_id: i64) {
     details(ui, chat, index);
     if let Some(p) = chat.directory.panels.get_mut(&ui.window())
@@ -80,6 +115,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if std::mem::take(&mut panel.opening) {
         ui.open_dialog(DIALOG);
     }
+
+    handle_file_dialogs(ui, chat);
+
     let mut keep = false;
     let title = if panel.key.is_some() {
         "会话资料"
@@ -87,7 +125,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         "通讯录"
     };
     ui.dialog(DIALOG).title(title).children(|ui| {
-        let height = (ui.window_size().1 - 144.).clamp(260., 540.);
+        let height = (ui.window_size().1 - 144.).clamp(280., 580.);
         ui.column().w_fill().h(height).gap(6).children(|ui| {
             let close = ui.row().w_fill().gap(6).items_center().children(|ui| {
                 if let Some(key) = panel.key {
@@ -112,6 +150,93 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     });
     if keep {
         chat.directory.panels.insert(window, panel);
+    }
+}
+
+fn handle_file_dialogs(ui: &mut Ui<'_>, chat: &mut Chat) {
+    if let Some((account, group)) = chat.directory.extras.pending_export_contacts {
+        match ui.file_dialog_outcome("dir-export-contacts") {
+            Some(FileDialogOutcome::Chosen(paths)) => {
+                chat.directory.extras.pending_export_contacts = None;
+                if let Some(path) = paths.first()
+                    && let Some(book) = chat.directory.contacts.get(&account)
+                {
+                    let rows = &book.part(group).rows;
+                    match extras::export_contacts_to(path, rows, group) {
+                        Ok(()) => {
+                            ui.toast("已导出通讯录").success();
+                        }
+                        Err(e) => {
+                            ui.toast(e).warning();
+                        }
+                    }
+                }
+            }
+            Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
+                chat.directory.extras.pending_export_contacts = None;
+            }
+            Some(_) | None => {}
+        }
+    }
+
+    if let Some(key) = chat.directory.extras.pending_export_members {
+        match ui.file_dialog_outcome(("dir-export-members", key.remote)) {
+            Some(FileDialogOutcome::Chosen(paths)) => {
+                chat.directory.extras.pending_export_members = None;
+                if let Some(path) = paths.first()
+                    && let Some(index) = key.index(chat)
+                {
+                    let list = members(chat, index);
+                    match extras::export_members_to(path, list) {
+                        Ok(()) => {
+                            ui.toast("已导出群成员列表").success();
+                        }
+                        Err(e) => {
+                            ui.toast(e).warning();
+                        }
+                    }
+                }
+            }
+            Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
+                chat.directory.extras.pending_export_members = None;
+            }
+            Some(_) | None => {}
+        }
+    }
+
+    if let Some((_name, remote, is_group)) = chat.directory.extras.pending_save_avatar.clone() {
+        match ui.file_dialog_outcome(("dir-save-avatar", remote)) {
+            Some(FileDialogOutcome::Chosen(paths)) => {
+                chat.directory.extras.pending_save_avatar = None;
+                if let Some(path) = paths.first() {
+                    let url = extras::avatar_url(remote, is_group);
+                    let dest = path.clone();
+                    let waker = ui.waker();
+                    std::thread::spawn(move || {
+                        if let Ok(parsed) = reqwest::Url::parse(&url)
+                            && let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build()
+                        {
+                            rt.block_on(async {
+                                if let Ok(resp) = reqwest::get(parsed).await
+                                    && resp.status().is_success()
+                                    && let Ok(bytes) = resp.bytes().await
+                                {
+                                    let _ = std::fs::write(dest, &bytes);
+                                }
+                            });
+                        }
+                        waker.wake();
+                    });
+                    ui.toast("已开始保存头像到本地");
+                }
+            }
+            Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
+                chat.directory.extras.pending_save_avatar = None;
+            }
+            Some(_) | None => {}
+        }
     }
 }
 
@@ -148,6 +273,7 @@ impl Panel {
             .err()
             .map(String::from);
     }
+
     fn accounts(&mut self, ui: &mut Ui<'_>, chat: &mut Chat) {
         let accounts = chat.accounts();
         if accounts.len() > 1 && ui.button("切换账号").small().clicked() {
@@ -168,6 +294,7 @@ impl Panel {
         };
         ui.text(label).text_sm().truncate();
     }
+
     fn content(&mut self, ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
         let Some(key) = self.key else {
             return self.contacts(ui, chat);
@@ -176,8 +303,7 @@ impl Panel {
             return true;
         };
         if !chat.rooms[index].group {
-            self.friend(ui, chat, key);
-            return false;
+            return self.friend(ui, chat, key, index);
         }
         if let Some(action) = self.confirm {
             ui.text(format!(
@@ -210,24 +336,57 @@ impl Panel {
             return close;
         }
         let busy = loading(chat, index);
-        ui.row().w_fill().gap(5).items_center().children(|ui| {
+        ui.flow().w_fill().gap(4).items_center().children(|ui| {
             if ui
                 .button(format!("成员 {}", members(chat, index).len()))
                 .small()
-                .when(!self.notices, |b| b.primary())
+                .when(self.tab == GroupTab::Members, |b| b.primary())
                 .clicked()
             {
-                self.notices = false;
+                self.tab = GroupTab::Members;
             }
             if ui
                 .button("群公告")
                 .small()
-                .when(self.notices, |b| b.primary())
+                .when(self.tab == GroupTab::Notices, |b| b.primary())
                 .clicked()
             {
-                self.notices = true;
+                self.tab = GroupTab::Notices;
                 if !chat.directory.boards.contains_key(&key) {
                     self.error = board::fetch(chat, key).err().map(String::from);
+                }
+            }
+            if ui
+                .button("群文件")
+                .small()
+                .when(self.tab == GroupTab::Files, |b| b.primary())
+                .clicked()
+            {
+                self.tab = GroupTab::Files;
+                if !chat.directory.extras.files.contains_key(&key) {
+                    extras::fetch_files(chat, key);
+                }
+            }
+            if ui
+                .button("群精华")
+                .small()
+                .when(self.tab == GroupTab::Essence, |b| b.primary())
+                .clicked()
+            {
+                self.tab = GroupTab::Essence;
+                if !chat.directory.extras.essence.contains_key(&key) {
+                    extras::fetch_essence(chat, key, 0);
+                }
+            }
+            if ui
+                .button("群荣誉")
+                .small()
+                .when(self.tab == GroupTab::Honor, |b| b.primary())
+                .clicked()
+            {
+                self.tab = GroupTab::Honor;
+                if !chat.directory.extras.honor.contains_key(&key) {
+                    extras::fetch_honor(chat, key);
                 }
             }
             ui.spacer();
@@ -235,22 +394,148 @@ impl Panel {
                 self.error = load_members(chat, index, true).err();
             }
         });
-        if self.notices {
-            board::show(ui, chat, key);
-            return false;
+
+        match self.tab {
+            GroupTab::Notices => {
+                board::show(ui, chat, key);
+                return false;
+            }
+            GroupTab::Files => {
+                extras::show_files_tab(ui, chat, key);
+                return false;
+            }
+            GroupTab::Essence => {
+                extras::show_essence_tab(ui, chat, key);
+                return false;
+            }
+            GroupTab::Honor => {
+                extras::show_honor_tab(ui, chat, key);
+                return false;
+            }
+            GroupTab::Members => {}
         }
-        ui.row().w_fill().gap(5).items_center().children(|ui| {
+
+        let room = &chat.rooms[index];
+        let room_name = room.name.clone();
+        let uid = chat.account_uid(key.account).unwrap_or_default();
+        let self_rank = roster(chat, index)
+            .and_then(|r| r.find(uid))
+            .map_or(0, |m| m.role_rank());
+
+        ui.flow().w_fill().gap(5).items_center().children(|ui| {
+            crate::shell::room_avatar(ui, chat, &chat.rooms[index], 28.0);
             ui.text(format!("群号 {}", key.remote.unsigned_abs()))
                 .selectable()
                 .text_sm();
-            if ui.button("复制").small().ghost().clicked() {
+            if ui.button("复制号").small().ghost().clicked() {
                 ui.copy_text(key.remote.unsigned_abs().to_string());
+            }
+            if ui.button("复制名").small().ghost().clicked() {
+                ui.copy_text(&room_name);
+            }
+            if ui.button("复制头像").small().ghost().clicked() {
+                ui.copy_text(extras::avatar_url(key.remote, true));
+            }
+            if ui.button("存头像").small().ghost().clicked() {
+                chat.directory.extras.pending_save_avatar =
+                    Some((room_name.clone(), key.remote, true));
+                ui.show_file_dialog(
+                    ("dir-save-avatar", key.remote),
+                    FileDialog::save_file()
+                        .title("保存群头像")
+                        .file_name(format!("group-{}.png", key.remote.unsigned_abs())),
+                );
             }
             ui.spacer();
             if chat.bridge.is_some() && ui.button("群签到").small().clicked() {
                 self.confirm = Some(Action::Sign);
             }
+            if ui.button("导出成员").small().outline().clicked() {
+                chat.directory.extras.pending_export_members = Some(key);
+                ui.show_file_dialog(
+                    ("dir-export-members", key.remote),
+                    FileDialog::save_file()
+                        .title("导出群成员（支持 .csv / .json）")
+                        .file_name(format!("members-{}.csv", key.remote.unsigned_abs())),
+                );
+            }
         });
+
+        // 群名片(E03) / 群备注(B15) / 全员禁言(E05) / 退群解散(E07)
+        ui.flow().w_fill().gap(4).items_center().children(|ui| {
+            ui.text_input(&mut self.nick_input)
+                .placeholder("本人新群名片")
+                .aria_label("本人新群名片")
+                .w(130);
+            if ui
+                .button("改名片")
+                .small()
+                .outline()
+                .disabled(self.nick_input.trim().is_empty())
+                .clicked()
+            {
+                let nick = self.nick_input.trim().to_owned();
+                if chat.bridge.is_some() {
+                    let _ = chat.send_command(
+                        Some(uid),
+                        IcaCommand::SocketApiCall {
+                            event: "setGroupNick".into(),
+                            args: vec![json!(key.remote.unsigned_abs()), json!(nick)],
+                            expect_ack: true,
+                        },
+                    );
+                }
+                set_self_card(chat, index, nick);
+                self.nick_input.clear();
+                ui.toast("已提交群名片修改");
+            }
+            ui.text_input(&mut self.remark_input)
+                .placeholder("新群备注")
+                .aria_label("新群备注")
+                .w(110);
+            if ui
+                .button("改备注")
+                .small()
+                .outline()
+                .disabled(self.remark_input.trim().is_empty())
+                .clicked()
+            {
+                let remark = self.remark_input.trim().to_owned();
+                if chat.bridge.is_some() {
+                    let _ = chat.send_command(
+                        Some(uid),
+                        IcaCommand::SocketApiCall {
+                            event: "setGroupRemark".into(),
+                            args: vec![json!(key.remote.unsigned_abs()), json!(remark)],
+                            expect_ack: false,
+                        },
+                    );
+                }
+                chat.rooms[index].name = remark;
+                self.remark_input.clear();
+                ui.toast("已更新群备注");
+            }
+            if chat.bridge.is_some() && self_rank > 0 {
+                if ui.button("全员禁言").small().outline().clicked() {
+                    self.confirm = Some(Action::WholeBan(true));
+                }
+                if ui.button("解除全禁").small().ghost().clicked() {
+                    self.confirm = Some(Action::WholeBan(false));
+                }
+            }
+            if chat.bridge.is_some() {
+                let is_owner = self_rank >= 2;
+                if ui
+                    .button(if is_owner { "解散群" } else { "退群" })
+                    .small()
+                    .danger()
+                    .clicked()
+                {
+                    self.confirm = Some(Action::Leave(is_owner));
+                }
+            }
+        });
+
         if let Some(r) = roster(chat, index) {
             if let Some(msg) = r.error.or(r.note) {
                 ui.text(msg).text_sm().muted();
@@ -289,6 +574,7 @@ impl Panel {
         }
         false
     }
+
     fn search(&mut self, ui: &mut Ui<'_>, hint: &str) -> String {
         if ui
             .text_input(&mut self.query)
@@ -302,6 +588,7 @@ impl Panel {
         }
         self.query.trim().to_lowercase()
     }
+
     fn contacts(&mut self, ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
         let counts = chat
             .directory
@@ -323,6 +610,20 @@ impl Panel {
                 }
             }
             ui.spacer();
+            if ui.button("导出列表").small().outline().clicked() {
+                chat.directory.extras.pending_export_contacts = Some((self.account, self.groups));
+                let default_name = if self.groups {
+                    "groups.csv"
+                } else {
+                    "friends.csv"
+                };
+                ui.show_file_dialog(
+                    "dir-export-contacts",
+                    FileDialog::save_file()
+                        .title("导出联系人列表（支持 .csv / .json）")
+                        .file_name(default_name),
+                );
+            }
             if ui.button("刷新").small().clicked() {
                 self.fetch(chat, true);
             }
@@ -373,7 +674,9 @@ impl Panel {
             },
         );
         if let Some((c, show_details)) = choice {
-            match chat.open_room(self.account, c.remote, c.name.clone()) {
+            let remote = c.remote;
+            let name = c.name.clone();
+            match chat.open_room(self.account, remote, name) {
                 Ok(index) => {
                     if show_details {
                         self.key = Some(Key::of(&chat.rooms[index]));
@@ -382,6 +685,8 @@ impl Panel {
                         self.error = None;
                         if self.groups {
                             self.error = load_members(chat, index, false).err();
+                        } else {
+                            request_user_profile(chat, self.account, remote);
                         }
                     } else {
                         return true;
@@ -392,33 +697,206 @@ impl Panel {
         }
         false
     }
-    fn friend(&mut self, ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
-        ui.text(format!("QQ 号 {}", key.remote)).selectable();
-        if let Some(book) = chat.directory.contacts.get(&key.account) {
-            let f = &book.friends;
-            if f.waiting {
-                ui.text("正在加载好友资料…").muted();
-            }
-            if f.failed {
-                ui.text("加载失败，请刷新").muted();
-            }
-            if let Some(c) = f.rows.iter().find(|c| c.remote == key.remote) {
-                ui.text(format!("昵称：{}", c.original)).selectable();
-                if !c.remark.is_empty() {
-                    ui.text(format!("备注：{}", c.remark)).selectable();
+
+    fn friend(&mut self, ui: &mut Ui<'_>, chat: &mut Chat, key: Key, index: usize) -> bool {
+        let mut jump_group: Option<(i64, String)> = None;
+        let friend_name = chat.rooms[index].name.clone();
+        let mut save_remark = false;
+
+        ui.scroll().fill().gap(8).children(|ui| {
+            ui.row().gap(10).items_center().children(|ui| {
+                crate::shell::room_avatar(ui, chat, &chat.rooms[index], 48.0);
+                ui.column().w_fill().gap(2).children(|ui| {
+                    ui.text(&friend_name).font_semibold().selectable();
+                    ui.text(format!("QQ 号 {}", key.remote))
+                        .text_sm()
+                        .muted()
+                        .selectable();
+                });
+            });
+
+            if let Some(book) = chat.directory.contacts.get(&key.account) {
+                let f = &book.friends;
+                if f.waiting {
+                    ui.text("正在加载好友资料…").muted();
                 }
-            } else if !f.waiting && !f.failed {
-                ui.text("该账号不在好友列表").muted();
+                if f.failed {
+                    ui.text("加载失败，请刷新").muted();
+                }
+                if let Some(c) = f.rows.iter().find(|c| c.remote == key.remote) {
+                    ui.text(format!("昵称：{}", c.original)).selectable();
+                    if !c.remark.is_empty() {
+                        ui.text(format!("备注：{}", c.remark)).selectable();
+                    }
+                } else if !f.waiting && !f.failed {
+                    ui.text("该账号不在好友列表").muted();
+                }
             }
-        }
-        ui.row().gap(6).children(|ui| {
-            if ui.button("复制号码").clicked() {
-                ui.copy_text(key.remote.to_string());
+
+            if let Some(prof) = chat
+                .directory
+                .extras
+                .profiles
+                .get(&(key.account, key.remote))
+            {
+                if let Some(nick) = prof
+                    .get("nickname")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != friend_name)
+                {
+                    ui.text(format!("资料昵称：{nick}")).text_sm().selectable();
+                }
+                let mut meta = Vec::new();
+                if let Some(sex) = prof.get("sex").and_then(Value::as_str).map(str::trim) {
+                    match sex {
+                        "male" | "男" => meta.push("男".to_owned()),
+                        "female" | "女" => meta.push("女".to_owned()),
+                        _ => {}
+                    }
+                }
+                if let Some(age) = prof.get("age").and_then(Value::as_i64).filter(|&n| n > 0) {
+                    meta.push(format!("{age} 岁"));
+                }
+                if let Some(area) = prof
+                    .get("area")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    meta.push(area.to_owned());
+                }
+                if !meta.is_empty() {
+                    ui.text(meta.join(" · ")).text_sm().muted().selectable();
+                }
+                if let Some(birthday) = prof
+                    .get("birthday")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    ui.text(format!("生日：{birthday}")).text_sm().muted();
+                }
+                if let Some(sign) = prof
+                    .get("sign")
+                    .or_else(|| prof.get("signature"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    ui.text(format!("签名：{sign}")).text_sm().selectable();
+                }
+                if let Some(level) = prof.get("level").and_then(Value::as_i64) {
+                    ui.text(format!("等级：{level}")).text_sm().muted();
+                }
             }
-            if ui.button("刷新资料").clicked() {
-                self.fetch(chat, true);
+
+            ui.flow().gap(6).children(|ui| {
+                if ui.button("复制名称").small().clicked() {
+                    ui.copy_text(&friend_name);
+                }
+                if ui.button("复制号码").small().clicked() {
+                    ui.copy_text(key.remote.to_string());
+                }
+                if ui.button("复制头像地址").small().clicked() {
+                    ui.copy_text(extras::avatar_url(key.remote, false));
+                }
+                if ui.button("保存头像").small().clicked() {
+                    chat.directory.extras.pending_save_avatar =
+                        Some((friend_name.clone(), key.remote, false));
+                    ui.show_file_dialog(
+                        ("dir-save-avatar", key.remote),
+                        FileDialog::save_file()
+                            .title("保存好友头像")
+                            .file_name(format!("avatar-{}.png", key.remote)),
+                    );
+                }
+                if ui.button("刷新资料").small().clicked() {
+                    self.fetch(chat, true);
+                    request_user_profile(chat, key.account, key.remote);
+                }
+            });
+
+            // 修改好友备注 (B15)
+            ui.row().w_fill().gap(6).items_center().children(|ui| {
+                let inp = ui
+                    .text_input(&mut self.remark_input)
+                    .placeholder("修改好友备注")
+                    .aria_label("好友备注")
+                    .w_fill()
+                    .response();
+                if (inp.submitted() || ui.button("保存备注").outline().small().clicked())
+                    && !self.remark_input.trim().is_empty()
+                {
+                    save_remark = true;
+                }
+            });
+
+            // 共同群聊 (B16)
+            ui.text("共同群聊").font_semibold().text_sm();
+            let common: Vec<(i64, String)> = chat
+                .rooms
+                .iter()
+                .filter(|r| {
+                    r.account == key.account
+                        && r.group
+                        && (r.messages.iter().any(|m| m.sender_id == key.remote)
+                            || chat
+                                .directory
+                                .groups
+                                .get(&Key::of(r))
+                                .is_some_and(|roster| roster.find(key.remote).is_some()))
+                })
+                .map(|r| (r.remote_id, r.name.clone()))
+                .collect();
+            if common.is_empty() {
+                ui.text("暂未在已加载群聊中发现共同群").text_sm().muted();
+            } else {
+                ui.flow().gap(4).children(|ui| {
+                    for (rid, name) in &common {
+                        if ui.button(name).outline().small().clicked() {
+                            jump_group = Some((*rid, name.clone()));
+                        }
+                    }
+                });
             }
         });
+
+        if save_remark {
+            let remark = self.remark_input.trim().to_owned();
+            if chat.bridge.is_some()
+                && let Some(uid) = chat.account_uid(key.account)
+            {
+                let _ = chat.send_command(
+                    Some(uid),
+                    IcaCommand::SocketApiCall {
+                        event: "setFriendRemark".into(),
+                        args: vec![json!(key.remote), json!(remark)],
+                        expect_ack: false,
+                    },
+                );
+            }
+            chat.rooms[index].name = remark.clone();
+            if let Some(book) = chat.directory.contacts.get_mut(&key.account)
+                && let Some(entry) = book
+                    .friends
+                    .rows
+                    .iter_mut()
+                    .find(|c| c.remote == key.remote)
+            {
+                entry.remark = remark.clone();
+                entry.name = remark;
+            }
+            self.remark_input.clear();
+            ui.toast("已保存好友备注");
+        }
+
+        if let Some((rid, name)) = jump_group
+            && chat.open_room(key.account, rid, name).is_ok()
+        {
+            return true;
+        }
+        false
     }
 }
 

@@ -36,6 +36,7 @@ pub enum Action {
     DownloadFile(usize),
     SaveFileAs(usize),
     OpenVideo(usize),
+    SetEssence(bool),
 }
 
 pub struct Actions<'a> {
@@ -190,6 +191,12 @@ impl Actions<'_> {
         if !msg.remote_id.is_empty() && ui.menu_item("重新获取").icon(IconName::Refresh).clicked()
         {
             self.pending = Some(Action::Renew);
+        }
+        if self.group
+            && !msg.remote_id.is_empty()
+            && ui.menu_item("设为群精华").icon(IconName::Award).clicked()
+        {
+            self.pending = Some(Action::SetEssence(true));
         }
         if (msg.code.is_some() || msg.raw_msg.is_some() || !msg.text.is_empty())
             && ui.menu_item("查看源码").icon(IconName::Code).clicked()
@@ -396,6 +403,17 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         Action::OpenVideo(slot) => {
             if let Some(dl) = msg.downloads.get(slot).cloned() {
                 transfers::open_video(chat, index, msg.id, dl);
+            }
+        }
+        Action::SetEssence(enable) => {
+            if directory::set_essence(chat, index, &msg.remote_id, enable) {
+                ui.toast(if enable {
+                    "已请求设为群精华"
+                } else {
+                    "已请求移出群精华"
+                });
+            } else {
+                ui.toast("设置群精华失败").warning();
             }
         }
     }
