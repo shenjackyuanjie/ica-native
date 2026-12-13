@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use cpui::{Align, Color, Gradient, IconName, Response, Shortcut, Theme, Ui};
+use cpui::{Align, Color, IconName, Response, Shortcut, Theme, Ui};
 
 use crate::{group_editor, groups::Filter, model::Chat};
 
@@ -204,60 +204,49 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
     let avatar = chat
         .account_uid(account)
         .and_then(|uid| chat.avatar(account, uid, false));
-    let gradient = Gradient::linear(145., Color::hex(0x2f9eb4), Color::hex(0x384d99));
-    let trigger = ui
-        .row()
-        .size(size, size)
-        .center()
-        .bg_gradient(gradient)
-        .rounded_full()
-        .children(|ui| {
-            if let Some(photo) = &avatar {
-                ui.avatar(tr.rail_me).image(photo).size(size);
-            } else {
-                let name = if account == 0 {
-                    tr.rail_me.to_owned()
-                } else {
-                    account.to_string()
-                };
-                ui.text(name)
-                    .text_color(Color::hex(0xffffff))
-                    .text_size(16)
-                    .font_semibold();
-            }
-            if accounts.len() == 1 {
-                return None;
-            }
-            ui.row()
-                .absolute()
-                .bottom(-2)
-                .right(-2)
-                .size(14, 14)
-                .rounded_full()
-                .bg(t.surface)
-                .center()
-                .children(|ui| {
-                    ui.icon(IconName::ChevronDown).size(12);
-                });
-            Some(ui.with_theme(
-                Theme {
-                    control_height: size,
-                    ..t
-                },
-                |ui| {
-                    ui.button("")
-                        .link()
-                        .absolute()
-                        .inset(0)
-                        .aria_label(tr.rail_switch_account)
-                        .tooltip(format_args!(
-                            "{} {account} · {}",
-                            tr.account, tr.rail_switch_account
-                        ))
-                        .response()
-                },
-            ))
-        });
+    let name = if avatar.is_some() || account == 0 {
+        tr.rail_me.to_owned()
+    } else {
+        account.to_string()
+    };
+    let trigger = ui.row().size(size, size).center().children(|ui| {
+        chat.preferences
+            .reading()
+            .avatar_shape
+            .show(ui, &name, 0x2f9eb4, size, avatar.as_ref());
+        if accounts.len() == 1 {
+            return None;
+        }
+        ui.row()
+            .absolute()
+            .bottom(-2)
+            .right(-2)
+            .size(14, 14)
+            .rounded_full()
+            .bg(t.surface)
+            .center()
+            .children(|ui| {
+                ui.icon(IconName::ChevronDown).size(12);
+            });
+        Some(ui.with_theme(
+            Theme {
+                control_height: size,
+                ..t
+            },
+            |ui| {
+                ui.button("")
+                    .link()
+                    .absolute()
+                    .inset(0)
+                    .aria_label(tr.rail_switch_account)
+                    .tooltip(format_args!(
+                        "{} {account} · {}",
+                        tr.account, tr.rail_switch_account
+                    ))
+                    .response()
+            },
+        ))
+    });
     let Some(trigger) = trigger else {
         return false;
     };

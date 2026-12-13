@@ -340,9 +340,26 @@ fn avatar_opt_out_survives_restart_and_does_not_disable_demo_pictures() {
     assert!(h.app.chat.bridge.as_ref().unwrap().avatars.enabled());
     h.shortcut(Shortcut::command(','));
     h.settle();
+    h.click(Role::ComboBox, "头像形状");
+    h.settle();
+    h.click(Role::ListBoxOption, "圆角矩形");
+    h.settle();
     h.click(Role::Switch, "加载可见头像");
     h.click(Role::Button, "完成");
-    assert!(!start().app.chat.bridge.as_ref().unwrap().avatars.enabled());
+    let restarted = start();
+    assert!(
+        !restarted
+            .app
+            .chat
+            .bridge
+            .as_ref()
+            .unwrap()
+            .avatars
+            .enabled()
+    );
+    assert!(
+        restarted.app.chat.preferences.reading().avatar_shape == crate::shell::AvatarShape::Rounded
+    );
     let mut demo = Chat::default();
     storage::bind(&mut demo, Some(dir.clone()), false);
     let room = demo.room();

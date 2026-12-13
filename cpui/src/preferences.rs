@@ -129,6 +129,7 @@ impl Density {
 #[serde(default, deny_unknown_fields)]
 pub struct Reading {
     pub density: Density,
+    pub avatar_shape: shell::AvatarShape,
     pub merge: bool,
     pub extra_gap: u8,
     pub disable_links: bool,

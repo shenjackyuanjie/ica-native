@@ -25,6 +25,23 @@ pub fn lookup(bridge: Option<&Bridge>, account: usize, id: i64, group: bool) -> 
     }
 }
 
+/// 已有会话须校验本地键与远端身份的绑定，通讯录则可以没有会话。
+pub fn for_room(
+    bridge: Option<&Bridge>,
+    prefs: &crate::preferences::Preferences,
+    room: &crate::model::Room,
+    sender: Option<i64>,
+) -> Option<Bitmap> {
+    if prefs.hide_avatars || bridge.is_some_and(|b| !b.can_dispatch(room)) {
+        return None;
+    }
+    match sender {
+        Some(id) if id > 0 => lookup(bridge, room.account, id, false),
+        Some(_) => None,
+        None => lookup(bridge, room.account, room.remote_id, room.group),
+    }
+}
+
 const MAX_ACTIVE: usize = 3;
 const MAX_CACHE: usize = 192;
 const MAX_BYTES: usize = 1024 * 1024;
