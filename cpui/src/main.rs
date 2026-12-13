@@ -16,6 +16,7 @@ mod gallery;
 mod group_editor;
 mod groups;
 mod history;
+mod i18n;
 #[allow(dead_code, unused_imports)]
 #[path = "../../src/ica/mod.rs"]
 mod ica;

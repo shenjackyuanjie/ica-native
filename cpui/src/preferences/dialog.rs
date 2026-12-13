@@ -18,6 +18,7 @@ pub struct Editor {
 
 /// 对话框放在侧栏之外，缩放预览跨过窄屏断点后仍可操作。
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let tr = crate::i18n::text(ui);
     if ui.shortcut_pressed(Shortcut::command(',')) {
         ui.open_dialog(DIALOG);
     }
@@ -35,7 +36,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let before = editor.draft.display;
     let save = ui
         .dialog(DIALOG)
-        .title("偏好设置")
+        .title(tr.preferences_title)
         .children(|ui| editor.show(ui, chat.preferences.store.warning));
     if save == Some(true) {
         let settings = editor.draft;
@@ -57,15 +58,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 
 impl Editor {
     fn show(&mut self, ui: &mut Ui<'_>, warning: Option<&str>) -> bool {
+        let tr = crate::i18n::text(ui);
         let height = (ui.window_size().1 - 144.0).clamp(218.0, 398.0);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
             ui.segmented(&mut self.page)
                 .w_fill()
-                .aria_label("偏好分类")
+                .aria_label(tr.preferences_categories)
                 .children(|g| {
-                    g.item(Page::General, "常用");
-                    g.item(Page::Display, "外观");
-                    g.item(Page::Chat, "消息");
+                    g.item(Page::General, tr.preferences_page_general);
+                    g.item(Page::Display, tr.preferences_page_display);
+                    g.item(Page::Chat, tr.messages);
                 });
             if let Some(warning) = warning {
                 ui.text(warning).text_sm();
@@ -76,27 +78,29 @@ impl Editor {
                 Page::Chat => self.chat(ui),
             });
             ui.row().w_fill().gap(6).items_center().children(|ui| {
-                if ui.button("恢复默认").ghost().clicked() {
+                if ui.button(tr.preferences_reset).ghost().clicked() {
                     self.draft = Settings::default();
                     self.avatars = self.avatars.map(|_| false);
                 }
                 ui.spacer();
-                if ui.button("取消").ghost().clicked() {
+                if ui.button(tr.preferences_cancel).ghost().clicked() {
                     ui.close_dialog(DIALOG);
                 }
-                ui.button("完成").primary().clicked()
+                ui.button(tr.preferences_done).primary().clicked()
             })
         })
     }
 
     fn general(&mut self, ui: &mut Ui<'_>) {
+        let tr = crate::i18n::text(ui);
         let s = &mut self.draft;
         ui.row().w_fill().items_center().gap(12).children(|ui| {
-            ui.text("控件语言 / Language").font_medium();
+            ui.text(tr.preferences_language_label).font_medium();
+            ui.spacer();
             ui.select(
                 &mut s.lang,
                 &[
-                    (Language::Config, "跟随配置"),
+                    (Language::Config, tr.preferences_language_config),
                     (Language::Simplified, "简体中文"),
                     (Language::Traditional, "繁體中文"),
                     (Language::English, "English"),
@@ -104,100 +108,98 @@ impl Editor {
                     (Language::Korean, "한국어"),
                 ],
             )
-            .w_fill()
-            .aria_label("控件语言")
-            .tooltip("用于清除按钮、编辑菜单等内置控件。未配置 lang 时默认简体中文。");
+            .w(156)
+            .aria_label(tr.preferences_language_aria)
+            .tooltip(tr.preferences_language_hint);
         });
-        ui.text("界面缩放").font_medium();
+        ui.text(tr.preferences_zoom).font_medium();
         ui.segmented(&mut s.display.zoom)
             .w_fill()
-            .aria_label("界面缩放")
+            .aria_label(tr.preferences_zoom)
             .children(|g| {
                 g.item(Zoom::Small, "90%");
                 g.item(Zoom::Normal, "100%");
                 g.item(Zoom::Large, "110%");
             });
         let mut rail = !s.hide_rail;
-        if ui.switch(&mut rail, "显示聊天分组栏").changed() {
+        if ui.switch(&mut rail, tr.preferences_show_rail).changed() {
             s.hide_rail = !rail;
         }
         let mut badges = !s.hide_badges;
-        if ui.switch(&mut badges, "显示分组未读徽标").changed() {
+        if ui.switch(&mut badges, tr.preferences_show_badges).changed() {
             s.hide_badges = !badges;
         }
-        ui.switch(&mut s.hide_previews, "隐藏会话预览");
-        ui.text("会话列表不显示消息和草稿正文。").muted().text_sm();
-        ui.switch(&mut s.hide_images, "隐藏聊天图片");
+        ui.switch(&mut s.hide_previews, tr.preferences_hide_previews);
+        ui.text(tr.preferences_hide_previews_hint).muted().text_sm();
+        ui.switch(&mut s.hide_images, tr.preferences_hide_images);
         if let Some(avatars) = &mut self.avatars {
-            ui.switch(avatars, "加载可见头像");
-            ui.text("仅本次运行。向 QQ 官方服务请求用户和群头像，关闭后清空缓存。")
-                .muted()
-                .text_sm();
+            ui.switch(avatars, tr.preferences_avatars);
+            ui.text(tr.preferences_avatars_hint).muted().text_sm();
         }
     }
 
     fn display(&mut self, ui: &mut Ui<'_>) {
+        let tr = crate::i18n::text(ui);
         let d = &mut self.draft.display;
-        ui.text("主题").font_medium();
+        ui.text(tr.preferences_theme).font_medium();
         ui.segmented(&mut d.dark)
             .w_fill()
-            .aria_label("主题")
+            .aria_label(tr.preferences_theme)
             .children(|g| {
-                g.item(false, "浅色");
-                g.item(true, "深色");
+                g.item(false, tr.preferences_theme_light);
+                g.item(true, tr.preferences_theme_dark);
             });
-        ui.text("字号").font_medium();
+        ui.text(tr.preferences_font).font_medium();
         ui.segmented(&mut d.font)
             .w_fill()
-            .aria_label("字号")
+            .aria_label(tr.preferences_font)
             .children(|g| {
-                g.item(Font::System, "跟随系统");
-                g.item(Font::Normal, "标准");
-                g.item(Font::Large, "较大");
+                g.item(Font::System, tr.preferences_font_system);
+                g.item(Font::Normal, tr.preferences_font_normal);
+                g.item(Font::Large, tr.preferences_font_large);
             });
-        ui.text("聊天密度").font_medium();
+        ui.text(tr.preferences_density).font_medium();
         ui.segmented(&mut self.draft.compact)
             .w_fill()
-            .aria_label("聊天密度")
+            .aria_label(tr.preferences_density)
             .children(|g| {
-                g.item(false, "舒适");
-                g.item(true, "紧凑");
+                g.item(false, tr.preferences_density_comfortable);
+                g.item(true, tr.preferences_density_compact);
             });
-        ui.switch(&mut d.reduce_motion, "减少界面动效");
+        ui.switch(&mut d.reduce_motion, tr.preferences_reduce_motion);
     }
 
     fn chat(&mut self, ui: &mut Ui<'_>) {
+        let tr = crate::i18n::text(ui);
         let s = &mut self.draft;
-        ui.text("发送快捷键").font_medium();
+        ui.text(tr.send_shortcut).font_medium();
         ui.segmented(&mut s.send_key)
             .w_fill()
-            .aria_label("发送快捷键")
+            .aria_label(tr.send_shortcut)
             .children(|g| {
                 g.item(SendKey::Enter, "Enter");
                 g.item(SendKey::CtrlEnter, "Ctrl+Enter");
                 g.item(SendKey::ShiftEnter, "Shift+Enter");
             });
         ui.text(if s.send_key == SendKey::Enter {
-            "Shift + Enter 换行"
+            tr.preferences_send_hint_shift_enter
         } else {
-            "Enter 换行"
+            tr.preferences_send_hint_enter
         })
         .muted()
         .text_sm();
-        ui.text("新消息提醒").font_medium();
+        ui.text(tr.preferences_alerts).font_medium();
         ui.segmented(&mut s.alerts)
             .w_fill()
-            .aria_label("新消息提醒")
+            .aria_label(tr.preferences_alerts)
             .children(|g| {
-                g.item(Alerts::Off, "关闭");
-                g.item(Alerts::Direct, "仅私聊");
-                g.item(Alerts::All, "全部");
+                g.item(Alerts::Off, tr.preferences_alerts_off);
+                g.item(Alerts::Direct, tr.preferences_alerts_direct);
+                g.item(Alerts::All, tr.preferences_alerts_all);
             });
         if s.alerts != Alerts::Off {
-            ui.switch(&mut s.quiet_nights, "夜间免打扰 · 22:00–08:00");
-            ui.text("前台提示条数，后台提醒窗口。已静音会话除外。")
-                .muted()
-                .text_sm();
+            ui.switch(&mut s.quiet_nights, tr.preferences_quiet_nights);
+            ui.text(tr.preferences_quiet_nights_hint).muted().text_sm();
         }
     }
 }

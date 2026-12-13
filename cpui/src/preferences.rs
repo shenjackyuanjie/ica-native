@@ -245,7 +245,7 @@ pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
         let count = std::mem::take(&mut p.pending);
         if count > 0 {
             if ui.window_focused() {
-                ui.toast(format!("收到 {count} 条新消息"));
+                ui.toast(crate::i18n::text(ui).message_count(count));
             } else {
                 ui.request_attention(Attention::Informational);
             }
@@ -254,12 +254,13 @@ pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 pub fn button(ui: &mut Ui<'_>) {
+    let tr = crate::i18n::text(ui);
     if ui
-        .button("偏好设置")
+        .button(tr.preferences_title)
         .ghost()
         .icon(IconName::Settings)
         .icon_only()
-        .tooltip("偏好设置 · Ctrl+,")
+        .tooltip(tr.preferences_button_tooltip)
         .clicked()
     {
         ui.open_dialog(DIALOG);

@@ -29,6 +29,7 @@ pub fn shortcut(ui: &Ui<'_>, chat: &Chat) -> Option<usize> {
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
+    let tr = crate::i18n::text(ui);
     let t = ui.theme();
     let base = if t.is_dark() {
         Color::hex(0x101318)
@@ -55,9 +56,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
             .show(|ui, index| {
                 let filter = category(index);
                 let (label, icon) = match filter {
-                    Filter::All => ("All Chats", IconName::MessageCircle),
-                    Filter::Group => ("Group", IconName::Users),
-                    Filter::Private => ("Private", IconName::User),
+                    Filter::All => (tr.rail_all_chats, IconName::MessageCircle),
+                    Filter::Group => (tr.rail_group, IconName::Users),
+                    Filter::Private => (tr.rail_private, IconName::User),
                     Filter::Custom(i) => (groups[i].name.as_str(), IconName::Folder),
                 };
                 let unread = chat.groups.unread(account, &chat.rooms, filter);
@@ -73,15 +74,19 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
                         if !groups[i].include_all_personal || room.group {
                             let member = groups[i].rooms.contains(&room.remote_id);
                             let action = if member {
-                                "移出当前会话"
+                                tr.rail_remove_room
                             } else {
-                                "加入当前会话"
+                                tr.rail_add_room
                             };
                             if ui.menu_item(action).clicked() {
                                 toggle = Some(i);
                             }
                         }
-                        if ui.menu_item("编辑分组").icon(IconName::Edit).clicked() {
+                        if ui
+                            .menu_item(tr.rail_edit_group)
+                            .icon(IconName::Edit)
+                            .clicked()
+                        {
                             edit = Some(i);
                         }
                     });
@@ -94,7 +99,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
             ui.set_top_row(&list, 0, 0);
         }
         ui.row().w_fill().mx(12).h(1).bg(t.border);
-        if item(ui, "Edit", IconName::Edit, false, 0).clicked() {
+        if item(ui, tr.rail_edit, IconName::Edit, false, 0).clicked() {
             group_editor::open(chat);
         } else if let Some(i) = edit {
             group_editor::open_at(chat, account, i);
@@ -102,7 +107,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
         if let Some(index) = toggle {
             match chat.groups.toggle(account, index, chat.room().remote_id) {
                 Ok(()) => {
-                    ui.toast("已更新本地分组").success();
+                    ui.toast(tr.shell_group_updated).success();
                 }
                 Err(message) => {
                     ui.toast(message).warning();
@@ -117,6 +122,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
 }
 
 fn item(ui: &mut Ui<'_>, label: &str, icon: IconName, selected: bool, count: usize) -> Response {
+    let tr = crate::i18n::text(ui);
     let t = ui.theme();
     let active = if t.is_dark() {
         Color::hex(0x4fd5e6)
@@ -180,9 +186,9 @@ fn item(ui: &mut Ui<'_>, label: &str, icon: IconName, selected: bool, count: usi
                 |ui| {
                     let hit = ui.button("").link().absolute().inset(0).aria_label(label);
                     if icon == IconName::Edit {
-                        hit.tooltip("编辑分组").response()
+                        hit.tooltip(tr.rail_edit_group).response()
                     } else {
-                        hit.aria_description(format_args!("{count} 条未读"))
+                        hit.aria_description(format_args!("{count} {}", tr.unread_suffix))
                             .tooltip(label)
                             .response()
                     }
@@ -192,6 +198,7 @@ fn item(ui: &mut Ui<'_>, label: &str, icon: IconName, selected: bool, count: usi
 }
 
 pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
+    let tr = crate::i18n::text(ui);
     let account = chat.room().account;
     let mut accounts = BTreeMap::new();
     for (i, room) in chat.rooms.iter().enumerate() {
@@ -207,7 +214,7 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
         .rounded_full()
         .children(|ui| {
             let name = if account == 0 {
-                "我".to_owned()
+                tr.rail_me.to_owned()
             } else {
                 account.to_string()
             };
@@ -239,8 +246,11 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
                         .link()
                         .absolute()
                         .inset(0)
-                        .aria_label("切换账号")
-                        .tooltip(format_args!("账号 {account} · 切换账号"))
+                        .aria_label(tr.rail_switch_account)
+                        .tooltip(format_args!(
+                            "{} {account} · {}",
+                            tr.account, tr.rail_switch_account
+                        ))
                         .response()
                 },
             ))
@@ -252,7 +262,7 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
     ui.dropdown_menu(&trigger).children(|ui| {
         for (number, index) in accounts {
             if ui
-                .menu_item(format_args!("账号 {number}"))
+                .menu_item(format_args!("{} {number}", tr.account))
                 .when(number == account, |item| item.icon(IconName::Check))
                 .clicked()
                 && number != account

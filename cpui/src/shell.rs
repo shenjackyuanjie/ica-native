@@ -76,6 +76,7 @@ pub fn avatar(ui: &mut Ui<'_>, label: &str, color: u32, size: f32) {
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let tr = crate::i18n::text(ui);
     let width = ui.window_size().0;
     let narrow = width < 720.0;
     let search = ui.shortcut_pressed(Shortcut::command('k'));
@@ -89,7 +90,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         ui.column().fill().center().gap(10).muted().children(|ui| {
             ui.icon(IconName::MessageCircle).size(36);
             ui.text(&chat.status);
-            if !chat.accounts().is_empty() && ui.button("通讯录").icon(IconName::Users).clicked()
+            if !chat.accounts().is_empty()
+                && ui.button(tr.shell_contacts).icon(IconName::Users).clicked()
             {
                 directory::open(chat);
             }
@@ -143,20 +145,21 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool, has_rail: bool) {
+    let tr = crate::i18n::text(ui);
     ui.row().w_fill().h(62).pl(18).pr(14).gap(7).children(|ui| {
         if !has_rail {
             reset |= rail::account_button(ui, chat, 32.);
         }
         let account = chat.room().account;
         let (title, size) = match chat.groups.selected(account) {
-            Filter::All => ("消息", 21),
-            Filter::Group => ("群聊", 21),
-            Filter::Private => ("私聊", 21),
+            Filter::All => (tr.messages, 21),
+            Filter::Group => (tr.room_group, 21),
+            Filter::Private => (tr.room_private, 21),
             Filter::Custom(i) => (
                 chat.groups
                     .custom(account)
                     .get(i)
-                    .map_or("消息", |g| g.name.as_str()),
+                    .map_or(tr.messages, |g| g.name.as_str()),
                 18,
             ),
         };
@@ -166,19 +169,19 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
             .font_bold()
             .w_fill();
         if ui
-            .button("通讯录")
+            .button(tr.shell_contacts)
             .icon(IconName::Users)
             .icon_only()
             .ghost()
-            .tooltip("通讯录 · Ctrl+Shift+C")
+            .tooltip(tr.shell_contacts_tooltip)
             .clicked()
         {
             directory::open(chat);
         }
         let (icon, hint) = if chat.dark {
-            (IconName::Sun, "切换到浅色")
+            (IconName::Sun, tr.shell_theme_light)
         } else {
-            (IconName::Moon, "切换到深色")
+            (IconName::Moon, tr.shell_theme_dark)
         };
         if ui
             .button(hint)
@@ -207,17 +210,17 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
         let search = ui
             .text_input(&mut shell.query)
             .icon(IconName::Search)
-            .placeholder("搜索会话")
-            .aria_label("搜索会话")
+            .placeholder(tr.shell_search)
+            .aria_label(tr.shell_search)
             .clearable()
             .h(36)
-            .tooltip("按名称或 ID 搜索会话 · Ctrl+K")
+            .tooltip(tr.shell_search_tooltip)
             .response();
         if focus_search {
             ui.focus(&search);
         }
         reset |= search.changed();
-        let toggle = ui.button("未读").tooltip("只看未读会话");
+        let toggle = ui.button(tr.shell_unread).tooltip(tr.shell_unread_tooltip);
         let toggle = if shell.unread_only {
             toggle.primary()
         } else {
@@ -234,9 +237,9 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
 
     if chat.rooms.iter().any(|r| r.account == account && r.hidden) {
         let title = if shell.show_hidden {
-            "返回会话"
+            tr.shell_hidden_back
         } else {
-            "已隐藏会话"
+            tr.shell_hidden_title
         };
         ui.row().w_fill().px(14).pb(5).children(|ui| {
             if ui
@@ -266,15 +269,15 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
             ui.icon(IconName::Inbox).size(30);
             let has_query = !shell.query.trim().is_empty();
             if shell.unread_only && !has_query {
-                ui.text("没有未读消息");
+                ui.text(tr.shell_empty_unread);
             } else {
-                ui.text("未找到匹配的会话");
+                ui.text(tr.shell_empty_search);
             }
             if (has_query
                 || shell.unread_only
                 || shell.show_hidden
                 || chat.groups.selected(account) != Filter::All)
-                && ui.button("显示全部会话").ghost().clicked()
+                && ui.button(tr.shell_show_all).ghost().clicked()
             {
                 shell.query.clear();
                 shell.unread_only = false;
@@ -351,6 +354,7 @@ fn visible_rooms(chat: &Chat) -> Vec<usize> {
 
 /// 会话导航不跳出当前账号、分组或搜索结果。避免在输入法上屏帧切房。
 fn navigate(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let tr = crate::i18n::text(ui);
     if !ui.window_focused()
         || !ui.input().preedit.is_empty()
         || !ui.input().text.is_empty()
@@ -384,7 +388,7 @@ fn navigate(ui: &mut Ui<'_>, chat: &mut Chat) {
                 .copied()
                 .find(|&i| chat.rooms[i].priority == priority && chat.rooms[i].unread > 0)
         }) else {
-            ui.toast("当前筛选下没有未读会话");
+            ui.toast(tr.shell_no_unread);
             return;
         };
         index
@@ -445,6 +449,7 @@ fn counter(ui: &mut Ui<'_>, count: usize, muted: bool) {
 }
 
 fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Response {
+    let tr = crate::i18n::text(ui);
     let room = &chat.rooms[index];
     let selected = index == chat.selected;
     let hide_previews = chat.preferences.hide_previews;
@@ -512,23 +517,27 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
                         ui.row().w_fill().gap(5).h(20).children(|ui| {
                             let draft = !selected && !room.draft.is_empty();
                             if draft {
-                                ui.text("草稿").text_color(t.danger).text_sm();
+                                ui.text(tr.shell_draft).text_color(t.danger).text_sm();
                             }
                             if room.unread > 0
                                 && (room.at_me || room.at_all && !chat.groups.mute_all)
                             {
-                                ui.text(if room.at_me { "@我" } else { "@全体" })
-                                    .text_sm()
-                                    .text_color(t.danger);
+                                ui.text(if room.at_me {
+                                    tr.shell_at_me
+                                } else {
+                                    tr.shell_at_all
+                                })
+                                .text_sm()
+                                .text_color(t.danger);
                             }
                             let summary = if hide_previews {
-                                room_kind(room).to_owned()
+                                room_kind(room, tr).to_owned()
                             } else if draft && room.draft.text.trim().is_empty() {
-                                "[附件]".to_owned()
+                                tr.shell_attachment.to_owned()
                             } else if draft {
                                 excerpt(&room.draft.text)
                             } else {
-                                preview(room)
+                                preview(room, tr)
                             };
                             ui.text(summary).truncate().muted().text_size(13).w_fill();
                             if room.unread > 0 {
@@ -549,7 +558,7 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
                         .absolute()
                         .inset(0)
                         .aria_label(&room.name)
-                        .aria_description(format_args!("{} 条未读", room.unread))
+                        .aria_description(format_args!("{} {}", room.unread, tr.unread_suffix))
                         .response()
                 },
             )
@@ -564,7 +573,7 @@ fn excerpt(text: &str) -> String {
         .collect()
 }
 
-fn preview(room: &Room) -> String {
+fn preview(room: &Room, tr: &crate::i18n::Text) -> String {
     let Some(last) = room.messages.last() else {
         return excerpt(&room.subtitle);
     };
@@ -574,22 +583,28 @@ fn preview(room: &Room) -> String {
         String::new()
     };
     if last.images.len() > 1 {
-        s.push_str(&format!("[{} 张图片] ", last.images.len()));
+        s.push_str(&format!("[{} {}] ", last.images.len(), tr.images_suffix));
     } else if !last.images.is_empty() {
-        s.push_str("[图片] ");
+        s.push_str(tr.image);
+        s.push(' ');
     }
     if let Some(file) = &last.file {
-        s.push_str(&format!("[文件] {} ", excerpt(file)));
+        s.push_str(&format!("{} {} ", tr.file, excerpt(file)));
     }
     s.push_str(&excerpt(&last.text));
     s
 }
 
-fn room_kind(room: &Room) -> &'static str {
-    if room.group { "群聊" } else { "私聊" }
+fn room_kind(room: &Room, tr: &crate::i18n::Text) -> &'static str {
+    if room.group {
+        tr.room_group
+    } else {
+        tr.room_private
+    }
 }
 
 fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
+    let tr = crate::i18n::text(ui);
     let t = ui.theme();
     ui.row()
         .w_fill()
@@ -600,11 +615,11 @@ fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
         .children(|ui| {
             if narrow
                 && ui
-                    .button("返回会话列表")
+                    .button(tr.shell_back_to_list)
                     .icon(IconName::ArrowLeft)
                     .ghost()
                     .icon_only()
-                    .tooltip("返回会话列表")
+                    .tooltip(tr.shell_back_to_list)
                     .clicked()
             {
                 chat.shell.list_open = true;
@@ -615,7 +630,7 @@ fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
             ui.column().w_fill().gap(3).children(|ui| {
                 ui.text(&room.name).text_size(17).font_semibold().truncate();
                 if chat.bridge.is_some() {
-                    ui.text(room_kind(room)).text_sm().muted();
+                    ui.text(room_kind(room, tr)).text_sm().muted();
                 } else if !room.subtitle.is_empty() {
                     ui.text(&room.subtitle).text_sm().muted().truncate();
                 }
@@ -624,11 +639,11 @@ fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
                 if !windows::detached(ui, chat) {
                     lookup::button(ui, chat);
                     if ui
-                        .button("独立窗口打开")
+                        .button(tr.shell_open_detached)
                         .ghost()
                         .icon(IconName::ExternalLink)
                         .icon_only()
-                        .tooltip("独立窗口打开")
+                        .tooltip(tr.shell_open_detached)
                         .clicked()
                     {
                         windows::open(ui, chat);
@@ -660,10 +675,11 @@ fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
 }
 
 fn demo_menu(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let tr = crate::i18n::text(ui);
     let title = if chat.auto_push {
-        "推送中"
+        tr.shell_auto_push_running
     } else {
-        "离线演示"
+        tr.shell_offline_demo
     };
     let compact = ui.window_size().0 < 520.;
     let button = ui.button(title).ghost();
@@ -680,13 +696,17 @@ fn demo_menu(ui: &mut Ui<'_>, chat: &mut Chat) {
     .response();
     ui.dropdown_menu(&trigger).children(|ui| {
         if ui
-            .menu_item("模拟一条来信")
+            .menu_item(tr.shell_simulate_message)
             .icon(IconName::MessageCircle)
             .clicked()
         {
             chat.simulate();
         }
-        if ui.menu_item("自动推送").checked(chat.auto_push).clicked() {
+        if ui
+            .menu_item(tr.shell_auto_push)
+            .checked(chat.auto_push)
+            .clicked()
+        {
             chat.auto_push = !chat.auto_push;
             ui.request_repaint();
         }

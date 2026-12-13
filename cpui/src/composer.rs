@@ -246,6 +246,7 @@ pub fn height(room: &Room) -> f32 {
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let tr = crate::i18n::text(ui);
     let Some(index) = crate::windows::index(chat, ui.window()) else {
         return;
     };
@@ -253,7 +254,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let offline = chat.bridge.is_none();
     if !offline && chat.rooms[index].account == 0 {
         ui.column().fill().p(16).children(|ui| {
-            ui.text("等待连接到会话…").muted();
+            ui.text(tr.waiting_for_chat).muted();
         });
         return;
     }
@@ -290,8 +291,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         let mut field = ui
                             .textarea(&mut draft.text)
                             .unframed()
-                            .aria_label("消息输入框")
-                            .placeholder("输入消息…")
+                            .aria_label(tr.composer_input_aria)
+                            .placeholder(tr.composer_placeholder)
                             .w_fill()
                             .h_fill();
                         for (span, _) in &draft.tags.spans {
@@ -349,13 +350,14 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 fn previews(ui: &mut Ui<'_>, room: &mut Room, favorites: &mut Favorites) -> bool {
+    let tr = crate::i18n::text(ui);
     let mut focus = false;
     let accent = ui.theme().accent;
     if let Some(editing) = &room.draft.editing {
         let label = if editing.sending {
-            "正在提交编辑重发…"
+            tr.composer_edit_sending
         } else {
-            "正在编辑重发消息 · Esc 取消"
+            tr.composer_edit_hint
         };
         let sending = editing.sending;
         ui.row()
@@ -369,7 +371,8 @@ fn previews(ui: &mut Ui<'_>, room: &mut Room, favorites: &mut Favorites) -> bool
             .children(|ui| {
                 ui.icon(IconName::Edit).text_color(accent);
                 ui.text(label).w_fill().truncate().text_sm();
-                if !sending && toolbar::icon(ui, IconName::Close, "取消编辑").clicked() {
+                if !sending && toolbar::icon(ui, IconName::Close, tr.composer_cancel_edit).clicked()
+                {
                     focus = true;
                 }
             });
@@ -392,7 +395,7 @@ fn previews(ui: &mut Ui<'_>, room: &mut Room, favorites: &mut Favorites) -> bool
             .children(|ui| {
                 ui.icon(IconName::Quote).text_color(accent);
                 let body = if reply.text.is_empty() {
-                    reply.file.as_deref().unwrap_or("[图片]")
+                    reply.file.as_deref().unwrap_or(tr.image)
                 } else {
                     &reply.text
                 };
@@ -405,7 +408,7 @@ fn previews(ui: &mut Ui<'_>, room: &mut Room, favorites: &mut Favorites) -> bool
                 .w_fill()
                 .truncate()
                 .text_sm();
-                focus = toolbar::icon(ui, IconName::Close, "取消回复").clicked();
+                focus = toolbar::icon(ui, IconName::Close, tr.composer_cancel_reply).clicked();
             });
         if focus {
             room.reply = None;

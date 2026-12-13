@@ -100,6 +100,7 @@ impl Position {
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let tr = crate::i18n::text(ui);
     let Some(room_index) = windows::index(chat, ui.window()) else {
         return;
     };
@@ -112,7 +113,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         ui.column().fill().children(|ui| {
             if room.messages.is_empty() {
                 ui.column().fill().center().gap(10).children(|ui| {
-                    ui.text("还没有消息").muted();
+                    ui.text(tr.history_empty).muted();
                     if room.has_older {
                         load = older(ui, room.loading);
                     }
@@ -164,9 +165,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                         load = older(ui, room.loading);
                                     } else {
                                         let label = if index == 0 {
-                                            "已到最早消息"
+                                            tr.history_start
                                         } else {
-                                            "以上是更早的消息"
+                                            tr.history_earlier
                                         };
                                         ui.text(label).muted().text_sm();
                                     }
@@ -224,7 +225,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 fn older(ui: &mut Ui<'_>, loading: bool) -> bool {
-    ui.button("加载更早消息")
+    ui.button(crate::i18n::text(ui).history_load)
         .icon(IconName::ArrowUp)
         .small()
         .ghost()
@@ -234,10 +235,11 @@ fn older(ui: &mut Ui<'_>, loading: bool) -> bool {
 }
 
 fn jump_button(ui: &mut Ui<'_>, unread: usize) -> bool {
+    let tr = crate::i18n::text(ui);
     let label = if unread > 0 {
-        format!("{unread} 条新消息")
+        tr.message_count(unread)
     } else {
-        "回到底部".to_owned()
+        tr.history_bottom.to_owned()
     };
     ui.row()
         .absolute()

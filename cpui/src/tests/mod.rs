@@ -105,7 +105,7 @@ fn narrow_folder_edit_and_account_switch_keep_same_numbered_rooms_apart() {
     h.click(Role::MultilineTextInput, "消息输入框");
     h.type_text("未发草稿");
     h.click(Role::Button, "返回会话列表");
-    h.click(Role::Button, "Edit");
+    h.click(Role::Button, "编辑");
     h.click(Role::Button, "新建分组");
     h.type_text("周末共读");
     assert!(h.find(Role::CheckBox, "南岸读书社").is_none());

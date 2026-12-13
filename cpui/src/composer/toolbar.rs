@@ -13,6 +13,7 @@ pub fn icon(ui: &mut Ui<'_>, symbol: IconName, name: &str) -> Response {
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) -> (bool, bool) {
+    let tr = crate::i18n::text(ui);
     let room = &mut chat.rooms[index];
     let id = room.id;
     let face_key = ("faces", id);
@@ -40,28 +41,28 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
         .items_center()
         .children(|ui| {
             let width = ui.available_width();
-            if icon(ui, IconName::Smile, "插入表情").clicked() {
+            if icon(ui, IconName::Smile, tr.composer_insert_face).clicked() {
                 ui.open_dialog(face_key);
             }
-            if icon(ui, IconName::Image, "添加图片").clicked() {
+            if icon(ui, IconName::Image, tr.composer_add_image).clicked() {
                 attachment::choose(ui, id, true);
             }
-            if icon(ui, IconName::Paperclip, "添加文件").clicked() {
+            if icon(ui, IconName::Paperclip, tr.composer_add_file).clicked() {
                 attachment::choose(ui, id, false);
             }
-            if icon(ui, IconName::Mic, "录制语音 · Ctrl+Shift+R").clicked() {
+            if icon(ui, IconName::Mic, tr.composer_record_voice).clicked() {
                 open_voice = true;
             }
-            if is_group && icon(ui, IconName::AtSign, "@ 群成员").clicked() {
+            if is_group && icon(ui, IconName::AtSign, tr.composer_mention).clicked() {
                 pick = true;
             }
-            let games = icon(ui, IconName::Sparkle, "互动与卡片");
+            let games = icon(ui, IconName::Sparkle, tr.composer_games);
             ui.dropdown_menu(&games)
                 .side(Side::Top)
                 .align(Align::Start)
                 .children(|ui| {
                     if ui
-                        .menu_item("发送 JSON/XML 卡片")
+                        .menu_item(tr.composer_send_card)
                         .icon(IconName::Code)
                         .shortcut(cpui::Shortcut::command('j').shift())
                         .clicked()
@@ -69,20 +70,20 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
                         game_action = Some(0);
                     }
                     ui.menu_separator();
-                    if ui.menu_item("猜拳 · 石头").clicked() {
+                    if ui.menu_item(tr.composer_rps_rock).clicked() {
                         game_action = Some(13);
                     }
-                    if ui.menu_item("猜拳 · 剪刀").clicked() {
+                    if ui.menu_item(tr.composer_rps_scissors).clicked() {
                         game_action = Some(12);
                     }
-                    if ui.menu_item("猜拳 · 布").clicked() {
+                    if ui.menu_item(tr.composer_rps_paper).clicked() {
                         game_action = Some(11);
                     }
                     ui.menu_separator();
-                    if ui.menu_item("掷骰子（随机 1~6）").clicked() {
+                    if ui.menu_item(tr.composer_dice).clicked() {
                         game_action = Some(20);
                     }
-                    if ui.menu_item("窗口抖动").clicked() {
+                    if ui.menu_item(tr.composer_shake).clicked() {
                         game_action = Some(30);
                     }
                 });
@@ -91,31 +92,31 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
             }
             ui.spacer();
             let hint = if is_retry {
-                "点击重试"
+                tr.composer_retry
             } else {
                 match mode {
-                    SendKey::Enter => "Enter 发送   ·   Shift + Enter 换行",
-                    SendKey::CtrlEnter => "Ctrl + Enter 发送   ·   Enter 换行",
-                    SendKey::ShiftEnter => "Shift + Enter 发送   ·   Enter 换行",
+                    SendKey::Enter => tr.composer_hint_enter,
+                    SendKey::CtrlEnter => tr.composer_hint_ctrl_enter,
+                    SendKey::ShiftEnter => tr.composer_hint_shift_enter,
                 }
             };
             if width >= 600.0 {
                 ui.text(hint).text_sm().muted();
             }
             send = ui
-                .button("发送")
+                .button(tr.composer_send)
                 .icon(IconName::Send)
                 .primary()
-                .aria_label("发送消息")
+                .aria_label(tr.composer_send_aria)
                 .disabled(!ready)
                 .tooltip(hint)
                 .clicked();
-            let trigger = icon(ui, IconName::ChevronDown, "发送快捷键");
+            let trigger = icon(ui, IconName::ChevronDown, tr.send_shortcut);
             ui.dropdown_menu(&trigger)
                 .side(Side::Top)
                 .align(Align::End)
                 .children(|ui| {
-                    ui.menu_label("发送快捷键");
+                    ui.menu_label(tr.send_shortcut);
                     for (key, label) in [
                         (SendKey::Enter, "Enter"),
                         (SendKey::CtrlEnter, "Ctrl + Enter"),

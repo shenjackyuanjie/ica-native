@@ -84,12 +84,13 @@ pub fn open_at(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
 
 /// 主窗在子窗存在时让出编辑器；关闭后沿用同一份草稿和锚点。
 pub fn body(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let tr = crate::i18n::text(ui);
     if detached(ui, chat) {
         chat.focus_composer = !chat.shell.list_open;
         ui.column().fill().center().gap(12).children(|ui| {
             ui.icon(IconName::ExternalLink).size(30);
-            ui.text("会话已在独立窗口中打开").muted();
-            if ui.button("前往独立窗口").outline().clicked() {
+            ui.text(tr.windows_detached_hint).muted();
+            if ui.button(tr.windows_go_detached).outline().clicked() {
                 open(ui, chat);
             }
         });
@@ -99,6 +100,7 @@ pub fn body(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let tr = crate::i18n::text(ui);
     let Some(index) = index(chat, ui.window()) else {
         ui.close_window();
         return;
@@ -117,18 +119,22 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 shell::room_avatar(ui, chat, room, 36.0);
                 ui.column().w_fill().gap(3).children(|ui| {
                     ui.text(&room.name).font_semibold().truncate();
-                    ui.text(if room.group { "群聊" } else { "私聊" })
-                        .text_sm()
-                        .muted();
+                    ui.text(if room.group {
+                        tr.room_group
+                    } else {
+                        tr.room_private
+                    })
+                    .text_sm()
+                    .muted();
                 });
                 lookup::button(ui, chat);
                 shell::options(ui, chat, index);
                 if ui
-                    .button("收回主窗口")
+                    .button(tr.windows_merge_main)
                     .ghost()
                     .icon(IconName::PanelRight)
                     .icon_only()
-                    .tooltip("收回主窗口")
+                    .tooltip(tr.windows_merge_main)
                     .clicked()
                 {
                     ui.close_window();

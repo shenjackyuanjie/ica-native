@@ -32,7 +32,7 @@ fn hiding_previews_survives_narrow_search_and_keeps_the_draft() {
     let mut h = Harness::with(Setup::new().size(760, 600), app);
     h.get(Role::Label, "会议摘要");
     h.get(Role::Label, "待确认的草稿");
-    assert!(h.find(Role::Button, "All Chats").is_none());
+    assert!(h.find(Role::Button, "全部").is_none());
     h.click(Role::Button, "偏好设置");
     h.click(Role::Switch, "显示聊天分组栏");
     h.click(Role::Switch, "隐藏会话预览");
@@ -43,7 +43,7 @@ fn hiding_previews_survives_narrow_search_and_keeps_the_draft() {
     assert_eq!(h.ctx.zoom(), 1.0);
     h.click(Role::Button, "完成");
     h.shortcut(Shortcut::command('k'));
-    h.get(Role::Button, "All Chats");
+    h.get(Role::Button, "全部");
     h.type_text("项目");
     h.get(Role::Button, "项目动态");
     assert!(h.find(Role::Button, "其他").is_none());
@@ -128,27 +128,27 @@ fn language_override_survives_restart_and_can_follow_the_bridge_config_again() {
         };
         Harness::with(Setup::new().size(920, 680), app)
     };
-    let select = |h: &mut Harness<App>, language: &str| {
+    let select = |h: &mut Harness<App>, label: &str, language: &str, done: &str| {
         h.shortcut(Shortcut::command(','));
         h.settle();
-        h.click(Role::ComboBox, "控件语言");
+        h.click(Role::ComboBox, label);
         h.settle();
         h.click(Role::ListBoxOption, language);
         h.settle();
-        h.click(Role::Button, "完成");
+        h.click(Role::Button, done);
         h.settle();
     };
     let mut h = start();
     assert_eq!(h.ctx.locale(), cpui::Locale::ja());
-    select(&mut h, "English");
-    let child = h.click(Role::Button, "独立窗口打开");
+    select(&mut h, "表示言語", "English", "完了");
+    let child = h.click(Role::Button, "Open in a separate window");
     assert_eq!(child.open_windows[0].1.locale, cpui::Locale::en());
 
     let mut h = start();
-    h.click(Role::TextInput, "搜索会话");
+    h.click(Role::TextInput, "Search chats");
     h.type_text("test");
     h.click(Role::Button, "Clear");
-    select(&mut h, "跟随配置");
+    select(&mut h, "Interface language", "Follow config", "Done");
     assert_eq!(h.ctx.locale(), cpui::Locale::ja());
     fs::remove_file(dir.join("bridge.json")).unwrap();
     fs::remove_dir(dir).unwrap();

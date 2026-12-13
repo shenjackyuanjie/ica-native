@@ -77,10 +77,11 @@ impl Lookup {
     }
 
     fn bar(&mut self, ui: &mut Ui<'_>, messages: &[Message]) -> Option<u64> {
+        let tr = crate::i18n::text(ui);
         let input = ui
             .text_input(&mut self.query)
-            .placeholder("正文或文件名")
-            .aria_label("搜索已加载消息")
+            .placeholder(tr.lookup_placeholder)
+            .aria_label(tr.lookup_aria)
             .clearable()
             .w_fill()
             .h(34)
@@ -95,32 +96,32 @@ impl Lookup {
                 .tabular_nums(true)
                 .text_sm();
         } else if !self.query.trim().is_empty() {
-            ui.text("无匹配").muted().text_sm();
+            ui.text(tr.lookup_no_match).muted().text_sm();
         }
 
         let previous = ui
-            .button("上一条匹配")
+            .button(tr.lookup_previous)
             .icon(IconName::ArrowUp)
             .icon_only()
             .ghost()
             .small()
-            .tooltip("上一条匹配 · Enter")
+            .tooltip(tr.lookup_previous_tooltip)
             .disabled(count == 0)
             .clicked();
         let next = ui
-            .button("下一条匹配")
+            .button(tr.lookup_next)
             .icon(IconName::ArrowDown)
             .icon_only()
             .ghost()
             .small()
-            .tooltip("下一条匹配 · Shift+Enter")
+            .tooltip(tr.lookup_next_tooltip)
             .disabled(count == 0)
             .clicked();
         if ui
-            .button("高级检索与漫游")
+            .button(tr.lookup_tools)
             .outline()
             .small()
-            .tooltip("服务端检索 / 全局 / 按发送者 / 历史漫游 · Ctrl+Shift+H")
+            .tooltip(tr.lookup_tools_tooltip)
             .clicked()
         {
             self.tools_open = true;
@@ -130,12 +131,12 @@ impl Lookup {
             }
         }
         if ui
-            .button("关闭搜索")
+            .button(tr.lookup_close)
             .icon(IconName::Close)
             .icon_only()
             .ghost()
             .small()
-            .tooltip("关闭搜索")
+            .tooltip(tr.lookup_close)
             .clicked()
             || (input.focused() && ui.key_pressed(Key::Escape) && ui.take_key(Key::Escape))
         {
@@ -242,12 +243,13 @@ pub fn on_reset(chat: &mut Chat, account: usize, _removed: bool) {
 }
 
 pub fn button(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let tr = crate::i18n::text(ui);
     if ui
-        .button("搜索聊天记录")
+        .button(tr.lookup_button)
         .icon(IconName::Search)
         .icon_only()
         .ghost()
-        .tooltip("搜索已加载消息 · Ctrl+F")
+        .tooltip(tr.lookup_button_tooltip)
         .clicked()
         && let Some(index) = windows::index(chat, ui.window())
     {
@@ -256,6 +258,7 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
+    let tr = crate::i18n::text(ui);
     let Some(index) = windows::index(chat, ui.window()) else {
         return false;
     };
@@ -276,7 +279,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
     let room = &mut chat.rooms[index];
     let compact = ui.available_width() < 560.0;
     let surface = ui.theme().surface;
-    let scope = "仅搜索本会话已加载消息";
+    let scope = tr.lookup_scope;
     let target = ui.key(("lookup", room.id), |ui| {
         ui.column()
             .w_fill()

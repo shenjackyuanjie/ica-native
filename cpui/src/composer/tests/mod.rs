@@ -10,6 +10,7 @@ struct Editor {
 
 impl App for Editor {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        crate::preferences::sync(ui, &mut self.chat);
         // 同帧内存剪贴板，Harness 不运行原生宿主，不接触系统剪贴板。
         if let Some(image) = &self.clipboard {
             ui.copy_image(image.clone());

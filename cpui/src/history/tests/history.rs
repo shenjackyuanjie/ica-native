@@ -7,6 +7,7 @@ struct Timeline(Chat);
 
 impl App for Timeline {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        crate::preferences::sync(ui, &mut self.0);
         super::show(ui, &mut self.0);
     }
 }
