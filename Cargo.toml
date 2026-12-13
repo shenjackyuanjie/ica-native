@@ -40,7 +40,7 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 toml = "1.1"
 
-rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", rev = "f469abdd6bd1ee05ba16ad2ad24c32279a9a7090", default-features = false, features = [
+rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", rev = "d29a1b9b24b31438eace011b4797c685fc33848a", default-features = false, features = [
     "async",
     "rustls-tls-native-roots",
 ] }
