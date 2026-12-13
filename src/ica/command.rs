@@ -506,13 +506,11 @@ pub fn emit_ui_event(
 
 /// 把 socket 载荷统一转成 JSON。
 ///
-/// 文本载荷保持数组形状；二进制载荷按字节数组存放，与 Bridge 的二进制事件约定一致；
-/// 其余类型（如空载荷）归一为 `Null`，让上层可以用同一种方式取值。
+/// 文本载荷保持数组形状；二进制载荷按字节数组存放，与 Bridge 的二进制事件约定一致。
 pub fn payload_to_json(payload: &Payload) -> JsonValue {
     match payload {
         Payload::Text(values) => JsonValue::Array(values.clone()),
         Payload::Binary(bytes) => json!(bytes.to_vec()),
-        _ => JsonValue::Null,
     }
 }
 
