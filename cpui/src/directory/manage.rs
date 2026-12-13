@@ -149,6 +149,13 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
     let mut mention = false;
     let mut direct = false;
     ui.scroll().fill().gap(6).children(|ui| {
+        crate::shell::avatar_image(
+            ui,
+            m.name(),
+            room.color,
+            48.,
+            chat.avatar(room.account, id, false),
+        );
         ui.text(format!(
             "{} · {}",
             m.name(),

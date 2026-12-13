@@ -27,6 +27,7 @@ Co-authored-by: <模型标识> <模型标识@厂商域名>
 | GPT-6.2 Sol | `gpt-6.2-sol <gpt-6.2-sol@openai.com>` |
 | GPT-6.2 Astra | `gpt-6.2-astra <gpt-6.2-astra@openai.com>` |
 | GPT-6.3 Astra | `gpt-6.3-astra <gpt-6.3-astra@openai.com>` |
+| GPT Image 2 Codex | `gpt-image-2-codex <gpt-image-2-codex@openai.com>` |
 | Claude Opus 4.7 | `claude-opus-4-7 <claude-opus-4-7@anthropic.com>` |
 | Claude Opus 5.5 | `claude-opus-5-5 <claude-opus-5-5@anthropic.com>` |
 | DeepSeek Flash | `deepseek-flash <deepseek-flash@deepseek.com>` |

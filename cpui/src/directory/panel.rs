@@ -566,9 +566,18 @@ impl Panel {
                         short(m.name()),
                         m.id
                     );
-                    if ui.button(title).ghost().w_fill().clicked() {
-                        self.selected = Some(m.id);
-                    }
+                    ui.row().fill().items_center().gap(4).children(|ui| {
+                        crate::shell::avatar_image(
+                            ui,
+                            m.name(),
+                            0x4789af,
+                            28.,
+                            chat.avatar(key.account, m.id, false),
+                        );
+                        if ui.button(title).ghost().w_fill().clicked() {
+                            self.selected = Some(m.id);
+                        }
+                    });
                 })
             });
         }
@@ -651,6 +660,13 @@ impl Panel {
                 ui.list(range.len()).fill().row_height(42.).show(|ui, i| {
                     let c = rows[range.start + i];
                     ui.row().fill().gap(4).items_center().children(|ui| {
+                        crate::shell::avatar_image(
+                            ui,
+                            &c.name,
+                            0x4789af,
+                            30.,
+                            chat.avatar(self.account, c.remote, self.groups),
+                        );
                         let label = format!("{} · {}", short(&c.name), c.remote.unsigned_abs());
                         if ui
                             .button(label)

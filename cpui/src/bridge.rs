@@ -313,12 +313,11 @@ impl Bridge {
             .local_id)
     }
 
-    pub fn avatar(&self, room: &Room, sender: Option<i64>) -> Option<cpui::Bitmap> {
-        if !self.can_dispatch(room) {
-            return None;
-        }
+    /// 通讯录中的联系人可能还没有本地会话，仍必须属于已确认的登录账号。
+    pub fn avatar(&self, account: usize, remote: i64, group: bool) -> Option<cpui::Bitmap> {
+        self.session(account)?;
         self.avatars
-            .get(&self.runtime, self.wake.clone(), room, sender)
+            .get(&self.runtime, self.wake.clone(), account, remote, group)
     }
 
     pub fn load_forward_picture(

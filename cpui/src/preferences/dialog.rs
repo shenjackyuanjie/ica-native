@@ -13,7 +13,7 @@ enum Page {
 pub struct Editor {
     page: Page,
     pub draft: Settings,
-    avatars: Option<bool>,
+    connected: bool,
 }
 
 /// 对话框放在侧栏之外，缩放预览跨过窄屏断点后仍可操作。
@@ -26,7 +26,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if ui.is_dialog_open(DIALOG) && chat.preferences.editor.is_none() {
         chat.preferences.editor = Some(Editor {
             draft: current,
-            avatars: chat.bridge.as_ref().map(|bridge| bridge.avatars.enabled()),
+            connected: chat.bridge.is_some(),
             ..Editor::default()
         });
     }
@@ -40,9 +40,6 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         .children(|ui| editor.show(ui, chat.preferences.store.warning));
     if save == Some(true) {
         let settings = editor.draft;
-        if let (Some(enabled), Some(bridge)) = (editor.avatars, &chat.bridge) {
-            bridge.avatars.set_enabled(enabled);
-        }
         settings.apply(chat);
         settings.display.apply(ui);
         chat.preferences.store.save(ui, settings);
@@ -80,7 +77,6 @@ impl Editor {
             ui.row().w_fill().gap(6).items_center().children(|ui| {
                 if ui.button(tr.preferences_reset).ghost().clicked() {
                     self.draft = Settings::default();
-                    self.avatars = self.avatars.map(|_| false);
                 }
                 ui.spacer();
                 if ui.button(tr.preferences_cancel).ghost().clicked() {
@@ -132,8 +128,11 @@ impl Editor {
         ui.switch(&mut s.hide_previews, tr.preferences_hide_previews);
         ui.text(tr.preferences_hide_previews_hint).muted().text_sm();
         ui.switch(&mut s.hide_images, tr.preferences_hide_images);
-        if let Some(avatars) = &mut self.avatars {
-            ui.switch(avatars, tr.preferences_avatars);
+        let mut avatars = !s.hide_avatars;
+        if ui.switch(&mut avatars, tr.preferences_avatars).changed() {
+            s.hide_avatars = !avatars;
+        }
+        if self.connected {
             ui.text(tr.preferences_avatars_hint).muted().text_sm();
         }
     }

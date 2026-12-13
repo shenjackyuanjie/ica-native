@@ -310,6 +310,13 @@ impl Chat {
             .is_some_and(|bridge| bridge.send_command(account, command))
     }
 
+    pub fn avatar(&self, account: usize, remote: i64, group: bool) -> Option<cpui::Bitmap> {
+        if self.preferences.hide_avatars {
+            return None;
+        }
+        crate::media::avatars::lookup(self.bridge.as_ref(), account, remote, group)
+    }
+
     pub fn account_uid(&self, account: usize) -> Option<i64> {
         match &self.bridge {
             Some(bridge) => bridge.account_uid(account),

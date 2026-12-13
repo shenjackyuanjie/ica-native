@@ -201,6 +201,9 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
         accounts.entry(room.account).or_insert(i);
     }
     let t = ui.theme();
+    let avatar = chat
+        .account_uid(account)
+        .and_then(|uid| chat.avatar(account, uid, false));
     let gradient = Gradient::linear(145., Color::hex(0x2f9eb4), Color::hex(0x384d99));
     let trigger = ui
         .row()
@@ -209,15 +212,19 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
         .bg_gradient(gradient)
         .rounded_full()
         .children(|ui| {
-            let name = if account == 0 {
-                tr.rail_me.to_owned()
+            if let Some(photo) = &avatar {
+                ui.avatar(tr.rail_me).image(photo).size(size);
             } else {
-                account.to_string()
-            };
-            ui.text(name)
-                .text_color(Color::hex(0xffffff))
-                .text_size(16)
-                .font_semibold();
+                let name = if account == 0 {
+                    tr.rail_me.to_owned()
+                } else {
+                    account.to_string()
+                };
+                ui.text(name)
+                    .text_color(Color::hex(0xffffff))
+                    .text_size(16)
+                    .font_semibold();
+            }
             if accounts.len() == 1 {
                 return None;
             }

@@ -1,6 +1,8 @@
 //! 内存中的离线会话；不会申请账号、读写草稿或发起网络请求。
 
+mod avatars;
 mod feed;
+pub use avatars::avatar;
 mod stories;
 #[cfg(test)]
 #[path = "demo/tests/demo.rs"]

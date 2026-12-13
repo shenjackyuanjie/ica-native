@@ -1,11 +1,11 @@
-//! 仅连接模式显式开启后，为可见会话和发言人按数字身份请求官方头像。
+//! 仅连接模式为已确认账号的可见用户和群按数字身份请求官方头像。
 //! 占位、失败和未启用都返回 None；关闭立即丢弃所有正在下载和已缓存的数据。
 
 #[cfg(test)]
 #[path = "tests/avatars.rs"]
 mod tests;
 
-use crate::{model::Room, viewer::bounded_decode};
+use crate::{bridge::Bridge, demo, viewer::bounded_decode};
 use cpui::Bitmap;
 use image::RgbaImage;
 use reqwest::{Client, StatusCode};
@@ -16,6 +16,14 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{runtime::Runtime, sync::oneshot, task::AbortHandle};
+
+pub fn lookup(bridge: Option<&Bridge>, account: usize, id: i64, group: bool) -> Option<Bitmap> {
+    match bridge {
+        Some(bridge) => bridge.avatar(account, id, group),
+        None if account == 0 => demo::avatar(id, group),
+        None => None,
+    }
+}
 
 const MAX_ACTIVE: usize = 3;
 const MAX_CACHE: usize = 192;
@@ -29,23 +37,15 @@ struct Key {
 }
 
 impl Key {
-    fn new(room: &Room, sender: Option<i64>) -> Option<Self> {
-        let id = match sender {
-            Some(id) if id > 0 => id,
-            Some(_) => return None,
-            None if room.group == (room.remote_id < 0) => room.remote_id,
-            None => return None,
-        };
-        (id != 0 && id != i64::MIN).then_some(Self {
-            account: room.account,
-            id,
-        })
+    fn new(account: usize, id: i64, group: bool) -> Option<Self> {
+        // Bridge 的群号是负数。绝不能把本地会话键或负的发言人标识当成头像地址。
+        (id != 0 && id != i64::MIN && group == (id < 0)).then_some(Self { account, id })
     }
 
     fn address(self) -> String {
         if self.id < 0 {
             let group = self.id.unsigned_abs();
-            format!("https://p.qlogo.cn/gh/{group}/{group}/0")
+            format!("https://p.qlogo.cn/gh/{group}/{group}/100")
         } else {
             format!("https://q1.qlogo.cn/g?b=qq&nk={}&s=140", self.id)
         }
@@ -97,8 +97,13 @@ impl Cache {
     }
 }
 
-#[derive(Default)]
 pub struct Avatars(RefCell<Option<Cache>>);
+
+impl Default for Avatars {
+    fn default() -> Self {
+        Self(RefCell::new(Some(Cache::default())))
+    }
+}
 
 impl Avatars {
     pub fn enabled(&self) -> bool {
@@ -122,12 +127,13 @@ impl Avatars {
         &self,
         runtime: &Runtime,
         wake: Arc<dyn Fn() + Send + Sync>,
-        room: &Room,
-        sender: Option<i64>,
+        account: usize,
+        id: i64,
+        group: bool,
     ) -> Option<Bitmap> {
         let mut state = self.0.borrow_mut();
         let cache = state.as_mut()?;
-        let key = Key::new(room, sender)?;
+        let key = Key::new(account, id, group)?;
         let now = Instant::now();
         cache.collect(now);
         if let Some(i) = cache.entries.iter().position(|(id, _)| *id == key) {
