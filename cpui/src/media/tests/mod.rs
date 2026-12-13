@@ -31,7 +31,17 @@ fn click(
 ) -> Result<(), &'static str> {
     let (tx, _) = mpsc::unbounded_channel();
     let handle = BridgeHandle::new(room.account.to_string(), tx);
-    loader.request(runtime, handle, Arc::new(|| {}), room, 1, index)
+    loader.request(
+        runtime,
+        handle,
+        Arc::new(|| {}),
+        room,
+        Request {
+            message: 1,
+            index,
+            quality: Quality::Original,
+        },
+    )
 }
 
 // 单线程运行时不推进网络任务，直接投递已完成的模拟结果。
@@ -58,8 +68,11 @@ fn failed_picture_retries_only_its_own_slot_and_cancel_drops_queued_results() {
             handle,
             Arc::new(move || wake.send(()).unwrap()),
             &mut rooms[0],
-            1,
-            1,
+            Request {
+                message: 1,
+                index: 1,
+                quality: Quality::Original,
+            },
         )
         .unwrap();
     click(&mut loader, &rt, &mut rooms[0], 1).unwrap();
@@ -75,7 +88,7 @@ fn failed_picture_retries_only_its_own_slot_and_cancel_drops_queued_results() {
     let original = Arc::<[u8]>::from([7]);
     let bytes = Arc::downgrade(&original);
     for job in &mut loader.pending {
-        deliver(job, Ok(original.clone()));
+        deliver(job, Ok((original.clone(), Quality::Original)));
     }
     drop(original);
     loader.cancel(2, &mut rooms);
@@ -131,7 +144,17 @@ fn timeout_releases_permits_and_source_without_restarting_the_runtime() {
     // 同一槽反复超时超过并发上限，若任何一次泄漏许可，后续请求就无法启动。
     for _ in 0..=MAX_PENDING {
         loader
-            .request(&rt, handle.clone(), notify.clone(), &mut rooms[0], 1, 0)
+            .request(
+                &rt,
+                handle.clone(),
+                notify.clone(),
+                &mut rooms[0],
+                Request {
+                    message: 1,
+                    index: 0,
+                    quality: Quality::Original,
+                },
+            )
             .unwrap();
         rt.block_on(async {
             tokio::time::timeout(Duration::from_secs(2), wakes.recv())
@@ -163,6 +186,51 @@ fn timeout_releases_permits_and_source_without_restarting_the_runtime() {
 }
 
 #[test]
+fn original_retry_keeps_preview_then_replaces_its_cache_entry() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut loader = Loader::default();
+    let mut rooms = [room(1)];
+    let (tx, _) = mpsc::unbounded_channel();
+    loader
+        .request(
+            &rt,
+            BridgeHandle::new("1".into(), tx),
+            Arc::new(|| {}),
+            &mut rooms[0],
+            Request {
+                message: 1,
+                index: 0,
+                quality: Quality::Preview,
+            },
+        )
+        .unwrap();
+    deliver(
+        &mut loader.pending[0],
+        Ok((Arc::from([7]), Quality::Preview)),
+    );
+    assert!(loader.poll(&mut rooms));
+    click(&mut loader, &rt, &mut rooms[0], 0).unwrap();
+    deliver(&mut loader.pending[0], Err("网络中断"));
+    assert!(loader.poll(&mut rooms));
+    let pic = &rooms[0].messages[0].images[0];
+    assert!(pic.error.is_some() && pic.bytes.is_none());
+    assert_eq!(pic.preview.as_deref(), Some([7].as_slice()));
+    click(&mut loader, &rt, &mut rooms[0], 0).unwrap();
+    deliver(
+        &mut loader.pending[0],
+        Ok((Arc::from([8, 9]), Quality::Original)),
+    );
+    assert!(loader.poll(&mut rooms));
+    let pic = &rooms[0].messages[0].images[0];
+    assert!(pic.error.is_none() && pic.preview.is_none());
+    assert_eq!(pic.bytes.as_deref(), Some([8, 9].as_slice()));
+    assert_eq!(loader.cached.len(), 1);
+    assert_eq!(loader.cached[0].1, 2);
+}
+
+#[test]
 fn bounded_pending_jobs_cannot_overwrite_a_new_message_generation() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -174,7 +242,10 @@ fn bounded_pending_jobs_cannot_overwrite_a_new_message_generation() {
     }
     assert!(click(&mut loader, &rt, &mut rooms[0], MAX_PENDING).is_err());
     assert!(!rooms[0].messages[0].images[MAX_PENDING].loading);
-    deliver(&mut loader.pending[0], Ok(Arc::from([1])));
+    deliver(
+        &mut loader.pending[0],
+        Ok((Arc::from([1]), Quality::Original)),
+    );
     rooms[0] = room(1);
     rooms[0].messages[0].images[0].loading = true;
     assert!(!loader.poll(&mut rooms));

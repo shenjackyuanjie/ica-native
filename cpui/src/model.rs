@@ -23,12 +23,19 @@ pub const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 pub struct Picture {
     pub sticker: bool,
     pub bytes: Option<Arc<[u8]>>,
+    /// 预览只用于显示，不作为保存、转发或收藏的原始数据。
+    pub preview: Option<Arc<[u8]>>,
+    pub gif: bool,
     pub remote: Option<crate::media::Remote>,
     pub loading: bool,
     pub error: Option<&'static str>,
 }
 
 impl Picture {
+    pub fn display_bytes(&self) -> Option<&Arc<[u8]>> {
+        self.bytes.as_ref().or(self.preview.as_ref())
+    }
+
     pub fn local(bytes: impl Into<Arc<[u8]>>) -> Self {
         let bytes = bytes.into();
         Self {
@@ -408,7 +415,18 @@ impl Chat {
     pub fn load_picture(&mut self, room_index: usize, message_id: u64, index: usize) {
         if let Some(bridge) = &mut self.bridge
             && let Some(room) = self.rooms.get_mut(room_index)
-            && let Err(error) = bridge.load_picture(room, message_id, index)
+            && let Err(error) = bridge.load_picture(
+                room,
+                crate::media::Request {
+                    message: message_id,
+                    index,
+                    quality: if self.preferences.reading().original_images {
+                        crate::media::Quality::Original
+                    } else {
+                        crate::media::Quality::Preview
+                    },
+                },
+            )
         {
             self.status = error.into();
         }

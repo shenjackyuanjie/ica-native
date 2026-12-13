@@ -77,7 +77,7 @@ impl Photo<'_> {
                     for (col, pic) in pics.iter().enumerate() {
                         let slot = row * cols + col;
                         ui.key(slot, |ui| {
-                            let image = pic.bytes.as_ref().and_then(|b| {
+                            let image = pic.display_bytes().and_then(|b| {
                                 self.viewer.frame(ui, b).or_else(|| self.images.get(b))
                             });
                             // 远程图片与占位尺寸相同。点按加载、失败、重试都不改变行高。

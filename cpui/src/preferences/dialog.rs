@@ -349,5 +349,21 @@ impl Editor {
             ui.switch(&mut s.quiet_nights, tr.preferences_quiet_nights);
             ui.text(tr.preferences_quiet_nights_hint).muted().text_sm();
         }
+        let mut thumbnails = !s.reading.original_images;
+        if ui
+            .switch(&mut thumbnails, tr.preferences_thumbnails)
+            .changed()
+        {
+            s.reading.original_images = !thumbnails;
+        }
+        ui.text(tr.preferences_thumbnails_hint).muted().text_sm();
+        let mut paging = !s.reading.single_image;
+        if ui.switch(&mut paging, tr.preferences_paging).changed() {
+            s.reading.single_image = !paging;
+        }
+        let mut gestures = !s.reading.disable_gestures;
+        if ui.switch(&mut gestures, tr.preferences_gestures).changed() {
+            s.reading.disable_gestures = !gestures;
+        }
     }
 }

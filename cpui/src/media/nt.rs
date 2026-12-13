@@ -4,7 +4,7 @@
 #[path = "tests/nt.rs"]
 mod tests;
 
-use super::Loaded;
+use super::{Loaded, Quality};
 use crate::ica::{BridgeHandle, IcaCommand};
 use crate::model::MAX_IMAGE_BYTES;
 use reqwest::{Client, StatusCode, Url, redirect};
@@ -40,12 +40,6 @@ impl Stamp {
 
     pub fn expired(&self) -> bool {
         self.0.strong_count() == 0
-    }
-}
-
-impl Remote {
-    pub fn is_gif(&self) -> bool {
-        self.0.url.path().to_ascii_lowercase().ends_with(".gif")
     }
 }
 
@@ -171,7 +165,49 @@ impl Remote {
         Stamp(Arc::downgrade(&self.0))
     }
 
-    pub async fn load(&self, handle: BridgeHandle, slot: OwnedSemaphorePermit) -> Loaded {
+    // 仅在已验证的 URL 上切换规格，签名及其他参数逐字保留，不经过表单重编码。
+    fn url(&self, quality: Quality) -> Url {
+        let spec = match quality {
+            Quality::Preview => "720",
+            Quality::Original => "0",
+        };
+        let mut url = self.0.url.clone();
+        if self.0.nt.is_none() {
+            let (prefix, _) = self.0.url.path().rsplit_once('/').unwrap();
+            url.set_path(&format!("{prefix}/{spec}"));
+        } else {
+            let mut query = String::new();
+            let mut replaced = false;
+            for pair in self.0.url.query().unwrap().split('&') {
+                if pair
+                    .split_once('=')
+                    .is_some_and(|(k, _)| k.eq_ignore_ascii_case("spec"))
+                {
+                    if !replaced {
+                        query.push_str(&format!("spec={spec}&"));
+                        replaced = true;
+                    }
+                } else {
+                    query.push_str(pair);
+                    query.push('&');
+                }
+            }
+            if replaced {
+                query.pop();
+            } else {
+                query.push_str(&format!("spec={spec}"));
+            }
+            url.set_query(Some(&query));
+        }
+        url
+    }
+
+    pub async fn load(
+        &self,
+        handle: BridgeHandle,
+        slot: OwnedSemaphorePermit,
+        quality: Quality,
+    ) -> Loaded {
         if cfg!(test) {
             return Err("离线测试不访问图片服务");
         }
@@ -184,10 +220,12 @@ impl Remote {
             .timeout(Duration::from_secs(10))
             .build()
             .map_err(|_| "图片服务不可用")?;
-        let bytes = self.recover(&handle, |url| download(&client, url)).await?;
+        let (bytes, actual) = self
+            .recover(&handle, quality, |url| download(&client, url))
+            .await?;
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            validate(bytes)
+            validate(bytes).map(|data| (data, actual))
         })
         .await
         .map_err(|_| "图片解码失败")?
@@ -196,14 +234,22 @@ impl Remote {
     async fn recover<F, Fut>(
         &self,
         handle: &BridgeHandle,
+        quality: Quality,
         mut fetch: F,
-    ) -> Result<Vec<u8>, &'static str>
+    ) -> Result<(Vec<u8>, Quality), &'static str>
     where
         F: FnMut(Url) -> Fut,
         Fut: Future<Output = Result<Option<Vec<u8>>, &'static str>>,
     {
-        if let Some(bytes) = fetch(self.0.url.clone()).await? {
-            return Ok(bytes);
+        // 只在服务明确没有预览时回落；超限、重定向或传输失败直接返回。
+        if quality == Quality::Preview
+            && let Some(bytes) = fetch(self.url(Quality::Preview)).await?
+        {
+            return Ok((bytes, Quality::Preview));
+        }
+        let original = self.url(Quality::Original);
+        if let Some(bytes) = fetch(original.clone()).await? {
+            return Ok((bytes, Quality::Original));
         }
         let identity = self.0.nt.as_ref().ok_or("图片不可用")?;
         let (result_tx, rx) = oneshot::channel();
@@ -222,14 +268,17 @@ impl Remote {
             .and_then(Result::ok)
             .ok_or(failed)?;
         let next = Self::parse(&raw).ok_or(failed)?;
-        if next.0.nt != self.0.nt || next == *self {
+        if next.0.nt != self.0.nt || next.url(Quality::Original) == original {
             return Err(failed);
         }
-        fetch(next.0.url.clone()).await?.ok_or("图片仍不可用")
+        fetch(next.url(Quality::Original))
+            .await?
+            .map(|bytes| (bytes, Quality::Original))
+            .ok_or("图片仍不可用")
     }
 }
 
-fn validate(bytes: Vec<u8>) -> Loaded {
+fn validate(bytes: Vec<u8>) -> Result<Arc<[u8]>, &'static str> {
     crate::viewer::decode(&bytes).ok_or("图片损坏或尺寸过大")?;
     Ok(bytes.into())
 }

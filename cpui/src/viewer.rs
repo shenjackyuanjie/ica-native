@@ -1,10 +1,13 @@
 //! 消息图查看器：只消费内存中的编码数据，多个聊天窗口共享一个大图窗口。
 
+mod original;
 #[cfg(test)]
 #[path = "viewer/tests/viewer.rs"]
 mod tests;
 
 use crate::media::motion::Motion;
+use original::Preview;
+pub use original::show;
 use std::{
     collections::HashSet,
     io::Cursor,
@@ -94,6 +97,7 @@ struct Opened {
     loaded: Vec<(u64, usize)>,
     cursor: usize,
     sticker: bool,
+    preview: Option<Preview>,
     digest: [u8; 32],
     source: Weak<[u8]>,
     bitmap: Bitmap,
@@ -104,13 +108,15 @@ impl Opened {
         if message.hidden || message.system {
             return None;
         }
-        let bytes = message.images.get(slot)?.bytes.as_ref()?;
+        let pic = message.images.get(slot)?;
+        let bytes = pic.display_bytes()?;
         let pixels = decode(bytes)?.into_rgba8();
         let bitmap = Bitmap::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())?;
         Some(Self {
             origin,
             slot,
             bitmap,
+            preview: Preview::new(pic),
             digest: Sha256::digest(bytes).into(),
             source: Arc::downgrade(bytes),
             loaded: Vec::new(),
@@ -124,7 +130,7 @@ impl Opened {
         items: impl Iterator<Item = (u64, usize, &'a Picture)>,
     ) -> impl Iterator<Item = (u64, usize)> {
         items.filter_map(move |(id, slot, picture)| {
-            (picture.sticker == sticker && picture.bytes.is_some()).then_some((id, slot))
+            (picture.sticker == sticker && picture.display_bytes().is_some()).then_some((id, slot))
         })
     }
 
@@ -141,17 +147,32 @@ impl Opened {
         let Some(message) = self.origin.find(rooms) else {
             return false;
         };
-        let Some(bytes) = message
-            .images
-            .get(self.slot)
-            .and_then(|pic| pic.bytes.as_ref())
-        else {
+        let Some(pic) = message.images.get(self.slot) else {
             return false;
         };
-        if <[u8; 32]>::from(Sha256::digest(bytes)) != self.digest {
-            return false;
+        if let Some(preview) = &self.preview {
+            if !preview.matches(pic) {
+                return false;
+            }
+            if pic.bytes.is_some() {
+                let Some(mut original) = Self::new(self.origin, message, self.slot) else {
+                    return false;
+                };
+                original.loaded = std::mem::take(&mut self.loaded);
+                *self = original;
+            } else {
+                self.preview = Preview::new(pic);
+            }
         }
-        self.source = Arc::downgrade(bytes);
+        let Some(bytes) = pic.display_bytes() else {
+            return false;
+        };
+        if !self.source.ptr_eq(&Arc::downgrade(bytes)) {
+            if <[u8; 32]>::from(Sha256::digest(bytes)) != self.digest {
+                return false;
+            }
+            self.source = Arc::downgrade(bytes);
+        }
         let Some(room) = self.origin.room(rooms) else {
             return false;
         };
@@ -161,7 +182,7 @@ impl Opened {
         self.locate()
     }
 
-    fn navigation(&self, ui: &mut Ui<'_>) -> Option<usize> {
+    fn navigation(&self, ui: &mut Ui<'_>, swipe: f32) -> Option<usize> {
         if self.loaded.len() < 2 {
             return None;
         }
@@ -183,7 +204,9 @@ impl Opened {
                     .px(6)
                     .py(2)
                     .children(|ui| {
-                        if button(ui, "上一张", IconName::ChevronLeft) || ui.key_pressed(Key::Left)
+                        if button(ui, "上一张", IconName::ChevronLeft)
+                            || swipe < 0.0
+                            || ui.key_pressed(Key::Left)
                         {
                             next = Some((index + count - 1) % count);
                         }
@@ -195,6 +218,7 @@ impl Opened {
                                 "仅浏览已加载的普通图片"
                             });
                         if button(ui, "下一张", IconName::ChevronRight)
+                            || swipe > 0.0
                             || ui.key_pressed(Key::Right)
                         {
                             next = Some((index + 1) % count);
@@ -205,8 +229,32 @@ impl Opened {
     }
 }
 
+/// 一次横滑只翻一页；惯性事件持续到来时不重复触发。
+#[derive(Default)]
+struct Swipe {
+    last: Duration,
+    distance: f32,
+    fired: bool,
+}
+
+impl Swipe {
+    fn step(&mut self, now: Duration, delta: f32) -> f32 {
+        if now.saturating_sub(self.last) > Duration::from_millis(220) {
+            *self = Self::default();
+        }
+        self.last = now;
+        self.distance += delta;
+        if !self.fired && self.distance.abs() >= 48.0 {
+            self.fired = true;
+            return self.distance;
+        }
+        0.0
+    }
+}
+
 #[derive(Default)]
 pub struct Viewer {
+    swipe: Swipe,
     opened: Option<Opened>,
     motion: Motion,
     tile_delay: Option<Duration>,
@@ -218,6 +266,7 @@ pub struct Viewer {
     shift: (f32, f32),
     drag: Option<(f32, f32)>,
     pending_save: bool,
+    request_original: bool,
 }
 
 const BAR: f32 = 56.0;
@@ -269,6 +318,7 @@ impl Viewer {
             }
         }
         *self = Self {
+            request_original: opened.as_ref().is_some_and(|image| image.preview.is_some()),
             opened,
             motion: std::mem::take(&mut self.motion),
             ..Default::default()
@@ -304,7 +354,7 @@ impl Viewer {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, rooms: &[Room]) {
+    pub fn show(&mut self, ui: &mut Ui<'_>, rooms: &[Room], reading: crate::preferences::Reading) {
         if ui.key_pressed(Key::Escape) {
             ui.close_window();
         }
@@ -348,6 +398,7 @@ impl Viewer {
         });
         let bitmap = animated.as_ref().unwrap_or(&opened.bitmap);
         let mut switch = None;
+        let mut swipe = 0.0;
         let (iw, ih) = bitmap.size();
         let (w, h) = ui.window_size();
         let h = (h - BAR).max(1.0);
@@ -385,9 +436,15 @@ impl Viewer {
                     CursorIcon::ZoomIn
                 });
             }
-            if let Some(pinch) = ui.pinch_on(&stage) {
+            if !reading.disable_gestures
+                && let Some(pinch) = ui.pinch_on(&stage)
+            {
                 zoom = Some(scale * pinch.factor);
                 cursor = pinch.center;
+            } else if stage.hovered() && ui.input().scroll_x.abs() > ui.input().scroll.abs() {
+                if !reading.disable_gestures && !reading.single_image && !stage.pressed() {
+                    swipe = self.swipe.step(now, ui.input().scroll_x);
+                }
             } else if stage.hovered() && ui.input().scroll != 0.0 {
                 zoom = Some(scale * (-ui.input().scroll / 400.0).exp());
                 cursor = ui.pointer().unwrap_or(cursor);
@@ -454,39 +511,47 @@ impl Viewer {
                         });
                     }
                     ui.spacer();
-                    if (button(ui, "复制图片", IconName::Copy)
-                        || ui.shortcut_pressed(Shortcut::command('c')))
-                        && let Some(image) = ClipboardImage::from_bitmap(bitmap)
-                    {
-                        ui.copy_image(image);
-                        ui.toast("已复制图片");
-                    }
-                    if button(ui, "保存图片", IconName::Save)
-                        || ui.shortcut_pressed(Shortcut::command('s'))
-                    {
-                        let ext = opened
-                            .source
-                            .upgrade()
-                            .and_then(|bytes| image::guess_format(&bytes).ok())
-                            .map_or("png", |fmt| match fmt {
-                                image::ImageFormat::Jpeg => "jpg",
-                                image::ImageFormat::Gif => "gif",
-                                image::ImageFormat::WebP => "webp",
-                                _ => "png",
-                            });
-                        self.pending_save = true;
-                        ui.show_file_dialog(
-                            "viewer-save-image",
-                            FileDialog::save_file()
-                                .title("保存图片")
-                                .file_name(format!("ica-image.{ext}")),
-                        );
+                    if let Some(preview) = &opened.preview {
+                        if preview.controls(ui) {
+                            self.request_original = true;
+                        }
+                    } else {
+                        if (button(ui, "复制图片", IconName::Copy)
+                            || ui.shortcut_pressed(Shortcut::command('c')))
+                            && let Some(image) = ClipboardImage::from_bitmap(bitmap)
+                        {
+                            ui.copy_image(image);
+                            ui.toast("已复制图片");
+                        }
+                        if button(ui, "保存图片", IconName::Save)
+                            || ui.shortcut_pressed(Shortcut::command('s'))
+                        {
+                            let ext = opened
+                                .source
+                                .upgrade()
+                                .and_then(|bytes| image::guess_format(&bytes).ok())
+                                .map_or("png", |fmt| match fmt {
+                                    image::ImageFormat::Jpeg => "jpg",
+                                    image::ImageFormat::Gif => "gif",
+                                    image::ImageFormat::WebP => "webp",
+                                    _ => "png",
+                                });
+                            self.pending_save = true;
+                            ui.show_file_dialog(
+                                "viewer-save-image",
+                                FileDialog::save_file()
+                                    .title("保存图片")
+                                    .file_name(format!("ica-image.{ext}")),
+                            );
+                        }
                     }
                     if button(ui, "关闭", IconName::Close) {
                         ui.close_window();
                     }
                 });
-            switch = opened.navigation(ui);
+            if !reading.single_image {
+                switch = opened.navigation(ui, swipe);
+            }
         });
         if let Some(cursor) = switch {
             let (id, slot) = opened.loaded[cursor];
@@ -505,6 +570,7 @@ impl Viewer {
                 next.cursor = cursor;
                 *self = Self {
                     opened: Some(next),
+                    swipe: std::mem::take(&mut self.swipe),
                     motion: std::mem::take(&mut self.motion),
                     ..Default::default()
                 };

@@ -391,7 +391,13 @@ fn convert(
                 omitted += 1;
                 continue;
             }
-            msg.images.push(picture(&file.url, &mut remaining));
+            let mut pic = picture(&file.url, &mut remaining);
+            pic.gif = kind == "image/gif"
+                || file
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| n.to_ascii_lowercase().ends_with(".gif"));
+            msg.images.push(pic);
         } else if files.len() < MAX_IMAGES {
             msg.downloads.push(file.clone());
             files.push(file.name.clone().unwrap_or_else(|| "附件".into()));
