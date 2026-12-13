@@ -1,4 +1,4 @@
-//! 独立桌面入口。默认只用离线消息，分组覆盖独立存储；显式指定 --bridge 和路径才启用协议。
+//! 独立桌面入口。无参由用户选择配置或离线体验。
 
 mod bridge;
 #[allow(dead_code)]
@@ -27,6 +27,7 @@ mod model;
 mod preferences;
 mod resources;
 mod shell;
+mod startup;
 #[cfg(test)]
 mod tests;
 mod transfers;
@@ -34,10 +35,10 @@ mod viewer;
 mod voice;
 mod windows;
 
-use std::path::PathBuf;
+use startup::Startup;
 
 use bridge::{Bridge, config};
-use cpui::{AppControl, Appearance, Bitmap, Locale, Options, Ui, Window};
+use cpui::{AppControl, Appearance, Locale, Options, Ui, Window};
 use model::Chat;
 
 pub type StopGetter = tokio::sync::oneshot::Receiver<()>;
@@ -46,7 +47,7 @@ pub type StopGetter = tokio::sync::oneshot::Receiver<()>;
 struct App {
     chat: Chat,
     feed: demo::Feed,
-    connect: Option<PathBuf>,
+    connect: Option<Startup>,
 }
 
 impl cpui::App for App {
@@ -64,14 +65,15 @@ impl cpui::App for App {
         chat.transfers.update(app);
         chat.voice.update(app);
         chat.desktop.update(app);
-        if let Some(path) = self.connect.take() {
+        if let Some(Startup::Pending(path)) = &self.connect {
             let waker = app.waker();
-            match Bridge::connect(&path, move || waker.wake()) {
+            match Bridge::connect(path, move || waker.wake()) {
                 Ok(bridge) => {
+                    self.connect = None;
                     *chat = Chat::new(Some(bridge));
                     preferences::load(chat, true);
                 }
-                Err(error) => chat.status = error.into(),
+                Err(error) => self.connect = Some(Startup::Failed(path.clone(), error)),
             }
         }
         let previous = chat.rooms.get(chat.selected).map(|room| room.id);
@@ -107,6 +109,10 @@ impl cpui::App for App {
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
+        if self.connect.is_some() {
+            startup::show(ui, self);
+            return;
+        }
         preferences::sync(ui, &mut self.chat);
         if ui.window() == viewer::window() {
             viewer::show(ui, &mut self.chat);
@@ -119,6 +125,9 @@ impl cpui::App for App {
             gallery::show(ui, &mut self.chat);
             transfers::show(ui, &mut self.chat);
             voice::show(ui, &mut self.chat);
+            return;
+        }
+        if startup::waiting(ui, self) {
             return;
         }
         if self.chat.bridge.is_none() && !self.chat.rooms.is_empty() {
@@ -145,32 +154,12 @@ fn options() -> Options {
         .appearance(Appearance::System)
         .locale(Locale::zh_cn())
         .themes(shell::theme(false), shell::theme(true));
-    if let Ok(icon) = image::load_from_memory(include_bytes!("../../assets/png/icon_512x512.png")) {
-        let rgba = icon.into_rgba8();
-        options.icon = Bitmap::from_rgba(rgba.width(), rgba.height(), rgba.into_raw());
-    }
+    options.icon = startup::icon();
     options
 }
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let mut app = match args.as_slice() {
-        [] => App::default(),
-        [mode] if mode == "--demo" => App::default(),
-        [mode, path] if mode == "--bridge" && !path.is_empty() => App {
-            chat: Chat::connecting(),
-            connect: Some(path.into()),
-            feed: Default::default(),
-        },
-        _ => anyhow::bail!("用法：ica-cpui [--demo | --bridge <配置文件路径>]"),
-    };
-    if app.connect.is_none()
-        && let Err(error) = app.chat.groups.load_local(0, "demo")
-    {
-        app.chat.status = error;
-    }
-    if app.connect.is_none() {
-        preferences::load(&mut app.chat, false);
-    }
+    let app = startup::launch(&args)?;
     cpui::run(options(), app).map_err(|error| anyhow::anyhow!("窗口启动失败：{error}"))
 }

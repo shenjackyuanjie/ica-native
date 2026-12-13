@@ -4,6 +4,24 @@ use super::*;
 use serde_json::Value;
 
 #[tokio::test]
+async fn rejection_survives_the_following_disconnect_without_an_automatic_retry() {
+    let (out, mut events) = mpsc::unbounded_channel();
+    let (handles, _published) = mpsc::unbounded_channel();
+    let (_shutdown, mut stop) = oneshot::channel();
+    let retry = generation("1", &mut stop, &out, &handles, |_, tx, _| async move {
+        for name in ["authFailed", "socketDisconnected"] {
+            tx.send(BridgeEvent::from_protocol("1", name, Value::Null))
+                .unwrap();
+        }
+        std::future::pending().await
+    })
+    .await;
+    assert!(!retry);
+    assert_eq!(events.try_recv().unwrap().name(), "authFailed");
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn reconnect_discards_old_commands_callbacks_and_cloned_handles() {
     let (out, mut events) = mpsc::unbounded_channel();
     let (handles, mut published) = mpsc::unbounded_channel();

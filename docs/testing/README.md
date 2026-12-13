@@ -11,7 +11,7 @@ cargo test --offline --release --locked -p ica-cpui
 cargo test --offline --release --locked --workspace
 ```
 
-多账号切换、同号会话隔离及服务器分组更新用模拟数据验证。`cargo test --locked --offline -p ica-cpui a_large_group_list` 用千群离屏列表检查首屏及滚动只申请视口附近的头像。人工复查只用 `--demo`，不传 `--bridge`。以下 PowerShell 示例用同一独立目录启动两次，避免读写日常分组：
+多账号切换、同号会话隔离及服务器分组更新用模拟数据验证。`cargo test --locked --offline -p ica-cpui a_large_group_list` 用千群离屏列表检查首屏及滚动只申请视口附近的头像。可无参启动检查欢迎页、取消文件选择及「离线体验」；也可选择临时创建的空 TOML，确认后检查错误、重试和重选。日常聊天复查只用 `--demo`，不传 `--bridge`。以下 PowerShell 示例用同一独立目录启动两次，避免读写日常分组：
 
 ```powershell
 $previousGroups = $env:ICA_CPUI_GROUPS_DIR

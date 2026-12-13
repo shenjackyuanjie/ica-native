@@ -77,8 +77,10 @@ async fn generation<F: Future<Output = anyhow::Result<()>>>(
                     if handles.send(BridgeHandle::new(key.to_owned(), commands.clone())).is_err() { return false; }
                     published = true;
                 }
+                // 明确的拒绝不是短暂断网。保留失败原因，不让紧随的断开通知重启相同配置。
+                let rejected = matches!(event.kind, Event::AuthFailed(_)) || matches!(&event.kind, Event::Message(data) if data.get(0).unwrap_or(data).as_str() == Some("authFailed"));
                 let disconnected = matches!(event.kind, Event::SocketDisconnected(_));
-                if events.send(event).is_err() { return false; }
+                if events.send(event).is_err() || rejected { return false; }
                 if disconnected { return true; }
             }
             result = &mut connection => {
