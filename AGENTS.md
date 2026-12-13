@@ -24,7 +24,6 @@ Co-authored-by: <模型标识> <模型标识@厂商域名>
 
 | 模型 | 署名 |
 | --- | --- |
-| OpenAI GPT（具体版本不可识别时） | `openai-gpt <openai-gpt@openai.com>` |
 | GPT-6.2 Sol | `gpt-6.2-sol <gpt-6.2-sol@openai.com>` |
 | GPT-6.2 Astra | `gpt-6.2-astra <gpt-6.2-astra@openai.com>` |
 | GPT-6.3 Astra | `gpt-6.3-astra <gpt-6.3-astra@openai.com>` |
