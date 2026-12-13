@@ -141,6 +141,30 @@ fn queued_groups_bind_to_confirmed_account_not_a_same_numbered_room() {
 }
 
 #[test]
+fn sorting_a_snapshot_keeps_download_settings_with_their_own_group() {
+    let mut f = Fixture::new();
+    let group = |id: i64, pin: i64| {
+        json!({"roomId":id,"roomName":"同名群","priority":1,"utime":1,
+        "index":pin,"unreadCount":0,"lastMessage":{}})
+    };
+    let mut first = group(-7, 0);
+    first["autoDownload"] = json!(true);
+    first["downloadPath"] = json!("photos");
+    f.emit(1, "setAllRooms", json!([[first, group(-8, 1)]]));
+    f.emit(1, "updateRoom", json!([group(-7, 0)]));
+    let room = |id| {
+        f.chat
+            .rooms
+            .iter()
+            .find(|r| r.remote_id == id && r.account == 1)
+            .unwrap()
+    };
+    assert_eq!(room(-7).download_path.as_deref(), Some("photos"));
+    assert_eq!(room(-7).auto_download, Some(true));
+    assert!(room(-8).download_path.is_none() && room(-8).auto_download.is_none());
+}
+
+#[test]
 fn first_message_keeps_its_room_and_unread_across_out_of_order_updates() {
     let mut f = Fixture::new();
     f.chat.select(1);
