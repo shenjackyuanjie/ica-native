@@ -13,7 +13,6 @@ use cpui::Window;
 use serde_json::Value;
 
 use crate::{
-    history::Images,
     ica::{BridgeEvent, BridgeEventKind as Event, IcaCommand},
     media::Loader,
     model::{Chat, Room},
@@ -61,7 +60,6 @@ struct View {
     parents: Vec<Page>,
     page: Page,
     loader: Loader,
-    images: Images,
 }
 
 struct Page {
@@ -124,7 +122,6 @@ pub fn open(chat: &mut Chat, window: Window, index: usize, message: u64) {
             page,
             parents: Vec::new(),
             loader: Loader::default(),
-            images: Images::default(),
         },
     );
 }
@@ -182,7 +179,6 @@ pub fn open_by_res_id(
             page,
             parents: Vec::new(),
             loader: Loader::default(),
-            images: Images::default(),
         },
     );
     Ok(())

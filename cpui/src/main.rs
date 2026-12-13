@@ -84,12 +84,12 @@ impl cpui::App for App {
             )
         {
             chat.viewer.sync(app, &chat.rooms);
-            chat.history.invalidate_images();
         }
         if previous != chat.rooms.get(chat.selected).map(|room| room.id) {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        chat.thumbnails.prune();
         if chat
             .bridge
             .as_ref()

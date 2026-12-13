@@ -12,7 +12,10 @@ use std::{
     sync::{Arc, Weak},
     time::Duration,
 };
-use tokio::sync::{OwnedSemaphorePermit, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+
+// 网络仍可并行；跨聊天和各转发窗口串行验证，避免三个大图同时展开完整像素。
+static VALIDATION: Semaphore = Semaphore::const_new(1);
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Remote(Arc<Source>);
@@ -223,7 +226,9 @@ impl Remote {
         let (bytes, actual) = self
             .recover(&handle, quality, |url| download(&client, url))
             .await?;
+        let permit = VALIDATION.acquire().await.map_err(|_| "图片解码不可用")?;
         tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             let _slot = slot;
             validate(bytes).map(|data| (data, actual))
         })

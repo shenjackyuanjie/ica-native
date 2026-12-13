@@ -16,7 +16,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const MAX_FRAME_PIXELS: u64 = 1024 * 1024;
 const MAX_CLIP_PIXELS: u64 = 8 * 1024 * 1024;
-const MAX_CACHE_PIXELS: u64 = 24 * 1024 * 1024;
+// RGBA 帧共用 64 MiB，与 egui 的动图缓存上限一致。
+const MAX_CACHE_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_FRAMES: usize = 120;
 const MAX_ENTRIES: usize = 32;
 
@@ -85,7 +86,7 @@ impl Default for Motion {
     fn default() -> Self {
         Self {
             entries: VecDeque::new(),
-            slots: Arc::new(Semaphore::new(2)),
+            slots: Arc::new(Semaphore::new(1)),
         }
     }
 }

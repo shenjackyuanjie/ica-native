@@ -104,7 +104,7 @@ fn gallery_uses_the_clicked_slot_and_skips_missing_images_in_both_directions() {
 
 fn sync(chat: &mut Chat) {
     cpui::doctest::update(|app| chat.viewer.sync(app, &chat.rooms));
-    chat.history.invalidate_images();
+    chat.thumbnails.prune();
 }
 
 #[test]

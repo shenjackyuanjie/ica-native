@@ -14,7 +14,6 @@ use cpui::{AppControl, FileDialog, FileDialogOutcome, IconName, Shortcut, Ui};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::history::Images;
 use crate::ica::{BridgeEvent, IcaCommand, types::message::Message as WireMessage};
 use crate::model::{Chat, Picture, Room};
 use crate::viewer::Origin;
@@ -95,7 +94,6 @@ pub struct Gallery {
     remote_offset: usize,
     remote_entries: Vec<Entry>,
     seen_remote: HashSet<String>,
-    images: Images,
     notice: Option<String>,
     pending_batch_save: Option<(usize, i64)>,
 }
@@ -128,7 +126,6 @@ pub fn open(chat: &mut Chat, index: usize) {
         chat.gallery.remote_offset = 0;
         chat.gallery.remote_entries.clear();
         chat.gallery.seen_remote.clear();
-        chat.gallery.images = Images::default();
         chat.gallery.notice = None;
     }
     chat.gallery.open = true;
@@ -612,23 +609,29 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     }
                 });
 
-                let mut last_month = String::new();
-                ui.scroll().fill().gap(8).children(|ui| {
-                    if visible.is_empty() {
-                        ui.column().w_fill().py(32).center().gap(8).children(|ui| {
-                            ui.icon(IconName::Image)
-                                .size(28)
-                                .text_color(t.muted_foreground);
-                            ui.text("当前筛选下暂无媒体记录").muted();
-                        });
-                        return;
-                    }
-                    for (idx, entry) in visible.iter().enumerate() {
-                        if entry.month != last_month {
-                            last_month = entry.month.clone();
-                            ui.text(&entry.month).font_semibold().text_sm();
-                        }
-                        ui.key(("gallery-item", idx, &entry.remote_msg_id), |ui| {
+                if visible.is_empty() {
+                    ui.column().w_fill().py(32).center().gap(8).children(|ui| {
+                        ui.icon(IconName::Image)
+                            .size(28)
+                            .text_color(t.muted_foreground);
+                        ui.text("当前筛选下暂无媒体记录").muted();
+                    });
+                    return;
+                }
+                // 相册沿用聊天缓存；只解码可见行，避免长列表在每帧循环挤掉前面的图片。
+                ui.list(visible.len())
+                    .estimated_row_height(88)
+                    .fill()
+                    .row_key(|i| {
+                        let e = &visible[i];
+                        (e.local_msg_id, &e.remote_msg_id, e.slot, i)
+                    })
+                    .show(|ui, idx| {
+                        let entry = &visible[idx];
+                        ui.column().w_fill().gap(8).pb(8).children(|ui| {
+                            if idx == 0 || visible[idx - 1].month != entry.month {
+                                ui.text(&entry.month).font_semibold().text_sm();
+                            }
                             ui.row()
                                 .w_fill()
                                 .p(8)
@@ -639,7 +642,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                 .children(|ui| {
                                     if let Some(pic) = &entry.picture {
                                         if let Some(bytes) = pic.display_bytes() {
-                                            if let Some(bitmap) = chat.gallery.images.get(bytes) {
+                                            if let Some(bitmap) = chat.thumbnails.get(bytes) {
                                                 let (bw, bh) = bitmap.size();
                                                 let scale =
                                                     (64.0 / bw.max(bh).max(1) as f32).min(1.0);
@@ -721,8 +724,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     }
                                 });
                         });
-                    }
-                });
+                    });
             });
         });
 
