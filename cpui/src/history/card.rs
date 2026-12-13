@@ -15,6 +15,7 @@ use crate::{
 pub struct Options {
     pub width: f32,
     pub reading: Reading,
+    pub bubble_color: Color,
     pub joined: bool,
     pub voice_stage: Option<crate::voice::PlayStage>,
 }
@@ -29,6 +30,7 @@ pub fn show(
     let Options {
         width,
         reading,
+        bubble_color,
         joined,
         voice_stage,
     } = opts;
@@ -126,7 +128,15 @@ pub fn show(
                     if !joined {
                         header(ui, &mut actions, cap);
                     }
-                    bubble(ui, &mut actions, cap, reading, voice_stage, photo);
+                    bubble(
+                        ui,
+                        &mut actions,
+                        cap,
+                        reading,
+                        bubble_color,
+                        voice_stage,
+                        photo,
+                    );
                     reactions_bar(ui, &mut actions, cap);
                 });
             if joined && !msg.mine {
@@ -339,16 +349,12 @@ fn bubble(
     actions: &mut Actions<'_>,
     cap: f32,
     reading: Reading,
+    color: Color,
     voice_stage: Option<crate::voice::PlayStage>,
     photo: Photo<'_>,
 ) {
     let msg = actions.message;
     let theme = ui.theme();
-    let color = match (msg.mine, theme.is_dark()) {
-        (false, _) => theme.surface,
-        (true, false) => Color::hex(0xE1E8FF),
-        (true, true) => Color::hex(0x303E69),
-    };
     let compact = reading.density.compact();
     let padding = if compact { 10.0 } else { 13.0 };
     let (_, card) = ui

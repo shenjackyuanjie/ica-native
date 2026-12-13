@@ -2,6 +2,7 @@
 
 mod actions;
 mod manage;
+mod palette;
 mod rail;
 use actions::Action;
 pub use actions::{event, mark_read, options};
@@ -9,7 +10,8 @@ pub use actions::{event, mark_read, options};
 #[path = "shell/tests/shell.rs"]
 mod tests;
 
-use cpui::{BaseColor, Color, Gradient, IconName, Key, Shortcut, Theme, Ui};
+use cpui::{Color, Gradient, IconName, Key, Shortcut, Theme, Ui};
+pub use palette::{ChatColors, ica_black_theme, theme};
 
 use crate::groups::Filter;
 use crate::model::{Chat, Room};
@@ -24,23 +26,6 @@ pub struct Shell {
     reveal: bool,
     pub list_open: bool,
     removing: Option<(usize, i64, i64)>,
-}
-
-pub fn theme(dark: bool) -> Theme {
-    let base = if dark { Theme::dark() } else { Theme::light() };
-    let tone = |light, night| Color::hex(if dark { night } else { light });
-    Theme {
-        background: tone(0xf5f7fb, 0x151922),
-        surface: tone(0xffffff, 0x202632),
-        foreground: tone(0x1b2538, 0xe8edf6),
-        muted: tone(0xeff2f8, 0x2c3445),
-        muted_foreground: tone(0x657188, 0xa5b2c8),
-        border: tone(0xe2e7f0, 0x323b4c),
-        ..base
-            .with_base_color(BaseColor::Slate)
-            .with_radius(9)
-            .with_accent(tone(0x4760d9, 0x97acff))
-    }
 }
 
 pub fn avatar_image(
@@ -99,6 +84,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         return;
     }
     navigate(ui, chat);
+    let colors = chat.preferences.colors(t);
     let has_rail = !chat.groups.disable_chat_group && !chat.groups.hide_chat_group_sidebar;
     let shortcut = has_rail.then(|| rail::shortcut(ui, chat)).flatten();
     if shortcut.is_some() {
@@ -124,9 +110,13 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 } else {
                     (remaining * 0.29).clamp(264.0, 332.0)
                 };
-                ui.column().w(side).h_fill().bg(t.surface).children(|ui| {
-                    sidebar(ui, chat, search, reset, has_rail);
-                });
+                ui.column()
+                    .w(side)
+                    .h_fill()
+                    .bg(colors.sidebar)
+                    .children(|ui| {
+                        sidebar(ui, chat, search, reset, has_rail);
+                    });
                 if narrow {
                     return;
                 }
@@ -454,10 +444,11 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
     let hide_previews = chat.preferences.hide_previews;
     let t = ui.theme();
     let accent = if selected { t.accent } else { t.foreground };
+    let colors = chat.preferences.colors(t);
     let background = if selected {
-        t.surface.mix(t.accent, 0.13)
+        colors.selected
     } else {
-        t.surface
+        colors.sidebar
     };
     ui.row()
         .fill()

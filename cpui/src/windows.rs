@@ -159,10 +159,10 @@ fn conversation(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     if message_ops::show(ui, chat) {
         return;
     }
-    let surface = ui.theme().surface;
+    let footer = chat.preferences.colors(ui.theme()).footer;
     ui.column()
         .w_fill()
         .h(composer::height(&chat.rooms[index]))
-        .bg(surface)
+        .bg(footer)
         .children(|ui| composer::show(ui, chat));
 }

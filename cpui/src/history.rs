@@ -132,6 +132,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     };
     let room = &mut chat.rooms[room_index];
     let reading = chat.preferences.reading();
+    let colors = chat.preferences.colors(ui.theme());
     let mut load = false;
     let mut mark_read = false;
     let mut command = None;
@@ -215,6 +216,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                 card::Options {
                                     width,
                                     reading,
+                                    bubble_color: if message.mine {
+                                        colors.sent
+                                    } else {
+                                        colors.received
+                                    },
                                     joined,
                                     voice_stage,
                                 },

@@ -31,11 +31,7 @@ pub fn shortcut(ui: &Ui<'_>, chat: &Chat) -> Option<usize> {
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
     let tr = crate::i18n::text(ui);
     let t = ui.theme();
-    let base = if t.is_dark() {
-        Color::hex(0x101318)
-    } else {
-        Color::hex(0xeff3f8)
-    };
+    let base = chat.preferences.colors(t).rail;
     ui.column().w(WIDTH).h_fill().bg(base).children(|ui| {
         let switched = ui
             .row()
