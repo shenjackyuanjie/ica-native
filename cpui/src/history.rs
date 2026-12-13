@@ -120,6 +120,14 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 return;
             }
             let history = &mut chat.history;
+            let active_voice = chat.voice.playback.as_ref().and_then(|pb| match pb.target {
+                crate::voice::PlayTarget::Message(acc, rid, mid)
+                    if acc == room.account && rid == room.id =>
+                {
+                    Some((mid, pb.stage))
+                }
+                _ => None,
+            });
             let pos = history.positions.entry(room.id).or_default();
             pos.page_starts.insert(room.messages[0].id);
             let highlighted = pos.highlight(ui);
@@ -133,6 +141,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 .row_key(|index| room.messages[index].id)
                 .show(|ui, index| {
                     let message = &room.messages[index];
+                    let voice_stage =
+                        active_voice.and_then(|(mid, stage)| (mid == message.id).then_some(stage));
                     let avatar = if !message.system && !message.hidden && message.sender_id > 0 {
                         chat.bridge
                             .as_ref()
@@ -164,8 +174,13 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                             }
                             if let Some(action) = card::show(
                                 ui,
-                                width,
-                                chat.preferences.compact,
+                                card::Options {
+                                    width,
+                                    compact: chat.preferences.compact,
+                                    url_highlight: chat.preferences.url_highlight,
+                                    pangu_spacing: chat.preferences.pangu_spacing,
+                                    voice_stage,
+                                },
                                 avatar,
                                 media::Photo {
                                     origin: Origin {

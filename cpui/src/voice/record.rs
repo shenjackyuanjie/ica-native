@@ -1,0 +1,132 @@
+//! 麦克风采集线程：仅在用户点击开始录音后打开默认输入设备。
+
+use super::sound::Update;
+use super::wav::{self, MAX_RECORD_SECONDS};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
+
+#[derive(Default)]
+struct CaptureBuffer {
+    samples: Vec<f32>,
+    error: Option<String>,
+}
+
+pub fn capture(
+    tx: &mpsc::Sender<Update>,
+    cancel: &mut oneshot::Receiver<()>,
+) -> Result<(), String> {
+    let device = cpal::default_host()
+        .default_input_device()
+        .ok_or_else(|| "没有可用的麦克风，请检查系统输入设备".to_string())?;
+    let config = device
+        .default_input_config()
+        .map_err(|_| "无法读取麦克风配置，请检查系统录音权限".to_string())?;
+    let sample_rate = config.sample_rate();
+    if !(8_000..=192_000).contains(&sample_rate) || !(1..=32).contains(&config.channels()) {
+        return Err("麦克风默认采样率或声道数不受支持".to_string());
+    }
+    let sample_format = config.sample_format();
+    let stream_config: cpal::StreamConfig = config.into();
+    let buffer = Arc::new(Mutex::new(CaptureBuffer::default()));
+    let stream = match sample_format {
+        cpal::SampleFormat::F32 => input_stream::<f32>(&device, stream_config, buffer.clone()),
+        cpal::SampleFormat::F64 => input_stream::<f64>(&device, stream_config, buffer.clone()),
+        cpal::SampleFormat::I8 => input_stream::<i8>(&device, stream_config, buffer.clone()),
+        cpal::SampleFormat::I16 => input_stream::<i16>(&device, stream_config, buffer.clone()),
+        cpal::SampleFormat::I32 => input_stream::<i32>(&device, stream_config, buffer.clone()),
+        cpal::SampleFormat::I64 => input_stream::<i64>(&device, stream_config, buffer.clone()),
+        cpal::SampleFormat::U8 => input_stream::<u8>(&device, stream_config, buffer.clone()),
+        cpal::SampleFormat::U16 => input_stream::<u16>(&device, stream_config, buffer.clone()),
+        cpal::SampleFormat::U32 => input_stream::<u32>(&device, stream_config, buffer.clone()),
+        cpal::SampleFormat::U64 => input_stream::<u64>(&device, stream_config, buffer.clone()),
+        _ => return Err("麦克风默认采样格式不受支持".to_string()),
+    }
+    .map_err(|_| "无法打开麦克风，请检查录音权限或设备占用".to_string())?;
+    stream
+        .play()
+        .map_err(|_| "无法启动麦克风录音".to_string())?;
+
+    let started = Instant::now();
+    loop {
+        if cancel.try_recv().is_ok() {
+            break;
+        }
+        let (len, err) = {
+            let guard = buffer.lock().unwrap_or_else(|p| p.into_inner());
+            (guard.samples.len(), guard.error.clone())
+        };
+        if let Some(e) = err {
+            return Err(e);
+        }
+        let dur = Duration::from_secs_f64(len as f64 / f64::from(sample_rate));
+        let _ = tx.send(Update::Recording(dur));
+        if dur >= Duration::from_secs(MAX_RECORD_SECONDS)
+            || started.elapsed() >= Duration::from_secs(MAX_RECORD_SECONDS + 1)
+        {
+            break;
+        }
+        if len == 0 && started.elapsed() >= Duration::from_secs(5) {
+            return Err("麦克风未返回采样数据，请检查系统权限".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    drop(stream);
+    let samples = {
+        let mut guard = buffer.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(e) = guard.error.take() {
+            return Err(e);
+        }
+        std::mem::take(&mut guard.samples)
+    };
+    let encoded = wav::encode(&samples, sample_rate)?;
+    let _ = tx.send(Update::Ready(Arc::from(encoded)));
+    Ok(())
+}
+
+fn input_stream<T>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    buffer: Arc<Mutex<CaptureBuffer>>,
+) -> Result<cpal::Stream, cpal::BuildStreamError>
+where
+    T: cpal::SizedSample,
+    f32: cpal::FromSample<T>,
+{
+    let channels = usize::from(config.channels);
+    let max_samples = config.sample_rate as usize * MAX_RECORD_SECONDS as usize;
+    let on_err = buffer.clone();
+    device.build_input_stream(
+        &config,
+        move |input: &[T], _| {
+            let mut guard = buffer.lock().unwrap_or_else(|p| p.into_inner());
+            if channels == 0 {
+                return;
+            }
+            let remaining = max_samples.saturating_sub(guard.samples.len());
+            guard
+                .samples
+                .extend(input.chunks_exact(channels).take(remaining).map(|frame| {
+                    frame
+                        .iter()
+                        .map(|s| {
+                            let v: f32 = s.to_sample();
+                            if v.is_finite() {
+                                v.clamp(-1.0, 1.0)
+                            } else {
+                                0.0
+                            }
+                        })
+                        .sum::<f32>()
+                        / channels as f32
+                }));
+        },
+        move |_| {
+            on_err.lock().unwrap_or_else(|p| p.into_inner()).error =
+                Some("麦克风设备中断，请重新录制".to_string());
+        },
+        None,
+    )
+}

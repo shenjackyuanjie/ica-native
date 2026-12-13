@@ -39,8 +39,7 @@ impl Pending {
 #[derive(Default)]
 pub struct Attachments {
     pub images: Vec<Pending>,
-    // 离线演示文件只记录名称，不读取内容，不与图片混发。
-    pub file: Option<String>,
+    pub file: Option<crate::model::PendingFile>,
 }
 
 impl Attachments {
@@ -84,17 +83,15 @@ impl Attachments {
         .is_ok()
     }
 
-    fn load(
+    pub fn load(
         &mut self,
         paths: &[PathBuf],
         pictures: bool,
-        offline: bool,
+        _offline: bool,
+        auto_detect_type: bool,
     ) -> Result<(), &'static str> {
         if pictures {
             return self.append(paths.iter().map(|path| read_image(path)));
-        }
-        if !offline {
-            return Err("当前连接仅支持图片附件");
         }
         let [path] = paths else {
             return Err("普通文件仅支持单独添加");
@@ -102,11 +99,18 @@ impl Attachments {
         if !self.is_empty() {
             return Err("请先移除当前附件");
         }
-        if !path.is_file() {
-            return Err("请选择一个可用文件");
-        }
-        let name = path.file_name().ok_or("无法读取文件名")?;
-        self.file = Some(name.to_string_lossy().into_owned());
+        let (name, size) = crate::transfers::storage::source(path)?;
+        let file_type = if auto_detect_type {
+            guess_mime(path)
+        } else {
+            "application/octet-stream".into()
+        };
+        self.file = Some(crate::model::PendingFile {
+            name: name.to_owned(),
+            path: path.to_path_buf(),
+            size,
+            file_type,
+        });
         Ok(())
     }
 
@@ -115,15 +119,16 @@ impl Attachments {
         ui: &Ui<'_>,
         id: i64,
         offline: bool,
+        auto_detect_type: bool,
     ) -> Option<Result<(), &'static str>> {
         // 对话框按原会话寻址，切房后绝不把附件加到另一个会话。
         for pictures in [true, false] {
             match ui.file_dialog_outcome(("composer", id, pictures)) {
                 Some(FileDialogOutcome::Chosen(paths)) => {
-                    return Some(self.load(paths, pictures, offline));
+                    return Some(self.load(paths, pictures, offline, auto_detect_type));
                 }
                 Some(FileDialogOutcome::Unavailable) => {
-                    return Some(Err("无法打开文件选择器，可尝试拖入图片"));
+                    return Some(Err("无法打开文件选择器，可尝试拖入文件"));
                 }
                 _ => {}
             }
@@ -137,8 +142,33 @@ impl Attachments {
                 .and_then(|s| s.to_str())
                 .is_some_and(|ext| EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)))
         });
-        Some(self.load(paths, pictures, offline))
+        Some(self.load(paths, pictures, offline, auto_detect_type))
     }
+}
+
+fn guess_mime(path: &Path) -> String {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "pdf" => "application/pdf",
+        "txt" | "md" | "log" | "rs" | "ts" | "js" => "text/plain",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        "7z" => "application/x-7z-compressed",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        _ => "application/octet-stream",
+    }
+    .into()
 }
 
 fn read_image(path: &Path) -> Result<Arc<[u8]>, &'static str> {
@@ -161,7 +191,7 @@ pub fn choose(ui: &mut Ui<'_>, id: i64, picture: bool) {
             .title("添加图片")
             .filter("图片", EXTENSIONS)
     } else {
-        FileDialog::open_file().title("添加文件（仅演示文件名）")
+        FileDialog::open_file().title("添加文件（最大 64 MiB）")
     };
     ui.show_file_dialog(("composer", id, picture), dialog);
 }

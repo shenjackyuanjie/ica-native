@@ -3,7 +3,16 @@
 use crate::ica::{IcaCommand, types::message::Mention};
 use crate::{bridge::Bridge, composer, demo, history::History, shell::Shell};
 use chrono::Local;
+use std::path::PathBuf;
 use std::sync::Arc;
+
+#[derive(Clone, Default)]
+pub struct PendingFile {
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+    pub file_type: String,
+}
 
 pub const MAX_IMAGES: usize = 9;
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -27,6 +36,14 @@ impl Picture {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reaction {
+    pub id: String,
+    pub kind: u8,
+    pub count: usize,
+    pub clicked: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct Message {
     pub id: u64,
@@ -39,6 +56,11 @@ pub struct Message {
     pub forward: Option<crate::forward::Card>,
     pub hidden: bool,
     pub downloads: Vec<crate::ica::types::files::MessageFile>,
+    pub raw_msg: Option<serde_json::Value>,
+    pub code: Option<serde_json::Value>,
+    pub markdown: bool,
+    pub button_rows: Vec<Vec<(String, String)>>,
+    pub reactions: Vec<Reaction>,
     pub author: String,
     /// 自己的气泡显示“我”；协议引用仍使用原始发言人名。
     pub reply_author: Option<String>,
@@ -51,6 +73,7 @@ pub struct Message {
     /// 只保留协议引用所需的文件描述，不回传原始图片地址或内嵌数据。
     pub reply_files: Vec<crate::ica::types::files::MessageFile>,
     pub file: Option<String>,
+    pub pending_file: Option<PendingFile>,
     pub quote: Option<String>,
     pub quote_id: Option<String>,
     pub system: bool,
@@ -92,6 +115,9 @@ pub struct Room {
     pub counted_through_ms: i64,
     pub read_through_ms: i64,
     pub priority: u8,
+    pub notify_mode: u8,
+    pub auto_download: Option<bool>,
+    pub download_path: Option<String>,
     pub at_me: bool,
     pub at_all: bool,
     pub group: bool,
@@ -230,6 +256,7 @@ impl Chat {
             crate::transfers::on_event(self, uin, &event);
             crate::voice::on_event(self, uin, &event);
             crate::desktop::on_event(self, uin, &event);
+            crate::composer::stickers::on_event(self, uin, &event);
         }
     }
 

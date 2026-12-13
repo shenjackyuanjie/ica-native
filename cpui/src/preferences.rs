@@ -16,11 +16,14 @@ pub use storage::load;
 
 const DIALOG: &str = "preferences";
 
-#[derive(Default)]
 pub struct Preferences {
     pub hide_previews: bool,
     pub hide_images: bool,
     pub compact: bool,
+    pub url_highlight: bool,
+    pub pangu_spacing: bool,
+    pub download_dir: String,
+    pub auto_detect_file_type: bool,
     display: Display,
     alerts: Alerts,
     quiet_nights: bool,
@@ -28,6 +31,27 @@ pub struct Preferences {
     store: storage::Store,
     editor: Option<dialog::Editor>,
     apply_display: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            hide_previews: false,
+            hide_images: false,
+            compact: false,
+            url_highlight: true,
+            pangu_spacing: false,
+            download_dir: String::new(),
+            auto_detect_file_type: true,
+            display: Display::default(),
+            alerts: Alerts::default(),
+            quiet_nights: false,
+            pending: 0,
+            store: storage::Store::default(),
+            editor: None,
+            apply_display: false,
+        }
+    }
 }
 
 // 明确列出可落盘字段，避免保存会话、Bridge 状态或头像服务授权。

@@ -66,6 +66,7 @@ struct Session {
     identity_confirmed: bool,
     waiting: Vec<BridgeEvent>,
     user: Option<i64>,
+    http_url: Option<String>,
     // 仅真实连接持有，确认身份后消费一次；内存测试永不接触用户目录。
     group_endpoint: Option<[u8; 32]>,
     // 撤回通知可能早于历史页到达。只保留各账号的屏蔽键，不留原文。
@@ -94,9 +95,17 @@ impl Bridge {
         for config in configs.bridges {
             let endpoint = Sha256::digest(config.url.as_bytes()).into();
             let account = config.name.parse().map_err(|_| "连接序号无效")?;
+            let http_base = if let Some(rest) = config.url.strip_prefix("ws://") {
+                format!("http://{rest}")
+            } else if let Some(rest) = config.url.strip_prefix("wss://") {
+                format!("https://{rest}")
+            } else {
+                config.url.clone()
+            };
             let (stop, _) = bridge.register(account, Some(endpoint));
             let (handles, rotations) = mpsc::unbounded_channel();
             let session = bridge.sessions.get_mut(&account).expect("连接刚刚注册");
+            session.http_url = Some(http_base);
             session.rotations = Some(rotations);
             bridge.runtime.spawn(transport::supervise(
                 config,
@@ -165,6 +174,7 @@ impl Bridge {
                 identity_confirmed: false,
                 waiting: Vec::new(),
                 user: None,
+                http_url: None,
                 group_endpoint,
                 redactions: Default::default(),
                 rooms: HashMap::new(),
@@ -217,6 +227,10 @@ impl Bridge {
 
     pub fn account_uid(&self, account: usize) -> Option<i64> {
         self.session(account)?.user
+    }
+
+    pub fn http_url(&self, account: usize) -> Option<&str> {
+        self.session(account)?.http_url.as_deref()
     }
 
     pub fn accounts(&self) -> Vec<usize> {

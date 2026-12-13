@@ -9,19 +9,29 @@ pub fn show(
     message: &Message,
     group: bool,
     compact: bool,
+    url_highlight: bool,
+    pangu_spacing: bool,
     mut menu: impl FnMut(&mut Ui<'_>, &Response),
 ) -> Option<i64> {
     let text = &message.text;
-    let (size, height) = if compact { (14, 20) } else { (15, 23) };
-    let parts = content::parse(text, &message.mentions);
+    let (size, height): (u32, u32) = if compact { (14, 20) } else { (15, 23) };
+    if message.markdown {
+        return show_markdown(ui, message, size, height, pangu_spacing, &mut menu);
+    }
+    let parts = content::parse_with(text, &message.mentions, url_highlight);
     if matches!(parts.as_slice(), [Part::Text(_)]) {
         let (size, height) = if emoji_only(text) {
             (28, 36)
         } else {
             (size, height)
         };
+        let display = if pangu_spacing {
+            content::pangu(text)
+        } else {
+            std::borrow::Cow::Borrowed(text.as_str())
+        };
         let body = ui
-            .text(text)
+            .text(display.as_ref())
             .text_size(size)
             .line_height(height)
             .selectable()
@@ -36,7 +46,11 @@ pub fn show(
                 for (index, part) in runs.iter().enumerate() {
                     match part {
                         Part::Text(s) => {
-                            span.text(s);
+                            if pangu_spacing {
+                                span.text(content::pangu(s).as_ref());
+                            } else {
+                                span.text(s);
+                            }
                         }
                         Part::At(id, name) if group && *id > 1 => {
                             span.tag(name, index);
@@ -100,6 +114,102 @@ pub fn show(
         }
     }
     person
+}
+
+fn show_markdown(
+    ui: &mut Ui<'_>,
+    message: &Message,
+    size: u32,
+    height: u32,
+    pangu_spacing: bool,
+    menu: &mut impl FnMut(&mut Ui<'_>, &Response),
+) -> Option<i64> {
+    let mut in_code = false;
+    let t = ui.theme();
+    let mut opened_url: Option<String> = None;
+    ui.column().gap(4).children(|ui| {
+        for (line_idx, raw_line) in message.text.lines().enumerate() {
+            let trimmed = raw_line.trim_start();
+            if trimmed.starts_with("```") {
+                in_code = !in_code;
+                continue;
+            }
+            let text_line = if pangu_spacing && !in_code {
+                content::pangu(raw_line)
+            } else {
+                std::borrow::Cow::Borrowed(raw_line)
+            };
+            if in_code {
+                let (_, r) = ui
+                    .row()
+                    .w_fill()
+                    .px(8)
+                    .py(3)
+                    .rounded(4)
+                    .bg(t.muted)
+                    .children_with_response(|ui| {
+                        ui.text(text_line.as_ref())
+                            .text_sm()
+                            .selectable()
+                            .response()
+                    });
+                menu(ui, &r);
+                continue;
+            }
+            let (line_size, bold, display) = if let Some(rest) = trimmed.strip_prefix("### ") {
+                (size + 1, true, rest.to_owned())
+            } else if let Some(rest) = trimmed.strip_prefix("## ") {
+                (size + 2, true, rest.to_owned())
+            } else if let Some(rest) = trimmed.strip_prefix("# ") {
+                (size + 4, true, rest.to_owned())
+            } else if let Some(rest) = trimmed
+                .strip_prefix("- ")
+                .or_else(|| trimmed.strip_prefix("* "))
+            {
+                (size, false, format!("• {rest}"))
+            } else {
+                (size, false, text_line.into_owned())
+            };
+            let (_, r) = ui.row().children_with_response(|ui| {
+                let mut el = ui
+                    .text(&display)
+                    .text_size(line_size)
+                    .line_height(height)
+                    .selectable();
+                if bold {
+                    el = el.font_semibold();
+                }
+                el.response()
+            });
+            let _ = line_idx;
+            menu(ui, &r);
+        }
+        if !message.button_rows.is_empty() {
+            for (r_idx, row) in message.button_rows.iter().enumerate() {
+                ui.flow().gap(6).children(|ui| {
+                    for (b_idx, (label, url)) in row.iter().enumerate() {
+                        ui.key(("md-btn", message.id, r_idx, b_idx), |ui| {
+                            if ui.button(label).outline().small().clicked() {
+                                if !url.is_empty() {
+                                    opened_url = Some(url.clone());
+                                } else {
+                                    ui.toast(format!("已触发按钮：{label}"));
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        }
+    });
+    if let Some(url) = opened_url {
+        if let Some(parsed) = content::target(&url) {
+            let _ = launch(&parsed);
+        } else {
+            ui.toast("按钮链接格式不受支持").warning();
+        }
+    }
+    None
 }
 
 fn emoji_only(text: &str) -> bool {

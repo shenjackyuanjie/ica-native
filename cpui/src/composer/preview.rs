@@ -93,7 +93,8 @@ pub fn show(
     account: usize,
 ) -> bool {
     let attachments = &mut draft.attachments;
-    if let Some(name) = &attachments.file {
+    if let Some(file) = &attachments.file {
+        let label = format!("{} · {} KiB", file.name, file.size.div_ceil(1024));
         let remove = ui
             .row()
             .w_fill()
@@ -105,7 +106,7 @@ pub fn show(
             .rounded_md()
             .children(|ui| {
                 ui.icon(IconName::File);
-                ui.text(name).text_sm().truncate().w_fill();
+                ui.text(label).text_sm().truncate().w_fill();
                 icon(ui, IconName::Close, "移除附件").clicked()
             });
         if remove {

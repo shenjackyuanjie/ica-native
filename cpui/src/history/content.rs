@@ -12,6 +12,10 @@ pub enum Part<'a> {
 }
 
 pub fn parse<'a>(text: &'a str, mentions: &[Mention]) -> Vec<Part<'a>> {
+    parse_with(text, mentions, true)
+}
+
+pub fn parse_with<'a>(text: &'a str, mentions: &[Mention], detect_links: bool) -> Vec<Part<'a>> {
     let mut parts = Vec::new();
     let mut start = 0;
     for (at, _) in text.match_indices(['<', '[', '@']) {
@@ -20,13 +24,59 @@ pub fn parse<'a>(text: &'a str, mentions: &[Mention]) -> Vec<Part<'a>> {
         }
         let tail = &text[at..];
         if let Some((part, len)) = marker(tail, mentions) {
-            links(&mut parts, &text[start..at]);
+            if detect_links {
+                links(&mut parts, &text[start..at]);
+            } else if start < at {
+                parts.push(Part::Text(&text[start..at]));
+            }
             parts.push(part);
             start = at + len;
         }
     }
-    links(&mut parts, &text[start..]);
+    if detect_links {
+        links(&mut parts, &text[start..]);
+    } else if start < text.len() {
+        parts.push(Part::Text(&text[start..]));
+    }
     parts
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
+    )
+}
+
+fn is_ans(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+}
+
+/// 在中文与英文/数字之间自动补空格（G07 Pangu 排版）。
+pub fn pangu(text: &str) -> Cow<'_, str> {
+    let mut out = String::new();
+    let mut prev: Option<char> = None;
+    let mut changed = false;
+    for (i, ch) in text.char_indices() {
+        if let Some(p) = prev
+            && ((is_cjk(p) && is_ans(ch)) || (is_ans(p) && is_cjk(ch)))
+        {
+            if !changed {
+                out.push_str(&text[..i]);
+                changed = true;
+            }
+            out.push(' ');
+        }
+        if changed {
+            out.push(ch);
+        }
+        prev = Some(ch);
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 fn marker<'a>(tail: &'a str, mentions: &[Mention]) -> Option<(Part<'a>, usize)> {

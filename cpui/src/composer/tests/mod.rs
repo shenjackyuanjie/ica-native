@@ -239,3 +239,47 @@ fn pasted_images_and_reply_stay_with_the_original_draft_until_sent() {
     h.type_text("继续");
     assert_eq!(h.app.chat.room().draft.text, "继续");
 }
+
+#[test]
+fn sticker_hub_and_file_attachment_respect_categories_and_upload_bounds() {
+    let uniq = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("ica-cpui-stickers-{uniq}"));
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let png = include_bytes!("../../demo/city.png");
+    let img_path = src.join("demo.png");
+    std::fs::write(&img_path, png).unwrap();
+
+    let mut hub = stickers::StickerHub::default();
+    hub.dir = Some(dir.join("store"));
+    hub.loaded = true;
+    hub.create_category("常用").unwrap();
+    assert_eq!(
+        hub.import_files(std::slice::from_ref(&img_path)).unwrap(),
+        1
+    );
+    assert_eq!(hub.locals.len(), 1);
+    assert_eq!(hub.locals[0].category, "常用");
+    assert!(hub.create_category("../bad").is_err());
+
+    hub.move_local(&hub.locals[0].rel_path.clone(), "").unwrap();
+    assert_eq!(hub.locals[0].category, "");
+    hub.delete_local(&hub.locals[0].rel_path.clone()).unwrap();
+    assert!(hub.locals.is_empty());
+
+    let mut draft = Draft::default();
+    assert!(
+        draft
+            .attachments
+            .load(&[img_path], false, false, true)
+            .is_ok()
+    );
+    assert_eq!(
+        draft.message().pending_file.as_ref().unwrap().name,
+        "demo.png"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

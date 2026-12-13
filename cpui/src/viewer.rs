@@ -12,7 +12,8 @@ use std::{
 };
 
 use cpui::{
-    AppControl, Bitmap, ClipboardImage, CursorIcon, IconName, Key, Options, Shortcut, Ui, Window,
+    AppControl, Bitmap, ClipboardImage, CursorIcon, FileDialog, FileDialogOutcome, IconName, Key,
+    Options, Shortcut, Ui, Window,
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use sha2::{Digest, Sha256};
@@ -176,6 +177,7 @@ pub struct Viewer {
     scale: Option<f32>,
     shift: (f32, f32),
     drag: Option<(f32, f32)>,
+    pending_save: bool,
 }
 
 const BAR: f32 = 56.0;
@@ -260,6 +262,26 @@ impl Viewer {
             });
             return;
         };
+        if self.pending_save {
+            match ui.file_dialog_outcome("viewer-save-image") {
+                Some(FileDialogOutcome::Chosen(paths)) => {
+                    self.pending_save = false;
+                    if let Some(path) = paths.first()
+                        && let Some(bytes) = opened.source.upgrade()
+                    {
+                        if std::fs::write(path, bytes.as_ref()).is_ok() {
+                            ui.toast("已保存图片").success();
+                        } else {
+                            ui.toast("保存图片失败，请检查权限").warning();
+                        }
+                    }
+                }
+                Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
+                    self.pending_save = false;
+                }
+                Some(_) | None => {}
+            }
+        }
         let now = ui.elapsed();
         let playhead = self.paused_at.unwrap_or(now).saturating_sub(self.offset);
         let animated = opened.source.upgrade().and_then(|bytes| {
@@ -383,6 +405,27 @@ impl Viewer {
                     {
                         ui.copy_image(image);
                         ui.toast("已复制图片");
+                    }
+                    if button(ui, "保存图片", IconName::Save)
+                        || ui.shortcut_pressed(Shortcut::command('s'))
+                    {
+                        let ext = opened
+                            .source
+                            .upgrade()
+                            .and_then(|bytes| image::guess_format(&bytes).ok())
+                            .map_or("png", |fmt| match fmt {
+                                image::ImageFormat::Jpeg => "jpg",
+                                image::ImageFormat::Gif => "gif",
+                                image::ImageFormat::WebP => "webp",
+                                _ => "png",
+                            });
+                        self.pending_save = true;
+                        ui.show_file_dialog(
+                            "viewer-save-image",
+                            FileDialog::save_file()
+                                .title("保存图片")
+                                .file_name(format!("ica-image.{ext}")),
+                        );
                     }
                     if button(ui, "关闭", IconName::Close) {
                         ui.close_window();

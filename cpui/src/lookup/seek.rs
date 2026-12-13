@@ -6,6 +6,8 @@ use cpui::Ui;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Target {
     Unread { count: usize, last: Option<u64> },
+    Local(u64),
+    Remote(String),
 }
 
 impl Target {
@@ -16,6 +18,28 @@ impl Target {
                 let end = room.messages.iter().rposition(|m| m.id == tail)?;
                 (end + 1).checked_sub(*count)
             }
+            Self::Local(id) => room
+                .messages
+                .iter()
+                .position(|m| m.id == *id && !m.system && !m.hidden),
+            Self::Remote(remote_id) => room.messages.iter().position(|m| {
+                !remote_id.is_empty() && m.remote_id == *remote_id && !m.system && !m.hidden
+            }),
+        }
+    }
+}
+
+pub fn start(chat: &mut Chat, index: usize, target: Target) {
+    if let Some(room) = chat.rooms.get_mut(index) {
+        if let Some(pos) = {
+            let mut t = target.clone();
+            t.position(room)
+        } {
+            let id = room.messages[pos].id;
+            chat.history.jump_to_message(room.id, id);
+            room.lookup.seek = None;
+        } else {
+            room.lookup.seek = Some(Seek::new(target));
         }
     }
 }

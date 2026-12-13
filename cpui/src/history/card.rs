@@ -8,14 +8,28 @@ use super::{
 };
 use crate::{model::Message, shell::avatar_image};
 
+pub struct Options {
+    pub width: f32,
+    pub compact: bool,
+    pub url_highlight: bool,
+    pub pangu_spacing: bool,
+    pub voice_stage: Option<crate::voice::PlayStage>,
+}
+
 pub fn show(
     ui: &mut Ui<'_>,
-    width: f32,
-    compact: bool,
+    opts: Options,
     avatar: Option<Bitmap>,
     photo: Photo<'_>,
     mut actions: Actions<'_>,
 ) -> Option<Action> {
+    let Options {
+        width,
+        compact,
+        url_highlight,
+        pangu_spacing,
+        voice_stage,
+    } = opts;
     let msg = actions.message;
     if msg.system || msg.hidden {
         ui.row()
@@ -34,11 +48,27 @@ pub fn show(
                 .muted()
                 .text_sm()
                 .selectable();
+                if msg.hidden {
+                    let revealing = actions.selection.revealing(&msg.remote_id);
+                    if ui
+                        .button(if revealing {
+                            "恢复中…"
+                        } else {
+                            "恢复显示"
+                        })
+                        .ghost()
+                        .small()
+                        .disabled(revealing)
+                        .clicked()
+                    {
+                        actions.pending = Some(Action::Reveal);
+                    }
+                }
                 if !msg.time.is_empty() {
                     ui.text(timestamp(msg)).muted().text_size(11);
                 }
             });
-        return None;
+        return actions.pending;
     }
     let width = width
         - if actions.selection.active() {
@@ -70,7 +100,17 @@ pub fn show(
                 .when(msg.mine, |c| c.items_end())
                 .children(|ui| {
                     header(ui, &mut actions, cap);
-                    bubble(ui, &mut actions, cap, compact, photo);
+                    bubble(
+                        ui,
+                        &mut actions,
+                        cap,
+                        compact,
+                        url_highlight,
+                        pangu_spacing,
+                        voice_stage,
+                        photo,
+                    );
+                    reactions_bar(ui, &mut actions, cap);
                 });
             if msg.mine {
                 sender(ui, &mut actions, avatar, size);
@@ -173,7 +213,17 @@ fn header(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
     });
 }
 
-fn bubble(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32, compact: bool, photo: Photo<'_>) {
+#[allow(clippy::too_many_arguments)]
+fn bubble(
+    ui: &mut Ui<'_>,
+    actions: &mut Actions<'_>,
+    cap: f32,
+    compact: bool,
+    url_highlight: bool,
+    pangu_spacing: bool,
+    voice_stage: Option<crate::voice::PlayStage>,
+    photo: Photo<'_>,
+) {
     let msg = actions.message;
     let theme = ui.theme();
     let color = match (msg.mine, theme.is_dark()) {
@@ -231,7 +281,9 @@ fn bubble(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32, compact: bool, p
                     actions.context(ui, target, Some(slot))
                 });
             }
-            if let Some(file) = &msg.file {
+            if !msg.downloads.is_empty() {
+                attachments_card(ui, actions, voice_stage);
+            } else if let Some(file) = &msg.file {
                 ui.row().items_center().gap(8).children(|ui| {
                     ui.icon(IconName::File).size(22).text_color(theme.accent);
                     ui.text(file).font_medium().line_clamp(2);
@@ -242,14 +294,272 @@ fn bubble(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32, compact: bool, p
             {
                 actions.pending = Some(Action::OpenForward);
             }
-            if !msg.text.is_empty()
+            if msg.forward.is_none()
+                && let Some(code) = &msg.code
+                && let Some((title, desc, source)) = struct_card_preview(code)
+            {
+                ui.column()
+                    .w_fill()
+                    .p(8)
+                    .gap(4)
+                    .rounded(8)
+                    .bg(theme.muted)
+                    .children(|ui| {
+                        ui.row().items_center().gap(6).children(|ui| {
+                            ui.icon(IconName::Code).size(14).text_color(theme.accent);
+                            ui.text(title).font_semibold().line_clamp(2);
+                        });
+                        if let Some(desc) = desc {
+                            ui.text(desc).text_sm().muted().line_clamp(3);
+                        }
+                        if let Some(src) = source {
+                            ui.text(src).text_size(11).muted();
+                        }
+                    });
+            }
+            if let Some(game) = game_badge(msg) {
+                ui.row()
+                    .px(10)
+                    .py(4)
+                    .gap(6)
+                    .rounded_full()
+                    .bg(theme.accent.alpha(0.12))
+                    .items_center()
+                    .children(|ui| {
+                        ui.text(game).font_semibold().text_color(theme.accent);
+                    });
+            } else if !msg.text.is_empty()
                 && (msg.forward.is_none() || msg.text.trim() != "[合并转发]")
-                && let Some(id) = body::show(ui, msg, actions.group, compact, |ui, target| {
-                    actions.context(ui, target, None)
-                })
+                && let Some(id) = body::show(
+                    ui,
+                    msg,
+                    actions.group,
+                    compact,
+                    url_highlight,
+                    pangu_spacing,
+                    |ui, target| actions.context(ui, target, None),
+                )
             {
                 actions.pending = Some(Action::Profile(id));
             }
         });
     actions.context(ui, &card, None);
+}
+
+fn attachments_card(
+    ui: &mut Ui<'_>,
+    actions: &mut Actions<'_>,
+    voice_stage: Option<crate::voice::PlayStage>,
+) {
+    let msg = actions.message;
+    let theme = ui.theme();
+    for (slot, dl) in msg.downloads.iter().enumerate() {
+        let kind = dl.file_type.to_ascii_lowercase();
+        let name = dl.name.as_deref().unwrap_or("附件");
+        let lower_name = name.to_ascii_lowercase();
+        let is_audio = kind.starts_with("audio/")
+            || kind == "record"
+            || kind == "audio"
+            || [".amr", ".silk", ".mp3", ".wav", ".ogg", ".flac", ".m4a"]
+                .iter()
+                .any(|ext| lower_name.ends_with(ext));
+        let is_video = kind.starts_with("video/")
+            || kind == "video"
+            || [".mp4", ".mov", ".mkv", ".webm", ".avi", ".flv"]
+                .iter()
+                .any(|ext| lower_name.ends_with(ext));
+
+        if is_audio {
+            let (btn_label, icon) = match voice_stage {
+                Some(crate::voice::PlayStage::Loading) => ("加载中…", IconName::Loader),
+                Some(crate::voice::PlayStage::Playing) => ("暂停语音", IconName::Pause),
+                Some(crate::voice::PlayStage::Paused) => ("继续播放", IconName::Play),
+                _ => ("播放语音", IconName::Play),
+            };
+            ui.row()
+                .w_fill()
+                .p(6)
+                .gap(8)
+                .rounded(8)
+                .bg(theme.muted)
+                .items_center()
+                .children(|ui| {
+                    if ui.button(btn_label).icon(icon).outline().small().clicked() {
+                        actions.pending = Some(Action::PlayVoice(dl.url.clone()));
+                    }
+                    ui.text(name).text_sm().muted().truncate();
+                });
+            continue;
+        }
+
+        let size_hint = dl
+            .size
+            .filter(|&s| s > 0)
+            .map(|s| {
+                if s >= 1024 * 1024 {
+                    format!("{:.1} MiB", s as f64 / (1024.0 * 1024.0))
+                } else {
+                    format!("{} KiB", (s as u64).div_ceil(1024))
+                }
+            })
+            .unwrap_or_default();
+
+        ui.column()
+            .w_fill()
+            .p(6)
+            .gap(4)
+            .rounded(8)
+            .bg(theme.muted)
+            .children(|ui| {
+                ui.row().items_center().gap(8).children(|ui| {
+                    ui.icon(if is_video {
+                        IconName::Video
+                    } else {
+                        IconName::File
+                    })
+                    .size(20)
+                    .text_color(theme.accent);
+                    ui.text(name).font_medium().line_clamp(2).w_fill();
+                    if !size_hint.is_empty() {
+                        ui.text(&size_hint).text_size(11).muted();
+                    }
+                });
+                ui.flow().gap(4).children(|ui| {
+                    if is_video && ui.button("详情/播放").outline().small().clicked() {
+                        actions.pending = Some(Action::OpenVideo(slot));
+                    }
+                    if ui.button("下载").outline().small().clicked() {
+                        actions.pending = Some(Action::DownloadFile(slot));
+                    }
+                    if ui.button("另存为").ghost().small().clicked() {
+                        actions.pending = Some(Action::SaveFileAs(slot));
+                    }
+                    if !dl.url.is_empty() && ui.button("复制链接").ghost().small().clicked() {
+                        ui.copy_text(&dl.url);
+                        ui.toast("已复制文件地址");
+                    }
+                });
+            });
+    }
+}
+
+fn reactions_bar(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
+    let msg = actions.message;
+    if msg.reactions.is_empty() {
+        return;
+    }
+    ui.flow().max_w(cap).gap(4).children(|ui| {
+        for (i, r) in msg.reactions.iter().enumerate() {
+            let emoji = crate::message_ops::dialogs::reaction_label(&r.id, r.kind);
+            let label = format!("{emoji} {}", r.count);
+            ui.key(("react", msg.id, i), |ui| {
+                let btn = ui.button(label).small();
+                let btn = if r.clicked {
+                    btn.primary()
+                } else {
+                    btn.outline()
+                };
+                if btn.clicked() {
+                    actions.pending = Some(Action::ToggleReaction(r.id.clone(), r.kind));
+                }
+            });
+        }
+    });
+}
+
+fn game_badge(msg: &Message) -> Option<String> {
+    if let Some(raw) = &msg.raw_msg {
+        let list = match raw {
+            serde_json::Value::Array(arr) => arr.as_slice(),
+            serde_json::Value::Object(_) => std::slice::from_ref(raw),
+            _ => &[],
+        };
+        for item in list {
+            match item.get("type").and_then(serde_json::Value::as_str) {
+                Some("rps") => {
+                    let id = item
+                        .pointer("/data/id")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(1);
+                    let name = match id {
+                        1 => "布 🖐️",
+                        2 => "剪刀 ✌️",
+                        _ => "石头 ✊",
+                    };
+                    return Some(format!("猜拳：{name}"));
+                }
+                Some("dice") => {
+                    let id = item
+                        .pointer("/data/id")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(1);
+                    return Some(format!("骰子：🎲 {id} 点"));
+                }
+                Some("shake") => return Some("⚡ 窗口抖动".into()),
+                _ => {}
+            }
+        }
+    }
+    let t = msg.text.trim();
+    if t.starts_with("[猜拳") || t.starts_with("[骰子") || t == "[窗口抖动]" {
+        return Some(t.trim_matches(['[', ']']).to_owned());
+    }
+    None
+}
+
+fn struct_card_preview(
+    code: &serde_json::Value,
+) -> Option<(String, Option<String>, Option<String>)> {
+    let parsed = match code {
+        serde_json::Value::String(s) => serde_json::from_str::<serde_json::Value>(s).ok(),
+        other => Some(other.clone()),
+    };
+    if let Some(v) = parsed {
+        let title = v
+            .pointer("/meta/detail/title")
+            .or_else(|| v.pointer("/meta/news/title"))
+            .or_else(|| v.get("prompt"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let desc = v
+            .pointer("/meta/detail/desc")
+            .or_else(|| v.pointer("/meta/news/desc"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let source = v
+            .pointer("/meta/detail/source")
+            .or_else(|| v.pointer("/meta/news/tag"))
+            .or_else(|| v.get("app"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if let Some(title) = title {
+            return Some((title, desc, source));
+        }
+    }
+    if let Some(xml) = code.as_str()
+        && let Ok(doc) = roxmltree::Document::parse(xml)
+    {
+        let title = doc
+            .descendants()
+            .find(|n| n.has_tag_name("title"))
+            .and_then(|n| n.text())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)?;
+        let desc = doc
+            .descendants()
+            .find(|n| n.has_tag_name("summary"))
+            .and_then(|n| n.text())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        return Some((title, desc, Some("XML 卡片".into())));
+    }
+    None
 }

@@ -2,6 +2,7 @@
 mod attachment;
 pub mod faces;
 mod mentions;
+pub mod stickers;
 use crate::ica::types::message::Mention;
 pub use faces::Favorites;
 pub use mentions::mention;
@@ -36,9 +37,17 @@ impl SendKey {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Editing {
+    pub local_id: u64,
+    pub remote_id: String,
+    pub sending: bool,
+}
+
 #[derive(Default)]
 pub struct Draft {
     pub text: String,
+    pub editing: Option<Editing>,
     attachments: Attachments,
     tags: mentions::Tags,
     queued_mention: Option<Mention>,
@@ -52,10 +61,20 @@ pub struct Draft {
 impl Draft {
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
+            && self.editing.is_none()
             && self.attachments.is_empty()
             && !self.composing
             && !self.picking
             && self.queued_mention.is_none()
+    }
+
+    pub fn clear_attachments(&mut self) {
+        self.tags = Default::default();
+        self.attachments = Attachments::default();
+    }
+
+    pub fn message_parts(&self) -> Message {
+        self.message()
     }
 
     #[cfg(test)]
@@ -90,6 +109,7 @@ impl Draft {
         !self.composing
             && !self.picking
             && self.queued_mention.is_none()
+            && !self.editing.as_ref().is_some_and(|e| e.sending)
             && (!self.attachments.is_empty() || !self.text.trim().is_empty())
     }
 
@@ -102,6 +122,8 @@ impl Draft {
                 .iter()
                 .map(|p| Picture::local(p.bytes.clone()))
                 .collect(),
+            file: self.attachments.file.as_ref().map(|f| f.name.clone()),
+            pending_file: self.attachments.file.clone(),
             mentions: self.tags.outgoing(&self.text),
             ..Default::default()
         }
@@ -161,6 +183,38 @@ fn keyboard(ui: &mut Ui<'_>, room: &mut Room, send_key: SendKey) -> bool {
         return send_key.matches(mods) && ui.take_key(Key::Enter) && !room.draft.retry;
     }
     if !blocked {
+        if room.draft.editing.is_some()
+            && ui.key_pressed_on(&editor, Key::Escape)
+            && ui.take_key(Key::Escape)
+        {
+            room.draft.editing = None;
+            room.draft.text.clear();
+            room.draft.clear_attachments();
+            room.reply = None;
+            return false;
+        }
+        if room.draft.text.is_empty()
+            && room.draft.attachments.is_empty()
+            && room.draft.editing.is_none()
+            && ui.key_pressed_on(&editor, Key::Up)
+            && !ui.input().command
+            && !ui.input().shift
+            && !ui
+                .input()
+                .shortcuts
+                .iter()
+                .any(|s| s.key == KeyCode::Named(Key::Up) && s.mods.alt)
+            && let Some(msg_id) = room
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.mine && !m.system && !m.hidden)
+                .map(|m| m.id)
+        {
+            ui.take_key(Key::Up);
+            crate::message_ops::begin_edit_room(room, msg_id);
+            return false;
+        }
         room.draft.tags.erase(ui, &editor);
         for key in [Key::Up, Key::Down] {
             if ui.key_pressed_on(&editor, key)
@@ -178,6 +232,11 @@ pub fn height(room: &Room) -> f32 {
     let extra_rows = room.draft.text.lines().take(5).count().saturating_sub(2);
     134.0
         + extra_rows as f32 * 20.0
+        + if room.draft.editing.is_some() {
+            38.0
+        } else {
+            0.0
+        }
         + if room.reply.is_some() { 40.0 } else { 0.0 }
         + if !room.draft.attachments.is_empty() {
             56.0
@@ -199,10 +258,15 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         return;
     }
     let mode = chat.send_key;
+    let auto_detect_type = chat.preferences.auto_detect_file_type;
     let mut focus = std::mem::take(crate::windows::focus(chat, ui.window()));
     let room = &mut chat.rooms[index];
     let mut send = !room.draft.picking && keyboard(ui, room, mode);
-    if let Some(result) = room.draft.attachments.incoming(ui, id, offline) {
+    if let Some(result) = room
+        .draft
+        .attachments
+        .incoming(ui, id, offline, auto_detect_type)
+    {
         room.draft.attached(ui, result);
         focus = true;
         send = false;
@@ -267,14 +331,18 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     });
     let room = &chat.rooms[index];
     if send && ui.window_focused() && room.draft.sendable() {
-        let message = room.draft.message();
-        let accepted = chat.send_at(index, message);
-        let draft = &mut chat.rooms[index].draft;
-        draft.retry = !accepted;
-        if accepted {
-            draft.text.clear();
-            draft.tags = Default::default();
-            draft.attachments = Attachments::default();
+        if room.draft.editing.is_some() {
+            crate::message_ops::submit_edit(ui, chat, index);
+        } else {
+            let message = room.draft.message();
+            let accepted = chat.send_at(index, message);
+            let draft = &mut chat.rooms[index].draft;
+            draft.retry = !accepted;
+            if accepted {
+                draft.text.clear();
+                draft.tags = Default::default();
+                draft.attachments = Attachments::default();
+            }
         }
         ui.request_repaint();
     }
@@ -283,6 +351,35 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 fn previews(ui: &mut Ui<'_>, room: &mut Room, favorites: &mut Favorites) -> bool {
     let mut focus = false;
     let accent = ui.theme().accent;
+    if let Some(editing) = &room.draft.editing {
+        let label = if editing.sending {
+            "正在提交编辑重发…"
+        } else {
+            "正在编辑重发消息 · Esc 取消"
+        };
+        let sending = editing.sending;
+        ui.row()
+            .w_fill()
+            .h(32)
+            .px(8)
+            .gap(8)
+            .items_center()
+            .bg(accent.alpha(0.12))
+            .rounded_md()
+            .children(|ui| {
+                ui.icon(IconName::Edit).text_color(accent);
+                ui.text(label).w_fill().truncate().text_sm();
+                if !sending && toolbar::icon(ui, IconName::Close, "取消编辑").clicked() {
+                    focus = true;
+                }
+            });
+        if focus {
+            room.draft.editing = None;
+            room.draft.text.clear();
+            room.draft.clear_attachments();
+            room.reply = None;
+        }
+    }
     if let Some(reply) = &room.reply {
         ui.row()
             .w_fill()

@@ -1,7 +1,12 @@
+use super::{Tab, archive, open_tools, roam};
 use crate::App;
+use crate::bridge::Bridge;
+use crate::ica::{BridgeEvent, IcaCommand};
 use crate::model::{Chat, Message, Room};
+use chrono::{Local, TimeZone};
 use cpui::{Key, Shortcut};
 use cpui_test::{Harness, Role, Setup};
+use serde_json::json;
 
 #[test]
 fn search_locates_loaded_messages_across_resizes_without_sending_the_draft() {
@@ -99,4 +104,152 @@ fn search_does_not_follow_duplicate_message_ids_across_rooms_or_survive_redactio
     h.click(Role::Button, "会话 1");
     h.settle();
     h.get(Role::Label, "无匹配");
+}
+
+#[test]
+fn roam_and_batch_dispatch_commands_stop_and_respect_account_isolation() {
+    let (bridge, mut cmds) = Bridge::simulated(2);
+    let mut chat = Chat::new(Some(bridge));
+    for (acc, uin) in [(1usize, 1001i64), (2usize, 2002i64)] {
+        let b = chat.bridge.as_mut().unwrap();
+        b.inject(BridgeEvent::from_protocol(
+            acc.to_string(),
+            "onlineData",
+            json!([{"uin": uin, "online": true}]),
+        ));
+        b.inject(BridgeEvent::from_protocol(
+            acc.to_string(),
+            "setAllRooms",
+            json!([[{
+                "roomId": -88,
+                "roomName": format!("群 {acc}"),
+                "index": 0,
+                "unreadCount": 0,
+                "priority": 3,
+                "utime": 1000 * acc as i64,
+                "lastMessage": {}
+            }]]),
+        ));
+    }
+    let mut b = chat.bridge.take().unwrap();
+    b.poll(
+        &mut chat.rooms,
+        &mut chat.selected,
+        &mut chat.status,
+        &mut chat.groups,
+    );
+    chat.bridge = Some(b);
+    chat.route_updates();
+    while cmds[0].try_recv().is_ok() {}
+    while cmds[1].try_recv().is_ok() {}
+
+    let acc1_idx = chat.rooms.iter().position(|r| r.account == 1).unwrap();
+    roam::start_single(&mut chat, acc1_idx);
+    assert!(matches!(
+        cmds[0].try_recv().unwrap(),
+        IcaCommand::FetchLatestHistory { room_id: -88, .. }
+    ));
+    assert!(cmds[1].try_recv().is_err());
+
+    roam::on_event(
+        &mut chat,
+        2002,
+        &BridgeEvent::from_protocol("2", "closeLoading", json!(null)),
+    );
+    assert!(chat.rooms[acc1_idx].lookup.roam.fetching());
+
+    roam::stop_single(&mut chat, acc1_idx);
+    assert!(matches!(
+        cmds[0].try_recv().unwrap(),
+        IcaCommand::StopFetchingHistory
+    ));
+    assert!(matches!(
+        chat.rooms[acc1_idx].lookup.roam.status,
+        roam::RoamStatus::Stopped { .. }
+    ));
+
+    roam::select_recent(&mut chat, acc1_idx, 5);
+    assert_eq!(chat.rooms[acc1_idx].lookup.batch.selected.len(), 1);
+    roam::start_batch(&mut chat, acc1_idx);
+    assert!(matches!(
+        cmds[0].try_recv().unwrap(),
+        IcaCommand::FetchLatestHistory { room_id: -88, .. }
+    ));
+    roam::on_event(
+        &mut chat,
+        1001,
+        &BridgeEvent::from_protocol("1", "closeLoading", json!(null)),
+    );
+    assert!(!chat.rooms[acc1_idx].lookup.batch.running);
+    assert_eq!(chat.rooms[acc1_idx].lookup.batch.completed_count(), 1);
+}
+
+#[test]
+fn archive_global_and_sender_search_jump_and_respect_redaction() {
+    let ts_jan = Local
+        .with_ymd_and_hms(2026, 1, 10, 10, 0, 0)
+        .unwrap()
+        .timestamp_millis();
+    let ts_feb = Local
+        .with_ymd_and_hms(2026, 2, 10, 10, 0, 0)
+        .unwrap()
+        .timestamp_millis();
+
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        remote_id: -10,
+        account: 0,
+        name: "主群".into(),
+        group: true,
+        messages: vec![Message {
+            id: 11,
+            remote_id: "r11".into(),
+            sender_id: 5001,
+            author: "张三".into(),
+            timestamp_ms: ts_jan,
+            text: "一月总结报告".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    chat.rooms.push(Room {
+        id: 2,
+        remote_id: -20,
+        account: 0,
+        name: "二群".into(),
+        group: true,
+        messages: vec![Message {
+            id: 22,
+            remote_id: "r22".into(),
+            sender_id: 5002,
+            author: "李四".into(),
+            timestamp_ms: ts_feb,
+            text: "二月总结报告".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+
+    open_tools(&mut chat, 0, Tab::Room);
+    chat.rooms[0].lookup.archive.form.keyword = "总结".into();
+    chat.rooms[0].lookup.archive.form.start = "2026-01-01".into();
+    chat.rooms[0].lookup.archive.form.end = "2026-01-31".into();
+    archive::request_room(&mut chat, 0, false);
+    assert_eq!(chat.rooms[0].lookup.archive.results.len(), 1);
+    assert_eq!(chat.rooms[0].lookup.archive.results[0].remote_msg_id, "r11");
+
+    chat.rooms[0].lookup.global.form.keyword = "二月".into();
+    archive::request_global(&mut chat, 0);
+    assert_eq!(chat.rooms[0].lookup.global.results.len(), 1);
+    let hit = chat.rooms[0].lookup.global.results[0].clone();
+    assert_eq!(archive::jump_to_hit(&mut chat, &hit), Some(1));
+    assert_eq!(chat.selected, 1);
+
+    chat.rooms[0].lookup.sender.scope = archive::SenderScope::AllRooms;
+    chat.rooms[0].lookup.sender.form.query = "5002".into();
+    archive::request_sender(&mut chat, 0, false);
+    assert_eq!(chat.rooms[0].lookup.sender.results.len(), 1);
+    chat.rooms[0].lookup.sender.note_redacted(-20, "r22");
+    assert!(chat.rooms[0].lookup.sender.results.is_empty());
 }

@@ -14,7 +14,6 @@ pub fn icon(ui: &mut Ui<'_>, symbol: IconName, name: &str) -> Response {
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) -> (bool, bool) {
     let room = &mut chat.rooms[index];
-    let offline = chat.bridge.is_none();
     let id = room.id;
     let face_key = ("faces", id);
     let ready = room.draft.sendable();
@@ -30,6 +29,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
             ui.open_dialog(face_key);
         }
     }
+    let is_group = room.group;
+    let is_retry = room.draft.retry;
+    let mut game_action: Option<u8> = None;
+    let mut open_voice = false;
     ui.row()
         .w_fill()
         .h(34)
@@ -43,18 +46,51 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
             if icon(ui, IconName::Image, "添加图片").clicked() {
                 attachment::choose(ui, id, true);
             }
-            if offline && icon(ui, IconName::Paperclip, "添加文件（离线演示）").clicked()
-            {
+            if icon(ui, IconName::Paperclip, "添加文件").clicked() {
                 attachment::choose(ui, id, false);
             }
-            if room.group && icon(ui, IconName::AtSign, "@ 群成员").clicked() {
+            if icon(ui, IconName::Mic, "录制语音 · Ctrl+Shift+R").clicked() {
+                open_voice = true;
+            }
+            if is_group && icon(ui, IconName::AtSign, "@ 群成员").clicked() {
                 pick = true;
             }
+            let games = icon(ui, IconName::Sparkle, "互动与卡片");
+            ui.dropdown_menu(&games)
+                .side(Side::Top)
+                .align(Align::Start)
+                .children(|ui| {
+                    if ui
+                        .menu_item("发送 JSON/XML 卡片")
+                        .icon(IconName::Code)
+                        .shortcut(cpui::Shortcut::command('j').shift())
+                        .clicked()
+                    {
+                        game_action = Some(0);
+                    }
+                    ui.menu_separator();
+                    if ui.menu_item("猜拳 · 石头").clicked() {
+                        game_action = Some(13);
+                    }
+                    if ui.menu_item("猜拳 · 剪刀").clicked() {
+                        game_action = Some(12);
+                    }
+                    if ui.menu_item("猜拳 · 布").clicked() {
+                        game_action = Some(11);
+                    }
+                    ui.menu_separator();
+                    if ui.menu_item("掷骰子（随机 1~6）").clicked() {
+                        game_action = Some(20);
+                    }
+                    if ui.menu_item("窗口抖动").clicked() {
+                        game_action = Some(30);
+                    }
+                });
             if let Some(bridge) = &mut chat.bridge {
                 focus = bridge.outbox(ui, room);
             }
             ui.spacer();
-            let hint = if room.draft.retry {
+            let hint = if is_retry {
                 "点击重试"
             } else {
                 match mode {
@@ -93,21 +129,50 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
                 });
         });
 
+    if open_voice {
+        crate::voice::open_recorder(chat, index);
+    }
+    if let Some(act) = game_action {
+        match act {
+            0 => crate::message_ops::open_raw_card(chat, index),
+            11..=13 => crate::message_ops::send_rps(ui, chat, index, act - 10),
+            20 => {
+                let val = ((std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .subsec_nanos()
+                    % 6)
+                    + 1) as u8;
+                crate::message_ops::send_dice(ui, chat, index, val);
+            }
+            30 => crate::message_ops::send_shake(ui, chat, index),
+            _ => {}
+        }
+    }
+
     chat.send_key = mode;
     if pick {
         mentions::open(ui, chat, index);
     }
     let picking = ui.is_dialog_open(face_key) || ui.is_dialog_open(("mention", id));
     focus |= mentions::show(ui, chat, index, &editor);
-    let room = &mut chat.rooms[index];
-    focus |= faces::show(
+    let account = chat.rooms[index].account;
+    let online_uid = (chat.bridge.is_some())
+        .then(|| chat.account_uid(account))
+        .flatten();
+    let (closed, pending_cmd) = faces::show(
         ui,
         face_key,
-        room.account,
+        account,
+        online_uid,
         &mut chat.favorites,
-        &mut room.draft,
+        &mut chat.rooms[index].draft,
         &editor,
     );
-    room.draft.picking = picking && !focus;
+    focus |= closed;
+    if let Some((uid, cmd)) = pending_cmd {
+        chat.send_command(uid, cmd);
+    }
+    chat.rooms[index].draft.picking = picking && !focus;
     (send && !picking, focus)
 }

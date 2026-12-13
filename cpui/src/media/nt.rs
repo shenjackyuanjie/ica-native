@@ -43,6 +43,12 @@ impl Stamp {
     }
 }
 
+impl Remote {
+    pub fn is_gif(&self) -> bool {
+        self.0.url.path().to_ascii_lowercase().ends_with(".gif")
+    }
+}
+
 // 兼容 Bridge 的全零模板和群图的数字段。原版 qqImageUrl 仅识别这三种末尾规格。
 fn classic_path(raw: &str) -> bool {
     let (path, query) = raw

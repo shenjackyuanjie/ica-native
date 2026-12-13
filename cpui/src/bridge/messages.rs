@@ -3,8 +3,11 @@
 use crate::ica::IcaCommand;
 use crate::ica::types::message::{At, Message as WireMessage, ReplyMessage, SendMessage};
 use crate::media::Remote;
-use crate::model::{MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture, Room};
+use crate::model::{
+    MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture, Reaction, Room,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -82,9 +85,6 @@ fn update_subtitle(room: &mut Room) {
 }
 
 pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand, &'static str> {
-    if message.file.is_some() {
-        return Err("连接模式暂不支持普通文件");
-    }
     let reply_to = if let Some(reply) = &room.reply {
         let original = room
             .messages
@@ -112,6 +112,21 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
         .filter(|m| room.group && m.user_id > 0 && !m.text.is_empty() && content.contains(&m.text))
         .cloned()
         .collect();
+    if let Some(pending) = &message.pending_file {
+        let file_data = crate::transfers::storage::load(&pending.path, pending.size)?;
+        return Ok(IcaCommand::SendFileMessage {
+            room_id: remote,
+            content,
+            reply_to,
+            mentions,
+            file_name: pending.name.clone(),
+            file_type: pending.file_type.clone(),
+            file_data,
+        });
+    }
+    if message.file.is_some() {
+        return Err("连接模式请重新选择本地文件");
+    }
     if message.images.is_empty() {
         if content.trim().is_empty() {
             return Err("请输入消息");
@@ -207,9 +222,99 @@ fn redact(message: &mut Message, placeholder: &str) {
     message.reply_files.clear();
     message.downloads.clear();
     message.forward = None;
+    message.raw_msg = None;
+    message.code = None;
+    message.markdown = false;
+    message.button_rows.clear();
+    message.reactions.clear();
     message.hidden = placeholder == "消息已隐藏";
     message.file = None;
     message.system = true;
+}
+
+pub fn parse_reactions(value: Option<&Value>) -> Vec<Reaction> {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("id").and_then(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .or_else(|| v.as_i64().map(|n| n.to_string()))
+            })?;
+            let count = item.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+            if id.is_empty() || count == 0 {
+                return None;
+            }
+            let kind = item.get("type").and_then(Value::as_u64).unwrap_or(1) as u8;
+            let clicked = item
+                .get("is_clicked")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Some(Reaction {
+                id,
+                kind,
+                count,
+                clicked,
+            })
+        })
+        .collect()
+}
+
+pub fn parse_button_rows(value: Option<&Value>) -> Vec<Vec<(String, String)>> {
+    let Some(rows) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let buttons = row.as_array()?;
+            let list: Vec<(String, String)> = buttons
+                .iter()
+                .filter_map(|btn| {
+                    let label = btn.get("label").and_then(Value::as_str)?.trim();
+                    if label.is_empty() {
+                        return None;
+                    }
+                    let url = btn
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    Some((label.to_owned(), url))
+                })
+                .collect();
+            (!list.is_empty()).then_some(list)
+        })
+        .collect()
+}
+
+pub fn apply_extras(room: &mut Room, raw_messages: &[Value]) {
+    let mut by_id: HashMap<String, &Value> = HashMap::new();
+    for raw in raw_messages {
+        let id = match raw.get("_id") {
+            Some(Value::String(s)) => Some(s.clone()),
+            Some(Value::Number(n)) => Some(n.to_string()),
+            _ => None,
+        };
+        if let Some(id) = id {
+            by_id.insert(id, raw);
+        }
+    }
+    for msg in &mut room.messages {
+        if msg.system {
+            continue;
+        }
+        if let Some(raw) = by_id.get(&msg.remote_id) {
+            msg.markdown = raw
+                .get("markdown")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            msg.button_rows = parse_button_rows(raw.get("button_rows"));
+            msg.reactions = parse_reactions(raw.get("emoji_reactions"));
+        }
+    }
 }
 
 fn convert(
@@ -226,6 +331,8 @@ fn convert(
     } else {
         wire.content
     };
+    let raw_msg = wire.raw_msg.as_deref().cloned();
+    let code = (!wire.code.is_null()).then_some(wire.code);
     let mut msg = Message {
         id,
         remote_id: wire.msg_id,
@@ -244,6 +351,8 @@ fn convert(
         time: wire.time_text.chars().take(5).collect(),
         text,
         forward,
+        raw_msg,
+        code,
         system: wire.system,
         ..Default::default()
     };

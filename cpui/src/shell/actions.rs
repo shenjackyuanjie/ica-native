@@ -4,7 +4,7 @@ use cpui::{IconName, Ui, Window};
 
 use crate::ica::IcaCommand;
 use crate::model::{Chat, Room};
-use crate::{directory, lookup, windows};
+use crate::{directory, gallery, lookup, transfers, windows};
 
 pub fn options(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let room = &chat.rooms[index];
@@ -70,6 +70,9 @@ pub enum Action {
     Detached,
     Details,
     Search,
+    Tools,
+    Gallery,
+    Transfers,
     UnreadPosition,
     Pin,
     Mute,
@@ -97,6 +100,14 @@ pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<
         );
         item(ui, "搜索聊天记录", IconName::Search, Action::Search);
     }
+    item(ui, "高级检索与漫游", IconName::Search, Action::Tools);
+    item(ui, "会话相册", IconName::Image, Action::Gallery);
+    item(
+        ui,
+        "文件传输与自动下载",
+        IconName::Download,
+        Action::Transfers,
+    );
     if !context {
         item(
             ui,
@@ -214,7 +225,11 @@ fn execute(
     let room = chat.rooms.get(index).ok_or("会话已失效")?;
     let connected = chat.bridge.is_some();
     match action {
-        Action::Open | Action::Search | Action::UnreadPosition => {
+        Action::Open
+        | Action::Search
+        | Action::Tools
+        | Action::Gallery
+        | Action::UnreadPosition => {
             if ui.window() == Window::MAIN {
                 chat.shell
                     .navigation
@@ -227,10 +242,13 @@ fn execute(
             }
             match action {
                 Action::Search => lookup::open(chat, index),
+                Action::Tools => lookup::open_tools(chat, index, lookup::Tab::Room),
+                Action::Gallery => gallery::open(chat, index),
                 Action::UnreadPosition => lookup::unread(chat, index),
                 _ => {}
             }
         }
+        Action::Transfers => transfers::open_manager(chat),
         Action::Quick => chat.shell.navigation.toggle(ui, &chat.rooms[index]),
         Action::Detached => {
             chat.fetch(index, false);

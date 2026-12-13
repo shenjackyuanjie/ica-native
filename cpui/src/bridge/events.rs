@@ -284,6 +284,31 @@ impl Bridge {
                     room.pinned = wire.index > 0;
                     room.priority = wire.priority;
                     room.muted = wire.priority < 3;
+                    if let Some(raw_list) = data.as_array()
+                        && let Some(raw_room) = raw_list.iter().find(|item| {
+                            item.get("roomId").and_then(Value::as_i64) == Some(wire.room_id)
+                        })
+                    {
+                        if let Some(mode) = raw_room.get("notifyMode").and_then(Value::as_u64) {
+                            room.notify_mode = mode as u8;
+                        }
+                        if let Some(ad) = raw_room.get("autoDownload").and_then(Value::as_bool) {
+                            room.auto_download = Some(ad);
+                        }
+                        if let Some(dp) = raw_room.get("downloadPath").and_then(Value::as_str) {
+                            room.download_path = Some(dp.to_owned());
+                        }
+                    } else if !full {
+                        if let Some(mode) = data.get("notifyMode").and_then(Value::as_u64) {
+                            room.notify_mode = mode as u8;
+                        }
+                        if let Some(ad) = data.get("autoDownload").and_then(Value::as_bool) {
+                            room.auto_download = Some(ad);
+                        }
+                        if let Some(dp) = data.get("downloadPath").and_then(Value::as_str) {
+                            room.download_path = Some(dp.to_owned());
+                        }
+                    }
                     if wire.utime >= room.activity_ms {
                         room.counted_through_ms = wire.utime;
                         room.activity_ms = wire.utime;
@@ -335,6 +360,9 @@ impl Bridge {
                     remote,
                     &session.redactions,
                 );
+                if let Some(raw_list) = data["messages"].as_array() {
+                    messages::apply_extras(room, raw_list);
+                }
                 room.has_older = if matches!(event.kind, Event::SetMessages(_)) {
                     !room.messages.is_empty()
                 } else {
@@ -400,6 +428,9 @@ impl Bridge {
                     remote,
                     &session.redactions,
                 );
+                if let Some(raw_msg) = data.get("message") {
+                    messages::apply_extras(room, std::slice::from_ref(raw_msg));
+                }
                 if room.messages.len() > before
                     && room.messages.last().is_some_and(|m| !m.mine && !m.system)
                 {
@@ -449,14 +480,26 @@ impl Bridge {
                 if let Some(reason) = reason {
                     session.redactions.remember(Some(remote), id, reason);
                     self.media_changed |= session.redactions.apply(remote, room);
-                } else if let Some(content) = update["content"].as_str()
-                    && let Some(index) = room
-                        .messages
-                        .iter()
-                        .position(|m| !m.system && m.remote_id == id)
+                } else if let Some(index) = room
+                    .messages
+                    .iter()
+                    .position(|m| !m.system && m.remote_id == id)
                 {
-                    room.messages[index].text = content.into();
-                    room.messages[index].forward = None;
+                    if let Some(content) = update["content"].as_str() {
+                        room.messages[index].text = content.into();
+                        room.messages[index].forward = None;
+                    }
+                    if let Some(md) = update.get("markdown").and_then(Value::as_bool) {
+                        room.messages[index].markdown = md;
+                    }
+                    if update.get("button_rows").is_some() {
+                        room.messages[index].button_rows =
+                            messages::parse_button_rows(update.get("button_rows"));
+                    }
+                    if update.get("emoji_reactions").is_some() {
+                        room.messages[index].reactions =
+                            messages::parse_reactions(update.get("emoji_reactions"));
+                    }
                     messages::revised(room, index);
                 }
             }

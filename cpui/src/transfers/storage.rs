@@ -1,0 +1,172 @@
+//! 网络响应不能指定目录。只在用户选定的目录中以安全、单一文件名排他创建。
+use super::Result;
+use reqwest::{Client, Url, redirect};
+use std::{
+    fs::{File, OpenOptions},
+    io::{ErrorKind, Read, Write},
+    path::{Component, Path},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+pub const LIMIT: u64 = 64 * 1024 * 1024;
+
+pub fn safe_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    !name.is_empty()
+        && name.len() <= 220
+        && !name.starts_with('.')
+        && !name.ends_with(['.', ' '])
+        && !name.chars().any(|c| {
+            c.is_control()
+                || "<>:\"/\\|?*".contains(c)
+                || matches!(c,'\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        && !matches!(
+            stem.as_str(),
+            "CON" | "NUL" | "AUX" | "PRN" | "CONIN$" | "CONOUT$"
+        )
+        && !["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix)
+                .is_some_and(|tail| tail.chars().count() == 1 && "0123456789¹²³".contains(tail))
+        })
+}
+
+fn local(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    if !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)|std::path::Prefix::VerbatimDisk(_)))
+    {
+        return Err("请选择本地磁盘路径");
+    }
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err("路径无效");
+    }
+    Ok(())
+}
+
+pub fn source(path: &Path) -> Result<(&str, u64)> {
+    local(path)?;
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| safe_name(s))
+        .ok_or("请先将文件改为安全的普通文件名")?;
+    let meta = path.symlink_metadata().map_err(|_| "无法查看文件")?;
+    if !meta.is_file() || !(1..=LIMIT).contains(&meta.len()) {
+        return Err("仅支持非空普通文件，最大 64 MiB");
+    }
+    Ok((name, meta.len()))
+}
+
+pub fn load(path: &Path, expected: u64) -> Result<Arc<[u8]>> {
+    if source(path)?.1 != expected {
+        return Err("文件已变化，请重新选择");
+    }
+    let mut data = Vec::with_capacity(expected as usize);
+    File::open(path)
+        .and_then(|f| f.take(expected + 1).read_to_end(&mut data))
+        .map_err(|_| "文件读取失败")?;
+    if data.len() as u64 != expected {
+        return Err("读取期间文件大小已变化");
+    }
+    Ok(data.into())
+}
+
+pub fn validate(link: &str) -> Result<Url> {
+    let invalid = "下载地址不受支持，仅允许 QQ 文件服务地址";
+    if link.len() > 8192 || link.contains('\\') || link.chars().any(|c| c.is_control()) {
+        return Err(invalid);
+    }
+    let url = Url::parse(link).map_err(|_| invalid)?;
+    let host = url.domain().ok_or(invalid)?;
+    if !matches!(url.scheme(), "https" | "http")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.port(), None | Some(8080))
+        || ![".qq.com", ".qq.com.cn", ".qpic.cn", ".gtimg.cn"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
+    {
+        return Err(invalid);
+    }
+    Ok(url)
+}
+
+pub async fn fetch(link: &str, expected: Option<u64>, progress: &AtomicU64) -> Result<Vec<u8>> {
+    let url = validate(link)?;
+    let client = Client::builder()
+        .redirect(redirect::Policy::none())
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(180))
+        .build()
+        .map_err(|_| "无法启动下载")?;
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| "无法连接文件服务")?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err("下载失败或地址已过期，请重新获取");
+    }
+    let cap = expected.unwrap_or(LIMIT).min(LIMIT);
+    if response.content_length().is_some_and(|n| n > cap) {
+        return Err("文件超过大小限制或与声明不符");
+    }
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "下载中断")? {
+        if data.len() + chunk.len() > cap as usize {
+            return Err("文件超过大小限制或与声明不符");
+        }
+        data.extend_from_slice(&chunk);
+        progress.store(data.len() as u64, Ordering::Relaxed);
+    }
+    if data.is_empty() || expected.is_some_and(|n| n != data.len() as u64) {
+        return Err("文件为空或不完整，未保存");
+    }
+    Ok(data)
+}
+
+pub fn save(folder: &Path, name: &str, data: &[u8]) -> Result<String> {
+    local(folder)?;
+    if !safe_name(name) || !folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("文件名或保存目录无效");
+    }
+    let (stem, ext) = name
+        .rfind('.')
+        .map(|i| name.split_at(i))
+        .unwrap_or((name, ""));
+    for serial in 0..1000 {
+        let actual = if serial == 0 {
+            name.to_owned()
+        } else {
+            format!("{stem} ({serial}){ext}")
+        };
+        let target = folder.join(&actual);
+        let mut file = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err("无法创建文件，请检查目录和写入权限"),
+        };
+        if file.write_all(data).and_then(|_| file.sync_all()).is_err() {
+            drop(file);
+            let _ = std::fs::remove_file(&target);
+            return Err("写入失败，请检查磁盘空间");
+        }
+        return Ok(actual);
+    }
+    Err("同名文件太多，请更换目录")
+}

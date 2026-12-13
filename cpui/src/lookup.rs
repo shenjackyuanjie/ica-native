@@ -1,6 +1,9 @@
-//! 默认只检索已加载记录；历史查询和上下文加载由用户分别发起。
+//! 默认只检索已加载记录；服务端检索、历史漫游与上下文加载由用户分别发起。
 
+mod archive;
+mod roam;
 mod seek;
+mod view;
 
 #[cfg(test)]
 #[path = "lookup/tests/mod.rs"]
@@ -11,6 +14,15 @@ use crate::model::{Chat, Message};
 use crate::windows;
 use cpui::{IconName, Key, Shortcut, Ui};
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    #[default]
+    Room,
+    Global,
+    Sender,
+    Roam,
+}
+
 #[derive(Default)]
 pub struct Lookup {
     open: bool,
@@ -20,6 +32,14 @@ pub struct Lookup {
     matches: Vec<u64>,
     cursor: usize,
     seek: Option<seek::Seek>,
+    pub tools_open: bool,
+    pub tools_opening: bool,
+    pub tab: Tab,
+    pub archive: archive::Archive,
+    pub global: archive::GlobalSearch,
+    pub sender: archive::SenderSearch,
+    pub roam: roam::RoamState,
+    pub batch: roam::BatchState,
 }
 
 impl Lookup {
@@ -97,6 +117,19 @@ impl Lookup {
             .disabled(count == 0)
             .clicked();
         if ui
+            .button("高级检索与漫游")
+            .outline()
+            .small()
+            .tooltip("服务端检索 / 全局 / 按发送者 / 历史漫游 · Ctrl+Shift+H")
+            .clicked()
+        {
+            self.tools_open = true;
+            self.tools_opening = true;
+            if !self.query.trim().is_empty() && self.archive.form.keyword.trim().is_empty() {
+                self.archive.form.keyword = self.query.trim().to_owned();
+            }
+        }
+        if ui
             .button("关闭搜索")
             .icon(IconName::Close)
             .icon_only()
@@ -106,7 +139,12 @@ impl Lookup {
             .clicked()
             || (input.focused() && ui.key_pressed(Key::Escape) && ui.take_key(Key::Escape))
         {
-            *self = Self::default();
+            self.open = false;
+            self.focus = false;
+            self.query.clear();
+            self.loaded = None;
+            self.matches.clear();
+            self.cursor = 0;
             ui.request_repaint();
             return None;
         }
@@ -135,6 +173,32 @@ pub fn open(chat: &mut Chat, index: usize) {
     }
 }
 
+pub fn open_tools(chat: &mut Chat, index: usize, tab: Tab) {
+    if let Some(room) = chat.rooms.get_mut(index) {
+        room.lookup.tab = tab;
+        room.lookup.tools_open = true;
+        room.lookup.tools_opening = true;
+    }
+}
+
+#[allow(dead_code)]
+pub fn open_sender(chat: &mut Chat, index: usize, sender_id: i64, name: &str) {
+    if let Some(room) = chat.rooms.get_mut(index) {
+        let s = &mut room.lookup.sender;
+        s.form.selected_id = (sender_id > 0).then_some(sender_id);
+        s.form.selected_name = name.to_owned();
+        s.form.query = if sender_id > 0 {
+            sender_id.to_string()
+        } else {
+            name.to_owned()
+        };
+        room.lookup.tab = Tab::Sender;
+        room.lookup.tools_open = true;
+        room.lookup.tools_opening = true;
+    }
+    archive::request_sender(chat, index, false);
+}
+
 pub fn unread(chat: &mut Chat, index: usize) {
     if let Some(room) = chat.rooms.get_mut(index)
         && room.unread > 0
@@ -146,9 +210,36 @@ pub fn unread(chat: &mut Chat, index: usize) {
     }
 }
 
-pub fn on_event(_chat: &mut Chat, _uin: i64, _event: &BridgeEvent) {}
+pub fn jump_remote(chat: &mut Chat, index: usize, remote_id: String) {
+    seek::start(chat, index, seek::Target::Remote(remote_id));
+}
 
-pub fn on_reset(_chat: &mut Chat, _account: usize, _removed: bool) {}
+pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
+    archive::on_event(chat, uin, event);
+    roam::on_event(chat, uin, event);
+}
+
+pub fn on_reset(chat: &mut Chat, account: usize, _removed: bool) {
+    for room in chat.rooms.iter_mut().filter(|r| r.account == account) {
+        if room.lookup.archive.loading() {
+            room.lookup.archive.fail("连接已断开，检索中止");
+        }
+        room.lookup.global.stop();
+        room.lookup.sender.stop();
+        if room.lookup.roam.fetching() {
+            room.lookup.roam.status = roam::RoamStatus::Failed("连接已断开，漫游拉取中止".into());
+            room.lookup.roam.deadline = None;
+        }
+        if room.lookup.batch.running {
+            room.lookup.batch.queue.clear();
+            room.lookup.batch.current = None;
+            room.lookup.batch.current_deadline = None;
+            room.lookup.batch.running = false;
+            room.lookup.batch.stopped = true;
+            room.lookup.batch.notice = Some("连接已断开，批量拉取中止".into());
+        }
+    }
+}
 
 pub fn button(ui: &mut Ui<'_>, chat: &mut Chat) {
     if ui
@@ -171,7 +262,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
     if ui.shortcut_pressed(Shortcut::command('f')) {
         open(chat, index);
     }
+    if ui.shortcut_pressed(Shortcut::command('h').shift()) {
+        open_tools(chat, index, chat.rooms[index].lookup.tab);
+    }
     seek::advance(ui, chat, index);
+    view::show_dialog(ui, chat, index);
     if !chat.rooms[index].lookup.open {
         return false;
     }

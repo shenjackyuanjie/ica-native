@@ -102,34 +102,41 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if shortcut.is_some() {
         chat.shell.list_open = narrow;
     }
-    ui.row().fill().bg(t.background).children(|ui| {
-        if !narrow || chat.shell.list_open {
-            let mut reset = false;
-            let mut remaining = width;
-            if has_rail {
-                reset = rail::show(ui, chat, shortcut);
-                remaining -= rail::WIDTH;
+    let reduce_motion = ui.theme().motion == 0.0;
+    let shake = chat.desktop.shake_offset(ui, reduce_motion);
+    ui.row()
+        .fill()
+        .pl(shake.max(0.0))
+        .pr((-shake).max(0.0))
+        .bg(t.background)
+        .children(|ui| {
+            if !narrow || chat.shell.list_open {
+                let mut reset = false;
+                let mut remaining = width;
+                if has_rail {
+                    reset = rail::show(ui, chat, shortcut);
+                    remaining -= rail::WIDTH;
+                }
+                let side = if narrow {
+                    remaining
+                } else {
+                    (remaining * 0.29).clamp(264.0, 332.0)
+                };
+                ui.column().w(side).h_fill().bg(t.surface).children(|ui| {
+                    sidebar(ui, chat, search, reset, has_rail);
+                });
+                if narrow {
+                    return;
+                }
+                ui.column().w(1).h_fill().bg(t.border);
             }
-            let side = if narrow {
-                remaining
-            } else {
-                (remaining * 0.29).clamp(264.0, 332.0)
-            };
-            ui.column().w(side).h_fill().bg(t.surface).children(|ui| {
-                sidebar(ui, chat, search, reset, has_rail);
-            });
-            if narrow {
-                return;
-            }
-            ui.column().w(1).h_fill().bg(t.border);
-        }
-        ui.key("conversation", |ui| {
-            ui.column().fill().children(|ui| {
-                header(ui, chat, narrow);
-                windows::body(ui, chat);
+            ui.key("conversation", |ui| {
+                ui.column().fill().children(|ui| {
+                    header(ui, chat, narrow);
+                    windows::body(ui, chat);
+                });
             });
         });
-    });
     actions::confirm_remove(ui, chat);
     manage::confirm(ui, chat);
     preferences::show(ui, chat);

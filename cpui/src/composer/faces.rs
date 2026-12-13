@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use super::{Draft, attachment::Pending};
-use crate::{face_data, model::MAX_TOTAL_BYTES};
+use super::{Draft, attachment::Pending, stickers::StickerHub};
+use crate::{face_data, ica::IcaCommand, model::MAX_TOTAL_BYTES};
 use cpui::{Bitmap, Response, Ui};
 
 pub fn name(id: u16) -> Option<&'static str> {
@@ -38,14 +38,17 @@ pub fn bitmap(id: u16) -> Option<Bitmap> {
 }
 
 #[derive(Default)]
-pub struct Favorites(HashMap<usize, Vec<Pending>>);
+pub struct Favorites {
+    sessions: HashMap<usize, Vec<Pending>>,
+    pub stickers: StickerHub,
+}
 
 impl Favorites {
     pub fn remove_account(&mut self, account: usize) {
-        self.0.remove(&account);
+        self.sessions.remove(&account);
     }
     pub fn add(&mut self, account: usize, bytes: Arc<[u8]>) -> Result<(), &'static str> {
-        let items = self.0.entry(account).or_default();
+        let items = self.sessions.entry(account).or_default();
         if items.iter().any(|item| item.bytes == bytes) {
             return Err("已收藏此表情");
         }
@@ -207,17 +210,29 @@ pub fn show(
     ui: &mut Ui<'_>,
     key: (&str, i64),
     account: usize,
+    online_uid: Option<i64>,
     store: &mut Favorites,
     draft: &mut Draft,
     editor: &Response,
-) -> bool {
+) -> (bool, Option<(Option<i64>, IcaCommand)>) {
     if !ui.is_dialog_open(key) {
-        return false;
+        return (false, None);
     }
-    ui.dialog(key).title("插入表情").children(|ui| {
+    let mut pending_cmd = None;
+    ui.dialog(key).title("插入表情与贴图").children(|ui| {
         let mut picker = ui.local(key, Picker::default);
-        ui.row().gap(4).children(|ui| {
-            for (tab, title) in ["QQ 表情", "Emoji", "收藏表情"].into_iter().enumerate() {
+        ui.flow().gap(4).children(|ui| {
+            for (tab, title) in [
+                "QQ 表情",
+                "Emoji",
+                "收藏表情",
+                "本地贴图",
+                "漫游表情",
+                "在线表情",
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 if ui
                     .button(title)
                     .small()
@@ -243,8 +258,44 @@ pub fn show(
                     }
                 });
             }
+            2 => {
+                if favorites(ui, store.sessions.entry(account).or_default(), draft) {
+                    ui.close_dialog(key);
+                }
+            }
+            3 => {
+                if super::stickers::show_local_stickers(
+                    ui,
+                    &mut store.stickers,
+                    draft,
+                    online_uid,
+                    account,
+                    &mut pending_cmd,
+                ) {
+                    ui.close_dialog(key);
+                }
+            }
+            4 => {
+                if super::stickers::show_roaming_or_online(
+                    ui,
+                    &mut store.stickers,
+                    draft,
+                    online_uid,
+                    false,
+                    &mut pending_cmd,
+                ) {
+                    ui.close_dialog(key);
+                }
+            }
             _ => {
-                if favorites(ui, store.0.entry(account).or_default(), draft) {
+                if super::stickers::show_roaming_or_online(
+                    ui,
+                    &mut store.stickers,
+                    draft,
+                    online_uid,
+                    true,
+                    &mut pending_cmd,
+                ) {
                     ui.close_dialog(key);
                 }
             }
@@ -260,5 +311,5 @@ pub fn show(
             ui.close_dialog(key);
         }
     });
-    !ui.is_dialog_open(key)
+    (!ui.is_dialog_open(key), pending_cmd)
 }
