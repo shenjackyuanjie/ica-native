@@ -1,0 +1,219 @@
+//! 启动时只做模式选择。文件选择不是连接授权；仅确认或显式 --bridge 后读取配置。
+
+use std::{ffi::OsString, path::PathBuf};
+
+use cpui::{Bitmap, FileDialog, FileDialogOutcome, IconName, Shortcut, Ui};
+
+use crate::{App, model::Chat, preferences};
+
+const PICKER: &str = "bridge-config";
+
+pub enum Startup {
+    Welcome,
+    Selected(PathBuf),
+    Pending(PathBuf),
+    Failed(PathBuf, &'static str),
+}
+
+pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
+    let start = match args {
+        [] => Startup::Welcome,
+        [mode] if mode == "--demo" => return Ok(demo()),
+        [mode, path] if mode == "--bridge" && !path.is_empty() => Startup::Pending(path.into()),
+        _ => anyhow::bail!("用法：ica-cpui [--demo | --bridge <配置文件路径>]"),
+    };
+    Ok(App {
+        chat: Chat::connecting(),
+        connect: Some(start),
+        feed: Default::default(),
+    })
+}
+
+fn demo() -> App {
+    let mut app = App::default();
+    if let Err(error) = app.chat.groups.load_local(0, "demo") {
+        app.chat.status = error;
+    }
+    preferences::load(&mut app.chat, false);
+    app
+}
+
+pub fn icon() -> Option<Bitmap> {
+    image_bitmap(include_bytes!("../../assets/png/icon_512x512.png"))
+}
+
+fn image_bitmap(bytes: &[u8]) -> Option<Bitmap> {
+    let pixels = image::load_from_memory(bytes).ok()?.into_rgba8();
+    Bitmap::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())
+}
+
+fn header(ui: &mut Ui<'_>) {
+    ui.row().w_fill().items_center().gap(10).children(|ui| {
+        if let Some(logo) = ui.local("launch-logo", icon) {
+            ui.image(&logo).size(42, 42).alt("Icalingua");
+        }
+        ui.text("Icalingua").text_size(22).font_semibold();
+        ui.spacer();
+        ui.text(concat!("CPUI  ", env!("CARGO_PKG_VERSION")))
+            .muted()
+            .text_sm();
+    });
+}
+
+fn connection(ui: &mut Ui<'_>, state: &mut Startup) -> bool {
+    let (path, error) = match &*state {
+        Startup::Welcome => {
+            ui.text("选择已有的 TOML 配置，连接其中启用的账号。配置文件只读，不会被修改。")
+                .muted();
+            return ui
+                .button("选择配置文件")
+                .icon(IconName::Folder)
+                .primary()
+                .large()
+                .w_fill()
+                .clicked();
+        }
+        Startup::Pending(_) => {
+            ui.spinner();
+            return false;
+        }
+        Startup::Selected(path) => (path, None),
+        Startup::Failed(path, reason) => (path, Some(*reason)),
+    };
+    let choose = ui.row().w_fill().gap(8).items_center().children(|ui| {
+        ui.icon(IconName::File).size(18);
+        ui.column().w_fill().children(|ui| {
+            ui.text(path.file_name().unwrap_or_default().to_string_lossy())
+                .truncate();
+        });
+        ui.button("重新选择").small().outline().clicked()
+    });
+    let (label, glyph) = if let Some(reason) = error {
+        let color = ui.theme().danger;
+        ui.text(reason).text_color(color).text_sm();
+        ("重试连接", IconName::Refresh)
+    } else {
+        ui.text("将连接所有已启用的 Bridge。发送的消息会实际送出。")
+            .text_sm()
+            .muted();
+        ("确认连接", IconName::ArrowRight)
+    };
+    if ui
+        .button(label)
+        .icon(glyph)
+        .large()
+        .w_fill()
+        .primary()
+        .clicked()
+    {
+        *state = Startup::Pending(path.clone());
+        ui.request_repaint();
+    }
+    choose
+}
+
+/// 仅在没有任何可用账号、真实会话或草稿时允许放弃连接。
+pub fn waiting(ui: &mut Ui<'_>, app: &mut App) -> bool {
+    let chat = &app.chat;
+    if chat.bridge.is_none()
+        || chat.rooms.iter().any(|r| r.account != 0)
+        || !chat.accounts().is_empty()
+    {
+        return false;
+    }
+    let back = ui.column().fill().center().gap(16).px(24).children(|ui| {
+        ui.icon(IconName::MessageCircle).size(36);
+        ui.text(&chat.status).font_medium();
+        ui.button("停止连接并返回")
+            .icon(IconName::ArrowLeft)
+            .outline()
+            .clicked()
+    });
+    if back {
+        app.chat = Chat::connecting();
+        app.connect = Some(Startup::Welcome);
+        ui.request_repaint();
+    }
+    true
+}
+
+pub fn show(ui: &mut Ui<'_>, app: &mut App) {
+    let Some(state) = &mut app.connect else {
+        return;
+    };
+    match ui.file_dialog_outcome(PICKER) {
+        Some(FileDialogOutcome::Chosen(paths)) => {
+            if let Some(path) = paths.first() {
+                *state = Startup::Selected(path.clone());
+            }
+        }
+        Some(FileDialogOutcome::Unavailable) => {
+            ui.toast("无法打开文件选择器，可使用 --bridge 指定配置文件")
+                .warning();
+        }
+        _ => {}
+    }
+    let (w, h) = ui.window_size();
+    let wide = w >= 770.0 && h >= 510.0;
+    let width = (w - 32.0).min(412.0);
+    let theme = ui.theme();
+    let mut choose = ui.shortcut_pressed(Shortcut::command('o'));
+    let mut offline = false;
+    let height = (h - 24.0).min(442.0);
+    ui.column()
+        .fill()
+        .bg(theme.background)
+        .center()
+        .children(|ui| {
+            ui.row()
+                .size(width + if wide { 312.0 } else { 0.0 }, height)
+                .rounded(18)
+                .bg_surface()
+                .shadow_md()
+                .overflow_hidden()
+                .children(|ui| {
+                    if wide
+                        && let Some(art) = ui.local("launch-scene", || {
+                            image_bitmap(include_bytes!("demo/summit.png"))
+                        })
+                    {
+                        ui.image(&art).size(312, 442).alt("雪山与湖泊");
+                    }
+                    ui.column()
+                        .w(width)
+                        .h(height)
+                        .px(if wide { 36 } else { 24 })
+                        .py(26)
+                        .gap(14)
+                        .children(|ui| {
+                            header(ui);
+                            ui.spacer();
+                            ui.text("连接 Bridge").font_semibold().text_size(24);
+                            choose |= connection(ui, state);
+                            ui.spacer();
+                            ui.row().w_fill().h(1).bg(theme.border);
+                            ui.row().items_center().w_fill().children(|ui| {
+                                ui.text("还没有配置？").muted().text_sm();
+                                ui.spacer();
+                                offline = ui
+                                    .button("离线体验")
+                                    .icon(IconName::Play)
+                                    .ghost()
+                                    .tooltip("使用示例会话，不会连接服务器")
+                                    .clicked();
+                            });
+                        });
+                });
+        });
+    if choose {
+        ui.show_file_dialog(
+            PICKER,
+            FileDialog::open_file()
+                .title("选择 Bridge 配置文件")
+                .filter("TOML 配置", &["toml"]),
+        );
+    } else if offline {
+        *app = demo();
+        ui.request_repaint();
+    }
+}

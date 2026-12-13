@@ -172,7 +172,11 @@ impl Bridge {
                     refresh = true;
                     notice("认证成功");
                 }
-                Some("authFailed" | "authRequired") => {
+                Some("authFailed") => {
+                    session.disconnect(account, rooms);
+                    notice("认证失败，请检查 Bridge 配置");
+                }
+                Some("authRequired") => {
                     session.disconnect(account, rooms);
                     notice("等待认证");
                 }
@@ -221,7 +225,7 @@ impl Bridge {
             | Event::Fatal(_) => {
                 session.disconnect(account, rooms);
                 notice(match &event.kind {
-                    Event::AuthFailed(_) => "认证失败，请检查 Bridge 配置后重新启动",
+                    Event::AuthFailed(_) => "认证失败，请检查 Bridge 配置",
                     Event::SocketDisconnected(_) | Event::SocketConnectFailed(_) => {
                         "连接中断，等待重新连接"
                     }

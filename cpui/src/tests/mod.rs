@@ -11,6 +11,26 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 #[test]
+fn launch_waits_for_confirmation_and_keeps_a_failed_path_for_retry() {
+    let app = crate::startup::launch(&[]).unwrap();
+    let mut h = Harness::with(Setup::new().size(380, 480), app);
+    assert!(h.app.chat.rooms.is_empty() && h.app.chat.bridge.is_none());
+    assert!(h.click(Role::Button, "选择配置文件").file_dialog.is_some());
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target")
+        .join(format!("missing-config-{}.toml", std::process::id()));
+    h.app.connect = Some(crate::startup::Startup::Selected(path.clone()));
+    cpui::doctest::update(|control| cpui::App::update(&mut h.app, control));
+    h.frame();
+    h.click(Role::Button, "确认连接");
+    cpui::doctest::update(|control| cpui::App::update(&mut h.app, control));
+    h.frame();
+    assert!(h.app.chat.bridge.is_none() && h.app.chat.rooms.is_empty());
+    h.click(Role::Button, "重试连接");
+    assert!(matches!(&h.app.connect, Some(crate::startup::Startup::Pending(p)) if p == &path));
+}
+
+#[test]
 fn narrow_navigation_keeps_drafts_and_sends_only_to_the_open_room() {
     let mut h = Harness::with(Setup::new().size(920, 640), App::default());
     let first = h.app.chat.room().name.clone();
