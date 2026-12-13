@@ -17,7 +17,12 @@ use crate::media::Loader;
 use crate::model::Picture;
 use crate::model::{Message, Room};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     runtime::Runtime,
     sync::{mpsc, oneshot},
@@ -25,11 +30,13 @@ use tokio::{
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 type Outcome = Result<(), &'static str>;
+const MAX_RAW_EVENTS: usize = 512;
 
 pub struct Bridge {
     pub group_options: config::GroupOptions,
     pub avatars: crate::media::avatars::Avatars,
     pub updates: Vec<Update>,
+    raw_events: VecDeque<(usize, i64, BridgeEvent)>,
     sessions: HashMap<usize, Session>,
     incoming: mpsc::Receiver<BridgeEvent>,
     #[cfg(test)]
@@ -124,6 +131,7 @@ impl Bridge {
             group_options: Default::default(),
             avatars: Default::default(),
             updates: Vec::new(),
+            raw_events: VecDeque::new(),
             sessions: HashMap::new(),
             incoming,
             #[cfg(test)]
@@ -234,6 +242,39 @@ impl Bridge {
             .handle
             .send(command)
             .map_err(|_| "连接已关闭，操作未提交")
+    }
+
+    /// 按账号 UIN 通过当前活跃代际 BridgeHandle 派发任意协议命令；
+    /// 传入 `None` 时回退到序号最小的已确认活跃连接。
+    #[allow(dead_code)]
+    pub fn send_command(&mut self, account: Option<i64>, command: IcaCommand) -> bool {
+        let session = match account {
+            Some(uin) => self
+                .sessions
+                .values()
+                .find(|s| s.ready && s.identity_confirmed && s.user == Some(uin)),
+            None => self
+                .accounts()
+                .into_iter()
+                .next()
+                .and_then(|id| self.session(id)),
+        };
+        session.is_some_and(|s| s.handle.send(command).is_ok())
+    }
+
+    /// 取出本帧已通过身份门禁的协议事件副本（按账号 UIN 标记），供各独立模块消费。
+    pub fn drain_raw_events(&mut self) -> Vec<(i64, BridgeEvent)> {
+        self.raw_events
+            .drain(..)
+            .map(|(_, uin, event)| (uin, event))
+            .collect()
+    }
+
+    fn push_raw_event(&mut self, account: usize, uin: i64, event: BridgeEvent) {
+        if self.raw_events.len() >= MAX_RAW_EVENTS {
+            self.raw_events.pop_front();
+        }
+        self.raw_events.push_back((account, uin, event));
     }
 
     pub fn local_room_id(&mut self, account: usize, remote_id: i64) -> Result<i64, &'static str> {

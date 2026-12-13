@@ -21,6 +21,7 @@ impl Bridge {
                 *owner != account
             }
         });
+        self.raw_events.retain(|(owner, _, _)| *owner != account);
         self.updates.push(Update::Reset(account, removed));
     }
 
@@ -59,7 +60,6 @@ impl Bridge {
         let Ok(account) = event.bridge_key.parse::<usize>() else {
             return;
         };
-        let multiple = self.sessions.len() > 1;
         let Some(session) = self.sessions.get_mut(&account) else {
             return;
         };
@@ -90,6 +90,30 @@ impl Bridge {
             }
             return;
         }
+        let raw = (ready || matches!(event.kind, Event::OnlineData(_))).then(|| event.clone());
+        self.apply_event(account, ready, event, rooms, selected, status, groups);
+        if let Some(ev) = raw
+            && let Some(uin) = self.account_uid(account)
+        {
+            self.push_raw_event(account, uin, ev);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_event(
+        &mut self,
+        account: usize,
+        ready: bool,
+        event: BridgeEvent,
+        rooms: &mut Vec<Room>,
+        selected: &mut usize,
+        status: &mut String,
+        groups: &mut Groups,
+    ) {
+        let multiple = self.sessions.len() > 1;
+        let Some(session) = self.sessions.get_mut(&account) else {
+            return;
+        };
         let selected_id = rooms.get(*selected).map(|r| r.id);
         // 识别来源后分发异步响应，禁止把上次登录的操作结果交给当前 UI。
         let route = ready

@@ -6,6 +6,7 @@ mod tests;
 
 use std::collections::HashSet;
 
+use crate::ica::BridgeEvent;
 use crate::model::{Chat, Message};
 use crate::windows;
 use cpui::{IconName, Ui};
@@ -124,3 +125,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
     }
     true
 }
+
+pub fn on_event(_chat: &mut Chat, _uin: i64, _event: &BridgeEvent) {}
+
+pub fn on_reset(_chat: &mut Chat, _account: usize, _removed: bool) {}

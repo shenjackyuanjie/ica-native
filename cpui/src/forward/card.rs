@@ -10,6 +10,16 @@ use crate::ica::types::message::Message as Wire;
 #[derive(Clone)]
 pub struct Card(pub Arc<Resource>);
 
+impl Card {
+    pub fn manual(res_id: String, file: Option<String>) -> Self {
+        Self(Arc::new(Resource {
+            id: res_id,
+            file,
+            ..Default::default()
+        }))
+    }
+}
+
 #[derive(Default)]
 pub struct Resource {
     pub id: String,

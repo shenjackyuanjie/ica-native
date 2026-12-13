@@ -384,3 +384,59 @@ fn stale_history_and_replayed_messages_cannot_restore_hidden_media_or_quotes() {
     let last = f.chat.room().messages.last().unwrap();
     assert!(last.system && last.images.is_empty() && !last.text.contains("示例"));
 }
+
+#[test]
+fn send_command_and_raw_events_respect_identity_account_selection_and_queue_bound() {
+    let mut f = Fixture::new();
+    let _ = f.first.try_recv();
+    let _ = f.second.try_recv();
+    let initial = f.chat.bridge.as_mut().unwrap().drain_raw_events();
+    assert!(!initial.is_empty());
+
+    // 按 UIN 精准派发、None 确定性回退到最小活跃序号、未知 UIN 拒绝。
+    assert!(f.chat.send_command(Some(2), IcaCommand::FetchMessages(-20)));
+    assert!(matches!(
+        f.second.try_recv(),
+        Ok(IcaCommand::FetchMessages(-20))
+    ));
+    assert!(f.first.try_recv().is_err());
+    assert!(f.chat.send_command(None, IcaCommand::FetchMessages(-10)));
+    assert!(matches!(
+        f.first.try_recv(),
+        Ok(IcaCommand::FetchMessages(-10))
+    ));
+    assert!(
+        !f.chat
+            .send_command(Some(999), IcaCommand::FetchMessages(-99))
+    );
+
+    // 队列受 MAX_RAW_EVENTS 上限保护，且断线会清掉对应账号的待消费事件并拒绝派发。
+    for i in 0..(MAX_RAW_EVENTS + 5) {
+        let event = BridgeEvent::from_protocol("2", "customNotice", json!({"seq": i}));
+        let bridge = f.chat.bridge.as_mut().unwrap();
+        bridge.apply(
+            event,
+            &mut f.chat.rooms,
+            &mut f.chat.selected,
+            &mut f.chat.status,
+            &mut f.chat.groups,
+        );
+    }
+    let drained = f.chat.bridge.as_mut().unwrap().drain_raw_events();
+    assert_eq!(drained.len(), MAX_RAW_EVENTS);
+    assert_eq!(drained[0].0, 2);
+    assert_eq!(drained[0].1.payload()["seq"], json!(5));
+
+    f.emit(2, "customNotice", json!({"seq": "before-disconnect"}));
+    f.emit(2, "socketDisconnected", Value::Null);
+    assert!(!f.chat.send_command(Some(2), IcaCommand::FetchMessages(-21)));
+    assert!(
+        f.chat
+            .bridge
+            .as_mut()
+            .unwrap()
+            .drain_raw_events()
+            .iter()
+            .all(|(uin, _)| *uin != 2)
+    );
+}

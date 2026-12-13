@@ -79,3 +79,82 @@ fn wrong_account_and_replaced_source_cannot_open_a_late_response() {
     assert!(chat.forward.views.is_empty());
     assert!(rx[1].try_recv().is_err());
 }
+
+#[test]
+fn manual_res_id_validates_input_and_fetches_forward_messages() {
+    let (bridge, mut rx) = Bridge::simulated(1);
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    let bridge = app.chat.bridge.as_ref().unwrap();
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        json!([{"uin":1,"online":true}]),
+    ));
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "setAllRooms",
+        json!([[{"roomId":-7,"roomName":"演示","index":0,"unreadCount":0,"priority":3,"utime":1,"lastMessage":{}}]]),
+    ));
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "setMessages",
+        json!([{"roomId":-7,"messages":[]}]),
+    ));
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut app, ctrl));
+    let mut h = Harness::with(Setup::new().size(960, 760), app);
+    h.frame();
+    while rx[0].try_recv().is_ok() {}
+
+    assert!(open_by_res_id(&mut h.app.chat, Window::MAIN, 0, "   ".into(), None).is_err());
+    assert!(open_by_res_id(&mut h.app.chat, Window::MAIN, 0, "bad\nid".into(), None).is_err());
+    assert!(rx[0].try_recv().is_err());
+    assert!(h.app.chat.forward.views.is_empty());
+
+    h.shortcut(cpui::Shortcut::command('m').shift());
+    h.settle();
+    h.click(Role::Button, "查看记录");
+    h.get(Role::Label, "请输入合并转发资源 ID");
+
+    h.click(Role::TextInput, "合并转发资源 ID");
+    h.type_text("  res-manual-42  ");
+    h.click(Role::TextInput, "合并转发文件名");
+    h.type_text("  nested.xml  ");
+    h.click(Role::Button, "查看记录");
+    h.frame();
+
+    let IcaCommand::FetchForwardMessages {
+        request_id,
+        res_id,
+        file_name,
+        fallback_res_id,
+    } = rx[0].try_recv().expect("应提交手动合并转发拉取命令")
+    else {
+        panic!("命令类型应为 FetchForwardMessages");
+    };
+    assert_eq!(res_id, "res-manual-42");
+    assert_eq!(file_name.as_deref(), Some("nested.xml"));
+    assert!(fallback_res_id.is_none());
+
+    h.app
+        .chat
+        .bridge
+        .as_ref()
+        .unwrap()
+        .inject(BridgeEvent::from_protocol(
+            "1",
+            "forwardMessagesResponse",
+            json!({
+                "requestId": request_id,
+                "resId": "res-manual-42",
+                "fileName": "nested.xml",
+                "messages": [{"_id":"m1","username":"甲","content":"按资源号拉取的内容"}]
+            }),
+        ));
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut h.app, ctrl));
+    h.settle();
+    h.get(Role::Label, "按资源号拉取的内容");
+    assert!(h.app.chat.room().messages.is_empty());
+}

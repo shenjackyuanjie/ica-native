@@ -120,6 +120,11 @@ pub struct Chat {
     pub favorites: composer::Favorites,
     pub directory: crate::directory::Directory,
     pub forward: crate::forward::Forward,
+    pub gallery: crate::gallery::Gallery,
+    pub resources: crate::resources::Resources,
+    pub transfers: crate::transfers::Transfers,
+    pub voice: crate::voice::Voice,
+    pub desktop: crate::desktop::Desktop,
     pub groups: crate::groups::Groups,
     pub group_editor: crate::group_editor::GroupEditor,
     pub bridge: Option<Bridge>,
@@ -166,6 +171,11 @@ impl Chat {
             favorites: Default::default(),
             directory: Default::default(),
             forward: Default::default(),
+            gallery: Default::default(),
+            resources: Default::default(),
+            transfers: Default::default(),
+            voice: Default::default(),
+            desktop: Default::default(),
             groups: Default::default(),
             group_editor: Default::default(),
             bridge: None,
@@ -175,10 +185,16 @@ impl Chat {
     /// 协议层先完成身份、房间和消息更新，再交给各功能消费，避免回调借用桥接通道。
     pub fn route_updates(&mut self) {
         use crate::bridge::Update;
-        let Some(bridge) = &mut self.bridge else {
-            return;
+        let (updates, raw_events) = {
+            let Some(bridge) = &mut self.bridge else {
+                return;
+            };
+            (
+                std::mem::take(&mut bridge.updates),
+                bridge.drain_raw_events(),
+            )
         };
-        for update in std::mem::take(&mut bridge.updates) {
+        for update in updates {
             match update {
                 Update::Event(account, event) => {
                     crate::directory::event(self, account, &event);
@@ -188,6 +204,13 @@ impl Chat {
                 Update::Reset(account, removed) => {
                     self.directory.reset(account);
                     self.forward.disconnect(account);
+                    self.gallery.reset(account, removed);
+                    self.resources.reset(account, removed);
+                    self.transfers.reset(account, removed);
+                    self.voice.reset(account, removed);
+                    self.desktop.reset(account, removed);
+                    crate::lookup::on_reset(self, account, removed);
+                    crate::message_ops::on_reset(self, account, removed);
                     if removed {
                         self.favorites.remove_account(account);
                     }
@@ -198,6 +221,15 @@ impl Chat {
                     }
                 }
             }
+        }
+        for (uin, event) in raw_events {
+            crate::message_ops::on_event(self, uin, &event);
+            crate::lookup::on_event(self, uin, &event);
+            crate::gallery::on_event(self, uin, &event);
+            crate::resources::on_event(self, uin, &event);
+            crate::transfers::on_event(self, uin, &event);
+            crate::voice::on_event(self, uin, &event);
+            crate::desktop::on_event(self, uin, &event);
         }
     }
 
@@ -241,6 +273,13 @@ impl Chat {
             .as_ref()
             .ok_or("离线演示不连接 Bridge")?
             .dispatch_account(account, command)
+    }
+
+    #[allow(dead_code)]
+    pub fn send_command(&mut self, account: Option<i64>, command: IcaCommand) -> bool {
+        self.bridge
+            .as_mut()
+            .is_some_and(|bridge| bridge.send_command(account, command))
     }
 
     pub fn account_uid(&self, account: usize) -> Option<i64> {

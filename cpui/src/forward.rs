@@ -26,23 +26,38 @@ pub use view::show;
 pub struct Forward {
     serial: u64,
     views: HashMap<Window, View>,
+    prompts: HashMap<Window, Prompt>,
 }
 
 impl Forward {
     pub fn retain(&mut self, open: &[Window]) {
         self.views.retain(|window, _| open.contains(window));
+        self.prompts.retain(|window, _| open.contains(window));
     }
 
     pub fn disconnect(&mut self, account: usize) {
         self.views
             .retain(|_, view| view.page.room.account != account);
+        self.prompts.retain(|_, prompt| prompt.account != account);
     }
+}
+
+struct Prompt {
+    opening: bool,
+    account: usize,
+    res_id: String,
+    file_name: String,
+    error: Option<&'static str>,
+}
+
+enum Source {
+    Message { id: u64, root: Card },
+    Manual,
 }
 
 struct View {
     opening: bool,
-    message: u64,
-    root: Card,
+    source: Source,
     parents: Vec<Page>,
     page: Page,
     loader: Loader,
@@ -84,7 +99,12 @@ impl View {
         {
             return None;
         }
-        Arc::ptr_eq(&self.root.0, &original(current, self.message)?.0).then_some(index)
+        match &self.source {
+            Source::Message { id, root } => {
+                Arc::ptr_eq(&root.0, &original(current, *id)?.0).then_some(index)
+            }
+            Source::Manual => Some(index),
+        }
     }
 }
 
@@ -100,14 +120,72 @@ pub fn open(chat: &mut Chat, window: Window, index: usize, message: u64) {
         window,
         View {
             opening: true,
-            message,
-            root,
+            source: Source::Message { id: message, root },
             page,
             parents: Vec::new(),
             loader: Loader::default(),
             images: Images::default(),
         },
     );
+}
+
+pub fn open_manual(chat: &mut Chat, window: Window) {
+    let Some(index) = windows::index(chat, window) else {
+        return;
+    };
+    let account = chat.rooms[index].account;
+    chat.forward.prompts.insert(
+        window,
+        Prompt {
+            opening: true,
+            account,
+            res_id: String::new(),
+            file_name: String::new(),
+            error: None,
+        },
+    );
+}
+
+pub fn open_by_res_id(
+    chat: &mut Chat,
+    window: Window,
+    index: usize,
+    res_id: String,
+    file_name: Option<String>,
+) -> Result<(), &'static str> {
+    if windows::index(chat, window) != Some(index) {
+        return Err("会话窗口已失效");
+    }
+    let res_id = res_id.trim().to_owned();
+    if res_id.is_empty() {
+        return Err("请输入合并转发资源 ID");
+    }
+    if res_id.len() > 256 || res_id.chars().any(char::is_control) {
+        return Err("合并转发资源 ID 格式无效");
+    }
+    let file_name = file_name
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if file_name
+        .as_deref()
+        .is_some_and(|value| value.len() > 256 || value.chars().any(char::is_control))
+    {
+        return Err("合并转发文件名格式无效");
+    }
+    let card = Card::manual(res_id, file_name);
+    let page = Page::begin(chat, index, card, false);
+    chat.forward.views.insert(
+        window,
+        View {
+            opening: true,
+            source: Source::Manual,
+            page,
+            parents: Vec::new(),
+            loader: Loader::default(),
+            images: Images::default(),
+        },
+    );
+    Ok(())
 }
 
 impl Page {

@@ -6,11 +6,13 @@ mod bridge;
 mod chat_groups;
 mod composer;
 mod demo;
+mod desktop;
 mod directory;
 #[allow(dead_code)]
 #[path = "../../src/face_data.rs"]
 mod face_data;
 mod forward;
+mod gallery;
 mod group_editor;
 mod groups;
 mod history;
@@ -22,10 +24,13 @@ mod media;
 mod message_ops;
 mod model;
 mod preferences;
+mod resources;
 mod shell;
 #[cfg(test)]
 mod tests;
+mod transfers;
 mod viewer;
+mod voice;
 mod windows;
 
 use std::path::PathBuf;
@@ -53,6 +58,11 @@ impl cpui::App for App {
         chat.viewer.update(app);
         chat.windows.retain(app.windows());
         chat.forward.retain(app.windows());
+        chat.gallery.update(app);
+        chat.resources.update(app);
+        chat.transfers.update(app);
+        chat.voice.update(app);
+        chat.desktop.update(app);
         if let Some(path) = self.connect.take() {
             let waker = app.waker();
             match Bridge::connect(&path, move || waker.wake()) {
@@ -105,6 +115,9 @@ impl cpui::App for App {
             windows::show(ui, &mut self.chat);
             forward::show(ui, &mut self.chat);
             directory::show(ui, &mut self.chat);
+            gallery::show(ui, &mut self.chat);
+            transfers::show(ui, &mut self.chat);
+            voice::show(ui, &mut self.chat);
             return;
         }
         if self.chat.bridge.is_none() && !self.chat.rooms.is_empty() {
@@ -115,6 +128,11 @@ impl cpui::App for App {
         forward::show(ui, &mut self.chat);
         directory::show(ui, &mut self.chat);
         group_editor::show(ui, &mut self.chat);
+        gallery::show(ui, &mut self.chat);
+        resources::show(ui, &mut self.chat);
+        transfers::show(ui, &mut self.chat);
+        voice::show(ui, &mut self.chat);
+        desktop::show(ui, &mut self.chat);
     }
 }
 

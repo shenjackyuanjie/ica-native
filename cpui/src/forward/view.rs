@@ -2,15 +2,17 @@
 
 use std::{mem, slice, time::Duration};
 
-use cpui::{IconName, Ui};
+use cpui::{IconName, Shortcut, Ui};
 
-use super::{Card, Page, State, View, details};
+use super::{Card, Page, State, View, details, open_by_res_id, open_manual};
 use crate::{
     history::Images,
     model::{Chat, Message},
+    windows,
 };
 
 const DIALOG: &str = "forward-details";
+const MANUAL_DIALOG: &str = "forward-open-res-id";
 const MAX_DEPTH: usize = 16;
 
 impl Card {
@@ -34,11 +36,16 @@ enum Action {
     Enter(Card),
     Back,
     Retry,
+    OpenManual,
     Image(u64, usize),
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let window = ui.window();
+    if ui.shortcut_pressed(Shortcut::command('m').shift()) {
+        open_manual(chat, window);
+    }
+    show_manual_prompt(ui, chat);
     let Some(mut view) = chat.forward.views.remove(&window) else {
         if ui.is_dialog_open(DIALOG) {
             ui.close_dialog(DIALOG);
@@ -98,8 +105,104 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         Action::Retry => {
             view.page = Page::begin(chat, index, view.page.card.clone(), true);
         }
+        Action::OpenManual => {
+            ui.close_dialog(DIALOG);
+            open_manual(chat, window);
+            return;
+        }
     }
     chat.forward.views.insert(window, view);
+}
+
+fn show_manual_prompt(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let window = ui.window();
+    let Some(mut prompt) = chat.forward.prompts.remove(&window) else {
+        if ui.is_dialog_open(MANUAL_DIALOG) {
+            ui.close_dialog(MANUAL_DIALOG);
+        }
+        return;
+    };
+    let Some(index) = windows::index(chat, window) else {
+        ui.close_dialog(MANUAL_DIALOG);
+        return;
+    };
+    if chat.rooms[index].account != prompt.account {
+        ui.close_dialog(MANUAL_DIALOG);
+        return;
+    }
+    if mem::take(&mut prompt.opening) {
+        ui.open_dialog(MANUAL_DIALOG);
+    }
+    let mut open = false;
+    let mut submit = false;
+    let mut close = false;
+    ui.dialog(MANUAL_DIALOG)
+        .title("按资源 ID 查看合并转发")
+        .children(|ui| {
+            open = true;
+            ui.column().w(380).gap(10).children(|ui| {
+                ui.text("输入合并转发的 res_id（可选填文件名），立即拉取聊天记录。")
+                    .text_sm()
+                    .muted();
+                let id_input = ui
+                    .text_input(&mut prompt.res_id)
+                    .placeholder("输入 res_id")
+                    .aria_label("合并转发资源 ID")
+                    .w_fill()
+                    .response();
+                if id_input.submitted() {
+                    submit = true;
+                }
+                if id_input.changed() {
+                    prompt.error = None;
+                }
+                let file_input = ui
+                    .text_input(&mut prompt.file_name)
+                    .placeholder("文件名（可选，嵌套转发使用）")
+                    .aria_label("合并转发文件名")
+                    .w_fill()
+                    .response();
+                if file_input.submitted() {
+                    submit = true;
+                }
+                if file_input.changed() {
+                    prompt.error = None;
+                }
+                if let Some(error) = prompt.error {
+                    let danger = ui.theme().danger;
+                    ui.text(error).text_sm().text_color(danger);
+                }
+                ui.row().w_fill().gap(8).children(|ui| {
+                    ui.spacer();
+                    if ui.button("取消").ghost().clicked() {
+                        close = true;
+                    }
+                    if ui
+                        .button("查看记录")
+                        .primary()
+                        .icon(IconName::File)
+                        .clicked()
+                    {
+                        submit = true;
+                    }
+                });
+            });
+        });
+    if !open || close {
+        ui.close_dialog(MANUAL_DIALOG);
+        return;
+    }
+    if submit {
+        let file = (!prompt.file_name.trim().is_empty()).then(|| prompt.file_name.clone());
+        match open_by_res_id(chat, window, index, prompt.res_id.clone(), file) {
+            Ok(()) => {
+                ui.close_dialog(MANUAL_DIALOG);
+                return;
+            }
+            Err(error) => prompt.error = Some(error),
+        }
+    }
+    chat.forward.prompts.insert(window, prompt);
 }
 
 impl View {
@@ -124,6 +227,15 @@ impl View {
             };
             ui.text(label).text_sm().muted();
             ui.spacer();
+            if ui
+                .button("按 ID 打开")
+                .small()
+                .outline()
+                .tooltip("按 res_id 查看其他合并转发 · Ctrl+Shift+M")
+                .clicked()
+            {
+                action = Action::OpenManual;
+            }
             if ui.button("关闭").small().ghost().clicked() {
                 action = Action::Close;
             }

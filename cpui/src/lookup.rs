@@ -6,6 +6,7 @@ mod seek;
 #[path = "lookup/tests/mod.rs"]
 mod tests;
 
+use crate::ica::BridgeEvent;
 use crate::model::{Chat, Message};
 use crate::windows;
 use cpui::{IconName, Key, Shortcut, Ui};
@@ -144,6 +145,10 @@ pub fn unread(chat: &mut Chat, index: usize) {
         }));
     }
 }
+
+pub fn on_event(_chat: &mut Chat, _uin: i64, _event: &BridgeEvent) {}
+
+pub fn on_reset(_chat: &mut Chat, _account: usize, _removed: bool) {}
 
 pub fn button(ui: &mut Ui<'_>, chat: &mut Chat) {
     if ui
