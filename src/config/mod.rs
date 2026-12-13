@@ -46,6 +46,8 @@ fn disk_image_cache_max_bytes_default() -> u64 {
 /// 仅作为运行时状态存在，因此标了 `#[serde(skip)]`。
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct IcaCfg {
+    /// CPUI 控件语言；原版保存共享配置时保留此项。
+    pub lang: Option<String>,
     /// bridge 列表
     #[serde(default)]
     pub bridges: Vec<IcaBridge>,
@@ -99,6 +101,7 @@ impl Display for IcaCfg {
 impl Default for IcaCfg {
     fn default() -> Self {
         Self {
+            lang: None,
             bridges: Vec::new(),
             screen: Screen::default(),
             ui_setting: UiSetting::default(),

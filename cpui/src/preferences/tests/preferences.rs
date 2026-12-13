@@ -5,7 +5,8 @@ use std::{fs, path::PathBuf};
 
 use crate::{
     App,
-    model::{Message, Room},
+    bridge::Bridge,
+    model::{Chat, Message, Room},
 };
 
 #[test]
@@ -108,6 +109,48 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     restarted.click(Role::Button, "完成");
     assert_eq!(start(false).app.chat.send_key, SendKey::Enter);
     fs::remove_file(dir.join("demo.json")).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn language_override_survives_restart_and_can_follow_the_bridge_config_again() {
+    let dir = isolated_dir("language");
+    let start = || {
+        let (mut bridge, _commands) = Bridge::simulated(1);
+        bridge.lang = Some("ja-JP".into());
+        let mut chat = Chat::new(Some(bridge));
+        chat.rooms[0].account = 1;
+        storage::bind(&mut chat, Some(dir.clone()), true);
+        let app = App {
+            chat,
+            connect: None,
+            feed: Default::default(),
+        };
+        Harness::with(Setup::new().size(920, 680), app)
+    };
+    let select = |h: &mut Harness<App>, language: &str| {
+        h.shortcut(Shortcut::command(','));
+        h.settle();
+        h.click(Role::ComboBox, "控件语言");
+        h.settle();
+        h.click(Role::ListBoxOption, language);
+        h.settle();
+        h.click(Role::Button, "完成");
+        h.settle();
+    };
+    let mut h = start();
+    assert_eq!(h.ctx.locale(), cpui::Locale::ja());
+    select(&mut h, "English");
+    let child = h.click(Role::Button, "独立窗口打开");
+    assert_eq!(child.open_windows[0].1.locale, cpui::Locale::en());
+
+    let mut h = start();
+    h.click(Role::TextInput, "搜索会话");
+    h.type_text("test");
+    h.click(Role::Button, "Clear");
+    select(&mut h, "跟随配置");
+    assert_eq!(h.ctx.locale(), cpui::Locale::ja());
+    fs::remove_file(dir.join("bridge.json")).unwrap();
     fs::remove_dir(dir).unwrap();
 }
 

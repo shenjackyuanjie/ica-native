@@ -1,10 +1,11 @@
-//! 只读 Bridge 与分组外观，避免引入全局配置存储、写回、Noticer 及其他服务。
+//! 只读 Bridge、语言与分组外观，避免引入全局配置存储、写回、Noticer 及其他服务。
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 #[derive(Deserialize)]
 pub struct Config {
+    pub lang: Option<String>,
     pub bridges: Vec<IcaBridge>,
     #[serde(default)]
     pub custom_chat: GroupOptions,
@@ -74,8 +75,5 @@ pub fn parse(source: &str) -> Result<Config, &'static str> {
     if bridges.is_empty() {
         return Err("没有启用的 Bridge");
     }
-    Ok(Config {
-        bridges,
-        custom_chat: config.custom_chat,
-    })
+    Ok(Config { bridges, ..config })
 }

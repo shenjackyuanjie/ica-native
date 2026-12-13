@@ -33,6 +33,7 @@ type Outcome = Result<(), &'static str>;
 const MAX_RAW_EVENTS: usize = 512;
 
 pub struct Bridge {
+    pub lang: Option<String>,
     pub group_options: config::GroupOptions,
     pub avatars: crate::media::avatars::Avatars,
     pub updates: Vec<Update>,
@@ -91,6 +92,7 @@ impl Bridge {
         let source = std::fs::read_to_string(path).map_err(|_| "无法读取 Bridge 配置")?;
         let configs = config::parse(&source)?;
         let mut bridge = Self::new(Arc::new(wake))?;
+        bridge.lang = configs.lang;
         bridge.group_options = configs.custom_chat;
         for config in configs.bridges {
             let endpoint = Sha256::digest(config.url.as_bytes()).into();
@@ -137,6 +139,7 @@ impl Bridge {
             }
         });
         Ok(Self {
+            lang: None,
             group_options: Default::default(),
             avatars: Default::default(),
             updates: Vec::new(),

@@ -70,7 +70,7 @@ pub fn open_at(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let options = Options::new(&room.name)
         .size(760, 720)
         .min_size(380, 480)
-        .locale(cpui::Locale::zh_cn());
+        .locale(ui.locale());
     chat.windows.chats.insert(
         key,
         Detached {

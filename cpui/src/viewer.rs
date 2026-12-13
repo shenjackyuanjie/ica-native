@@ -225,7 +225,7 @@ impl Viewer {
                 .size(860, 640)
                 .min_size(400, 250)
                 .centered()
-                .locale(cpui::Locale::zh_cn()),
+                .locale(ui.locale()),
         );
     }
 

@@ -1,4 +1,4 @@
-use super::{Alerts, Chat, DIALOG, Font, SendKey, Settings, Zoom};
+use super::{Alerts, Chat, DIALOG, Font, Language, SendKey, Settings, Zoom};
 use cpui::{Shortcut, Ui};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +91,23 @@ impl Editor {
 
     fn general(&mut self, ui: &mut Ui<'_>) {
         let s = &mut self.draft;
+        ui.row().w_fill().items_center().gap(12).children(|ui| {
+            ui.text("控件语言 / Language").font_medium();
+            ui.select(
+                &mut s.lang,
+                &[
+                    (Language::Config, "跟随配置"),
+                    (Language::Simplified, "简体中文"),
+                    (Language::Traditional, "繁體中文"),
+                    (Language::English, "English"),
+                    (Language::Japanese, "日本語"),
+                    (Language::Korean, "한국어"),
+                ],
+            )
+            .w_fill()
+            .aria_label("控件语言")
+            .tooltip("用于清除按钮、编辑菜单等内置控件。未配置 lang 时默认简体中文。");
+        });
         ui.text("界面缩放").font_medium();
         ui.segmented(&mut s.display.zoom)
             .w_fill()

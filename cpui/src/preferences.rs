@@ -7,7 +7,7 @@ mod storage;
 mod tests;
 
 use chrono::{Local, Timelike};
-use cpui::{Appearance, Attention, IconName, TextScale, Ui, Window};
+use cpui::{Appearance, Attention, IconName, Locale, TextScale, Ui, Window};
 use serde::{Deserialize, Serialize};
 
 use crate::{composer::SendKey, model::Chat, shell};
@@ -24,6 +24,8 @@ pub struct Preferences {
     pub pangu_spacing: bool,
     pub download_dir: String,
     pub auto_detect_file_type: bool,
+    lang: Language,
+    apply_language: bool,
     display: Display,
     alerts: Alerts,
     quiet_nights: bool,
@@ -43,6 +45,8 @@ impl Default for Preferences {
             pangu_spacing: false,
             download_dir: String::new(),
             auto_detect_file_type: true,
+            lang: Language::Config,
+            apply_language: true,
             display: Display::default(),
             alerts: Alerts::default(),
             quiet_nights: false,
@@ -58,6 +62,8 @@ impl Default for Preferences {
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
+    #[serde(default)]
+    lang: Language,
     display: Display,
     send_key: SendKey,
     compact: bool,
@@ -67,6 +73,41 @@ struct Settings {
     hide_badges: bool,
     alerts: Alerts,
     quiet_nights: bool,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum Language {
+    #[default]
+    Config,
+    #[serde(rename = "zh-CN")]
+    Simplified,
+    #[serde(rename = "zh-TW")]
+    Traditional,
+    #[serde(rename = "en-US")]
+    English,
+    #[serde(rename = "ja-JP")]
+    Japanese,
+    #[serde(rename = "ko-KR")]
+    Korean,
+}
+
+impl Language {
+    fn locale(self, chat: &Chat) -> Locale {
+        match self {
+            Self::Config => chat
+                .bridge
+                .as_ref()
+                .and_then(|bridge| bridge.lang.as_deref())
+                .and_then(|tag| Locale::for_language(tag.trim()))
+                .unwrap_or_else(Locale::zh_cn),
+            Self::Simplified => Locale::zh_cn(),
+            Self::Traditional => Locale::zh_tw(),
+            Self::English => Locale::en(),
+            Self::Japanese => Locale::ja(),
+            Self::Korean => Locale::ko(),
+        }
+    }
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +175,7 @@ impl Settings {
     fn current(chat: &Chat) -> Self {
         let p = &chat.preferences;
         Self {
+            lang: p.lang,
             display: Display {
                 dark: chat.dark,
                 ..p.display
@@ -151,6 +193,8 @@ impl Settings {
 
     fn apply(self, chat: &mut Chat) {
         let p = &mut chat.preferences;
+        p.apply_language |= p.lang != self.lang;
+        p.lang = self.lang;
         p.display = self.display;
         chat.dark = self.display.dark;
         chat.send_key = self.send_key;
@@ -188,8 +232,8 @@ pub fn incoming(chat: &mut Chat, index: usize) {
 
 /// 主窗、独立聊天窗与图片查看器共享 CPUI 外观；侧栏与输入栏快捷修改也要保存。
 pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
-    if ui.locale() != cpui::Locale::zh_cn() {
-        ui.set_locale(cpui::Locale::zh_cn());
+    if std::mem::take(&mut chat.preferences.apply_language) {
+        ui.set_locale(chat.preferences.lang.locale(chat));
     }
     let current = Settings::current(chat);
     let p = &mut chat.preferences;
