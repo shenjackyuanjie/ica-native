@@ -145,3 +145,36 @@ fn identical_photo_and_local_keys_on_another_account_cannot_keep_a_viewer_alive(
     assert!(copied.clipboard_image.is_none());
     assert!(closing.all(Role::Image).is_empty());
 }
+
+#[test]
+fn paging_stays_with_loaded_photos_in_the_original_room_and_prunes_hidden_messages() {
+    let mut h = gallery();
+    let mut sticker = Picture::local(LAKE);
+    sticker.sticker = true;
+    let room = h.app.0.room_mut();
+    room.messages.push(Message {
+        id: 2,
+        images: vec![sticker],
+        ..Message::default()
+    });
+    room.messages.push(Message {
+        id: 3,
+        images: vec![Picture::local(LAKE)],
+        ..Message::default()
+    });
+    // 同一张图重复出现也要按消息定位，不能按 URL 或内容去重。
+    h.resize(640, 1040);
+    h.settle();
+    let first = h.all(Role::Image)[0].rect();
+    h.click_at((first.x + first.w / 2.0, first.y + first.h / 2.0));
+    h.settle();
+    h.get(Role::Label, "1 / 2");
+    h.key(cpui::Key::Right);
+    h.settle();
+    assert_eq!(h.app.0.viewer.opened.as_ref().unwrap().origin.message, 3);
+    h.app.0.room_mut().messages[0].hidden = true;
+    sync(&mut h.app.0);
+    h.frame();
+    assert!(h.find(Role::Button, "上一张").is_none());
+    assert!(h.app.0.viewer.opened.is_some());
+}

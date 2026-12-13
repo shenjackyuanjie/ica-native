@@ -6,6 +6,7 @@ mod nt;
 #[cfg(test)]
 #[path = "media/tests/mod.rs"]
 mod tests;
+pub mod visual;
 
 use crate::ica::BridgeHandle;
 use crate::model::{Picture, Room};

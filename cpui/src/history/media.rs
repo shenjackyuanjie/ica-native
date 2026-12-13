@@ -45,6 +45,7 @@ impl Images {
 
 pub struct Photo<'a> {
     pub origin: Origin,
+    pub messages: &'a [Message],
     pub images: &'a mut Images,
     pub viewer: &'a mut Viewer,
     pub request: &'a mut Option<(u64, usize)>,
@@ -111,7 +112,13 @@ impl Photo<'_> {
                                     ui.set_cursor(CursorIcon::ZoomIn);
                                 }
                                 if photo.clicked() {
-                                    self.viewer.open(ui, self.origin, message, slot);
+                                    self.viewer.open(
+                                        ui,
+                                        self.origin,
+                                        message,
+                                        slot,
+                                        crate::viewer::room_pictures(self.messages),
+                                    );
                                 }
                                 menu(ui, &photo, slot);
                             } else if tile.children(|ui| placeholder(ui, pic, w, slot, count)) {

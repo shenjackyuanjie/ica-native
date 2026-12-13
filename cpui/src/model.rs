@@ -21,6 +21,7 @@ pub const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 /// 内嵌或本地图片共享编码数据。远程图只有用户明确请求后才会填充 bytes。
 #[derive(Clone, Default)]
 pub struct Picture {
+    pub sticker: bool,
     pub bytes: Option<Arc<[u8]>>,
     pub remote: Option<crate::media::Remote>,
     pub loading: bool,
@@ -29,8 +30,10 @@ pub struct Picture {
 
 impl Picture {
     pub fn local(bytes: impl Into<Arc<[u8]>>) -> Self {
+        let bytes = bytes.into();
         Self {
-            bytes: Some(bytes.into()),
+            sticker: crate::media::visual::local_sticker(&bytes),
+            bytes: Some(bytes),
             ..Default::default()
         }
     }

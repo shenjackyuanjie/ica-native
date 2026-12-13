@@ -6,6 +6,7 @@ mod tests;
 
 use crate::media::motion::Motion;
 use std::{
+    collections::HashSet,
     io::Cursor,
     sync::{Arc, Weak},
     time::Duration,
@@ -18,7 +19,7 @@ use cpui::{
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use sha2::{Digest, Sha256};
 
-use crate::model::{MAX_IMAGE_BYTES, Message, Room};
+use crate::model::{MAX_IMAGE_BYTES, Message, Picture, Room};
 
 pub fn window() -> Window {
     Window::named("viewer")
@@ -59,21 +60,40 @@ pub struct Origin {
 }
 
 impl Origin {
-    fn find(self, rooms: &[Room]) -> Option<&Message> {
+    fn room(self, rooms: &[Room]) -> Option<&Room> {
         rooms
             .iter()
-            .find(|room| room.account == self.account && room.id == self.room)?
+            .find(|r| r.account == self.account && r.id == self.room)
+    }
+
+    fn find(self, rooms: &[Room]) -> Option<&Message> {
+        self.room(rooms)?
             .messages
             .iter()
             .find(|msg| msg.id == self.message && !msg.system && !msg.hidden)
     }
 }
 
+/// 仅在打开或内容失效时枚举会话，日常重绘只使用轻量的消息键和槽号。
+pub fn room_pictures(messages: &[Message]) -> impl Iterator<Item = (u64, usize, &Picture)> {
+    messages
+        .iter()
+        .filter(|m| !m.system && !m.hidden)
+        .flat_map(|m| {
+            m.images
+                .iter()
+                .enumerate()
+                .map(move |(slot, pic)| (m.id, slot, pic))
+        })
+}
+
 struct Opened {
     origin: Origin,
     slot: usize,
-    // 仅保留同条消息已加载的槽号；翻页不下载、不缓存其他原图。
-    loaded: Vec<usize>,
+    // 相册可进一步限制月份和类型。重复图片仍按消息和附件槽分别定位。
+    loaded: Vec<(u64, usize)>,
+    cursor: usize,
+    sticker: bool,
     digest: [u8; 32],
     source: Weak<[u8]>,
     bitmap: Bitmap,
@@ -93,17 +113,28 @@ impl Opened {
             bitmap,
             digest: Sha256::digest(bytes).into(),
             source: Arc::downgrade(bytes),
-            loaded: Self::slots(message),
+            loaded: Vec::new(),
+            cursor: 0,
+            sticker: message.images[slot].sticker,
         })
     }
 
-    fn slots(message: &Message) -> Vec<usize> {
-        message
-            .images
-            .iter()
-            .enumerate()
-            .filter_map(|(i, pic)| pic.bytes.as_ref().map(|_| i))
-            .collect()
+    fn pages<'a>(
+        sticker: bool,
+        items: impl Iterator<Item = (u64, usize, &'a Picture)>,
+    ) -> impl Iterator<Item = (u64, usize)> {
+        items.filter_map(move |(id, slot, picture)| {
+            (picture.sticker == sticker && picture.bytes.is_some()).then_some((id, slot))
+        })
+    }
+
+    fn locate(&mut self) -> bool {
+        let key = (self.origin.message, self.slot);
+        let Some(index) = self.loaded.iter().position(|&p| p == key) else {
+            return false;
+        };
+        self.cursor = index;
+        true
     }
 
     fn refresh(&mut self, rooms: &[Room]) -> bool {
@@ -121,15 +152,20 @@ impl Opened {
             return false;
         }
         self.source = Arc::downgrade(bytes);
-        self.loaded = Self::slots(message);
-        true
+        let Some(room) = self.origin.room(rooms) else {
+            return false;
+        };
+        let available: HashSet<_> =
+            Self::pages(self.sticker, room_pictures(&room.messages)).collect();
+        self.loaded.retain(|key| available.contains(key));
+        self.locate()
     }
 
     fn navigation(&self, ui: &mut Ui<'_>) -> Option<usize> {
         if self.loaded.len() < 2 {
             return None;
         }
-        let index = self.loaded.iter().position(|slot| *slot == self.slot)?;
+        let index = self.cursor;
         let count = self.loaded.len();
         let mut next = None;
         ui.row()
@@ -149,15 +185,19 @@ impl Opened {
                     .children(|ui| {
                         if button(ui, "上一张", IconName::ChevronLeft) || ui.key_pressed(Key::Left)
                         {
-                            next = Some(self.loaded[(index + count - 1) % count]);
+                            next = Some((index + count - 1) % count);
                         }
                         ui.text(format_args!("{} / {}", index + 1, count))
                             .tabular_nums(true)
-                            .tooltip("仅浏览这条消息中已加载的图片");
+                            .tooltip(if self.sticker {
+                                "仅浏览已加载的表情"
+                            } else {
+                                "仅浏览已加载的普通图片"
+                            });
                         if button(ui, "下一张", IconName::ChevronRight)
                             || ui.key_pressed(Key::Right)
                         {
-                            next = Some(self.loaded[(index + 1) % count]);
+                            next = Some((index + 1) % count);
                         }
                     });
             });
@@ -213,9 +253,23 @@ impl Viewer {
             .min()
     }
 
-    pub fn open(&mut self, ui: &mut Ui<'_>, origin: Origin, message: &Message, slot: usize) {
+    pub fn open<'a>(
+        &mut self,
+        ui: &mut Ui<'_>,
+        origin: Origin,
+        message: &Message,
+        slot: usize,
+        items: impl Iterator<Item = (u64, usize, &'a Picture)>,
+    ) {
+        let mut opened = Opened::new(origin, message, slot);
+        if let Some(image) = &mut opened {
+            image.loaded = Opened::pages(image.sticker, items).collect();
+            if !image.locate() {
+                image.loaded.clear();
+            }
+        }
         *self = Self {
-            opened: Opened::new(origin, message, slot),
+            opened,
             motion: std::mem::take(&mut self.motion),
             ..Default::default()
         };
@@ -434,13 +488,21 @@ impl Viewer {
                 });
             switch = opened.navigation(ui);
         });
-        if let Some(slot) = switch {
-            let Some(message) = opened.origin.find(rooms) else {
-                self.opened = None;
-                ui.close_window();
-                return;
+        if let Some(cursor) = switch {
+            let (id, slot) = opened.loaded[cursor];
+            let origin = Origin {
+                message: id,
+                ..opened.origin
             };
-            if let Some(next) = Opened::new(opened.origin, message, slot) {
+            if let Some(message) = origin.find(rooms)
+                && message
+                    .images
+                    .get(slot)
+                    .is_some_and(|pic| pic.sticker == opened.sticker)
+                && let Some(mut next) = Opened::new(origin, message, slot)
+            {
+                next.loaded = self.opened.take().unwrap().loaded;
+                next.cursor = cursor;
                 *self = Self {
                     opened: Some(next),
                     motion: std::mem::take(&mut self.motion),

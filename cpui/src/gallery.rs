@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::history::Images;
 use crate::ica::{BridgeEvent, IcaCommand, types::message::Message as WireMessage};
-use crate::model::{Chat, Message, Picture, Room};
+use crate::model::{Chat, Picture, Room};
 use crate::viewer::Origin;
 use crate::windows;
 
@@ -27,6 +27,7 @@ pub enum Category {
     #[default]
     All,
     Image,
+    Sticker,
     Animated,
     Video,
     File,
@@ -41,16 +42,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn matches(self, cat: Category) -> bool {
-        match cat {
-            Category::All => true,
-            Category::Image => self == Self::Image,
-            Category::Animated => self == Self::Animated,
-            Category::Video => self == Self::Video,
-            Category::File => self == Self::File,
-        }
-    }
-
     fn label(self) -> &'static str {
         match self {
             Self::Image => "图片",
@@ -74,6 +65,22 @@ pub struct Entry {
     pub name: String,
     pub picture: Option<Picture>,
     pub from_loaded: bool,
+}
+
+impl Entry {
+    fn matches(&self, category: Category, month: Option<&str>) -> bool {
+        if month.is_some_and(|month| month != self.month) {
+            return false;
+        }
+        match category {
+            Category::All => true,
+            Category::Image => self.picture.as_ref().is_some_and(|pic| !pic.sticker),
+            Category::Sticker => self.picture.as_ref().is_some_and(|pic| pic.sticker),
+            Category::Animated => self.kind == Kind::Animated,
+            Category::Video => self.kind == Kind::Video,
+            Category::File => self.kind == Kind::File,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -182,11 +189,12 @@ pub fn collect_entries(room: &Room, remote_entries: &[Entry]) -> Vec<Entry> {
     let mut seen_remote_ids = HashSet::new();
 
     for msg in room.messages.iter().rev() {
-        if msg.system || msg.hidden {
-            continue;
-        }
+        // 本地撤回或隐藏的记录同样覆盖远端旧副本。
         if !msg.remote_id.is_empty() {
             seen_remote_ids.insert(msg.remote_id.clone());
+        }
+        if msg.system || msg.hidden {
+            continue;
         }
         let month = month_key(msg.timestamp_ms);
         let t = time_text(msg.timestamp_ms, &msg.time);
@@ -345,10 +353,12 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                 let month = month_key(ts_ms);
                 let t = time_text(ts_ms, &wire.time_text);
                 let mut remaining = crate::model::MAX_TOTAL_BYTES;
+                let mut stickers = crate::media::visual::stickers(item);
                 for (slot, file) in wire.files.iter().enumerate() {
                     let kind = file.file_type.to_ascii_lowercase();
                     if kind == "image" || kind.starts_with("image/") {
-                        let pic = crate::bridge::picture(&file.url, &mut remaining);
+                        let mut pic = crate::bridge::picture(&file.url, &mut remaining);
+                        pic.sticker = stickers.next().unwrap_or(pic.sticker);
                         let e_kind = if is_gif(&pic) {
                             Kind::Animated
                         } else {
@@ -465,9 +475,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     let month_filter = chat.gallery.month.as_deref();
                     let filtered: Vec<Entry> = all
                         .into_iter()
-                        .filter(|e| {
-                            e.kind.matches(cat) && month_filter.is_none_or(|m| m == e.month)
-                        })
+                        .filter(|e| e.matches(cat, month_filter))
                         .collect();
                     match save_gallery_images(folder, &filtered) {
                         Ok(0) => {
@@ -505,14 +513,14 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let month_filter = chat.gallery.month.clone();
     let visible: Vec<Entry> = entries
         .into_iter()
-        .filter(|e| e.kind.matches(cat) && month_filter.as_deref().is_none_or(|m| m == e.month))
+        .filter(|e| e.matches(cat, month_filter.as_deref()))
         .collect();
 
     let mut close = false;
     let mut fetch_more = false;
     let mut jump_local: Option<u64> = None;
     let mut jump_remote: Option<String> = None;
-    let mut open_viewer: Option<(Message, usize)> = None;
+    let mut open_viewer = None;
     let mut load_pic: Option<(u64, usize)> = None;
     let mut trigger_batch_save = false;
 
@@ -527,17 +535,29 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         .title(format!("会话相册 · {room_name}"))
         .children(|ui| {
             ui.column().w_fill().h(height).gap(10).children(|ui| {
-                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                let categories = [
+                    (Category::All, "全部"),
+                    (Category::Image, "图片"),
+                    (Category::Sticker, "表情"),
+                    (Category::Animated, "动图"),
+                    (Category::Video, "视频"),
+                    (Category::File, "文件"),
+                ];
+                if ui.available_width() < 24.0 * ui.theme().font_size {
+                    ui.select(&mut chat.gallery.category, &categories)
+                        .w_fill()
+                        .aria_label("媒体分类");
+                } else {
                     ui.segmented(&mut chat.gallery.category)
+                        .w_fill()
                         .aria_label("媒体分类")
                         .children(|g| {
-                            g.item(Category::All, "全部");
-                            g.item(Category::Image, "图片");
-                            g.item(Category::Animated, "动图");
-                            g.item(Category::Video, "视频");
-                            g.item(Category::File, "文件");
+                            for (cat, label) in categories {
+                                g.item(cat, label);
+                            }
                         });
-                    ui.spacer();
+                }
+                ui.flow().w_fill().gap(8).items_center().children(|ui| {
                     if ui.button("批量保存已加载图片").outline().small().clicked() {
                         trigger_batch_save = true;
                     }
@@ -641,7 +661,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                         ui.row().w_fill().gap(6).items_center().children(|ui| {
                                             ui.text(format!(
                                                 "[{}] {}",
-                                                entry.kind.label(),
+                                                if entry.picture.as_ref().is_some_and(|p| p.sticker)
+                                                {
+                                                    "表情"
+                                                } else {
+                                                    entry.kind.label()
+                                                },
                                                 entry.name
                                             ))
                                             .font_medium()
@@ -666,7 +691,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                                     .iter()
                                                     .find(|m| m.id == msg_id)
                                             {
-                                                open_viewer = Some((msg.clone(), slot));
+                                                open_viewer = Some((msg, slot));
                                             }
                                         } else if pic.remote.is_some()
                                             && online
@@ -706,8 +731,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 room: room_id,
                 message: msg.id,
             },
-            &msg,
+            msg,
             slot,
+            visible
+                .iter()
+                .filter_map(|e| Some((e.local_msg_id?, e.slot?, e.picture.as_ref()?))),
         );
     }
     if let Some((msg_id, slot)) = load_pic {
