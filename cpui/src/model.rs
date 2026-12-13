@@ -133,7 +133,6 @@ pub struct Room {
 pub struct Chat {
     pub rooms: Vec<Room>,
     pub selected: usize,
-    pub dark: bool,
     pub status: String,
     pub send_key: composer::SendKey,
     pub focus_composer: bool,
@@ -184,7 +183,6 @@ impl Chat {
         Self {
             rooms: Vec::new(),
             selected: 0,
-            dark: false,
             status: "正在连接…".into(),
             send_key: Default::default(),
             focus_composer: false,

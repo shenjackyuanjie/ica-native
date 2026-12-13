@@ -16,7 +16,8 @@ use std::time::Duration;
 use cpui::{IconName, Response, Ui};
 
 use crate::{
-    model::{Chat, Room},
+    model::{Chat, Message, Room},
+    preferences::Density,
     viewer::Origin,
     windows,
 };
@@ -99,12 +100,38 @@ impl Position {
     }
 }
 
+/// 只改变相邻行的排版，保留每条消息的稳定键、选择、跳转和菜单。
+fn continues(previous: &Message, current: &Message) -> bool {
+    if current.sender_id <= 1
+        || previous.sender_id != current.sender_id
+        || previous.mine != current.mine
+        || previous.author != current.author
+        || previous.hidden
+        || previous.system
+        || current.hidden
+        || current.system
+        || current.quote.is_some()
+        || current.quote_id.is_some()
+        || previous.timestamp_ms <= 0
+        || current.timestamp_ms < previous.timestamp_ms
+        || current.timestamp_ms - previous.timestamp_ms > 5 * 60 * 1000
+    {
+        return false;
+    }
+    let day = |ms| {
+        chrono::DateTime::from_timestamp_millis(ms)
+            .map(|time| time.with_timezone(&chrono::Local).date_naive())
+    };
+    day(previous.timestamp_ms).is_some_and(|date| Some(date) == day(current.timestamp_ms))
+}
+
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let tr = crate::i18n::text(ui);
     let Some(room_index) = windows::index(chat, ui.window()) else {
         return;
     };
     let room = &mut chat.rooms[room_index];
+    let reading = chat.preferences.reading();
     let mut load = false;
     let mut mark_read = false;
     let mut command = None;
@@ -144,7 +171,17 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     let message = &room.messages[index];
                     let voice_stage =
                         active_voice.and_then(|(mid, stage)| (mid == message.id).then_some(stage));
-                    let avatar = if !message.system && !message.hidden && message.sender_id > 0 {
+                    let page_start = pos.page_starts.contains(&message.id);
+                    let joined = reading.merge
+                        && !page_start
+                        && index > 0
+                        && continues(&room.messages[index - 1], message);
+                    let avatar = if reading.density == Density::Comfortable
+                        && !joined
+                        && !message.system
+                        && !message.hidden
+                        && message.sender_id > 0
+                    {
                         chat.bridge
                             .as_ref()
                             .and_then(|bridge| bridge.avatar(room, Some(message.sender_id)))
@@ -159,7 +196,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         )
                         .children(|ui| {
                             // 按钮属于首条消息。前插后以等高分界替代，消息正文不会上跳。
-                            if pos.page_starts.contains(&message.id) {
+                            if page_start {
                                 ui.row().w_fill().h(44).center().children(|ui| {
                                     if index == 0 && room.has_older {
                                         load = older(ui, room.loading);
@@ -177,9 +214,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                 ui,
                                 card::Options {
                                     width,
-                                    compact: chat.preferences.compact,
-                                    url_highlight: chat.preferences.url_highlight,
-                                    pangu_spacing: chat.preferences.pangu_spacing,
+                                    reading,
+                                    joined,
                                     voice_stage,
                                 },
                                 avatar,
@@ -197,7 +233,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     message,
                                     selection: &mut room.selection,
                                     group: room.group,
-                                    hide_images: chat.preferences.hide_images,
+                                    hide_images: chat.preferences.hide_images
+                                        || reading.density == Density::Plain,
                                     pending: None,
                                 },
                             ) {

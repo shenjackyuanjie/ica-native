@@ -94,7 +94,7 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     h.click(Role::Button, "完成");
     let mut restarted = start(false);
     assert!(restarted.ctx.theme().is_dark());
-    assert!(restarted.app.chat.preferences.compact);
+    assert!(restarted.app.chat.preferences.reading().density.compact());
     restarted.click(Role::MultilineTextInput, "消息输入框");
     restarted.type_text("试写");
     restarted.key(Key::Enter);
@@ -185,4 +185,110 @@ fn direct_alerts_respect_muting_and_overnight_quiet_hours() {
     assert!(!prefs.allows_alert(false, true, 8));
     assert!(!prefs.allows_alert(false, false, 22));
     assert!(!prefs.allows_alert(false, false, 7));
+}
+
+#[test]
+fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_shortcuts() {
+    let dir = isolated_dir("appearance");
+    let path = dir.join("demo.json");
+    fs::write(
+        &path,
+        r#"{
+        "display":{"dark":true,"zoom":"Normal","font":"Large","reduce_motion":true},
+        "send_key":"CtrlEnter","compact":true,"hide_previews":false,"hide_images":false,
+        "hide_rail":false,"hide_badges":false,"alerts":"Off","quiet_nights":false
+    }"#,
+    )
+    .unwrap();
+    let start = || {
+        let mut app = App::default();
+        storage::bind(&mut app.chat, Some(dir.clone()), false);
+        Harness::with(Setup::new().size(920, 680), app)
+    };
+    let mut h = start();
+    assert!(h.ctx.theme().is_dark());
+    assert!(h.ctx.theme().font_size > 15.0);
+    assert!(h.app.chat.preferences.reading().density == super::Density::Compact);
+    h.shortcut(Shortcut::command(','));
+    h.click(Role::RadioButton, "外观");
+    h.click(Role::RadioButton, "系统");
+    h.click(Role::SpinButton, "字号");
+    h.key(Key::SelectAll);
+    h.type_text("18");
+    h.click(Role::Button, "完成");
+    let mut h = start();
+    assert_eq!(h.app.chat.send_key, SendKey::CtrlEnter);
+    assert_eq!(h.ctx.theme().font_size, 18.0);
+    h.ctx.set_system_dark(false);
+    h.frame();
+    assert!(!h.ctx.theme().is_dark());
+    h.ctx.set_system_dark(true);
+    h.frame();
+    assert!(h.ctx.theme().is_dark());
+    h.click(Role::MultilineTextInput, "消息输入框");
+    h.type_text("草稿");
+    h.shortcut(Shortcut::command('=').shift());
+    assert_eq!(h.ctx.theme().font_size, 19.0);
+    h.shortcut(Shortcut::command('-'));
+    assert_eq!(h.ctx.theme().font_size, 18.0);
+    assert_eq!(h.app.chat.room().draft.text, "草稿");
+    h.shortcut(Shortcut::command(','));
+    h.shortcut(Shortcut::command('+'));
+    assert_eq!(h.ctx.theme().font_size, 19.0);
+    h.click(Role::Button, "取消");
+    assert_eq!(h.ctx.theme().font_size, 18.0);
+    h.shortcut(Shortcut::command('0'));
+    assert_eq!(start().ctx.text_scale(), cpui::TextScale::System);
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn grouped_plain_messages_keep_individual_actions_and_display_only_spacing() {
+    let mut app = App::default();
+    let room = app.chat.room_mut();
+    let at = chrono::Local::now()
+        .date_naive()
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+        .and_local_timezone(chrono::Local)
+        .unwrap()
+        .timestamp_millis();
+    room.messages = (1..=3)
+        .map(|id| Message {
+            id,
+            sender_id: if id == 3 { 24 } else { 23 },
+            author: "同名成员".into(),
+            timestamp_ms: at + id as i64 * 1_000,
+            text: format!("第{id}条CPUI消息"),
+            ..Default::default()
+        })
+        .collect();
+    room.messages[0].images.push(Default::default());
+    room.messages[2].text = "https://example.org".into();
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.get(Role::Link, "https://example.org");
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    h.click(Role::RadioButton, "外观");
+    h.click(Role::RadioButton, "纯文本");
+    h.click(Role::Switch, "合并连续消息");
+    h.click(Role::RadioButton, "消息");
+    h.click(Role::Switch, "高亮可点击的网页链接");
+    h.click(Role::Switch, "中英文、数字间自动加空格");
+    h.click(Role::Button, "完成");
+    h.settle();
+    assert!(h.find(Role::Link, "https://example.org").is_none());
+    h.get(Role::Label, "[图片 × 1]");
+    assert_eq!(
+        h.all(Role::Label)
+            .iter()
+            .filter(|e| e.name() == Some("同名成员"))
+            .count(),
+        2
+    );
+    h.secondary_click(Role::Label, "第 2 条 CPUI 消息");
+    h.settle();
+    let out = h.click(Role::MenuItem, "复制文本");
+    assert_eq!(out.clipboard.as_deref(), Some("第2条CPUI消息"));
 }

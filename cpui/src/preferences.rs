@@ -7,7 +7,7 @@ mod storage;
 mod tests;
 
 use chrono::{Local, Timelike};
-use cpui::{Appearance, Attention, IconName, Locale, TextScale, Ui, Window};
+use cpui::{Appearance, Attention, IconName, Locale, Shortcut, TextScale, Ui, Window};
 use serde::{Deserialize, Serialize};
 
 use crate::{composer::SendKey, model::Chat, shell};
@@ -19,9 +19,7 @@ const DIALOG: &str = "preferences";
 pub struct Preferences {
     pub hide_previews: bool,
     pub hide_images: bool,
-    pub compact: bool,
-    pub url_highlight: bool,
-    pub pangu_spacing: bool,
+    reading: Reading,
     pub download_dir: String,
     pub auto_detect_file_type: bool,
     lang: Language,
@@ -40,9 +38,7 @@ impl Default for Preferences {
         Self {
             hide_previews: false,
             hide_images: false,
-            compact: false,
-            url_highlight: true,
-            pangu_spacing: false,
+            reading: Reading::default(),
             download_dir: String::new(),
             auto_detect_file_type: true,
             lang: Language::Config,
@@ -66,7 +62,8 @@ struct Settings {
     lang: Language,
     display: Display,
     send_key: SendKey,
-    compact: bool,
+    #[serde(alias = "compact", deserialize_with = "read_layout")]
+    reading: Reading,
     hide_previews: bool,
     hide_images: bool,
     hide_rail: bool,
@@ -111,9 +108,73 @@ impl Language {
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+    Plain,
+}
+
+impl Density {
+    pub fn compact(self) -> bool {
+        self != Self::Comfortable
+    }
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Reading {
+    pub density: Density,
+    pub merge: bool,
+    pub extra_gap: u8,
+    pub disable_links: bool,
+    pub pangu_spacing: bool,
+}
+
+// 旧版顶层 compact 只是布尔开关。读入后统一使用新的阅读设置。
+fn read_layout<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Reading, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Layout {
+        Current(Reading),
+        Compact(bool),
+    }
+    Ok(match Layout::deserialize(de)? {
+        Layout::Current(settings) => settings,
+        Layout::Compact(compact) => Reading {
+            density: if compact {
+                Density::Compact
+            } else {
+                Density::Comfortable
+            },
+            ..Reading::default()
+        },
+    })
+}
+
+impl Preferences {
+    pub fn reading(&self) -> Reading {
+        self.editor
+            .as_ref()
+            .map_or(self.reading, |e| e.draft.reading)
+    }
+}
+
+pub fn toggle_theme(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let dark = !ui.theme().is_dark();
+    chat.preferences.display.dark = Some(dark);
+    ui.set_appearance(if dark {
+        Appearance::Dark
+    } else {
+        Appearance::Light
+    });
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Display {
-    dark: bool,
+    // 沿用旧 JSON 的固定深浅布尔值，null 表示由系统决定。
+    dark: Option<bool>,
     zoom: Zoom,
     font: Font,
     reduce_motion: bool,
@@ -133,6 +194,32 @@ enum Font {
     System,
     Normal,
     Large,
+    Pixels(u8),
+}
+
+impl Font {
+    const MIN: u8 = 12;
+    const MAX: u8 = 20;
+
+    fn pixels(ui: &Ui<'_>) -> u8 {
+        (ui.theme().font_size.round() as u8).clamp(Self::MIN, Self::MAX)
+    }
+
+    fn shortcut(ui: &Ui<'_>) -> Option<Self> {
+        let pressed = |key| ui.shortcut_pressed(Shortcut::command(key));
+        let plus = ['+', '=']
+            .into_iter()
+            .any(|key| pressed(key) || ui.shortcut_pressed(Shortcut::command(key).shift()));
+        if pressed('0') {
+            Some(Self::System)
+        } else if plus {
+            Some(Self::Pixels((Self::pixels(ui) + 1).min(Self::MAX)))
+        } else if pressed('-') {
+            Some(Self::Pixels((Self::pixels(ui) - 1).max(Self::MIN)))
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,15 +240,18 @@ impl Display {
             theme
         };
         ui.set_themes(theme(false), theme(true));
-        ui.set_appearance(if self.dark {
-            Appearance::Dark
-        } else {
-            Appearance::Light
+        ui.set_appearance(match self.dark {
+            None => Appearance::System,
+            Some(true) => Appearance::Dark,
+            Some(false) => Appearance::Light,
         });
         ui.set_text_scale(match self.font {
             Font::System => TextScale::System,
             Font::Normal => TextScale::Fixed(1.0),
             Font::Large => TextScale::Fixed(1.15),
+            Font::Pixels(px) => {
+                TextScale::Fixed(f32::from(px.clamp(Font::MIN, Font::MAX)) / theme(false).font_size)
+            }
         });
         ui.set_zoom(match self.zoom {
             Zoom::Small => 0.9,
@@ -176,12 +266,9 @@ impl Settings {
         let p = &chat.preferences;
         Self {
             lang: p.lang,
-            display: Display {
-                dark: chat.dark,
-                ..p.display
-            },
+            display: p.display,
             send_key: chat.send_key,
-            compact: p.compact,
+            reading: p.reading,
             hide_previews: p.hide_previews,
             hide_images: p.hide_images,
             hide_rail: chat.groups.disable_chat_group || chat.groups.hide_chat_group_sidebar,
@@ -196,9 +283,8 @@ impl Settings {
         p.apply_language |= p.lang != self.lang;
         p.lang = self.lang;
         p.display = self.display;
-        chat.dark = self.display.dark;
         chat.send_key = self.send_key;
-        p.compact = self.compact;
+        p.reading = self.reading;
         p.hide_previews = self.hide_previews;
         p.hide_images = self.hide_images;
         if !self.hide_rail {
@@ -234,6 +320,17 @@ pub fn incoming(chat: &mut Chat, index: usize) {
 pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
     if std::mem::take(&mut chat.preferences.apply_language) {
         ui.set_locale(chat.preferences.lang.locale(chat));
+    }
+    if ui.window() != crate::viewer::window()
+        && let Some(font) = Font::shortcut(ui)
+    {
+        let p = &mut chat.preferences;
+        let display = match &mut p.editor {
+            Some(editor) => &mut editor.draft.display,
+            None => &mut p.display,
+        };
+        display.font = font;
+        display.apply(ui);
     }
     let current = Settings::current(chat);
     let p = &mut chat.preferences;

@@ -1,4 +1,4 @@
-use super::{Alerts, Chat, DIALOG, Font, Language, SendKey, Settings, Zoom};
+use super::{Alerts, Chat, DIALOG, Density, Font, Language, SendKey, Settings, Zoom};
 use cpui::{Shortcut, Ui};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -12,7 +12,7 @@ enum Page {
 #[derive(Default)]
 pub struct Editor {
     page: Page,
-    draft: Settings,
+    pub draft: Settings,
     avatars: Option<bool>,
 }
 
@@ -59,7 +59,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 impl Editor {
     fn show(&mut self, ui: &mut Ui<'_>, warning: Option<&str>) -> bool {
         let tr = crate::i18n::text(ui);
-        let height = (ui.window_size().1 - 144.0).clamp(218.0, 398.0);
+        let height = (ui.window_size().1 - 144.0).clamp(218.0, 452.0);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
             ui.segmented(&mut self.page)
                 .w_fill()
@@ -146,27 +146,65 @@ impl Editor {
             .w_fill()
             .aria_label(tr.preferences_theme)
             .children(|g| {
-                g.item(false, tr.preferences_theme_light);
-                g.item(true, tr.preferences_theme_dark);
+                g.item(None, tr.preferences_theme_system);
+                g.item(Some(true), tr.preferences_theme_dark);
+                g.item(Some(false), tr.preferences_theme_light);
             });
-        ui.text(tr.preferences_font).font_medium();
-        ui.segmented(&mut d.font)
-            .w_fill()
-            .aria_label(tr.preferences_font)
-            .children(|g| {
-                g.item(Font::System, tr.preferences_font_system);
-                g.item(Font::Normal, tr.preferences_font_normal);
-                g.item(Font::Large, tr.preferences_font_large);
-            });
+        let narrow = ui.available_width() < 24.0 * ui.theme().font_size;
+        let px = Font::pixels(ui);
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.text(tr.preferences_font).font_medium();
+            ui.spacer();
+            let mut system = d.font == Font::System;
+            if ui.switch(&mut system, tr.preferences_system).changed() {
+                d.font = if system {
+                    Font::System
+                } else {
+                    Font::Pixels(px)
+                };
+            }
+            if !narrow {
+                Self::font_input(ui, &mut d.font, px);
+            }
+        });
+        if narrow {
+            Self::font_input(ui, &mut d.font, px);
+        }
+        ui.text(tr.preferences_font_hint).muted().text_sm();
+        let r = &mut self.draft.reading;
         ui.text(tr.preferences_density).font_medium();
-        ui.segmented(&mut self.draft.compact)
+        ui.segmented(&mut r.density)
             .w_fill()
             .aria_label(tr.preferences_density)
             .children(|g| {
-                g.item(false, tr.preferences_density_comfortable);
-                g.item(true, tr.preferences_density_compact);
+                g.item(Density::Comfortable, tr.preferences_density_comfortable);
+                g.item(Density::Compact, tr.preferences_density_compact);
+                g.item(Density::Plain, tr.preferences_density_plain);
             });
+        ui.switch(&mut r.merge, tr.preferences_merge)
+            .tooltip(tr.preferences_merge_hint);
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.text(tr.preferences_gap).font_medium();
+            ui.spacer();
+            ui.number_input(&mut r.extra_gap, 0..=24)
+                .steppers_around()
+                .w(64)
+                .aria_label(tr.preferences_gap);
+        });
         ui.switch(&mut d.reduce_motion, tr.preferences_reduce_motion);
+    }
+
+    fn font_input(ui: &mut Ui<'_>, font: &mut Font, mut px: u8) {
+        let label = crate::i18n::text(ui).preferences_font;
+        if ui
+            .number_input(&mut px, Font::MIN..=Font::MAX)
+            .steppers_around()
+            .w(64)
+            .aria_label(label)
+            .changed()
+        {
+            *font = Font::Pixels(px);
+        }
     }
 
     fn chat(&mut self, ui: &mut Ui<'_>) {
@@ -188,6 +226,11 @@ impl Editor {
         })
         .muted()
         .text_sm();
+        let mut links = !s.reading.disable_links;
+        if ui.switch(&mut links, tr.preferences_links).changed() {
+            s.reading.disable_links = !links;
+        }
+        ui.switch(&mut s.reading.pangu_spacing, tr.preferences_pangu);
         ui.text(tr.preferences_alerts).font_medium();
         ui.segmented(&mut s.alerts)
             .w_fill()

@@ -201,6 +201,12 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 | G17 | P2 | Aria2 远程下载 | 待核 | — |
 | G18 | P2 | 防误触退出快捷键设置 | 待核 | — |
 
+### 基线后的外观进展（不回填基线分数）
+
+- **G01**：[外观页](../cpui/src/preferences/dialog.rs) 支持「系统、深色、浅色」。[偏好与快捷键](../cpui/src/preferences.rs) 沿用旧版深浅选择，并将系统模式交给 CPUI 随系统变化。
+- **G07**：「消息」页可分别设置网页链接高亮和中英文、数字间距。[历史正文](../cpui/src/history/body.rs) 读取偏好，消息原文和发送内容不变。
+- [离屏操作回归](../cpui/src/preferences/tests/preferences.rs) 覆盖旧设置迁移、重启后切换系统深浅、输入字号与取消预览、同名成员分组和复制原文。
+
 ## egui 客户端补充对照（不计分）
 
 以下是本仓库原版用户迁移前应另行核对的扩展，既不增加 ICA 分母，也不抵消缺失项。

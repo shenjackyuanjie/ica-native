@@ -1,26 +1,38 @@
 //! 普通正文保留原生选择和复制。富文本处理链接及 @，图片表情用同一行的可换行容器。
 
 use super::content::{self, Part};
-use crate::{composer::faces, model::Message};
+use crate::{
+    composer::faces,
+    model::Message,
+    preferences::{Density, Reading},
+};
 use cpui::{Response, Ui};
 
 pub fn show(
     ui: &mut Ui<'_>,
     message: &Message,
     group: bool,
-    compact: bool,
-    url_highlight: bool,
-    pangu_spacing: bool,
+    reading: Reading,
     mut menu: impl FnMut(&mut Ui<'_>, &Response),
 ) -> Option<i64> {
     let text = &message.text;
+    let plain = reading.density == Density::Plain;
+    let compact = reading.density.compact();
+    let pangu_spacing = reading.pangu_spacing;
     let (size, height): (u32, u32) = if compact { (14, 20) } else { (15, 23) };
-    if message.markdown {
+    if message.markdown && !plain {
         return show_markdown(ui, message, size, height, pangu_spacing, &mut menu);
     }
-    let parts = content::parse_with(text, &message.mentions, url_highlight);
+    let mut parts = content::parse_with(text, &message.mentions, !reading.disable_links);
+    if plain {
+        for part in &mut parts {
+            if let Part::Face(_, raw) = part {
+                *part = Part::Text(raw);
+            }
+        }
+    }
     if matches!(parts.as_slice(), [Part::Text(_)]) {
-        let (size, height) = if emoji_only(text) {
+        let (size, height) = if !plain && emoji_only(text) {
             (28, 36)
         } else {
             (size, height)

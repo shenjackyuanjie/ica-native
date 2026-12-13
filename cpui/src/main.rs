@@ -142,7 +142,7 @@ fn options() -> Options {
         .size(1180, 780)
         .min_size(380, 480)
         .centered()
-        .appearance(Appearance::Light)
+        .appearance(Appearance::System)
         .locale(Locale::zh_cn())
         .themes(shell::theme(false), shell::theme(true));
     if let Ok(icon) = image::load_from_memory(include_bytes!("../../assets/png/icon_512x512.png")) {

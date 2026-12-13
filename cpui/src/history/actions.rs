@@ -59,7 +59,10 @@ impl Actions<'_> {
             .ghost()
             .icon(IconName::More)
             .icon_only()
-            .tooltip("消息操作")
+            .tooltip(format_args!(
+                "{} · {} · 消息操作",
+                self.message.author, self.message.time
+            ))
             .response();
         ui.dropdown_menu(&more).children(|ui| self.menu(ui, None));
     }

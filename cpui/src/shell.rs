@@ -9,7 +9,7 @@ pub use actions::{event, mark_read, options};
 #[path = "shell/tests/shell.rs"]
 mod tests;
 
-use cpui::{Appearance, BaseColor, Color, Gradient, IconName, Key, Shortcut, Theme, Ui};
+use cpui::{BaseColor, Color, Gradient, IconName, Key, Shortcut, Theme, Ui};
 
 use crate::groups::Filter;
 use crate::model::{Chat, Room};
@@ -178,7 +178,7 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
         {
             directory::open(chat);
         }
-        let (icon, hint) = if chat.dark {
+        let (icon, hint) = if ui.theme().is_dark() {
             (IconName::Sun, tr.shell_theme_light)
         } else {
             (IconName::Moon, tr.shell_theme_dark)
@@ -191,12 +191,7 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
             .tooltip(hint)
             .clicked()
         {
-            chat.dark = !chat.dark;
-            ui.set_appearance(if chat.dark {
-                Appearance::Dark
-            } else {
-                Appearance::Light
-            });
+            preferences::toggle_theme(ui, chat);
         }
         preferences::button(ui);
     });
@@ -288,7 +283,11 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
         return;
     }
     let mut pending = submit.then_some((visible[0], Action::Open));
-    let height = if chat.preferences.compact { 54. } else { 66. };
+    let height = if chat.preferences.reading().density.compact() {
+        54.
+    } else {
+        66.
+    };
     let list = ui
         .list(visible.len())
         .fill()
@@ -483,11 +482,19 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
                     ui,
                     chat,
                     room,
-                    if chat.preferences.compact { 34. } else { 42. },
+                    if chat.preferences.reading().density.compact() {
+                        34.
+                    } else {
+                        42.
+                    },
                 );
                 ui.column()
                     .w_fill()
-                    .gap(if chat.preferences.compact { 1 } else { 5 })
+                    .gap(if chat.preferences.reading().density.compact() {
+                        1
+                    } else {
+                        5
+                    })
                     .children(|ui| {
                         ui.row().w_fill().gap(5).children(|ui| {
                             ui.text(&room.name)

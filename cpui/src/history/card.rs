@@ -6,13 +6,16 @@ use super::{
     body, content,
     media::Photo,
 };
-use crate::{model::Message, shell::avatar_image};
+use crate::{
+    model::Message,
+    preferences::{Density, Reading},
+    shell::avatar_image,
+};
 
 pub struct Options {
     pub width: f32,
-    pub compact: bool,
-    pub url_highlight: bool,
-    pub pangu_spacing: bool,
+    pub reading: Reading,
+    pub joined: bool,
     pub voice_stage: Option<crate::voice::PlayStage>,
 }
 
@@ -25,9 +28,8 @@ pub fn show(
 ) -> Option<Action> {
     let Options {
         width,
-        compact,
-        url_highlight,
-        pangu_spacing,
+        reading,
+        joined,
         voice_stage,
     } = opts;
     let msg = actions.message;
@@ -76,50 +78,169 @@ pub fn show(
         } else {
             0.0
         };
+    let compact = reading.density.compact();
+    let plain = reading.density == Density::Plain;
     let narrow = width < 480.0 || compact;
     let inset = if narrow { 10.0 } else { 22.0 };
     let size = if narrow { 30.0 } else { 36.0 };
-    let cap = (width - 2.0 * inset - size - 12.0)
+    let cap = (width - 2.0 * inset - if compact { 0.0 } else { size + 12.0 })
         .min(width * 0.78)
         .clamp(80.0, 640.0);
+    let padding = if plain {
+        1
+    } else if compact {
+        3
+    } else {
+        8
+    };
+    let extra = if joined {
+        0
+    } else {
+        u32::from(reading.extra_gap.min(24))
+    };
     ui.row()
         .w_fill()
         .px(inset)
-        .py(if compact { 3 } else { 8 })
-        .gap(10)
+        .pt(if joined { 1 } else { padding + extra })
+        .pb(padding)
+        .gap(if plain { 7 } else { 10 })
         .items_start()
-        .when(msg.mine, |row| row.justify_end())
+        .when(msg.mine && !plain, |row| row.justify_end())
         .children(|ui| {
             actions.selection.checkbox(ui, msg);
-            if !msg.mine {
-                sender(ui, &mut actions, avatar.clone(), size);
+            if plain {
+                plain_row(ui, &mut actions, reading, joined, width);
+                return;
+            }
+            if !compact && !msg.mine {
+                sender(ui, &mut actions, avatar.clone(), size, joined);
+            }
+            if joined && msg.mine {
+                actions.more(ui);
             }
             ui.column()
                 .max_w(cap)
                 .gap(if compact { 0 } else { 3 })
                 .when(msg.mine, |c| c.items_end())
                 .children(|ui| {
-                    header(ui, &mut actions, cap);
-                    bubble(
-                        ui,
-                        &mut actions,
-                        cap,
-                        compact,
-                        url_highlight,
-                        pangu_spacing,
-                        voice_stage,
-                        photo,
-                    );
+                    if !joined {
+                        header(ui, &mut actions, cap);
+                    }
+                    bubble(ui, &mut actions, cap, reading, voice_stage, photo);
                     reactions_bar(ui, &mut actions, cap);
                 });
-            if msg.mine {
-                sender(ui, &mut actions, avatar, size);
+            if joined && !msg.mine {
+                actions.more(ui);
+            }
+            if !compact && msg.mine {
+                sender(ui, &mut actions, avatar, size, joined);
             }
         });
     actions.pending
 }
 
-fn sender(ui: &mut Ui<'_>, actions: &mut Actions<'_>, image: Option<Bitmap>, size: f32) {
+// 时间、作者、正文和操作各占一列。附件仅显示文字，不创建缩略图或触发图片请求。
+fn plain_row(
+    ui: &mut Ui<'_>,
+    actions: &mut Actions<'_>,
+    reading: Reading,
+    joined: bool,
+    width: f32,
+) {
+    let msg = actions.message;
+    let tr = crate::i18n::text(ui);
+    let stamp = timestamp(msg);
+    ui.text(&msg.time)
+        .text_size(12)
+        .tabular_nums(true)
+        .muted()
+        .tooltip(stamp);
+    let author_width = (width * 0.18).clamp(48.0, 104.0);
+    ui.column().w(author_width).children(|ui| {
+        if !joined {
+            let ink = ui.theme().accent;
+            ui.text(&msg.author)
+                .font_semibold()
+                .text_color(ink)
+                .truncate()
+                .tooltip(&msg.author);
+        }
+    });
+    let (_, row) = ui.column().w_fill().gap(2).children_with_response(|ui| {
+        if let Some(quote) = &msg.quote {
+            let target = ui
+                .text(format_args!("↳ {}", content::readable(quote)))
+                .muted()
+                .text_sm()
+                .truncate()
+                .response();
+            if msg.quote_id.as_deref().is_some_and(|id| !id.is_empty()) && target.clicked() {
+                actions.pending = Some(Action::LocateQuote);
+            }
+        }
+        if !msg.images.is_empty() {
+            ui.text(format_args!("[{} × {}]", tr.plain_image, msg.images.len()))
+                .text_sm()
+                .muted();
+        }
+        for (slot, file) in msg.downloads.iter().enumerate() {
+            let name = file.name.as_deref().unwrap_or(tr.plain_file);
+            if ui
+                .button(format_args!("↓ {name}"))
+                .small()
+                .ghost()
+                .clicked()
+            {
+                actions.pending = Some(Action::SaveFileAs(slot));
+            }
+        }
+        if msg.downloads.is_empty()
+            && let Some(name) = &msg.file
+        {
+            ui.text(format_args!("[{}] {name}", tr.plain_file))
+                .text_sm()
+                .muted();
+        }
+        if msg.forward.is_some() && ui.button(tr.plain_forward).small().ghost().clicked() {
+            actions.pending = Some(Action::OpenForward);
+        }
+        if msg.text.is_empty() {
+            if let Some(title) = msg
+                .code
+                .as_ref()
+                .and_then(struct_card_preview)
+                .map(|c| c.0)
+                .or_else(|| game_badge(msg))
+            {
+                ui.text(title).selectable();
+            }
+        } else if msg.forward.is_none() || msg.text.trim() != "[合并转发]" {
+            message_text(ui, actions, reading);
+        }
+    });
+    actions.context(ui, &row, None);
+    actions.more(ui);
+}
+
+fn message_text(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading) {
+    if let Some(id) = body::show(ui, actions.message, actions.group, reading, |ui, target| {
+        actions.context(ui, target, None)
+    }) {
+        actions.pending = Some(Action::Profile(id));
+    }
+}
+
+fn sender(
+    ui: &mut Ui<'_>,
+    actions: &mut Actions<'_>,
+    image: Option<Bitmap>,
+    size: f32,
+    joined: bool,
+) {
+    if joined {
+        ui.row().w(size).h(1).children(|_| ());
+        return;
+    }
     let msg = actions.message;
     let (_, avatar) = ui.row().size(size, size).children_with_response(|ui| {
         avatar_image(ui, &msg.avatar, msg.color, size, image);
@@ -213,14 +334,11 @@ fn header(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 fn bubble(
     ui: &mut Ui<'_>,
     actions: &mut Actions<'_>,
     cap: f32,
-    compact: bool,
-    url_highlight: bool,
-    pangu_spacing: bool,
+    reading: Reading,
     voice_stage: Option<crate::voice::PlayStage>,
     photo: Photo<'_>,
 ) {
@@ -231,6 +349,7 @@ fn bubble(
         (true, false) => Color::hex(0xE1E8FF),
         (true, true) => Color::hex(0x303E69),
     };
+    let compact = reading.density.compact();
     let padding = if compact { 10.0 } else { 13.0 };
     let (_, card) = ui
         .column()
@@ -330,17 +449,8 @@ fn bubble(
                     });
             } else if !msg.text.is_empty()
                 && (msg.forward.is_none() || msg.text.trim() != "[合并转发]")
-                && let Some(id) = body::show(
-                    ui,
-                    msg,
-                    actions.group,
-                    compact,
-                    url_highlight,
-                    pangu_spacing,
-                    |ui, target| actions.context(ui, target, None),
-                )
             {
-                actions.pending = Some(Action::Profile(id));
+                message_text(ui, actions, reading);
             }
         });
     actions.context(ui, &card, None);
