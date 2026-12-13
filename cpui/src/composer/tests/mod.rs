@@ -89,6 +89,93 @@ fn paste(h: &mut Harness<Editor>, red: u8) -> ClipboardImage {
 }
 
 #[test]
+fn member_picker_preserves_identity_across_ime_edits_and_group_switches() {
+    let mut h = editor();
+    for room in &mut h.app.chat.rooms {
+        room.account = room.id as usize;
+        room.group = true;
+        room.remote_id = -7;
+        room.messages.push(Message {
+            author: "小周".into(),
+            sender_id: 100 + room.id,
+            ..Default::default()
+        });
+    }
+    h.type_text("早，");
+    h.type_text("@");
+    h.settle();
+    h.compose("zhou");
+    h.key(Key::Enter);
+    h.ctx.input.preedit.clear();
+    h.ctx.input.text.push('周');
+    h.key(Key::Enter);
+    assert_eq!(h.app.chat.room().draft.text, "早，@");
+    h.key(Key::Enter);
+    assert_eq!(h.app.chat.room().draft.text, "早，@小周 ");
+    h.key(Key::Backspace);
+    assert_eq!(h.app.chat.room().draft.text, "早，");
+    h.type_text("@小周");
+    assert!(h.app.chat.room().draft.message().mentions.is_empty());
+    h.app.chat.select(1);
+    h.frame();
+    h.shortcut(Shortcut::new('m').ctrl());
+    h.settle();
+    h.type_text("102");
+    h.key(Key::Enter);
+    h.key(Key::Home);
+    h.type_text("提醒：");
+    paste(&mut h, 1);
+    paste(&mut h, 2);
+    h.key(Key::Enter);
+    let sent = h.app.chat.room().messages.last().unwrap();
+    assert_eq!(sent.text, "提醒：@小周 ");
+    assert_eq!(
+        sent.mentions,
+        [Mention {
+            user_id: 102,
+            text: "@小周".into()
+        }]
+    );
+    assert_eq!(sent.images.len(), 2);
+    assert_eq!(h.app.chat.rooms[0].draft.text, "早，@小周");
+}
+
+#[test]
+fn qq_faces_insert_at_the_cursor_and_favorites_belong_to_one_login() {
+    let mut h = editor();
+    h.app.chat.rooms[0].account = 1;
+    h.app.chat.rooms[1].account = 2;
+    h.type_text("甲乙");
+    h.key(Key::Left);
+    h.shortcut(Shortcut::new('e').ctrl());
+    h.settle();
+    h.click(Role::TextInput, "搜索 QQ 表情");
+    h.type_text("微笑");
+    h.click(Role::Button, "微笑 · 14");
+    assert_eq!(h.app.chat.room().draft.text, "甲[Face: 14]乙");
+    let png = paste(&mut h, 5);
+    h.frame();
+    h.click(Role::Button, "预览图片 1");
+    h.click(Role::Button, "收藏表情");
+    h.click(Role::Button, "移除此图");
+    h.app.chat.select(1);
+    h.frame();
+    h.click(Role::Button, "插入表情");
+    h.click(Role::Button, "收藏表情");
+    assert!(h.find(Role::Button, "收藏表情 1").is_none());
+    h.click(Role::Button, "返回输入框");
+    h.app.chat.select(0);
+    h.frame();
+    h.click(Role::Button, "插入表情");
+    h.click(Role::Button, "收藏表情");
+    h.click(Role::Button, "收藏表情 1");
+    assert_eq!(
+        h.app.chat.room().draft.message().images[0].bytes.as_deref(),
+        Some(png.png())
+    );
+}
+
+#[test]
 fn invalid_batches_and_late_failures_cannot_replace_a_new_draft() {
     let mut h = editor();
     let first = paste(&mut h, 1);

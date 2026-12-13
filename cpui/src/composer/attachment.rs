@@ -17,7 +17,7 @@ pub struct Pending {
 }
 
 impl Pending {
-    fn new(bytes: Arc<[u8]>) -> Result<Self, &'static str> {
+    pub fn new(bytes: Arc<[u8]>) -> Result<Self, &'static str> {
         let image = decode(&bytes).ok_or("图片损坏、尺寸过大或格式不受支持")?;
         let label = format!(
             "{} × {}   ·   {} KiB",

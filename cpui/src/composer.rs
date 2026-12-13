@@ -1,5 +1,10 @@
 //! 每个会话保存自己的草稿和编辑器身份，发送只在 Chat 接受后清空。
 mod attachment;
+pub mod faces;
+mod mentions;
+use crate::ica::types::message::Mention;
+pub use faces::Favorites;
+pub use mentions::mention;
 mod preview;
 #[cfg(test)]
 #[path = "composer/tests/mod.rs"]
@@ -10,7 +15,7 @@ use crate::model::{Chat, Message, Picture, Room};
 use attachment::Attachments;
 use cpui::{IconName, Key, KeyCode, Mods, Response, Shortcut, Ui};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SendKey {
     #[default]
     Enter,
@@ -35,21 +40,39 @@ impl SendKey {
 pub struct Draft {
     pub text: String,
     attachments: Attachments,
+    tags: mentions::Tags,
+    queued_mention: Option<Mention>,
     editor: Option<Response>,
     composing: bool,
+    picking: bool,
     // CPUI 0.3 不报告 key-up/repeat。失败后相同草稿只能手动重试或修改后再按回车。
     retry: bool,
 }
 
 impl Draft {
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.attachments.is_empty() && !self.composing
+        self.text.is_empty()
+            && self.attachments.is_empty()
+            && !self.composing
+            && !self.picking
+            && self.queued_mention.is_none()
     }
 
+    #[cfg(test)]
     pub fn restore(&mut self, text: String, images: Vec<Picture>) -> bool {
+        self.restore_with_mentions(text, images, vec![])
+    }
+
+    pub fn restore_with_mentions(
+        &mut self,
+        text: String,
+        images: Vec<Picture>,
+        mentions: Vec<Mention>,
+    ) -> bool {
         if !self.is_empty() || !self.attachments.restore(images) {
             return false;
         }
+        self.tags = mentions::Tags::restored(&text, mentions);
         self.text = text;
         self.retry = true;
         true
@@ -64,7 +87,10 @@ impl Draft {
     }
 
     fn sendable(&self) -> bool {
-        !self.composing && (!self.attachments.is_empty() || !self.text.trim().is_empty())
+        !self.composing
+            && !self.picking
+            && self.queued_mention.is_none()
+            && (!self.attachments.is_empty() || !self.text.trim().is_empty())
     }
 
     fn message(&self) -> Message {
@@ -76,7 +102,7 @@ impl Draft {
                 .iter()
                 .map(|p| Picture::local(p.bytes.clone()))
                 .collect(),
-            file: self.attachments.file.clone(),
+            mentions: self.tags.outgoing(&self.text),
             ..Default::default()
         }
     }
@@ -135,6 +161,7 @@ fn keyboard(ui: &mut Ui<'_>, room: &mut Room, send_key: SendKey) -> bool {
         return send_key.matches(mods) && ui.take_key(Key::Enter) && !room.draft.retry;
     }
     if !blocked {
+        room.draft.tags.erase(ui, &editor);
         for key in [Key::Up, Key::Down] {
             if ui.key_pressed_on(&editor, key)
                 && ui.input().shortcuts.contains(&Shortcut::new(key).ctrl())
@@ -174,7 +201,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let mode = chat.send_key;
     let mut focus = std::mem::take(crate::windows::focus(chat, ui.window()));
     let room = &mut chat.rooms[index];
-    let mut send = keyboard(ui, room, mode);
+    let mut send = !room.draft.picking && keyboard(ui, room, mode);
     if let Some(result) = room.draft.attachments.incoming(ui, id, offline) {
         room.draft.attached(ui, result);
         focus = true;
@@ -192,18 +219,24 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 .bordered()
                 .focus_within(|s| s.border(1, theme.accent).ring(2, theme.ring))
                 .children(|ui| {
-                    focus |= previews(ui, room);
+                    let room = &mut chat.rooms[index];
+                    focus |= previews(ui, room, &mut chat.favorites);
                     let draft = &mut room.draft;
                     let editor = ui.key("editor", |ui| {
-                        ui.textarea(&mut draft.text)
+                        let mut field = ui
+                            .textarea(&mut draft.text)
                             .unframed()
                             .aria_label("消息输入框")
                             .placeholder("输入消息…")
                             .w_fill()
-                            .h_fill()
-                            .response()
+                            .h_fill();
+                        for (span, _) in &draft.tags.spans {
+                            field = field.highlight(span.clone(), theme.accent.alpha(0.18));
+                        }
+                        field.response()
                     });
                     draft.editor = Some(editor);
+                    draft.tags.sync(&draft.text);
                     draft.composing = editor.focused() && !ui.input().preedit.is_empty();
                     if editor.changed() {
                         draft.retry = false;
@@ -217,13 +250,22 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         draft.attached(ui, result);
                         send = false;
                     }
-                    send |= toolbar::show(ui, room, offline, &mut chat.send_key, editor);
+                    if !draft.composing
+                        && let Some(mention) = draft.queued_mention.take()
+                    {
+                        mentions::insert(ui, &editor, draft, mention);
+                        send = false;
+                    }
+                    let (requested, restore_focus) = toolbar::show(ui, chat, index, editor);
+                    focus |= restore_focus;
+                    send = (send || requested) && !restore_focus;
                     if focus || send {
                         ui.focus(&editor);
                     }
                 });
         });
     });
+    let room = &chat.rooms[index];
     if send && ui.window_focused() && room.draft.sendable() {
         let message = room.draft.message();
         let accepted = chat.send_at(index, message);
@@ -231,13 +273,14 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         draft.retry = !accepted;
         if accepted {
             draft.text.clear();
+            draft.tags = Default::default();
             draft.attachments = Attachments::default();
         }
         ui.request_repaint();
     }
 }
 
-fn previews(ui: &mut Ui<'_>, room: &mut Room) -> bool {
+fn previews(ui: &mut Ui<'_>, room: &mut Room, favorites: &mut Favorites) -> bool {
     let mut focus = false;
     let accent = ui.theme().accent;
     if let Some(reply) = &room.reply {
@@ -271,6 +314,6 @@ fn previews(ui: &mut Ui<'_>, room: &mut Room) -> bool {
             room.reply = None;
         }
     }
-    focus |= preview::show(ui, room.id, &mut room.draft);
+    focus |= preview::show(ui, room.id, &mut room.draft, favorites, room.account);
     focus
 }

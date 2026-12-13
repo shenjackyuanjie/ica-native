@@ -1,4 +1,6 @@
-//! 只查找当前会话已经加载的消息，缓存稳定行键，不保存正文副本。
+//! 默认只检索已加载记录；历史查询和上下文加载由用户分别发起。
+
+mod seek;
 
 #[cfg(test)]
 #[path = "lookup/tests/mod.rs"]
@@ -16,6 +18,7 @@ pub struct Lookup {
     loaded: Option<usize>,
     matches: Vec<u64>,
     cursor: usize,
+    seek: Option<seek::Seek>,
 }
 
 impl Lookup {
@@ -124,6 +127,24 @@ impl Lookup {
     }
 }
 
+pub fn open(chat: &mut Chat, index: usize) {
+    if let Some(room) = chat.rooms.get_mut(index) {
+        room.lookup.open = true;
+        room.lookup.focus = true;
+    }
+}
+
+pub fn unread(chat: &mut Chat, index: usize) {
+    if let Some(room) = chat.rooms.get_mut(index)
+        && room.unread > 0
+    {
+        room.lookup.seek = Some(seek::Seek::new(seek::Target::Unread {
+            count: room.unread,
+            last: room.messages.last().map(|m| m.id),
+        }));
+    }
+}
+
 pub fn button(ui: &mut Ui<'_>, chat: &mut Chat) {
     if ui
         .button("搜索聊天记录")
@@ -134,22 +155,20 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat) {
         .clicked()
         && let Some(index) = windows::index(chat, ui.window())
     {
-        let lookup = &mut chat.rooms[index].lookup;
-        lookup.open = true;
-        lookup.focus = true;
+        open(chat, index);
     }
 }
 
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
     let Some(index) = windows::index(chat, ui.window()) else {
-        return;
+        return false;
     };
     if ui.shortcut_pressed(Shortcut::command('f')) {
-        chat.rooms[index].lookup.open = true;
-        chat.rooms[index].lookup.focus = true;
+        open(chat, index);
     }
+    seek::advance(ui, chat, index);
     if !chat.rooms[index].lookup.open {
-        return;
+        return false;
     }
     if chat.rooms[index].lookup.focus {
         *windows::focus(chat, ui.window()) = false;
@@ -181,4 +200,5 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         chat.history.jump_to_message(room.id, id);
         ui.request_repaint();
     }
+    false
 }

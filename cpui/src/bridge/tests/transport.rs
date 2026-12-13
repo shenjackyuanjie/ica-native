@@ -1,0 +1,70 @@
+//! 虚拟连接主动报告断开，并故意保留旧回调和未消费命令。
+
+use super::*;
+use serde_json::Value;
+
+#[tokio::test]
+async fn reconnect_discards_old_commands_callbacks_and_cloned_handles() {
+    let (out, mut events) = mpsc::unbounded_channel();
+    let (handles, mut published) = mpsc::unbounded_channel();
+    let (_shutdown, mut stop) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    let (late, callback) = oneshot::channel();
+    let notice = |kind: &str| BridgeEvent::from_protocol("1", kind, Value::Null);
+    let epoch = generation(
+        "1",
+        &mut stop,
+        &out,
+        &handles,
+        |_, tx, mut commands| async move {
+            tx.send(notice("socketConnecting")).unwrap();
+            late.send(tx.clone()).unwrap();
+            released.await.unwrap();
+            assert_eq!(commands.len(), 1);
+            tx.send(notice("socketDisconnected")).unwrap();
+            tokio::task::yield_now().await;
+            // 模拟旧版自动重连后会消费队列的行为，适配层必须在此之前丢弃整个 Future。
+            let _ = commands.recv().await;
+            panic!("断线后的旧任务不应继续执行");
+        },
+    );
+    let submit = async {
+        let old = published.recv().await.unwrap();
+        old.send(IcaCommand::FetchMessages(-7)).unwrap();
+        release.send(()).unwrap();
+        old
+    };
+    let (retry, old) = tokio::join!(epoch, submit);
+    assert!(retry);
+    assert!(old.send(IcaCommand::FetchMessages(-8)).is_err());
+    assert!(callback.await.unwrap().send(notice("onlineData")).is_err());
+    assert_eq!(events.try_recv().unwrap().name(), "socketConnecting");
+    assert_eq!(events.try_recv().unwrap().name(), "socketDisconnected");
+    assert!(events.try_recv().is_err());
+
+    let next = generation(
+        "1",
+        &mut stop,
+        &out,
+        &handles,
+        |_, tx, mut commands| async move {
+            tx.send(notice("socketConnecting")).unwrap();
+            assert!(commands.try_recv().is_err());
+            assert!(matches!(
+                commands.recv().await,
+                Some(IcaCommand::FetchMessages(-9))
+            ));
+            Ok(())
+        },
+    );
+    let submit = async {
+        published
+            .recv()
+            .await
+            .unwrap()
+            .send(IcaCommand::FetchMessages(-9))
+            .unwrap();
+    };
+    let (retry, ()) = tokio::join!(next, submit);
+    assert!(!retry);
+}

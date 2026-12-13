@@ -1,190 +1,255 @@
-use cpui::{Color, IconName, Ui};
+use chrono::{Datelike, Local};
+use cpui::{Bitmap, Color, CursorIcon, IconName, Ui};
 
-use super::media::{self, Photo};
-use crate::{message_ops::Selection, model::Message, shell::avatar};
+use super::{
+    actions::{Action, Actions},
+    body, content,
+    media::Photo,
+};
+use crate::{model::Message, shell::avatar_image};
 
-/// 返回用户是否请求回复；在列表结束后才切换编辑器状态。
 pub fn show(
     ui: &mut Ui<'_>,
-    message: &Message,
     width: f32,
+    compact: bool,
+    avatar: Option<Bitmap>,
     photo: Photo<'_>,
-    selection: &mut Selection,
-) -> bool {
-    if message.system {
+    mut actions: Actions<'_>,
+) -> Option<Action> {
+    let msg = actions.message;
+    if msg.system || msg.hidden {
         ui.row()
             .w_fill()
             .px(20)
-            .py(10)
+            .py(8)
+            .gap(8)
+            .items_center()
             .justify_center()
             .children(|ui| {
-                ui.text(&message.text).muted().text_sm().selectable();
+                ui.text(if msg.hidden {
+                    "消息已隐藏"
+                } else {
+                    &msg.text
+                })
+                .muted()
+                .text_sm()
+                .selectable();
+                if !msg.time.is_empty() {
+                    ui.text(timestamp(msg)).muted().text_size(11);
+                }
             });
-        return false;
+        return None;
     }
-
-    let width = if selection.active() {
-        width - 44.0
-    } else {
-        width
-    };
-    let compact = width < 480.0;
-    let inset = if compact { 10.0 } else { 22.0 };
-    let size = if compact { 30.0 } else { 36.0 };
+    let width = width
+        - if actions.selection.active() {
+            44.0
+        } else {
+            0.0
+        };
+    let narrow = width < 480.0 || compact;
+    let inset = if narrow { 10.0 } else { 22.0 };
+    let size = if narrow { 30.0 } else { 36.0 };
     let cap = (width - 2.0 * inset - size - 12.0)
         .min(width * 0.78)
         .clamp(80.0, 640.0);
-    let mine = message.mine;
-    let mut reply = false;
     ui.row()
         .w_fill()
         .px(inset)
-        .py(8)
+        .py(if compact { 3 } else { 8 })
         .gap(10)
         .items_start()
-        .when(mine, |row| row.justify_end())
+        .when(msg.mine, |row| row.justify_end())
         .children(|ui| {
-            selection.checkbox(ui, message);
-            if !mine {
-                avatar(ui, &message.avatar, message.color, size);
+            actions.selection.checkbox(ui, msg);
+            if !msg.mine {
+                sender(ui, &mut actions, avatar.clone(), size);
             }
             ui.column()
                 .max_w(cap)
-                .gap(3)
-                .when(mine, |c| c.items_end())
+                .gap(if compact { 0 } else { 3 })
+                .when(msg.mine, |c| c.items_end())
                 .children(|ui| {
-                    ui.row().max_w(cap).items_center().gap(8).children(|ui| {
-                        if mine {
-                            reply |= more(ui, message, selection);
-                        }
-                        if !mine {
-                            ui.column().max_w((cap - 94.0).max(32.0)).children(|ui| {
-                                ui.text(&message.author)
-                                    .text_size(13)
-                                    .font_semibold()
-                                    .truncate();
-                            });
-                        }
-                        ui.text(&message.time)
-                            .text_size(12)
-                            .tabular_nums(true)
-                            .muted();
-                        if !mine {
-                            reply |= more(ui, message, selection);
-                        }
-                    });
-                    reply |= bubble(ui, message, cap, photo, selection);
+                    header(ui, &mut actions, cap);
+                    bubble(ui, &mut actions, cap, compact, photo);
                 });
-            if mine {
-                avatar(ui, &message.avatar, message.color, size);
+            if msg.mine {
+                sender(ui, &mut actions, avatar, size);
             }
         });
-    reply
+    actions.pending
 }
 
-fn bubble(
-    ui: &mut Ui<'_>,
-    message: &Message,
-    cap: f32,
-    photo: Photo<'_>,
-    selection: &mut Selection,
-) -> bool {
+fn sender(ui: &mut Ui<'_>, actions: &mut Actions<'_>, image: Option<Bitmap>, size: f32) {
+    let msg = actions.message;
+    let (_, avatar) = ui.row().size(size, size).children_with_response(|ui| {
+        avatar_image(ui, &msg.avatar, msg.color, size, image);
+    });
+    if actions.member() {
+        ui.tooltip(&avatar, "查看成员资料");
+        if avatar.hovered() {
+            ui.set_cursor(CursorIcon::Pointer);
+        }
+        if avatar.clicked() {
+            actions.pending = Some(Action::Profile(msg.sender_id));
+        }
+        actions.context(ui, &avatar, None);
+    }
+}
+
+fn timestamp(msg: &Message) -> String {
+    let Some(time) =
+        chrono::DateTime::from_timestamp_millis(msg.timestamp_ms).filter(|_| msg.timestamp_ms > 0)
+    else {
+        return msg.time.clone();
+    };
+    let local = time.with_timezone(&Local);
+    let now = Local::now();
+    if now.date_naive() == local.date_naive() && !msg.time.is_empty() {
+        return msg.time.clone();
+    }
+    let format = if now.year() == local.year() {
+        "%m/%d %H:%M"
+    } else {
+        "%Y/%m/%d %H:%M"
+    };
+    local.format(format).to_string()
+}
+
+fn header(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
+    let msg = actions.message;
+    let stamp = timestamp(msg);
+    let reserved = if stamp.len() > 11 {
+        172.0
+    } else if stamp.len() > 8 {
+        130.0
+    } else {
+        94.0
+    };
+    ui.row().max_w(cap).items_center().gap(7).children(|ui| {
+        if msg.mine {
+            actions.more(ui);
+        }
+        if !msg.mine {
+            let role = match msg.role.trim().to_ascii_lowercase().as_str() {
+                "owner" => "群主",
+                "admin" | "administrator" => "管理员",
+                _ => "",
+            };
+            let title = if msg.title.trim().is_empty() {
+                role
+            } else {
+                msg.title.trim()
+            };
+            let badge = actions.group && !title.is_empty() && cap > reserved + 140.0;
+            let available = (cap - reserved - if badge { 90.0 } else { 0.0 }).max(34.0);
+            ui.column().max_w(available).children(|ui| {
+                ui.text(&msg.author)
+                    .text_size(13)
+                    .font_semibold()
+                    .truncate()
+                    .tooltip(&msg.author);
+            });
+            if badge {
+                let ink = ui.theme().accent;
+                ui.row()
+                    .max_w(82)
+                    .bg(ink.alpha(0.1))
+                    .px(5)
+                    .py(1)
+                    .rounded(4)
+                    .children(|ui| {
+                        ui.text(title)
+                            .text_size(11)
+                            .text_color(ink)
+                            .truncate()
+                            .tooltip(format_args!("{role} {title}"));
+                    });
+            }
+        }
+        ui.text(stamp).text_size(12).tabular_nums(true).muted();
+        if !msg.mine {
+            actions.more(ui);
+        }
+    });
+}
+
+fn bubble(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32, compact: bool, photo: Photo<'_>) {
+    let msg = actions.message;
     let theme = ui.theme();
-    let mine = message.mine;
-    let color = match (mine, theme.is_dark()) {
+    let color = match (msg.mine, theme.is_dark()) {
         (false, _) => theme.surface,
         (true, false) => Color::hex(0xE1E8FF),
         (true, true) => Color::hex(0x303E69),
     };
-    let mut reply = false;
+    let padding = if compact { 10.0 } else { 13.0 };
     let (_, card) = ui
         .column()
         .max_w(cap)
-        .px(13)
-        .py(10)
-        .gap(8)
+        .px(padding)
+        .py(if compact { 6 } else { 10 })
+        .gap(7)
         .bg(color)
         .rounded(14)
-        .when(mine, |c| c.rounded_tr(4))
-        .when(!mine, |c| c.rounded_tl(4))
+        .when(msg.mine, |c| c.rounded_tr(4))
+        .when(!msg.mine, |c| c.rounded_tl(4))
         .shadow(3, 1, theme.shadow)
         .children_with_response(|ui| {
-            if let Some(quote) = &message.quote {
-                ui.row()
+            if let Some(quote) = &msg.quote {
+                let (_, target) = ui
+                    .row()
                     .gap(8)
                     .py(6)
                     .px(8)
                     .rounded(6)
                     .bg(theme.accent.alpha(0.08))
-                    .children(|ui| {
+                    .children_with_response(|ui| {
                         ui.icon(IconName::Quote).size(15).text_color(theme.accent);
-                        ui.text(quote).text_sm().muted().line_clamp(2);
+                        ui.text(content::readable(quote))
+                            .text_sm()
+                            .muted()
+                            .line_clamp(2);
                     });
+                if msg.quote_id.as_deref().is_some_and(|id| !id.is_empty()) {
+                    ui.tooltip(&target, "定位原消息");
+                    if target.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if target.clicked() {
+                        actions.pending = Some(Action::LocateQuote);
+                    }
+                }
             }
-            photo.show(ui, message, cap - 26.0, |ui, target, slot| {
-                ui.context_menu(target)
-                    .children(|ui| reply |= actions(ui, message, selection, Some(slot)));
-            });
-            if let Some(file) = &message.file {
+            if actions.hide_images && !msg.images.is_empty() {
+                ui.text(format_args!(
+                    "已隐藏 {} 张图片 · 可在偏好设置中开启",
+                    msg.images.len()
+                ))
+                .muted()
+                .text_sm();
+            } else {
+                photo.show(ui, msg, cap - 2.0 * padding, |ui, target, slot| {
+                    actions.context(ui, target, Some(slot))
+                });
+            }
+            if let Some(file) = &msg.file {
                 ui.row().items_center().gap(8).children(|ui| {
                     ui.icon(IconName::File).size(22).text_color(theme.accent);
                     ui.text(file).font_medium().line_clamp(2);
                 });
             }
-            if !message.text.is_empty() {
-                let body = ui
-                    .text(&message.text)
-                    .text_size(15)
-                    .line_height(23)
-                    .selectable()
-                    .response();
-                ui.context_menu(&body)
-                    .children(|ui| reply |= actions(ui, message, selection, None));
+            if let Some(forward) = &msg.forward
+                && forward.show(ui)
+            {
+                actions.pending = Some(Action::OpenForward);
+            }
+            if !msg.text.is_empty()
+                && (msg.forward.is_none() || msg.text.trim() != "[合并转发]")
+                && let Some(id) = body::show(ui, msg, actions.group, compact, |ui, target| {
+                    actions.context(ui, target, None)
+                })
+            {
+                actions.pending = Some(Action::Profile(id));
             }
         });
-    ui.context_menu(&card)
-        .children(|ui| reply |= actions(ui, message, selection, None));
-    reply
-}
-
-fn more(ui: &mut Ui<'_>, message: &Message, selection: &mut Selection) -> bool {
-    let mut reply = false;
-    let more = ui
-        .button("消息操作")
-        .small()
-        .ghost()
-        .icon(IconName::More)
-        .icon_only()
-        .tooltip("复制或回复")
-        .response();
-    ui.dropdown_menu(&more)
-        .children(|ui| reply = actions(ui, message, selection, None));
-    reply
-}
-
-fn actions(
-    ui: &mut Ui<'_>,
-    message: &Message,
-    selection: &mut Selection,
-    slot: Option<usize>,
-) -> bool {
-    let reply = ui.menu_item("回复").icon(IconName::Undo).clicked();
-    if !message.text.is_empty() && ui.menu_item("复制文本").icon(IconName::Copy).clicked() {
-        ui.copy_text(&message.text);
-        ui.toast("已复制文本");
-    }
-    if let Some(slot) = slot.or_else(|| (message.images.len() == 1).then_some(0))
-        && let Some(bytes) = message.images[slot].bytes.as_deref()
-        && ui.menu_item("复制图片").icon(IconName::Image).clicked()
-    {
-        media::copy(ui, bytes);
-    }
-    if let Some(file) = &message.file
-        && ui.menu_item("复制文件名").icon(IconName::File).clicked()
-    {
-        ui.copy_text(file);
-        ui.toast("已复制文件名");
-    }
-    selection.menu(ui, message);
-    reply
+    actions.context(ui, &card, None);
 }

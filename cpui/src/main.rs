@@ -6,6 +6,11 @@ mod bridge;
 mod chat_groups;
 mod composer;
 mod demo;
+mod directory;
+#[allow(dead_code)]
+#[path = "../../src/face_data.rs"]
+mod face_data;
+mod forward;
 mod group_editor;
 mod groups;
 mod history;
@@ -47,13 +52,18 @@ impl cpui::App for App {
         let chat = &mut self.chat;
         chat.viewer.update(app);
         chat.windows.retain(app.windows());
+        chat.forward.retain(app.windows());
         if let Some(path) = self.connect.take() {
             let waker = app.waker();
             match Bridge::connect(&path, move || waker.wake()) {
-                Ok(bridge) => *chat = Chat::new(Some(bridge)),
+                Ok(bridge) => {
+                    *chat = Chat::new(Some(bridge));
+                    preferences::load(chat, true);
+                }
                 Err(error) => chat.status = error.into(),
             }
         }
+        let previous = chat.rooms.get(chat.selected).map(|room| room.id);
         if let Some(bridge) = &mut chat.bridge
             && bridge.poll(
                 &mut chat.rooms,
@@ -65,6 +75,10 @@ impl cpui::App for App {
             chat.viewer.sync(app, &chat.rooms);
             chat.history.invalidate_images();
         }
+        if previous != chat.rooms.get(chat.selected).map(|room| room.id) {
+            chat.focus_composer = false;
+        }
+        chat.route_updates();
         if chat
             .bridge
             .as_ref()
@@ -82,12 +96,15 @@ impl cpui::App for App {
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
+        preferences::sync(ui, &mut self.chat);
         if ui.window() == viewer::window() {
             self.chat.viewer.show(ui, &self.chat.rooms);
             return;
         }
         if ui.window() != Window::MAIN {
             windows::show(ui, &mut self.chat);
+            forward::show(ui, &mut self.chat);
+            directory::show(ui, &mut self.chat);
             return;
         }
         if self.chat.bridge.is_none() && !self.chat.rooms.is_empty() {
@@ -95,6 +112,8 @@ impl cpui::App for App {
             self.feed.poll(&mut self.chat, move || waker.wake());
         }
         shell::show(ui, &mut self.chat);
+        forward::show(ui, &mut self.chat);
+        directory::show(ui, &mut self.chat);
         group_editor::show(ui, &mut self.chat);
     }
 }
@@ -129,6 +148,9 @@ fn main() -> anyhow::Result<()> {
         && let Err(error) = app.chat.groups.load_local(0, "demo")
     {
         app.chat.status = error;
+    }
+    if app.connect.is_none() {
+        preferences::load(&mut app.chat, false);
     }
     cpui::run(options(), app).map_err(|error| anyhow::anyhow!("窗口启动失败：{error}"))
 }

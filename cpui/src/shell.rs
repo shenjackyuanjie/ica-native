@@ -1,6 +1,10 @@
 //! 会话导航、窗口分栏和全局外观。
 
+mod actions;
+mod manage;
 mod rail;
+use actions::Action;
+pub use actions::{event, mark_read, options};
 #[cfg(test)]
 #[path = "shell/tests/shell.rs"]
 mod tests;
@@ -9,15 +13,17 @@ use cpui::{Appearance, BaseColor, Color, Gradient, IconName, Key, Shortcut, Them
 
 use crate::groups::Filter;
 use crate::model::{Chat, Room};
-use crate::{lookup, preferences, windows};
-
-const ITEM_HEIGHT: f32 = 66.0;
+use crate::{directory, lookup, preferences, windows};
 
 #[derive(Default)]
 pub struct Shell {
+    navigation: manage::Navigation,
     query: String,
     unread_only: bool,
-    list_open: bool,
+    show_hidden: bool,
+    reveal: bool,
+    pub list_open: bool,
+    removing: Option<(usize, i64, i64)>,
 }
 
 pub fn theme(dark: bool) -> Theme {
@@ -34,6 +40,20 @@ pub fn theme(dark: bool) -> Theme {
             .with_base_color(BaseColor::Slate)
             .with_radius(9)
             .with_accent(tone(0x4760d9, 0x97acff))
+    }
+}
+
+pub fn avatar_image(
+    ui: &mut Ui<'_>,
+    label: &str,
+    color: u32,
+    size: f32,
+    bitmap: Option<cpui::Bitmap>,
+) {
+    if let Some(image) = bitmap {
+        ui.avatar(label).image(&image).size(size);
+    } else {
+        avatar(ui, label, color, size);
     }
 }
 
@@ -59,7 +79,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let width = ui.window_size().0;
     let narrow = width < 720.0;
     let search = ui.shortcut_pressed(Shortcut::command('k'));
-    if !narrow {
+    if !narrow || chat.focus_composer {
         chat.shell.list_open = false;
     } else if search || ui.back_pressed() {
         chat.shell.list_open = true;
@@ -69,9 +89,14 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         ui.column().fill().center().gap(10).muted().children(|ui| {
             ui.icon(IconName::MessageCircle).size(36);
             ui.text(&chat.status);
+            if !chat.accounts().is_empty() && ui.button("通讯录").icon(IconName::Users).clicked()
+            {
+                directory::open(chat);
+            }
         });
         return;
     }
+    navigate(ui, chat);
     let has_rail = !chat.groups.disable_chat_group && !chat.groups.hide_chat_group_sidebar;
     let shortcut = has_rail.then(|| rail::shortcut(ui, chat)).flatten();
     if shortcut.is_some() {
@@ -105,6 +130,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             });
         });
     });
+    actions::confirm_remove(ui, chat);
+    manage::confirm(ui, chat);
     preferences::show(ui, chat);
 }
 
@@ -131,6 +158,16 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
             .truncate()
             .font_bold()
             .w_fill();
+        if ui
+            .button("通讯录")
+            .icon(IconName::Users)
+            .icon_only()
+            .ghost()
+            .tooltip("通讯录 · Ctrl+Shift+C")
+            .clicked()
+        {
+            directory::open(chat);
+        }
         let (icon, hint) = if chat.dark {
             (IconName::Sun, "切换到浅色")
         } else {
@@ -154,8 +191,12 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
         preferences::button(ui);
     });
     let account = chat.room().account;
-    let shell = &mut chat.shell;
-    let submit = ui.row().w_fill().px(14).gap(6).pb(12).children(|ui| {
+    if reset {
+        chat.shell.show_hidden = false;
+    }
+    let submit = ui.row().w_fill().px(14).gap(4).pb(12).children(|ui| {
+        let shell = &mut chat.shell;
+
         let search = ui
             .text_input(&mut shell.query)
             .icon(IconName::Search)
@@ -163,7 +204,7 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
             .aria_label("搜索会话")
             .clearable()
             .h(36)
-            .tooltip("按名称搜索会话 · Ctrl+K")
+            .tooltip("按名称或 ID 搜索会话 · Ctrl+K")
             .response();
         if focus_search {
             ui.focus(&search);
@@ -179,56 +220,193 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
             shell.unread_only = !shell.unread_only;
             reset = true;
         }
+        manage::button(ui, chat);
         search.submitted()
     });
-    let has_query = !shell.query.trim().is_empty();
-    let visible = chat
-        .groups
-        .visible(account, &chat.rooms, &shell.query, shell.unread_only);
+    let shell = &mut chat.shell;
+
+    if chat.rooms.iter().any(|r| r.account == account && r.hidden) {
+        let title = if shell.show_hidden {
+            "返回会话"
+        } else {
+            "已隐藏会话"
+        };
+        ui.row().w_fill().px(14).pb(5).children(|ui| {
+            if ui
+                .button(title)
+                .icon(if shell.show_hidden {
+                    IconName::ArrowLeft
+                } else {
+                    IconName::EyeOff
+                })
+                .small()
+                .ghost()
+                .clicked()
+            {
+                shell.show_hidden = !shell.show_hidden;
+                shell.query.clear();
+                shell.unread_only = false;
+                reset = true;
+            }
+        });
+    } else {
+        shell.show_hidden = false;
+    }
+    let visible = visible_rooms(chat);
+    let shell = &mut chat.shell;
     if visible.is_empty() {
         ui.column().fill().center().gap(10).muted().children(|ui| {
             ui.icon(IconName::Inbox).size(30);
+            let has_query = !shell.query.trim().is_empty();
             if shell.unread_only && !has_query {
                 ui.text("没有未读消息");
             } else {
                 ui.text("未找到匹配的会话");
             }
-            if (has_query || shell.unread_only || chat.groups.selected(account) != Filter::All)
+            if (has_query
+                || shell.unread_only
+                || shell.show_hidden
+                || chat.groups.selected(account) != Filter::All)
                 && ui.button("显示全部会话").ghost().clicked()
             {
                 shell.query.clear();
                 shell.unread_only = false;
+                shell.show_hidden = false;
                 chat.groups.select(account, Filter::All);
             }
         });
         return;
     }
-    let mut open = submit.then_some(visible[0]);
+    let mut pending = submit.then_some((visible[0], Action::Open));
+    let height = if chat.preferences.compact { 54. } else { 66. };
     let list = ui
         .list(visible.len())
         .fill()
-        .row_height(ITEM_HEIGHT + 4.)
+        .row_height(height + 4.)
         .row_key(|row| chat.rooms[visible[row]].id)
         .show(|ui, row| {
             let index = visible[row];
-            if room_row(
-                ui,
-                &chat.rooms[index],
-                index == chat.selected,
-                chat.preferences.hide_previews,
-            ) {
-                open = Some(index);
+            let room = &chat.rooms[index];
+            let hit = room_row(ui, chat, index, height);
+            if hit.double_clicked() {
+                pending = Some((index, Action::Detached));
+            } else if hit.clicked() {
+                pending = Some((index, Action::Open));
+            }
+            if let Some(action) = ui
+                .context_menu(&hit)
+                .children(|ui| actions::menu(ui, room, true, chat.shell.navigation.quick(room)))
+                .flatten()
+            {
+                pending = Some((index, action));
             }
         });
     if reset {
         ui.set_top_row(&list, 0, 0);
     }
-    if let Some(index) = open {
-        // 快捷打开会话时，不能让同一次回车落到目标会话的草稿。
-        ui.take_key(Key::Enter);
-        chat.shell.list_open = false;
-        chat.select(index);
+    if std::mem::take(&mut chat.shell.reveal)
+        && let Some(row) = visible.iter().position(|&i| i == chat.selected)
+    {
+        ui.scroll_to_row(&list, row);
     }
+    if let Some((index, action)) = pending {
+        ui.take_key(Key::Enter);
+        actions::apply(ui, chat, index, action);
+    }
+}
+
+fn visible_rooms(chat: &Chat) -> Vec<usize> {
+    let shell = &chat.shell;
+    let account = chat.room().account;
+    if shell.show_hidden {
+        let query = shell.query.trim().to_uppercase();
+        return chat
+            .rooms
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                r.account == account
+                    && r.hidden
+                    && (!shell.unread_only || r.unread > 0)
+                    && (query.is_empty()
+                        || r.name.to_uppercase().contains(&query)
+                        || r.remote_id.to_string().contains(&query))
+            })
+            .map(|(i, _)| i)
+            .collect();
+    }
+    let mut visible = chat
+        .groups
+        .visible(account, &chat.rooms, &shell.query, shell.unread_only);
+    visible.retain(|&i| !chat.rooms[i].hidden);
+    visible
+}
+
+/// 会话导航不跳出当前账号、分组或搜索结果。避免在输入法上屏帧切房。
+fn navigate(ui: &mut Ui<'_>, chat: &mut Chat) {
+    if !ui.window_focused()
+        || !ui.input().preedit.is_empty()
+        || !ui.input().text.is_empty()
+        || chat.shell.removing.is_some()
+    {
+        return;
+    }
+    if manage::shortcuts(ui, chat) {
+        return;
+    }
+    if ui.shortcut_pressed(Shortcut::command('c').shift()) {
+        directory::open(chat);
+        return;
+    }
+    let previous = ui.shortcut_pressed(Shortcut::new(Key::Tab).ctrl().shift())
+        || ui.shortcut_pressed(Shortcut::new(Key::Up).alt());
+    let next = ui.shortcut_pressed(Shortcut::new(Key::Tab).ctrl())
+        || ui.shortcut_pressed(Shortcut::new(Key::Down).alt());
+    let unread = ui.shortcut_pressed(Shortcut::command('j'));
+    if !(previous || next || unread) {
+        return;
+    }
+    let visible = visible_rooms(chat);
+    if visible.is_empty() {
+        return;
+    }
+    let target = if unread {
+        let Some(index) = (1..=5).rev().find_map(|priority| {
+            visible
+                .iter()
+                .copied()
+                .find(|&i| chat.rooms[i].priority == priority && chat.rooms[i].unread > 0)
+        }) else {
+            ui.toast("当前筛选下没有未读会话");
+            return;
+        };
+        index
+    } else {
+        let row = visible
+            .iter()
+            .position(|&i| i == chat.selected)
+            .map_or(0, |i| {
+                if previous {
+                    (i + visible.len() - 1) % visible.len()
+                } else {
+                    (i + 1) % visible.len()
+                }
+            });
+        visible[row]
+    };
+    for key in [Key::Up, Key::Down, Key::Tab] {
+        ui.take_key(key);
+    }
+    chat.shell.reveal = true;
+    actions::apply(ui, chat, target, Action::Open);
+}
+
+pub fn room_avatar(ui: &mut Ui<'_>, chat: &Chat, room: &Room, size: f32) {
+    let image = chat
+        .bridge
+        .as_ref()
+        .and_then(|bridge| bridge.avatar(room, None));
+    avatar_image(ui, &room.avatar, room.color, size, image);
 }
 
 fn counter(ui: &mut Ui<'_>, count: usize, muted: bool) {
@@ -259,7 +437,10 @@ fn counter(ui: &mut Ui<'_>, count: usize, muted: bool) {
         });
 }
 
-fn room_row(ui: &mut Ui<'_>, room: &Room, selected: bool, hide_previews: bool) -> bool {
+fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Response {
+    let room = &chat.rooms[index];
+    let selected = index == chat.selected;
+    let hide_previews = chat.preferences.hide_previews;
     let t = ui.theme();
     let accent = if selected { t.accent } else { t.foreground };
     let background = if selected {
@@ -280,64 +461,79 @@ fn room_row(ui: &mut Ui<'_>, room: &Room, selected: bool, hide_previews: bool) -
                 ui.row()
                     .absolute()
                     .left(0)
-                    .top((ITEM_HEIGHT - 26.) / 2.)
+                    .top((height - 26.) / 2.)
                     .size(3, 26)
                     .rounded_full()
                     .bg(t.accent);
             }
             ui.row().fill().px(11).gap(11).children(|ui| {
-                avatar(ui, &room.avatar, room.color, 42.0);
-                ui.column().w_fill().gap(5).children(|ui| {
-                    ui.row().w_fill().gap(5).children(|ui| {
-                        ui.text(&room.name)
-                            .truncate()
-                            .text_size(15)
-                            .font_semibold()
-                            .text_color(accent);
-                        if room.pinned {
-                            ui.icon(IconName::Pin)
-                                .size(13)
-                                .text_color(t.muted_foreground);
-                        }
-                        if room.muted {
-                            ui.icon(IconName::BellOff)
-                                .size(13)
-                                .text_color(t.muted_foreground);
-                        }
-                        ui.spacer();
-                        if let Some(last) = room.messages.last() {
-                            ui.text(&last.time)
-                                .muted()
-                                .text_sm()
-                                .tabular_nums(true)
-                                .layout_priority(1.0);
-                        }
+                room_avatar(
+                    ui,
+                    chat,
+                    room,
+                    if chat.preferences.compact { 34. } else { 42. },
+                );
+                ui.column()
+                    .w_fill()
+                    .gap(if chat.preferences.compact { 1 } else { 5 })
+                    .children(|ui| {
+                        ui.row().w_fill().gap(5).children(|ui| {
+                            ui.text(&room.name)
+                                .truncate()
+                                .text_size(15)
+                                .font_semibold()
+                                .text_color(accent);
+                            if room.pinned {
+                                ui.icon(IconName::Pin)
+                                    .size(13)
+                                    .text_color(t.muted_foreground);
+                            }
+                            if room.muted {
+                                ui.icon(IconName::BellOff)
+                                    .size(13)
+                                    .text_color(t.muted_foreground);
+                            }
+                            ui.spacer();
+                            if let Some(last) = room.messages.last() {
+                                ui.text(&last.time)
+                                    .muted()
+                                    .text_sm()
+                                    .tabular_nums(true)
+                                    .layout_priority(1.0);
+                            }
+                        });
+                        ui.row().w_fill().gap(5).h(20).children(|ui| {
+                            let draft = !selected && !room.draft.is_empty();
+                            if draft {
+                                ui.text("草稿").text_color(t.danger).text_sm();
+                            }
+                            if room.unread > 0
+                                && (room.at_me || room.at_all && !chat.groups.mute_all)
+                            {
+                                ui.text(if room.at_me { "@我" } else { "@全体" })
+                                    .text_sm()
+                                    .text_color(t.danger);
+                            }
+                            let summary = if hide_previews {
+                                room_kind(room).to_owned()
+                            } else if draft && room.draft.text.trim().is_empty() {
+                                "[附件]".to_owned()
+                            } else if draft {
+                                excerpt(&room.draft.text)
+                            } else {
+                                preview(room)
+                            };
+                            ui.text(summary).truncate().muted().text_size(13).w_fill();
+                            if room.unread > 0 {
+                                counter(ui, room.unread, room.muted);
+                            }
+                        });
                     });
-                    ui.row().w_fill().gap(5).h(20).children(|ui| {
-                        let draft = !selected && !room.draft.is_empty();
-                        if draft {
-                            ui.text("草稿").text_color(t.danger).text_sm();
-                        }
-                        let summary = if hide_previews {
-                            room_kind(room).to_owned()
-                        } else if draft && room.draft.text.trim().is_empty() {
-                            "[附件]".to_owned()
-                        } else if draft {
-                            excerpt(&room.draft.text)
-                        } else {
-                            preview(room)
-                        };
-                        ui.text(summary).truncate().muted().text_size(13).w_fill();
-                        if room.unread > 0 {
-                            counter(ui, room.unread, room.muted);
-                        }
-                    });
-                });
             });
             // 将单个键盘和指针目标置于内容之上，避免摘要文字截获点击。
             ui.with_theme(
                 Theme {
-                    control_height: ITEM_HEIGHT,
+                    control_height: height,
                     ..t
                 },
                 |ui| {
@@ -347,7 +543,7 @@ fn room_row(ui: &mut Ui<'_>, room: &Room, selected: bool, hide_previews: bool) -
                         .inset(0)
                         .aria_label(&room.name)
                         .aria_description(format_args!("{} 条未读", room.unread))
-                        .clicked()
+                        .response()
                 },
             )
         })
@@ -405,9 +601,10 @@ fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
                     .clicked()
             {
                 chat.shell.list_open = true;
+                chat.focus_composer = false;
             }
             let room = chat.room();
-            avatar(ui, &room.avatar, room.color, 38.0);
+            room_avatar(ui, chat, room, 38.0);
             ui.column().w_fill().gap(3).children(|ui| {
                 ui.text(&room.name).text_size(17).font_semibold().truncate();
                 if chat.bridge.is_some() {
@@ -430,6 +627,7 @@ fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
                         windows::open(ui, chat);
                     }
                 }
+                options(ui, chat, chat.selected);
                 if chat.bridge.is_none() {
                     demo_menu(ui, chat);
                 }

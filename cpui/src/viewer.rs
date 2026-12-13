@@ -4,7 +4,12 @@
 #[path = "viewer/tests/viewer.rs"]
 mod tests;
 
-use std::io::Cursor;
+use crate::media::motion::Motion;
+use std::{
+    io::Cursor,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 
 use cpui::{
     AppControl, Bitmap, ClipboardImage, CursorIcon, IconName, Key, Options, Shortcut, Ui, Window,
@@ -23,18 +28,22 @@ pub fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     if bytes.len() > MAX_IMAGE_BYTES {
         return None;
     }
+    bounded_decode(bytes, 16384, 16 * 1024 * 1024)
+}
+
+pub fn bounded_decode(bytes: &[u8], side: u32, pixels_limit: u64) -> Option<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     let mut limits = Limits::default();
-    limits.max_image_width = Some(16384);
-    limits.max_image_height = Some(16384);
-    limits.max_alloc = Some(96 * 1024 * 1024);
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
+    limits.max_alloc = Some((pixels_limit * 8).min(96 * 1024 * 1024));
     reader.limits(limits);
     let decoder = reader.into_decoder().ok()?;
     let (w, h) = decoder.dimensions();
     let pixels = u64::from(w) * u64::from(h);
-    if !(1..=16 * 1024 * 1024).contains(&pixels) || decoder.total_bytes() > 64 * 1024 * 1024 {
+    if !(1..=pixels_limit).contains(&pixels) || decoder.total_bytes() > 64 * 1024 * 1024 {
         return None;
     }
     DynamicImage::from_decoder(decoder).ok()
@@ -55,7 +64,7 @@ impl Origin {
             .find(|room| room.account == self.account && room.id == self.room)?
             .messages
             .iter()
-            .find(|msg| msg.id == self.message && !msg.system)
+            .find(|msg| msg.id == self.message && !msg.system && !msg.hidden)
     }
 }
 
@@ -65,12 +74,16 @@ struct Opened {
     // 仅保留同条消息已加载的槽号；翻页不下载、不缓存其他原图。
     loaded: Vec<usize>,
     digest: [u8; 32],
+    source: Weak<[u8]>,
     bitmap: Bitmap,
 }
 
 impl Opened {
     fn new(origin: Origin, message: &Message, slot: usize) -> Option<Self> {
-        let bytes = message.images.get(slot)?.bytes.as_deref()?;
+        if message.hidden || message.system {
+            return None;
+        }
+        let bytes = message.images.get(slot)?.bytes.as_ref()?;
         let pixels = decode(bytes)?.into_rgba8();
         let bitmap = Bitmap::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())?;
         Some(Self {
@@ -78,6 +91,7 @@ impl Opened {
             slot,
             bitmap,
             digest: Sha256::digest(bytes).into(),
+            source: Arc::downgrade(bytes),
             loaded: Self::slots(message),
         })
     }
@@ -98,13 +112,14 @@ impl Opened {
         let Some(bytes) = message
             .images
             .get(self.slot)
-            .and_then(|pic| pic.bytes.as_deref())
+            .and_then(|pic| pic.bytes.as_ref())
         else {
             return false;
         };
         if <[u8; 32]>::from(Sha256::digest(bytes)) != self.digest {
             return false;
         }
+        self.source = Arc::downgrade(bytes);
         self.loaded = Self::slots(message);
         true
     }
@@ -152,6 +167,11 @@ impl Opened {
 #[derive(Default)]
 pub struct Viewer {
     opened: Option<Opened>,
+    motion: Motion,
+    tile_delay: Option<Duration>,
+    animated_tiles: Vec<(cpui::Rect, Duration)>,
+    paused_at: Option<Duration>,
+    offset: Duration,
     // 无手动缩放时随窗口自动适配；位移相对视口中心。
     scale: Option<f32>,
     shift: (f32, f32),
@@ -161,9 +181,40 @@ pub struct Viewer {
 const BAR: f32 = 56.0;
 
 impl Viewer {
+    /// 虚拟列表也会预构建相邻行，先取帧，等可见范围确定后再统一调度。
+    pub fn frame(&mut self, ui: &mut Ui<'_>, bytes: &Arc<[u8]>) -> Option<Bitmap> {
+        let frame = self.motion.frame(ui, bytes, ui.elapsed());
+        self.tile_delay = frame.as_ref().map(|(_, delay)| *delay);
+        frame.map(|(image, _)| image)
+    }
+
+    pub fn note_tile(&mut self, photo: &cpui::Response) {
+        if let Some(delay) = self.tile_delay.take() {
+            self.animated_tiles.push((photo.rect(), delay));
+        }
+    }
+
+    pub fn finish_list(&mut self, ui: &mut Ui<'_>, list: &cpui::Response) {
+        if let Some(delay) = self.visible_delay(list.rect()) {
+            ui.request_repaint_after(delay);
+        }
+    }
+
+    fn visible_delay(&mut self, viewport: cpui::Rect) -> Option<Duration> {
+        self.tile_delay = None;
+        self.animated_tiles
+            .drain(..)
+            .filter_map(|(rect, delay)| {
+                let overlap = rect.intersect(viewport);
+                (overlap.w > 0.0 && overlap.h > 0.0).then_some(delay)
+            })
+            .min()
+    }
+
     pub fn open(&mut self, ui: &mut Ui<'_>, origin: Origin, message: &Message, slot: usize) {
         *self = Self {
             opened: Opened::new(origin, message, slot),
+            motion: std::mem::take(&mut self.motion),
             ..Default::default()
         };
         ui.open_window(
@@ -176,6 +227,7 @@ impl Viewer {
     }
 
     pub fn update(&mut self, app: &mut AppControl<'_>) {
+        self.motion.collect();
         if !app.windows().contains(&window()) {
             self.opened = None;
         }
@@ -184,6 +236,7 @@ impl Viewer {
     /// 仅在收到潜在变更时校验，不逐帧遍历消息或复制原图。先清空位图再申请关闭，
     /// 即使窗口尚有未处理的复制快捷键，也不能拿到已经失效的图片。
     pub fn sync(&mut self, app: &mut AppControl<'_>, rooms: &[Room]) {
+        self.motion.collect();
         if self
             .opened
             .as_mut()
@@ -207,7 +260,16 @@ impl Viewer {
             });
             return;
         };
-        let bitmap = &opened.bitmap;
+        let now = ui.elapsed();
+        let playhead = self.paused_at.unwrap_or(now).saturating_sub(self.offset);
+        let animated = opened.source.upgrade().and_then(|bytes| {
+            let (bitmap, delay) = self.motion.frame(ui, &bytes, playhead)?;
+            if self.paused_at.is_none() {
+                ui.request_repaint_after(delay);
+            }
+            Some(bitmap)
+        });
+        let bitmap = animated.as_ref().unwrap_or(&opened.bitmap);
         let mut switch = None;
         let (iw, ih) = bitmap.size();
         let (w, h) = ui.window_size();
@@ -280,6 +342,18 @@ impl Viewer {
                         ui.text(format_args!("{iw} × {ih}")).text_sm().muted();
                     }
                     ui.spacer();
+                    if animated.is_some() {
+                        if let Some(paused) = self.paused_at {
+                            if button(ui, "播放动图", IconName::Play) {
+                                self.offset += now.saturating_sub(paused);
+                                self.paused_at = None;
+                                ui.request_repaint();
+                            }
+                        } else if button(ui, "暂停动图", IconName::Pause) {
+                            self.paused_at = Some(now);
+                            ui.request_repaint();
+                        }
+                    }
                     if button(ui, "缩小", IconName::ZoomOut) {
                         zoom = Some(scale / 1.25);
                     }
@@ -325,6 +399,7 @@ impl Viewer {
             if let Some(next) = Opened::new(opened.origin, message, slot) {
                 *self = Self {
                     opened: Some(next),
+                    motion: std::mem::take(&mut self.motion),
                     ..Default::default()
                 };
                 ui.request_repaint();

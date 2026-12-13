@@ -8,6 +8,8 @@ publish = false
 cpui = { version = "0.3", features = ["jpeg", "png", "webp"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 anyhow = "1.0"
+linkify = "0.11"
+roxmltree = "0.21"
 base64 = "0.23"
 hex = "0.4"
 sha2 = "0.11"

@@ -112,6 +112,79 @@ fn retrying_an_image_keeps_the_caption_anchored_and_other_pictures_available() {
 }
 
 #[test]
+fn only_focused_following_rooms_advance_the_read_watermark() {
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 10,
+        messages: vec![message(1)],
+        ..Default::default()
+    });
+    let mut h = Harness::new(Timeline(chat));
+    h.ctx.set_window_focused(false);
+    let room = h.app.0.room_mut();
+    room.unread = 1;
+    room.at_me = true;
+    room.activity_ms = 1234;
+    room.messages.push(message(2));
+    h.frame();
+    assert_eq!(h.app.0.room().unread, 1);
+    h.app.0.room_mut().manual_unread = true;
+    h.ctx.set_window_focused(true);
+    h.frame();
+    assert_eq!(h.app.0.room().unread, 1);
+    h.app.0.room_mut().manual_unread = false;
+    h.frame();
+    let room = h.app.0.room();
+    assert_eq!(
+        (room.unread, room.at_me, room.read_through_ms),
+        (0, false, 1234)
+    );
+}
+
+#[test]
+fn inline_faces_mentions_and_web_links_keep_their_distinct_actions() {
+    let mut chat = Chat::connecting();
+    let mut item = message(42);
+    item.text = "<IcaAt qq=23>@A&amp;B</IcaAt> [Face: 14] <IcalinguaAt qq=24>%40C</IcalinguaAt>见 https://example.org/guide，继续。".into();
+    chat.rooms.push(Room {
+        id: 11,
+        group: true,
+        messages: vec![item],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(420, 480), Timeline(chat));
+    assert!(h.find(Role::Link, "@A&B").is_some());
+    assert!(h.find(Role::Link, "@C").is_some());
+    assert!(h.only(Role::Image).rect().w > 0.0);
+    h.click(Role::Link, "https://example.org/guide");
+    h.settle();
+    assert!(h.find(Role::Button, "浏览器打开").is_some());
+    let out = h.click(Role::Button, "复制链接");
+    assert_eq!(out.clipboard.as_deref(), Some("https://example.org/guide"));
+}
+
+#[test]
+fn clicking_a_quote_keeps_the_reply_draft_and_reveals_the_local_source() {
+    let mut chat = Chat::connecting();
+    let mut messages: Vec<_> = (1..90).map(message).collect();
+    messages[0].remote_id = "source".into();
+    let last = messages.last_mut().unwrap();
+    last.quote = Some("Earlier message".into());
+    last.quote_id = Some("source".into());
+    chat.rooms.push(Room {
+        id: 1,
+        messages,
+        ..Default::default()
+    });
+    chat.room_mut().draft.text = "pending".into();
+    let mut h = Harness::with(Setup::new().size(440, 480), Timeline(chat));
+    h.click(Role::Label, "Earlier message");
+    h.settle();
+    assert!(h.get(Role::Label, &message(1).text).rect().y < 240.0);
+    assert_eq!(h.app.0.room().draft.text, "pending");
+}
+
+#[test]
 fn text_menu_targets_the_chosen_message_not_the_last_one() {
     let mut chat = Chat::connecting();
     chat.rooms.push(Room {

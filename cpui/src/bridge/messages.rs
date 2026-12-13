@@ -23,7 +23,7 @@ impl Redactions {
         map.insert(id.to_owned(), reason);
     }
 
-    fn reason(&self, room: i64, id: &str) -> Option<&'static str> {
+    pub fn reason(&self, room: i64, id: &str) -> Option<&'static str> {
         self.account
             .get(id)
             .or_else(|| self.rooms.get(&room)?.get(id))
@@ -106,13 +106,19 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
         None
     };
     let content = message.text.clone();
+    let mentions: Vec<_> = message
+        .mentions
+        .iter()
+        .filter(|m| room.group && m.user_id > 0 && !m.text.is_empty() && content.contains(&m.text))
+        .cloned()
+        .collect();
     if message.images.is_empty() {
         if content.trim().is_empty() {
             return Err("请输入消息");
         }
-        return Ok(IcaCommand::SendMessage(SendMessage::new(
-            content, remote, reply_to,
-        )));
+        let mut outgoing = SendMessage::new(content, remote, reply_to);
+        outgoing.set_mentions(&mentions);
+        return Ok(IcaCommand::SendMessage(outgoing));
     }
     if message.images.len() > MAX_IMAGES {
         return Err("一次最多发送 9 张图片");
@@ -148,7 +154,7 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
             room_id: remote,
             content,
             reply_to,
-            mentions: Vec::new(),
+            mentions,
             image_type,
             image_data,
         })
@@ -157,13 +163,13 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
             room_id: remote,
             content,
             reply_to,
-            mentions: Vec::new(),
+            mentions,
             images,
         })
     }
 }
 
-fn picture(url: &str, remaining: &mut usize) -> Picture {
+pub fn picture(url: &str, remaining: &mut usize) -> Picture {
     let failed = |reason| Picture {
         error: Some(reason),
         ..Default::default()
@@ -199,6 +205,9 @@ fn redact(message: &mut Message, placeholder: &str) {
     message.quote_id = None;
     message.images.clear();
     message.reply_files.clear();
+    message.downloads.clear();
+    message.forward = None;
+    message.hidden = placeholder == "消息已隐藏";
     message.file = None;
     message.system = true;
 }
@@ -211,10 +220,19 @@ fn convert(
     blocked: &Redactions,
 ) -> Message {
     let mine = mine == Some(wire.sender_id);
+    let forward = crate::forward::parse(&wire);
+    let text = if forward.is_some() {
+        crate::forward::summary(&wire.content)
+    } else {
+        wire.content
+    };
     let mut msg = Message {
         id,
         remote_id: wire.msg_id,
         timestamp_ms: wire.time.timestamp_millis(),
+        sender_id: wire.sender_id,
+        title: wire.title,
+        role: wire.role,
         author: if mine {
             "我".into()
         } else {
@@ -224,7 +242,8 @@ fn convert(
         mine,
         color: if mine { 0x4760D9 } else { 0x368677 },
         time: wire.time_text.chars().take(5).collect(),
-        text: wire.content,
+        text,
+        forward,
         system: wire.system,
         ..Default::default()
     };
@@ -258,6 +277,7 @@ fn convert(
             }
             msg.images.push(picture(&file.url, &mut remaining));
         } else if files.len() < MAX_IMAGES {
+            msg.downloads.push(file.clone());
             files.push(file.name.clone().unwrap_or_else(|| "附件".into()));
         } else {
             omitted += 1;
@@ -356,9 +376,13 @@ pub fn push(
         // 仅在本批未读中累积提及；上批已读后不能让低优先级普通消息再次点亮徽标。
         room.at_me = (room.unread > 0 && room.at_me) || matches!(at, At::Bool(true));
         room.at_all = (room.unread > 0 && room.at_all) || matches!(at, At::All);
-        room.unread = room.unread.saturating_add(1);
+        // UpdateRoom 的未读快照可能先于同一条 AddMessage 到达。
+        if msg.timestamp_ms > room.counted_through_ms.max(room.read_through_ms) {
+            room.unread = room.unread.saturating_add(1);
+        }
     }
     room.subtitle = msg.text.chars().take(96).collect();
+    room.activity_ms = room.activity_ms.max(msg.timestamp_ms);
     room.messages.push(msg);
     room.lookup.invalidate();
     false

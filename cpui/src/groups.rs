@@ -159,7 +159,7 @@ impl Groups {
             .map(|(i, _)| i)
             .collect();
         // Bridge 和演示数据已有活跃顺序，同级保持原有次序。
-        visible.sort_by_key(|&i| !rooms[i].pinned);
+        visible.sort_by_key(|&i| (!rooms[i].pinned, std::cmp::Reverse(rooms[i].activity_ms)));
         visible
     }
 
@@ -170,7 +170,8 @@ impl Groups {
         rooms
             .iter()
             .filter(|r| {
-                r.unread > 0
+                !r.hidden
+                    && r.unread > 0
                     && (r.priority >= self.notify_level || r.at_me || (r.at_all && !self.mute_all))
                     && self.matches(account, filter, r)
             })

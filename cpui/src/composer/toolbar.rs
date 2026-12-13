@@ -1,4 +1,4 @@
-use super::{Room, SendKey, attachment};
+use super::{Chat, SendKey, attachment, faces, mentions};
 use cpui::{Align, IconName, Response, Side, Ui};
 
 pub fn icon(ui: &mut Ui<'_>, symbol: IconName, name: &str) -> Response {
@@ -12,66 +12,24 @@ pub fn icon(ui: &mut Ui<'_>, symbol: IconName, name: &str) -> Response {
         .response()
 }
 
-fn insert(ui: &mut Ui<'_>, editor: Response, text: &str) {
-    if let Some(selection) = ui.text_selection(&editor) {
-        ui.replace_text(&editor, selection.range(), text);
-        ui.focus(&editor);
-    }
-}
-
-fn symbols(ui: &mut Ui<'_>, editor: Response) {
-    let trigger = icon(ui, IconName::Smile, "插入表情");
-    ui.popover(&trigger).side(Side::Top).children(|ui| {
-        for row in [
-            ["😀", "😂", "🥰", "😎", "🤔"],
-            ["👍", "🙏", "🎉", "❤️", "☕"],
-        ] {
-            ui.row().gap(2).children(|ui| {
-                for emoji in row {
-                    if ui.button(emoji).w(36).ghost().clicked() {
-                        ui.close_popover();
-                        insert(ui, editor, emoji);
-                    }
-                }
-            });
-        }
-    });
-}
-
-fn mention(ui: &mut Ui<'_>, room: &Room, editor: Response) {
-    let trigger = icon(ui, IconName::AtSign, "插入成员昵称");
-    ui.dropdown_menu(&trigger).side(Side::Top).children(|ui| {
-        ui.menu_label("最近发言 · 仅插入文本");
-        let mut names = Vec::new();
-        for message in room.messages.iter().rev().take(100) {
-            let name = message.author.as_str();
-            if message.system || message.mine || name.is_empty() || names.contains(&name) {
-                continue;
-            }
-            names.push(name);
-            if ui.menu_item(name).clicked() {
-                insert(ui, editor, &format!("@{name} "));
-            }
-            if names.len() == 6 {
-                break;
-            }
-        }
-        if names.is_empty() {
-            ui.menu_item("暂无最近发言").disabled(true);
-        }
-    });
-}
-
-pub fn show(
-    ui: &mut Ui<'_>,
-    room: &Room,
-    offline: bool,
-    send_key: &mut SendKey,
-    editor: Response,
-) -> bool {
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) -> (bool, bool) {
+    let room = &mut chat.rooms[index];
+    let offline = chat.bridge.is_none();
+    let id = room.id;
+    let face_key = ("faces", id);
     let ready = room.draft.sendable();
     let mut send = false;
-    let mut mode = *send_key;
+    let mut mode = chat.send_key;
+    let mut focus = false;
+    let mut pick = false;
+    if editor.focused() && ui.window_focused() && !room.draft.composing && !room.draft.picking {
+        let shortcut = |c| ui.shortcut_pressed(cpui::Shortcut::new(c).ctrl());
+        let trigger = editor.changed() && !editor.pasted() && ui.input().text == "@";
+        pick = room.group && (trigger || shortcut('n') || shortcut('m'));
+        if shortcut('e') {
+            ui.open_dialog(face_key);
+        }
+    }
     ui.row()
         .w_fill()
         .h(34)
@@ -79,16 +37,21 @@ pub fn show(
         .items_center()
         .children(|ui| {
             let width = ui.available_width();
-            symbols(ui, editor);
+            if icon(ui, IconName::Smile, "插入表情").clicked() {
+                ui.open_dialog(face_key);
+            }
             if icon(ui, IconName::Image, "添加图片").clicked() {
-                attachment::choose(ui, room.id, true);
+                attachment::choose(ui, id, true);
             }
             if offline && icon(ui, IconName::Paperclip, "添加文件（离线演示）").clicked()
             {
-                attachment::choose(ui, room.id, false);
+                attachment::choose(ui, id, false);
             }
-            if room.group && width >= 275.0 {
-                mention(ui, room, editor);
+            if room.group && icon(ui, IconName::AtSign, "@ 群成员").clicked() {
+                pick = true;
+            }
+            if let Some(bridge) = &mut chat.bridge {
+                focus = bridge.outbox(ui, room);
             }
             ui.spacer();
             let hint = if room.draft.retry {
@@ -100,7 +63,7 @@ pub fn show(
                     SendKey::ShiftEnter => "Shift + Enter 发送   ·   Enter 换行",
                 }
             };
-            if width >= 502.0 {
+            if width >= 600.0 {
                 ui.text(hint).text_sm().muted();
             }
             send = ui
@@ -129,6 +92,22 @@ pub fn show(
                     }
                 });
         });
-    *send_key = mode;
-    send
+
+    chat.send_key = mode;
+    if pick {
+        mentions::open(ui, chat, index);
+    }
+    let picking = ui.is_dialog_open(face_key) || ui.is_dialog_open(("mention", id));
+    focus |= mentions::show(ui, chat, index, &editor);
+    let room = &mut chat.rooms[index];
+    focus |= faces::show(
+        ui,
+        face_key,
+        room.account,
+        &mut chat.favorites,
+        &mut room.draft,
+        &editor,
+    );
+    room.draft.picking = picking && !focus;
+    (send && !picking, focus)
 }

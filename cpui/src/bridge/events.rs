@@ -1,6 +1,6 @@
 //! 所有视图状态只在 UI 线程变更。先按独立连接定位账号，再在账号内定位协议会话。
 
-use super::{Bridge, Conversation, Pending, Session, messages};
+use super::{Bridge, Conversation, Session, Update, messages};
 use crate::ica::{
     BridgeEvent, BridgeEventKind as Event,
     types::{
@@ -15,6 +15,15 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 impl Bridge {
+    fn reset_features(&mut self, account: usize, removed: bool) {
+        self.updates.retain(|update| match update {
+            Update::Event(owner, _) | Update::Incoming(owner, _) | Update::Reset(owner, _) => {
+                *owner != account
+            }
+        });
+        self.updates.push(Update::Reset(account, removed));
+    }
+
     fn stop_account(
         &mut self,
         account: usize,
@@ -25,6 +34,8 @@ impl Bridge {
         let current = rooms.get(*selected).map(|r| r.id);
         self.sessions.remove(&account);
         self.loader.cancel(account, rooms);
+        self.avatars.cancel(account);
+        self.reset_features(account, true);
         groups.remove_account(account);
         rooms.retain(|r| r.account != account);
         self.media_changed = true;
@@ -66,6 +77,7 @@ impl Bridge {
                     | Event::AddMessage(_)
                     | Event::DeleteMessage(_)
                     | Event::HideMessage(_)
+                    | Event::RevealMessage(_)
                     | Event::RenewMessage(_)
                     | Event::SyncRead(_)
             )
@@ -79,6 +91,37 @@ impl Bridge {
             return;
         }
         let selected_id = rooms.get(*selected).map(|r| r.id);
+        // 识别来源后分发异步响应，禁止把上次登录的操作结果交给当前 UI。
+        let route = ready
+            && matches!(
+                event.name(),
+                "contactsPartResponse"
+                    | "contactsPartFailed"
+                    | "groupMembersResponse"
+                    | "groupAnnouncementsResponse"
+                    | "groupAnnouncementsFailed"
+                    | "groupBanRequested"
+                    | "groupAnnouncementActionDone"
+                    | "groupAnnouncementActionFailed"
+                    | "forwardMessagesResponse"
+                    | "forwardMessagesFailed"
+                    | "commandFailed"
+                    | "searchMessagesResponse"
+                    | "memberHistoryResponse"
+                    | "editSendResult"
+                    | "fileManagerResponse"
+                    | "socketApiResponse"
+                    | "groupFileUploadCompleted"
+                    | "voiceSendResult"
+                    | "deleteMessage"
+                    | "hideMessage"
+                    | "revealMessage"
+                    | "setMessages"
+                    | "appendOlderMessages"
+                    | "addMessage"
+                    | "renewMessage"
+            );
+        let selected_account = rooms.get(*selected).map(|r| r.account);
         let payload = event.payload();
         let data = payload.get(0).unwrap_or(payload);
         let mut refresh = false;
@@ -124,6 +167,9 @@ impl Bridge {
                 }
             }
             Event::SocketConnecting(_) | Event::SocketReconnecting(_) | Event::RequireAuth(_) => {
+                if matches!(event.kind, Event::SocketConnecting(_)) {
+                    session.rotate();
+                }
                 session.disconnect(account, rooms);
                 notice("连接中");
             }
@@ -135,8 +181,25 @@ impl Bridge {
             | Event::SocketReconnectExhausted(_)
             | Event::Fatal(_) => {
                 session.disconnect(account, rooms);
-                notice("连接不可用，请检查服务及配置");
+                notice(match &event.kind {
+                    Event::AuthFailed(_) => "认证失败，请检查 Bridge 配置后重新启动",
+                    Event::SocketDisconnected(_) | Event::SocketConnectFailed(_) => {
+                        "连接中断，等待重新连接"
+                    }
+                    Event::SocketReconnectExhausted(_) => "重连已达上限，请检查服务并重新启动",
+                    Event::SetOffline(_) => "当前账号离线，等待重新登录",
+                    Event::RequestSetup(_) => "服务端尚未配置，请完成设置后重新启动",
+                    _ => "连接不可用，请检查服务及配置",
+                });
             }
+            Event::BridgeProtocolMismatch(_) => {
+                notice("协议版本不匹配，请核对客户端及 Bridge 版本")
+            }
+            Event::LoginVerify(_)
+            | Event::LoginQrcode(_)
+            | Event::LoginSmsCode(_)
+            | Event::LoginSlider(_) => notice("需在服务端完成登录验证"),
+            Event::LoginError(_) => notice("登录失败，请检查服务端"),
             Event::SetAllChatGroups(_) => match Vec::<ChatGroup>::deserialize(data) {
                 Ok(list) => groups.apply_server(account, list),
                 Err(_) => notice("分组列表格式无效，已保留现有分组"),
@@ -197,9 +260,18 @@ impl Bridge {
                     room.pinned = wire.index > 0;
                     room.priority = wire.priority;
                     room.muted = wire.priority < 3;
-                    room.at_me = matches!(wire.at, At::Bool(true));
-                    room.at_all = matches!(wire.at, At::All);
-                    room.unread = wire.unread_count as usize;
+                    if wire.utime >= room.activity_ms {
+                        room.counted_through_ms = wire.utime;
+                        room.activity_ms = wire.utime;
+                        room.at_me = matches!(wire.at, At::Bool(true));
+                        room.at_all = matches!(wire.at, At::All);
+                        let unread = if wire.utime > 0 && wire.utime <= room.read_through_ms {
+                            0
+                        } else {
+                            wire.unread_count as usize
+                        };
+                        room.unread = unread.max(usize::from(room.manual_unread));
+                    }
                 }
                 refresh = true;
             }
@@ -213,8 +285,10 @@ impl Bridge {
                 if matches!(event.kind, Event::AppendOlderMessages(_)) && state.request.is_none() {
                     return;
                 }
-                room.loading = false;
-                state.request = None;
+                if matches!(event.kind, Event::AppendOlderMessages(_)) {
+                    state.request = None;
+                }
+                room.loading = state.request.is_some();
                 let Ok(page) = Vec::<WireMessage>::deserialize(&data["messages"]) else {
                     notice("历史消息格式无效，请重新加载");
                     return;
@@ -249,16 +323,51 @@ impl Bridge {
                     return;
                 };
                 let mine = session.user;
+                // 服务端可在房间列表之前推送首条消息，先创建同账号的临时会话。
+                // 后续列表只补元数据，不能换掉本地身份、首条消息或草稿。
+                if new.room_id == 0 {
+                    return;
+                }
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    session.rooms.entry(new.room_id)
+                {
+                    self.next_room += 1;
+                    let id = self.next_room;
+                    entry.insert(Conversation {
+                        local_id: id,
+                        ..Default::default()
+                    });
+                    let group = new.room_id < 0;
+                    let name = if group || mine == Some(new.msg.sender_id) {
+                        "新会话".into()
+                    } else {
+                        new.msg.sender_name.clone()
+                    };
+                    rooms.push(Room {
+                        id,
+                        account,
+                        remote_id: new.room_id,
+                        avatar: name.chars().take(1).collect(),
+                        name,
+                        group,
+                        priority: 3,
+                        color: 0x4760D9,
+                        has_older: true,
+                        ..Default::default()
+                    });
+                    refresh = true;
+                }
                 let Some((state, room)) = session.find(data, rooms) else {
                     return;
                 };
                 if mine == Some(new.msg.sender_id) {
-                    state.pending = None;
+                    state.pending.echo(room, &new.msg);
                 }
                 let remote = new.room_id;
                 if session.redactions.record(remote, &new.msg) {
                     self.media_changed |= session.redactions.apply(remote, room);
                 }
+                let before = room.messages.len();
                 self.media_changed |= messages::push(
                     room,
                     new.msg,
@@ -267,6 +376,11 @@ impl Bridge {
                     remote,
                     &session.redactions,
                 );
+                if room.messages.len() > before
+                    && room.messages.last().is_some_and(|m| !m.mine && !m.system)
+                {
+                    self.updates.push(Update::Incoming(account, room.id));
+                }
             }
             Event::DeleteMessage(_) | Event::HideMessage(_) => {
                 let Some(id) = data.as_str().or_else(|| data.get("messageId")?.as_str()) else {
@@ -318,6 +432,7 @@ impl Bridge {
                         .position(|m| !m.system && m.remote_id == id)
                 {
                     room.messages[index].text = content.into();
+                    room.messages[index].forward = None;
                     messages::revised(room, index);
                 }
             }
@@ -325,11 +440,15 @@ impl Bridge {
                 if let Some(c) = data.as_i64().and_then(|id| session.rooms.get(&id))
                     && let Some(room) = rooms.iter_mut().find(|r| r.id == c.local_id)
                 {
-                    room.unread = 0;
+                    room.read_through_ms = room.read_through_ms.max(room.activity_ms);
+                    room.unread = usize::from(room.manual_unread);
                 }
             }
             Event::CommandFailed(_) => {
                 let Some((state, room)) = session.find(data, rooms) else {
+                    if route {
+                        self.updates.push(Update::Event(account, event));
+                    }
                     return;
                 };
                 match data["kind"].as_str() {
@@ -340,25 +459,7 @@ impl Bridge {
                         notice("加载失败，请重试");
                     }
                     Some("sendMessage" | "sendImageMessage" | "sendMultiImageMessage") => {
-                        if let Some(Pending::Single {
-                            text,
-                            images,
-                            reply_id,
-                        }) = state.pending.take()
-                            && room.reply.is_none()
-                            && room.draft.restore(text, images)
-                        {
-                            // 发送期间原消息可能已修订或撤回，不能恢复过期引用。
-                            room.reply = reply_id.and_then(|id| {
-                                room.messages
-                                    .iter()
-                                    .find(|m| m.id == id && !m.system)
-                                    .map(|m| m.as_reference())
-                            });
-                            notice("草稿已恢复，请核实记录后再发送");
-                        } else {
-                            notice("发送结果不确定，请先核实聊天记录");
-                        }
+                        notice(state.pending.failed(room));
                     }
                     _ => {}
                 }
@@ -366,10 +467,7 @@ impl Bridge {
             Event::MessageError(_) | Event::NotifyError(_) => notice("服务端报告错误，请核实记录"),
             _ => {}
         }
-        if ready && !(session.ready && session.identity_confirmed) {
-            self.loader.cancel(account, rooms);
-            self.media_changed = true;
-        }
+        let disconnected = ready && !(session.ready && session.identity_confirmed);
         if !ready && session.ready && session.identity_confirmed {
             self.refresh_windows = true;
             refresh = true;
@@ -383,6 +481,12 @@ impl Bridge {
                 self.apply(queued, rooms, selected, status, groups);
             }
         }
+        if disconnected {
+            self.loader.cancel(account, rooms);
+            self.avatars.cancel(account);
+            self.reset_features(account, false);
+            self.media_changed = true;
+        }
         if refresh {
             if rooms.len() > 1 {
                 rooms.retain(|r| r.account != 0);
@@ -393,7 +497,20 @@ impl Bridge {
             *selected = rooms
                 .iter()
                 .position(|r| Some(r.id) == selected_id)
+                .or_else(|| {
+                    rooms
+                        .iter()
+                        .position(|r| Some(r.account) == selected_account && !r.hidden)
+                })
+                .or_else(|| {
+                    rooms
+                        .iter()
+                        .position(|r| Some(r.account) == selected_account)
+                })
                 .unwrap_or(0);
+            if selected_account.is_some_and(|a| a != 0 && a != rooms[*selected].account) {
+                *status = "原会话已不在列表，已切换账号，请确认发送目标".into();
+            }
             let current = &mut rooms[*selected];
             if self
                 .sessions
@@ -403,6 +520,9 @@ impl Bridge {
             {
                 *status = format!("账号 {} · {error}", current.account);
             }
+        }
+        if route {
+            self.updates.push(Update::Event(account, event));
         }
     }
 }
@@ -425,7 +545,7 @@ impl Session {
         for state in self.rooms.values_mut() {
             state.snapshot = false;
             state.request = None;
-            state.pending = None;
+            state.pending.disconnect();
         }
         for room in rooms.iter_mut().filter(|r| r.account == account) {
             room.loading = false;

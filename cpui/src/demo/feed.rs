@@ -75,9 +75,12 @@ impl Feed {
             chat.simulate();
         } else {
             let offset = 1 + self.turn / 2 % (count - 1);
-            let room = &mut chat.rooms[(chat.selected + offset) % count];
+            let index = (chat.selected + offset) % count;
+            let room = &mut chat.rooms[index];
             room.messages.push(incoming(room));
+            room.activity_ms = room.messages.last().map_or(0, |m| m.timestamp_ms);
             room.unread += 1;
+            crate::preferences::incoming(chat, index);
         }
         self.turn += 1;
     }

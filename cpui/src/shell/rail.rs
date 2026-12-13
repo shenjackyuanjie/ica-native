@@ -265,6 +265,9 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
         chat.shell.query.clear();
         chat.shell.unread_only = false;
         chat.select(index);
+        // 仅窄屏保留列表；双栏切换账号后可直接输入，菜单回车不可触发发送。
+        ui.take_key(cpui::Key::Enter);
+        chat.focus_composer = !chat.shell.list_open;
     }
     next.is_some()
 }

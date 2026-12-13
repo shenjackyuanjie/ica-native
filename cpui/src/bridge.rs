@@ -3,14 +3,19 @@
 pub mod config;
 mod events;
 mod messages;
+pub use messages::picture;
+pub mod outbox;
 #[cfg(test)]
 #[path = "bridge/tests/mod.rs"]
 mod tests;
+mod transport;
 
 use crate::groups::Groups;
-use crate::ica::{self, BridgeEvent, BridgeHandle, IcaCommand};
+use crate::ica::{BridgeEvent, BridgeHandle, IcaCommand};
 use crate::media::Loader;
-use crate::model::{Message, Picture, Room};
+#[cfg(test)]
+use crate::model::Picture;
+use crate::model::{Message, Room};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 use tokio::{
@@ -23,6 +28,8 @@ type Outcome = Result<(), &'static str>;
 
 pub struct Bridge {
     pub group_options: config::GroupOptions,
+    pub avatars: crate::media::avatars::Avatars,
+    pub updates: Vec<Update>,
     sessions: HashMap<usize, Session>,
     incoming: mpsc::Receiver<BridgeEvent>,
     #[cfg(test)]
@@ -38,8 +45,15 @@ pub struct Bridge {
     runtime: Runtime,
 }
 
+pub enum Update {
+    Event(usize, BridgeEvent),
+    Incoming(usize, i64),
+    Reset(usize, bool),
+}
+
 struct Session {
     handle: BridgeHandle,
+    rotations: Option<mpsc::UnboundedReceiver<BridgeHandle>>,
     _stop: oneshot::Sender<()>,
     ready: bool,
     identity_confirmed: bool,
@@ -58,17 +72,7 @@ struct Conversation {
     local_id: i64,
     snapshot: bool,
     request: Option<u64>,
-    pending: Option<Pending>,
-}
-
-// commandFailed 只有房间号。并发多条时不猜哪条失败，绝不自动重发。
-enum Pending {
-    Single {
-        text: String,
-        images: Vec<Picture>,
-        reply_id: Option<u64>,
-    },
-    Ambiguous,
+    pending: outbox::Outbox,
 }
 
 impl Bridge {
@@ -82,23 +86,17 @@ impl Bridge {
         bridge.group_options = configs.custom_chat;
         for config in configs.bridges {
             let endpoint = Sha256::digest(config.url.as_bytes()).into();
-            let (stop, commands) = bridge.register(
-                config.name.parse().map_err(|_| "连接序号无效")?,
-                Some(endpoint),
-            );
-            let tx = bridge.events.clone();
-            bridge.runtime.spawn(async move {
-                if ica::run_bridge(stop, &config, tx.clone(), commands)
-                    .await
-                    .is_err()
-                {
-                    let _ = tx.send(BridgeEvent::from_protocol(
-                        config.name,
-                        "fatal",
-                        serde_json::Value::Null,
-                    ));
-                }
-            });
+            let account = config.name.parse().map_err(|_| "连接序号无效")?;
+            let (stop, _) = bridge.register(account, Some(endpoint));
+            let (handles, rotations) = mpsc::unbounded_channel();
+            let session = bridge.sessions.get_mut(&account).expect("连接刚刚注册");
+            session.rotations = Some(rotations);
+            bridge.runtime.spawn(transport::supervise(
+                config,
+                stop,
+                bridge.events.clone(),
+                handles,
+            ));
         }
         Ok(bridge)
     }
@@ -124,6 +122,8 @@ impl Bridge {
         });
         Ok(Self {
             group_options: Default::default(),
+            avatars: Default::default(),
+            updates: Vec::new(),
             sessions: HashMap::new(),
             incoming,
             #[cfg(test)]
@@ -151,6 +151,7 @@ impl Bridge {
             account,
             Session {
                 handle: BridgeHandle::new(account.to_string(), tx),
+                rotations: None,
                 _stop: stop,
                 ready: false,
                 identity_confirmed: false,
@@ -198,6 +199,86 @@ impl Bridge {
         }
         self.media_changed |= self.loader.poll(rooms);
         std::mem::take(&mut self.media_changed)
+    }
+
+    fn session(&self, account: usize) -> Option<&Session> {
+        self.sessions
+            .get(&account)
+            .filter(|s| s.ready && s.identity_confirmed)
+    }
+
+    pub fn account_uid(&self, account: usize) -> Option<i64> {
+        self.session(account)?.user
+    }
+
+    pub fn accounts(&self) -> Vec<usize> {
+        let mut accounts: Vec<_> = self
+            .sessions
+            .keys()
+            .copied()
+            .filter(|id| self.session(*id).is_some())
+            .collect();
+        accounts.sort_unstable();
+        accounts
+    }
+
+    pub fn can_dispatch(&self, room: &Room) -> bool {
+        self.session(room.account)
+            .and_then(|s| s.rooms.get(&room.remote_id))
+            .is_some_and(|state| state.local_id == room.id)
+    }
+
+    pub fn dispatch_account(&self, account: usize, command: IcaCommand) -> Outcome {
+        self.session(account)
+            .ok_or("登录身份尚未确认")?
+            .handle
+            .send(command)
+            .map_err(|_| "连接已关闭，操作未提交")
+    }
+
+    pub fn local_room_id(&mut self, account: usize, remote_id: i64) -> Result<i64, &'static str> {
+        let session = self
+            .sessions
+            .get_mut(&account)
+            .filter(|s| s.ready && s.identity_confirmed)
+            .ok_or("账号未连接")?;
+        Ok(session
+            .rooms
+            .entry(remote_id)
+            .or_insert_with(|| {
+                self.next_room += 1;
+                Conversation {
+                    local_id: self.next_room,
+                    ..Default::default()
+                }
+            })
+            .local_id)
+    }
+
+    pub fn avatar(&self, room: &Room, sender: Option<i64>) -> Option<cpui::Bitmap> {
+        if !self.can_dispatch(room) {
+            return None;
+        }
+        self.avatars
+            .get(&self.runtime, self.wake.clone(), room, sender)
+    }
+
+    pub fn load_forward_picture(
+        &mut self,
+        loader: &mut Loader,
+        room: &mut Room,
+        message_id: u64,
+        index: usize,
+    ) -> Outcome {
+        let (handle, _, _) = target(&mut self.sessions, room)?;
+        loader.request(
+            &self.runtime,
+            handle.clone(),
+            self.wake.clone(),
+            room,
+            message_id,
+            index,
+        )
     }
 
     pub fn load_picture(&mut self, room: &mut Room, message_id: u64, index: usize) -> Outcome {
@@ -259,27 +340,7 @@ impl Bridge {
     }
 
     pub fn send(&mut self, room: &Room, message: &Message) -> Outcome {
-        // 发送只接受当前连接上确认的登录身份，避免断线重连后沿用旧账号的草稿。
-        if !self
-            .sessions
-            .get(&room.account)
-            .is_some_and(|s| s.identity_confirmed)
-        {
-            return Err("尚未确认登录账号，消息未提交");
-        }
-        let (handle, remote, state) = target(&mut self.sessions, room)?;
-        let command = messages::command(room, remote, message)?;
-        handle.send(command).map_err(|_| "连接已关闭，消息未提交")?;
-        state.pending = Some(if state.pending.is_none() {
-            Pending::Single {
-                text: message.text.clone(),
-                images: message.images.clone(),
-                reply_id: room.reply.as_ref().map(|r| r.id),
-            }
-        } else {
-            Pending::Ambiguous
-        });
-        Ok(())
+        self.submit(room, message, false)
     }
 }
 

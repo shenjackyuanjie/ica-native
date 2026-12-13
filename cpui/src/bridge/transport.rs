@@ -1,0 +1,94 @@
+//! 每个 Socket.IO 连接独占协议 Future、命令接收端和回调队列。
+//! 旧版 run_bridge 内建重连会继续监听旧命令队列；这里在断开边界结束它，
+//! 下一次握手使用全新通道。外部持有的旧句柄和迟到的旧 ACK 随之失效。
+
+#[cfg(test)]
+#[path = "tests/transport.rs"]
+mod tests;
+
+use super::{BridgeEvent, BridgeHandle, IcaCommand, Session, config::IcaBridge};
+use crate::ica::{self, BridgeEventKind as Event};
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+type Events = mpsc::UnboundedSender<BridgeEvent>;
+type Handles = mpsc::UnboundedSender<BridgeHandle>;
+
+impl Session {
+    // 与每次发布句柄一一对应的是 socketConnecting，不是服务鉴权成功事件。
+    // 只有随后通过 onlineData 身份门禁，UI 才能取到这个新句柄发送命令。
+    pub fn rotate(&mut self) {
+        if let Some(queue) = &mut self.rotations
+            && let Ok(handle) = queue.try_recv()
+        {
+            self.handle = handle;
+        }
+    }
+}
+
+pub async fn supervise(
+    config: IcaBridge,
+    mut stop: crate::StopGetter,
+    events: Events,
+    handles: Handles,
+) {
+    loop {
+        let retry = generation(
+            &config.name,
+            &mut stop,
+            &events,
+            &handles,
+            |rx, tx, commands| ica::run_bridge(rx, &config, tx, commands),
+        )
+        .await;
+        if !retry {
+            break;
+        }
+        // 只替代已建立连接断开后的重试；首次连接失败仍使用协议层的退避和次数上限。
+        tokio::select! {
+            _ = &mut stop => break,
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+        }
+    }
+}
+
+async fn generation<F: Future<Output = anyhow::Result<()>>>(
+    key: &str,
+    stop: &mut crate::StopGetter,
+    events: &Events,
+    handles: &Handles,
+    run: impl FnOnce(crate::StopGetter, Events, mpsc::UnboundedReceiver<IcaCommand>) -> F,
+) -> bool {
+    let (commands, rx) = mpsc::unbounded_channel();
+    let (tx, mut incoming) = mpsc::unbounded_channel();
+    let (end, stopped) = oneshot::channel();
+    let mut connection = std::pin::pin!(run(stopped, tx, rx));
+    let mut published = false;
+    loop {
+        // 与 run_bridge 在同一任务轮询；必须先消费断开通知，再允许协议推进到重连。
+        tokio::select! {
+            biased;
+            _ = &mut *stop => {
+                let _ = end.send(());
+                return false;
+            }
+            Some(event) = incoming.recv() => {
+                if matches!(event.kind, Event::SocketConnecting(_)) && !published {
+                    if handles.send(BridgeHandle::new(key.to_owned(), commands.clone())).is_err() { return false; }
+                    published = true;
+                }
+                let disconnected = matches!(event.kind, Event::SocketDisconnected(_));
+                if events.send(event).is_err() { return false; }
+                if disconnected { return true; }
+            }
+            result = &mut connection => {
+                // 耗尽重试时，最后的状态和任务结束可能在同一次轮询中发生。
+                while let Ok(event) = incoming.try_recv() { let _ = events.send(event); }
+                if result.is_err() {
+                    let _ = events.send(BridgeEvent::from_protocol(key, "fatal", serde_json::Value::Null));
+                }
+                return false;
+            }
+        }
+    }
+}

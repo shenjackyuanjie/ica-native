@@ -52,11 +52,19 @@ pub fn focus(chat: &mut Chat, window: Window) -> &mut bool {
 }
 
 pub fn detached(ui: &Ui<'_>, chat: &Chat) -> bool {
-    ui.is_window_open(window(chat.room().id))
+    is_open(ui, chat.room().id)
+}
+
+pub fn is_open(ui: &Ui<'_>, room_id: i64) -> bool {
+    ui.is_window_open(window(room_id))
 }
 
 pub fn open(ui: &mut Ui<'_>, chat: &mut Chat) {
-    let room = chat.room();
+    open_at(ui, chat, chat.selected);
+}
+
+pub fn open_at(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
+    let room = &chat.rooms[index];
     let room_id = room.id;
     let key = window(room_id);
     let options = Options::new(&room.name).size(760, 720).min_size(380, 480);
@@ -74,7 +82,7 @@ pub fn open(ui: &mut Ui<'_>, chat: &mut Chat) {
 /// 主窗在子窗存在时让出编辑器；关闭后沿用同一份草稿和锚点。
 pub fn body(ui: &mut Ui<'_>, chat: &mut Chat) {
     if detached(ui, chat) {
-        chat.focus_composer = true;
+        chat.focus_composer = !chat.shell.list_open;
         ui.column().fill().center().gap(12).children(|ui| {
             ui.icon(IconName::ExternalLink).size(30);
             ui.text("会话已在独立窗口中打开").muted();
@@ -103,7 +111,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             .children(|ui| {
                 let room = &chat.rooms[index];
                 ui.set_title(&room.name);
-                shell::avatar(ui, &room.avatar, room.color, 36.0);
+                shell::room_avatar(ui, chat, room, 36.0);
                 ui.column().w_fill().gap(3).children(|ui| {
                     ui.text(&room.name).font_semibold().truncate();
                     ui.text(if room.group { "群聊" } else { "私聊" })
@@ -111,7 +119,15 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         .muted();
                 });
                 lookup::button(ui, chat);
-                if ui.button("收回主窗口").ghost().clicked() {
+                shell::options(ui, chat, index);
+                if ui
+                    .button("收回主窗口")
+                    .ghost()
+                    .icon(IconName::PanelRight)
+                    .icon_only()
+                    .tooltip("收回主窗口")
+                    .clicked()
+                {
                     ui.close_window();
                 }
             });
@@ -127,7 +143,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 fn conversation(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
-    lookup::show(ui, chat);
+    if lookup::show(ui, chat) {
+        return;
+    }
     ui.column().fill().children(|ui| history::show(ui, chat));
     if message_ops::show(ui, chat) {
         return;

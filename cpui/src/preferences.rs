@@ -1,19 +1,185 @@
-//! 只调整本次运行的界面，不读取或写回账号配置。
+//! 账号配置只读。全局偏好按演示 / 连接模式独立保存；只有外观支持临时预览。
 
+mod dialog;
+mod storage;
 #[cfg(test)]
 #[path = "preferences/tests/preferences.rs"]
 mod tests;
 
-use cpui::{IconName, Shortcut, Ui};
+use chrono::{Local, Timelike};
+use cpui::{Appearance, Attention, IconName, TextScale, Ui, Window};
+use serde::{Deserialize, Serialize};
 
-use crate::{model::Chat, shell};
+use crate::{composer::SendKey, model::Chat, shell};
+pub use dialog::show;
+pub use storage::load;
 
 const DIALOG: &str = "preferences";
 
 #[derive(Default)]
 pub struct Preferences {
     pub hide_previews: bool,
+    pub hide_images: bool,
+    pub compact: bool,
+    display: Display,
+    alerts: Alerts,
+    quiet_nights: bool,
+    pending: usize,
+    store: storage::Store,
+    editor: Option<dialog::Editor>,
+    apply_display: bool,
+}
+
+// 明确列出可落盘字段，避免保存会话、Bridge 状态或头像服务授权。
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    display: Display,
+    send_key: SendKey,
+    compact: bool,
+    hide_previews: bool,
+    hide_images: bool,
+    hide_rail: bool,
+    hide_badges: bool,
+    alerts: Alerts,
+    quiet_nights: bool,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Display {
+    dark: bool,
+    zoom: Zoom,
+    font: Font,
     reduce_motion: bool,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Zoom {
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Font {
+    #[default]
+    System,
+    Normal,
+    Large,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Alerts {
+    #[default]
+    Off,
+    Direct,
+    All,
+}
+
+impl Display {
+    fn apply(self, ui: &mut Ui<'_>) {
+        let theme = |dark| {
+            let mut theme = shell::theme(dark);
+            if self.reduce_motion {
+                theme.motion = 0.0;
+            }
+            theme
+        };
+        ui.set_themes(theme(false), theme(true));
+        ui.set_appearance(if self.dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        });
+        ui.set_text_scale(match self.font {
+            Font::System => TextScale::System,
+            Font::Normal => TextScale::Fixed(1.0),
+            Font::Large => TextScale::Fixed(1.15),
+        });
+        ui.set_zoom(match self.zoom {
+            Zoom::Small => 0.9,
+            Zoom::Normal => 1.0,
+            Zoom::Large => 1.1,
+        });
+    }
+}
+
+impl Settings {
+    fn current(chat: &Chat) -> Self {
+        let p = &chat.preferences;
+        Self {
+            display: Display {
+                dark: chat.dark,
+                ..p.display
+            },
+            send_key: chat.send_key,
+            compact: p.compact,
+            hide_previews: p.hide_previews,
+            hide_images: p.hide_images,
+            hide_rail: chat.groups.disable_chat_group || chat.groups.hide_chat_group_sidebar,
+            hide_badges: chat.groups.disable_chat_group_dot,
+            alerts: p.alerts,
+            quiet_nights: p.quiet_nights,
+        }
+    }
+
+    fn apply(self, chat: &mut Chat) {
+        let p = &mut chat.preferences;
+        p.display = self.display;
+        chat.dark = self.display.dark;
+        chat.send_key = self.send_key;
+        p.compact = self.compact;
+        p.hide_previews = self.hide_previews;
+        p.hide_images = self.hide_images;
+        if !self.hide_rail {
+            chat.groups.disable_chat_group = false;
+        }
+        chat.groups.hide_chat_group_sidebar = self.hide_rail;
+        chat.groups.disable_chat_group_dot = self.hide_badges;
+        p.alerts = self.alerts;
+        p.quiet_nights = self.quiet_nights;
+    }
+
+    fn allows_alert(self, group: bool, muted: bool, hour: u32) -> bool {
+        !muted
+            && (!self.quiet_nights || (8..22).contains(&hour))
+            && match self.alerts {
+                Alerts::Off => false,
+                Alerts::Direct => !group,
+                Alerts::All => true,
+            }
+    }
+}
+
+/// 仅实时来信触发，不从历史加载、未读计数或窗口重绘推断。
+pub fn incoming(chat: &mut Chat, index: usize) {
+    if let Some(room) = chat.rooms.get(index)
+        && Settings::current(chat).allows_alert(room.group, room.muted, Local::now().hour())
+    {
+        chat.preferences.pending = chat.preferences.pending.saturating_add(1);
+    }
+}
+
+/// 主窗、独立聊天窗与图片查看器共享 CPUI 外观；侧栏与输入栏快捷修改也要保存。
+pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let current = Settings::current(chat);
+    let p = &mut chat.preferences;
+    if std::mem::take(&mut p.apply_display) {
+        current.display.apply(ui);
+    }
+    p.store.sync(ui, current);
+    if ui.window() == Window::MAIN {
+        let count = std::mem::take(&mut p.pending);
+        if count > 0 {
+            if ui.window_focused() {
+                ui.toast(format!("收到 {count} 条新消息"));
+            } else {
+                ui.request_attention(Attention::Informational);
+            }
+        }
+    }
 }
 
 pub fn button(ui: &mut Ui<'_>) {
@@ -27,65 +193,4 @@ pub fn button(ui: &mut Ui<'_>) {
     {
         ui.open_dialog(DIALOG);
     }
-}
-
-/// 放在侧栏之外。缩放使主窗跨过窄屏断点时，弹窗仍可操作。
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
-    if ui.shortcut_pressed(Shortcut::command(',')) {
-        ui.open_dialog(DIALOG);
-    }
-    let prefs = &mut chat.preferences;
-    ui.dialog(DIALOG).title("偏好设置").children(|ui| {
-        ui.column().w_fill().gap(16).children(|ui| {
-            ui.column().w_fill().gap(6).children(|ui| {
-                ui.text("界面缩放").font_medium();
-                let mut zoom = (ui.zoom() * 100.0).round() as i32;
-                if ui
-                    .segmented(&mut zoom)
-                    .w_fill()
-                    .aria_label("界面缩放")
-                    .children(|group| {
-                        group.item(90, "90%");
-                        group.item(100, "100%");
-                        group.item(110, "110%");
-                    })
-                {
-                    ui.set_zoom(zoom as f32 / 100.0);
-                }
-            });
-            if ui
-                .switch(&mut prefs.reduce_motion, "减少界面动效")
-                .changed()
-            {
-                let theme = |dark| {
-                    let mut theme = shell::theme(dark);
-                    if prefs.reduce_motion {
-                        theme.motion = 0.0;
-                    }
-                    theme
-                };
-                ui.set_themes(theme(false), theme(true));
-            }
-            let mut rail = !chat.groups.hide_chat_group_sidebar && !chat.groups.disable_chat_group;
-            if ui.switch(&mut rail, "显示聊天分组栏").changed() {
-                chat.groups.disable_chat_group = false;
-                chat.groups.hide_chat_group_sidebar = !rail;
-            }
-            let mut badges = !chat.groups.disable_chat_group_dot;
-            if ui.switch(&mut badges, "显示分组未读徽标").changed() {
-                chat.groups.disable_chat_group_dot = !badges;
-            }
-            ui.column().w_fill().gap(5).children(|ui| {
-                ui.switch(&mut prefs.hide_previews, "隐藏会话预览");
-                ui.text("会话列表不显示消息和草稿正文。").muted().text_sm();
-            });
-            ui.row().w_fill().gap(8).items_center().children(|ui| {
-                ui.text("仅本次运行生效").muted().text_sm();
-                ui.spacer();
-                if ui.button("完成").primary().clicked() {
-                    ui.close_dialog(DIALOG);
-                }
-            });
-        });
-    });
 }

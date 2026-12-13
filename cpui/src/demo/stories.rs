@@ -23,6 +23,11 @@ fn initials(name: &str) -> String {
 
 fn say((name, color): Person, text: impl Into<String>) -> Message {
     Message {
+        sender_id: 10001
+            + [ME, ZHI, SHAN, YU, AN, YAO, FAN, SONG]
+                .iter()
+                .position(|p| p.0 == name)
+                .unwrap_or(8) as i64,
         author: name.into(),
         avatar: initials(name),
         color,
@@ -158,6 +163,10 @@ pub fn rooms() -> Vec<Room> {
                         "混排这条也试试：白描 v0.8 · Rust + CPUI，输入法候选框不能挡住光标。",
                     ),
                     say(FAN, "刚在小屏笔记本上跑了一遍，中文输入和换行都正常了 👍"),
+                    Message {
+                        forward: Some(crate::forward::demo()),
+                        ..say(AN, "[合并转发]")
+                    },
                 ],
             )
         },

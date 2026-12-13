@@ -1,11 +1,15 @@
 //! 消息按稳定键虚拟化，CPUI 负责当前列表的变高测量、前插锚定和贴底。
 
+mod actions;
+mod body;
 mod card;
+mod content;
 mod media;
 #[cfg(test)]
 #[path = "history/tests/history.rs"]
 mod tests;
 
+pub use media::Images;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -20,7 +24,7 @@ use crate::{
 #[derive(Default)]
 pub struct History {
     positions: HashMap<i64, Position>,
-    images: media::Images,
+    images: Images,
 }
 
 #[derive(Default)]
@@ -52,7 +56,7 @@ impl History {
 }
 
 impl Position {
-    fn after_layout(&mut self, ui: &mut Ui<'_>, list: &Response, room: &mut Room) {
+    fn after_layout(&mut self, ui: &mut Ui<'_>, list: &Response, room: &Room) -> bool {
         // 只在检索跳转或重建列表时查找消息；日常滚动不扫描整个会话。
         let jump = self.jump.take();
         let target = match jump {
@@ -64,7 +68,7 @@ impl Position {
             && let Some(index) = room.messages.iter().position(|m| m.id == id)
         {
             ui.set_top_row(list, index, offset);
-            return;
+            return false;
         }
         if matches!(jump, Some(Jump::End)) {
             ui.scroll_to_end(list);
@@ -72,12 +76,12 @@ impl Position {
             let (index, offset) = ui.top_row(list);
             self.anchor = room.messages.get(index).map(|m| (m.id, offset));
             if !jump_button(ui, room.unread) {
-                return;
+                return false;
             }
             ui.scroll_to_end(list);
         }
         self.anchor = None;
-        room.unread = 0;
+        ui.window_focused() && room.unread > 0 && !room.manual_unread
     }
 
     fn highlight(&mut self, ui: &mut Ui<'_>) -> Option<u64> {
@@ -101,7 +105,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     };
     let room = &mut chat.rooms[room_index];
     let mut load = false;
-    let mut reply = None;
+    let mut mark_read = false;
+    let mut command = None;
     let mut request = None;
     ui.key(("messages", room.id), |ui| {
         ui.column().fill().children(|ui| {
@@ -128,6 +133,13 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 .row_key(|index| room.messages[index].id)
                 .show(|ui, index| {
                     let message = &room.messages[index];
+                    let avatar = if !message.system && !message.hidden && message.sender_id > 0 {
+                        chat.bridge
+                            .as_ref()
+                            .and_then(|bridge| bridge.avatar(room, Some(message.sender_id)))
+                    } else {
+                        None
+                    };
                     ui.column()
                         .w_fill()
                         .when(
@@ -150,10 +162,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     }
                                 });
                             }
-                            if card::show(
+                            if let Some(action) = card::show(
                                 ui,
-                                message,
                                 width,
+                                chat.preferences.compact,
+                                avatar,
                                 media::Photo {
                                     origin: Origin {
                                         account: room.account,
@@ -164,19 +177,28 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     images: &mut history.images,
                                     viewer: &mut chat.viewer,
                                 },
-                                &mut room.selection,
+                                actions::Actions {
+                                    message,
+                                    selection: &mut room.selection,
+                                    group: room.group,
+                                    hide_images: chat.preferences.hide_images,
+                                    pending: None,
+                                },
                             ) {
-                                reply = Some(index);
+                                command = Some((index, action));
                             }
                         });
                 });
 
-            pos.after_layout(ui, &list, room);
+            mark_read = pos.after_layout(ui, &list, room);
+            chat.viewer.finish_list(ui, &list);
         });
     });
-    if let Some(index) = reply {
-        room.reply = Some(room.messages[index].as_reference());
-        *windows::focus(chat, ui.window()) = true;
+    if mark_read && let Err(error) = crate::shell::mark_read(chat, room_index) {
+        chat.status = error.into();
+    }
+    if let Some((row, action)) = command {
+        actions::handle(ui, chat, room_index, row, action);
     }
     if let Some((message_id, slot)) = request {
         chat.load_picture(room_index, message_id, slot);

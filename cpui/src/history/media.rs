@@ -22,7 +22,7 @@ impl Images {
     }
 
     // 只复用同一份编码数据的缩略图，不逐帧哈希或复制原图。
-    fn get(&mut self, bytes: &Arc<[u8]>) -> Option<Bitmap> {
+    pub fn get(&mut self, bytes: &Arc<[u8]>) -> Option<Bitmap> {
         let key = Arc::downgrade(bytes);
         if let Some((_, image)) = self.thumbnails.iter().find(|(id, _)| id.ptr_eq(&key)) {
             return image.clone();
@@ -76,7 +76,9 @@ impl Photo<'_> {
                     for (col, pic) in pics.iter().enumerate() {
                         let slot = row * cols + col;
                         ui.key(slot, |ui| {
-                            let image = pic.bytes.as_ref().and_then(|b| self.images.get(b));
+                            let image = pic.bytes.as_ref().and_then(|b| {
+                                self.viewer.frame(ui, b).or_else(|| self.images.get(b))
+                            });
                             // 远程图片与占位尺寸相同。点按加载、失败、重试都不改变行高。
                             let (w, h) = if count == 1
                                 && pic.remote.is_none()
@@ -103,6 +105,7 @@ impl Photo<'_> {
                                         count,
                                     ));
                                 });
+                                self.viewer.note_tile(&photo);
                                 ui.tooltip(&photo, label("查看图片", slot, count));
                                 if photo.hovered() {
                                     ui.set_cursor(CursorIcon::ZoomIn);

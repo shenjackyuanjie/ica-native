@@ -1,0 +1,258 @@
+//! 通讯录与群资料。查询结果属于账号和协议房间，不属于当前选中的列表下标。
+mod board;
+mod contacts;
+mod manage;
+#[path = "../../src/app/state/member.rs"]
+mod original;
+mod panel;
+#[cfg(test)]
+#[path = "directory/tests/mod.rs"]
+mod tests;
+use crate::{
+    ica::{BridgeEvent, IcaCommand},
+    model::{Chat, Room},
+};
+use original::GroupMember;
+pub use panel::{details, open, profile, show};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Deref,
+};
+
+#[derive(Default)]
+pub struct Directory {
+    contacts: HashMap<usize, contacts::Book>,
+    groups: HashMap<Key, Roster>,
+    boards: HashMap<Key, board::Board>,
+    next: u64,
+    panels: HashMap<cpui::Window, panel::Panel>,
+}
+impl Directory {
+    pub fn reset(&mut self, account: usize) {
+        self.contacts.remove(&account);
+        self.groups.retain(|key, _| key.account != account);
+        self.boards.retain(|key, _| key.account != account);
+        self.panels.retain(|_, p| p.account != account);
+    }
+    fn request(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Key {
+    account: usize,
+    remote: i64,
+    local: i64,
+}
+impl Key {
+    fn of(room: &Room) -> Self {
+        Self {
+            account: room.account,
+            remote: room.remote_id,
+            local: room.id,
+        }
+    }
+    fn index(self, chat: &Chat) -> Option<usize> {
+        chat.rooms.iter().position(|room| Self::of(room) == self)
+    }
+}
+
+/// 与原客户端共用身份、名片匹配、禁言和权限规则。
+pub struct Member {
+    pub id: i64,
+    raw: GroupMember,
+}
+impl Deref for Member {
+    type Target = GroupMember;
+    fn deref(&self) -> &Self::Target {
+        &self.raw
+    }
+}
+impl Member {
+    pub fn name(&self) -> &str {
+        self.display_name().trim()
+    }
+    fn parse(value: &Value) -> Option<Self> {
+        let mut v = value.clone();
+        let id = v.get("user_id").or_else(|| v.get("uin"))?;
+        let id = id.as_i64().or_else(|| id.as_str()?.trim().parse().ok())?;
+        if id <= 1 {
+            return None;
+        }
+        v["user_id"] = id.into();
+        let mut raw: GroupMember = serde_json::from_value(v).ok()?;
+        if raw.display_name().trim().is_empty() {
+            raw.nickname = id.to_string();
+        }
+        Some(Self { id, raw })
+    }
+}
+
+#[derive(Default)]
+struct Roster {
+    rows: Vec<Member>,
+    loading: bool,
+    error: Option<&'static str>,
+    ban: Option<(i64, u64)>,
+    note: Option<&'static str>,
+}
+impl Roster {
+    fn find(&self, id: i64) -> Option<&Member> {
+        self.rows.iter().find(|m| m.id == id)
+    }
+    fn apply(&mut self, values: &Value) {
+        self.loading = false;
+        let mut seen = HashSet::new();
+        let Some(list) = values.as_array() else {
+            self.error = Some("成员响应格式无效，请刷新");
+            return;
+        };
+        let mut rows: Vec<_> = list
+            .iter()
+            .filter_map(Member::parse)
+            .filter(|m| seen.insert(m.id))
+            .collect();
+        if rows.is_empty() && !list.is_empty() {
+            self.error = Some("无法解析成员，请刷新");
+            return;
+        }
+        rows.sort_by_cached_key(|m| {
+            (
+                std::cmp::Reverse(m.role_rank()),
+                m.name().to_lowercase(),
+                m.id,
+            )
+        });
+        self.rows = rows;
+        self.error = None;
+        self.note = None;
+    }
+    fn demo(room: &Room) -> Self {
+        let mut names = HashMap::new();
+        let mut entries = vec![];
+        for m in &room.messages {
+            if m.system || m.author.is_empty() || names.contains_key(&m.author) {
+                continue;
+            }
+            let id = if m.sender_id > 1 {
+                m.sender_id
+            } else {
+                80001 + names.len() as i64
+            };
+            names.insert(&m.author, id);
+            entries.push(json!({"user_id":id,"nickname":m.author,"role":if m.mine {"owner"} else {"member"}}));
+        }
+        let mut result = Self::default();
+        result.apply(&Value::Array(entries));
+        result
+    }
+}
+
+fn roster(chat: &Chat, index: usize) -> Option<&Roster> {
+    let room = chat.rooms.get(index)?;
+    chat.directory.groups.get(&Key::of(room))
+}
+pub fn members(chat: &Chat, index: usize) -> &[Member] {
+    roster(chat, index).map_or(&[], |r| r.rows.as_slice())
+}
+pub fn loading(chat: &Chat, index: usize) -> bool {
+    roster(chat, index).is_some_and(|r| r.loading)
+}
+
+/// getGroupMembers 没有请求号。按群单飞，等待 Bridge 的 ACK 或超时事件，失败仅手动重试。
+pub fn load_members(chat: &mut Chat, index: usize, refresh: bool) -> Result<(), String> {
+    let room = chat
+        .rooms
+        .get(index)
+        .filter(|r| r.group)
+        .ok_or("仅群聊可加载成员")?;
+    let key = Key::of(room);
+    if let Some(r) = chat.directory.groups.get(&key)
+        && (!refresh || r.loading || r.ban.is_some())
+    {
+        return r.error.map_or(Ok(()), |e| Err(e.into()));
+    }
+    if chat.bridge.is_none() {
+        chat.directory.groups.insert(key, Roster::demo(room));
+        return Ok(());
+    }
+    if key.remote >= 0 || key.remote == i64::MIN {
+        return Err("群号无效".into());
+    }
+    let result = chat.dispatch(index, |room_id| IcaCommand::FetchGroupMembers { room_id });
+    let r = chat.directory.groups.entry(key).or_default();
+    r.loading = result.is_ok();
+    r.error = result.err();
+    result.map_err(String::from)
+}
+
+pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
+    let name = event.name();
+    let payload = event.payload();
+    let data = payload.get(0).unwrap_or(payload);
+    if matches!(name, "contactsPartResponse" | "contactsPartFailed") {
+        if let Some(book) = chat.directory.contacts.get_mut(&account) {
+            book.receive(data, name == "contactsPartFailed");
+        }
+        return;
+    }
+    if !matches!(
+        name,
+        "groupMembersResponse"
+            | "groupBanRequested"
+            | "commandFailed"
+            | "groupAnnouncementsResponse"
+            | "groupAnnouncementsFailed"
+            | "groupAnnouncementActionDone"
+            | "groupAnnouncementActionFailed"
+    ) {
+        return;
+    }
+    let Some(remote) = data["roomId"].as_i64().filter(|n| *n < 0) else {
+        return;
+    };
+    let Some(room) = chat
+        .rooms
+        .iter()
+        .find(|r| r.account == account && r.remote_id == remote && r.group)
+    else {
+        return;
+    };
+    let key = Key::of(room);
+    if name.starts_with("groupAnnouncement") {
+        board::receive(chat, key, name, data);
+        return;
+    }
+    let Some(r) = chat.directory.groups.get_mut(&key) else {
+        return;
+    };
+    match name {
+        "groupMembersResponse" if r.loading => r.apply(&data["members"]),
+        "groupBanRequested"
+            if r.ban.is_some()
+                && r.ban == data["targetId"].as_i64().zip(data["duration"].as_u64()) =>
+        {
+            r.ban = None;
+            r.loading = true;
+            r.note = Some("管理请求已提交，正在刷新成员列表");
+        }
+        "commandFailed" => match data["kind"].as_str() {
+            Some("fetchGroupMembers") if r.loading => {
+                r.loading = false;
+                r.error = Some("成员加载失败，请刷新");
+            }
+            Some("setGroupBan") if r.ban.is_some() => {
+                r.ban = None;
+                r.note = Some("群管理请求失败，请核对权限");
+            }
+            Some("sendGroupSign" | "sendGroupPoke") => {
+                r.note = Some("群操作未成功，请检查连接与权限")
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+}

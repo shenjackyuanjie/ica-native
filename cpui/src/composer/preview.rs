@@ -1,5 +1,5 @@
 //! 待发送的原图只在当前会话的预览弹层内解码，不注册成已发送消息。
-use super::{Draft, attachment::Pending, toolbar::icon};
+use super::{Draft, Favorites, attachment::Pending, toolbar::icon};
 use cpui::{Bitmap, CursorIcon, IconName, Ui};
 
 fn fitted(bitmap: &Bitmap, width: f32, height: f32) -> (f32, f32) {
@@ -34,7 +34,13 @@ fn picture(ui: &mut Ui<'_>, item: &Pending, number: usize) -> bool {
         })
 }
 
-fn dialog(ui: &mut Ui<'_>, key: (&str, i64, usize), item: &Pending) -> bool {
+fn dialog(
+    ui: &mut Ui<'_>,
+    key: (&str, i64, usize),
+    item: &Pending,
+    favorites: &mut Favorites,
+    account: usize,
+) -> bool {
     let mut remove = false;
     ui.dialog(key)
         .title(format_args!("待发送图片 {}", key.2 + 1))
@@ -59,9 +65,19 @@ fn dialog(ui: &mut Ui<'_>, key: (&str, i64, usize), item: &Pending) -> bool {
             }
             ui.text(&item.label).text_sm().muted();
             ui.row().w_fill().items_center().gap(8).children(|ui| {
-                remove = ui.button("移除此图").outline().clicked();
+                if ui.button("收藏表情").small().clicked() {
+                    match favorites.add(account, item.bytes.clone()) {
+                        Ok(()) => {
+                            ui.toast("已收藏至本次登录的表情面板").success();
+                        }
+                        Err(error) => {
+                            ui.toast(error).warning();
+                        }
+                    }
+                }
+                remove = ui.button("移除此图").small().outline().clicked();
                 ui.spacer();
-                if ui.button("返回编辑").primary().clicked() || remove {
+                if ui.button("返回编辑").small().primary().clicked() || remove {
                     ui.close_dialog(key);
                 }
             });
@@ -69,7 +85,13 @@ fn dialog(ui: &mut Ui<'_>, key: (&str, i64, usize), item: &Pending) -> bool {
     remove
 }
 
-pub fn show(ui: &mut Ui<'_>, id: i64, draft: &mut Draft) -> bool {
+pub fn show(
+    ui: &mut Ui<'_>,
+    id: i64,
+    draft: &mut Draft,
+    favorites: &mut Favorites,
+    account: usize,
+) -> bool {
     let attachments = &mut draft.attachments;
     if let Some(name) = &attachments.file {
         let remove = ui
@@ -129,7 +151,7 @@ pub fn show(ui: &mut Ui<'_>, id: i64, draft: &mut Draft) -> bool {
                                 }
                             });
                         let open = ui.is_dialog_open(key);
-                        if dialog(ui, key, item) {
+                        if dialog(ui, key, item, favorites, account) {
                             remove = Some(index);
                         }
                         refocus |= open && !ui.is_dialog_open(key);

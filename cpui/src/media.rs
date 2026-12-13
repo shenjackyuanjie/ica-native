@@ -1,5 +1,7 @@
 //! 只响应显式点击。任务和缓存归属于原始消息中的一个图片槽，不依赖当前窗口。
 
+pub mod avatars;
+pub mod motion;
 mod nt;
 #[cfg(test)]
 #[path = "media/tests/mod.rs"]
@@ -35,7 +37,7 @@ struct Target {
 fn picture(room: &mut Room, message: u64, index: usize) -> Option<&mut Picture> {
     room.messages
         .iter_mut()
-        .find(|m| m.id == message && !m.system)?
+        .find(|m| m.id == message && !m.system && !m.hidden)?
         .images
         .get_mut(index)
 }

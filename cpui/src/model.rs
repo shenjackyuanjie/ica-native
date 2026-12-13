@@ -1,5 +1,6 @@
 //! 两种数据来源共享的会话状态；演示数据从不写进连接模式。
 
+use crate::ica::{IcaCommand, types::message::Mention};
 use crate::{bridge::Bridge, composer, demo, history::History, shell::Shell};
 use chrono::Local;
 use std::sync::Arc;
@@ -31,6 +32,13 @@ pub struct Message {
     pub id: u64,
     pub remote_id: String,
     pub timestamp_ms: i64,
+    pub sender_id: i64,
+    pub role: String,
+    pub title: String,
+    pub mentions: Vec<Mention>,
+    pub forward: Option<crate::forward::Card>,
+    pub hidden: bool,
+    pub downloads: Vec<crate::ica::types::files::MessageFile>,
     pub author: String,
     /// 自己的气泡显示“我”；协议引用仍使用原始发言人名。
     pub reply_author: Option<String>,
@@ -54,6 +62,7 @@ impl Message {
         Self {
             id: self.id,
             remote_id: self.remote_id.clone(),
+            sender_id: self.sender_id,
             author: self.author.clone(),
             text: self.text.clone(),
             images: vec![Picture::default(); self.images.len()],
@@ -77,6 +86,11 @@ pub struct Room {
     pub unread: usize,
     pub pinned: bool,
     pub muted: bool,
+    pub hidden: bool,
+    pub manual_unread: bool,
+    pub activity_ms: i64,
+    pub counted_through_ms: i64,
+    pub read_through_ms: i64,
     pub priority: u8,
     pub at_me: bool,
     pub at_all: bool,
@@ -103,6 +117,9 @@ pub struct Chat {
     pub viewer: crate::viewer::Viewer,
     pub windows: crate::windows::Windows,
     pub preferences: crate::preferences::Preferences,
+    pub favorites: composer::Favorites,
+    pub directory: crate::directory::Directory,
+    pub forward: crate::forward::Forward,
     pub groups: crate::groups::Groups,
     pub group_editor: crate::group_editor::GroupEditor,
     pub bridge: Option<Bridge>,
@@ -146,9 +163,41 @@ impl Chat {
             viewer: Default::default(),
             windows: Default::default(),
             preferences: Default::default(),
+            favorites: Default::default(),
+            directory: Default::default(),
+            forward: Default::default(),
             groups: Default::default(),
             group_editor: Default::default(),
             bridge: None,
+        }
+    }
+
+    /// 协议层先完成身份、房间和消息更新，再交给各功能消费，避免回调借用桥接通道。
+    pub fn route_updates(&mut self) {
+        use crate::bridge::Update;
+        let Some(bridge) = &mut self.bridge else {
+            return;
+        };
+        for update in std::mem::take(&mut bridge.updates) {
+            match update {
+                Update::Event(account, event) => {
+                    crate::directory::event(self, account, &event);
+                    crate::shell::event(self, account, &event);
+                    crate::forward::event(self, account, &event);
+                }
+                Update::Reset(account, removed) => {
+                    self.directory.reset(account);
+                    self.forward.disconnect(account);
+                    if removed {
+                        self.favorites.remove_account(account);
+                    }
+                }
+                Update::Incoming(_, id) => {
+                    if let Some(index) = self.rooms.iter().position(|r| r.id == id) {
+                        crate::preferences::incoming(self, index);
+                    }
+                }
+            }
         }
     }
 
@@ -161,9 +210,98 @@ impl Chat {
     }
 
     pub fn select(&mut self, index: usize) {
+        if index >= self.rooms.len() {
+            return;
+        }
         self.selected = index;
+        self.rooms[index].manual_unread = false;
         self.focus_composer = true;
         self.fetch(index, false);
+    }
+
+    pub fn dispatch(
+        &self,
+        index: usize,
+        make: impl FnOnce(i64) -> IcaCommand,
+    ) -> Result<(), &'static str> {
+        let room = self.rooms.get(index).ok_or("会话已失效")?;
+        let bridge = self.bridge.as_ref().ok_or("离线演示不连接 Bridge")?;
+        if !bridge.can_dispatch(room) {
+            return Err("账号或会话不可用");
+        }
+        bridge.dispatch_account(room.account, make(room.remote_id))
+    }
+
+    pub fn dispatch_account(
+        &self,
+        account: usize,
+        command: IcaCommand,
+    ) -> Result<(), &'static str> {
+        self.bridge
+            .as_ref()
+            .ok_or("离线演示不连接 Bridge")?
+            .dispatch_account(account, command)
+    }
+
+    pub fn account_uid(&self, account: usize) -> Option<i64> {
+        match &self.bridge {
+            Some(bridge) => bridge.account_uid(account),
+            None => (account == 0 && !self.rooms.is_empty()).then_some(10001),
+        }
+    }
+
+    pub fn accounts(&self) -> Vec<usize> {
+        if let Some(bridge) = &self.bridge {
+            return bridge.accounts();
+        }
+        let mut accounts: Vec<_> = self.rooms.iter().map(|r| r.account).collect();
+        accounts.sort_unstable();
+        accounts.dedup();
+        accounts
+    }
+
+    pub fn open_room(
+        &mut self,
+        account: usize,
+        remote_id: i64,
+        name: String,
+    ) -> Result<usize, &'static str> {
+        if remote_id == 0 {
+            return Err("会话编号无效");
+        }
+        let index = if let Some(i) = self
+            .rooms
+            .iter()
+            .position(|r| r.account == account && r.remote_id == remote_id)
+        {
+            i
+        } else {
+            let id = if let Some(bridge) = &mut self.bridge {
+                bridge.local_room_id(account, remote_id)?
+            } else {
+                if !self.rooms.iter().any(|r| r.account == account) {
+                    return Err("账号不可用");
+                }
+                self.rooms.iter().map(|r| r.id).max().unwrap_or(0) + 1
+            };
+            let avatar = name.chars().take(1).collect();
+            self.rooms.push(Room {
+                id,
+                account,
+                remote_id,
+                name,
+                avatar,
+                group: remote_id < 0,
+                color: 0x4760D9,
+                priority: 3,
+                has_older: self.bridge.is_some(),
+                ..Default::default()
+            });
+            self.rooms.len() - 1
+        };
+        self.rooms[index].hidden = false;
+        self.select(index);
+        Ok(index)
     }
 
     pub fn fetch(&mut self, index: usize, older: bool) {
@@ -206,7 +344,9 @@ impl Chat {
         if self.bridge.is_none() {
             let room = self.room_mut();
             room.messages.push(demo::incoming(room));
+            room.activity_ms = room.messages.last().map_or(0, |m| m.timestamp_ms);
             room.unread += 1;
+            crate::preferences::incoming(self, self.selected);
         }
     }
 
@@ -231,6 +371,7 @@ impl Chat {
             message.timestamp_ms = now.timestamp_millis();
             message.time = now.format("%H:%M").to_string();
             message.mine = true;
+            message.sender_id = 10001;
             message.color = 0x4760D9;
             message.author = "我".into();
             message.avatar = "我".into();
@@ -246,6 +387,7 @@ impl Chat {
                     body.chars().take(80).collect::<String>()
                 )
             });
+            room.activity_ms = message.timestamp_ms;
             room.messages.push(message);
         }
         room.reply = None;

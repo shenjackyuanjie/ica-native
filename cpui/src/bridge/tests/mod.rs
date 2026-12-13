@@ -141,6 +141,36 @@ fn queued_groups_bind_to_confirmed_account_not_a_same_numbered_room() {
 }
 
 #[test]
+fn first_message_keeps_its_room_and_unread_across_out_of_order_updates() {
+    let mut f = Fixture::new();
+    f.chat.select(1);
+    let arrival = |name: &str, t: i64| {
+        let mut m = wire(name, t);
+        m["senderId"] = json!(3);
+        json!([{"roomId":-9,"message":m}])
+    };
+    let snapshot = |n: i64| {
+        json!({"roomId":-9,"roomName":"新群","index":0,"priority":3,
+        "unreadCount":n,"utime":1_700_000_000_000_i64+n*1000,"lastMessage":{}})
+    };
+    f.emit(2, "addMessage", arrival("首条", 1));
+    let first = f.chat.groups.visible(2, &f.chat.rooms, "", false)[0];
+    let id = f.chat.rooms[first].id;
+    assert_eq!(f.chat.rooms[first].remote_id, -9);
+    f.chat.rooms[first].draft.text = "留给新群".into();
+    f.emit(2, "updateRoom", json!([snapshot(2)]));
+    f.emit(2, "addMessage", arrival("第二条", 2));
+    assert_eq!(f.chat.rooms[first].unread, 2);
+    f.emit(2, "syncRead", json!([-9]));
+    // 当前房间被服务端移除；应回同一账号，不能切到另一个账号的同号会话。
+    f.emit(2, "setAllRooms", json!([[snapshot(2)]]));
+    let current = f.chat.room();
+    assert_eq!((current.id, current.account, current.unread), (id, 2, 0));
+    assert_eq!(current.messages[0].remote_id, "首条");
+    assert_eq!(current.draft.text, "留给新群");
+}
+
+#[test]
 fn same_room_and_message_ids_stay_separate_across_accounts_and_page_overlap() {
     let mut f = Fixture::new();
     assert_ne!(f.chat.rooms[0].id, f.chat.rooms[1].id);
@@ -170,6 +200,13 @@ fn same_room_and_message_ids_stay_separate_across_accounts_and_page_overlap() {
         matches!(f.second.try_recv(), Ok(IcaCommand::FetchOlderMessages {room_id:-7,before_time:1_700_000_001_000,before_id}) if before_id=="甲")
     );
     assert!(f.second.try_recv().is_err());
+    // 其他设备同步的首屏不能消费本地尚在等待中的前插请求。
+    f.emit(
+        2,
+        "setMessages",
+        json!([{"roomId":-7, "messages":[wire("共享",2)]}]),
+    );
+    assert!(f.chat.room().loading);
     f.emit(
         2,
         "appendOlderMessages",
