@@ -1,4 +1,5 @@
 use super::{Alerts, Chat, DIALOG, Density, Display, Font, Language, SendKey, Settings, Zoom};
+use crate::shell::AvatarShape;
 use cpui::{IconName, Shortcut, Ui};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -128,10 +129,23 @@ impl Editor {
         ui.switch(&mut s.hide_previews, tr.preferences_hide_previews);
         ui.text(tr.preferences_hide_previews_hint).muted().text_sm();
         ui.switch(&mut s.hide_images, tr.preferences_hide_images);
-        let mut avatars = !s.hide_avatars;
-        if ui.switch(&mut avatars, tr.preferences_avatars).changed() {
-            s.hide_avatars = !avatars;
-        }
+        ui.row().w_fill().gap(8).items_center().children(|ui| {
+            let mut avatars = !s.hide_avatars;
+            if ui.switch(&mut avatars, tr.preferences_avatars).changed() {
+                s.hide_avatars = !avatars;
+            }
+            ui.spacer();
+            ui.select(
+                &mut s.reading.avatar_shape,
+                &[
+                    (AvatarShape::Circle, tr.preferences_avatar_circle),
+                    (AvatarShape::Rounded, tr.preferences_avatar_rounded),
+                ],
+            )
+            .w(144)
+            .aria_label(tr.preferences_avatar_shape)
+            .tooltip(tr.preferences_avatar_shape);
+        });
         if self.connected {
             ui.text(tr.preferences_avatars_hint).muted().text_sm();
         }

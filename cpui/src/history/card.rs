@@ -9,7 +9,7 @@ use super::{
 use crate::{
     model::Message,
     preferences::{Density, Reading},
-    shell::avatar_image,
+    shell::AvatarShape,
 };
 
 pub struct Options {
@@ -115,7 +115,14 @@ pub fn show(
                 return;
             }
             if !compact && !msg.mine {
-                sender(ui, &mut actions, avatar.clone(), size, joined);
+                sender(
+                    ui,
+                    &mut actions,
+                    avatar.clone(),
+                    size,
+                    joined,
+                    reading.avatar_shape,
+                );
             }
             if joined && msg.mine {
                 actions.more(ui);
@@ -143,7 +150,7 @@ pub fn show(
                 actions.more(ui);
             }
             if !compact && msg.mine {
-                sender(ui, &mut actions, avatar, size, joined);
+                sender(ui, &mut actions, avatar, size, joined, reading.avatar_shape);
             }
         });
     actions.pending
@@ -246,6 +253,7 @@ fn sender(
     image: Option<Bitmap>,
     size: f32,
     joined: bool,
+    shape: AvatarShape,
 ) {
     if joined {
         ui.row().w(size).h(1).children(|_| ());
@@ -253,7 +261,7 @@ fn sender(
     }
     let msg = actions.message;
     let (_, avatar) = ui.row().size(size, size).children_with_response(|ui| {
-        avatar_image(ui, &msg.avatar, msg.color, size, image);
+        shape.show(ui, &msg.avatar, msg.color, size, image.as_ref());
     });
     if actions.member() {
         ui.tooltip(&avatar, "查看成员资料");

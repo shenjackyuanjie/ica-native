@@ -1,6 +1,8 @@
 //! 会话导航、窗口分栏和全局外观。
 
 mod actions;
+mod avatar;
+pub use avatar::{AvatarShape, contact_avatar, room_avatar};
 mod manage;
 mod palette;
 mod rail;
@@ -10,7 +12,7 @@ pub use actions::{event, mark_read, options};
 #[path = "shell/tests/shell.rs"]
 mod tests;
 
-use cpui::{Color, Gradient, IconName, Key, Shortcut, Theme, Ui};
+use cpui::{IconName, Key, Shortcut, Theme, Ui};
 pub use palette::{ChatColors, ica_theme, theme};
 
 use crate::groups::Filter;
@@ -26,38 +28,6 @@ pub struct Shell {
     reveal: bool,
     pub list_open: bool,
     removing: Option<(usize, i64, i64)>,
-}
-
-pub fn avatar_image(
-    ui: &mut Ui<'_>,
-    label: &str,
-    color: u32,
-    size: f32,
-    bitmap: Option<cpui::Bitmap>,
-) {
-    if let Some(image) = bitmap {
-        ui.avatar(label).image(&image).size(size);
-    } else {
-        avatar(ui, label, color, size);
-    }
-}
-
-pub fn avatar(ui: &mut Ui<'_>, label: &str, color: u32, size: f32) {
-    let t = ui.theme();
-    let ink = Color::hex(color);
-    let start = t.surface.mix(ink, if t.is_dark() { 0.45 } else { 0.24 });
-    let end = t.surface.mix(ink, if t.is_dark() { 0.24 } else { 0.11 });
-    ui.row()
-        .size(size, size)
-        .center()
-        .rounded(size * 0.35)
-        .bg_gradient(Gradient::linear(135.0, start, end))
-        .children(|ui| {
-            ui.text(label.chars().next().unwrap_or('·'))
-                .text_size(size * 0.44)
-                .font_semibold()
-                .text_color(t.foreground.mix(ink, 0.46));
-        });
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
@@ -399,19 +369,6 @@ fn navigate(ui: &mut Ui<'_>, chat: &mut Chat) {
     }
     chat.shell.reveal = true;
     actions::apply(ui, chat, target, Action::Open);
-}
-
-pub fn room_avatar(ui: &mut Ui<'_>, chat: &Chat, room: &Room, size: f32) {
-    let image = if chat
-        .bridge
-        .as_ref()
-        .is_none_or(|bridge| bridge.can_dispatch(room))
-    {
-        chat.avatar(room.account, room.remote_id, room.group)
-    } else {
-        None
-    };
-    avatar_image(ui, &room.avatar, room.color, size, image);
 }
 
 fn counter(ui: &mut Ui<'_>, count: usize, muted: bool) {
