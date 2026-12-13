@@ -23,7 +23,7 @@ translations! {
     preferences_hide_previews_hint: ["会话列表不显示消息和草稿正文。", "聊天列表不顯示訊息和草稿內容。", "The chat list hides message and draft text.", "チャット一覧にメッセージ本文と下書きを表示しません。", "채팅 목록에 메시지와 임시 저장 본문을 표시하지 않습니다."],
     preferences_hide_images: ["隐藏聊天图片", "隱藏聊天圖片", "Hide chat images", "チャット画像を隠す", "채팅 이미지 숨기기"],
     preferences_avatars: ["加载可见头像", "載入可見頭像", "Load visible avatars", "表示中のアバターを読み込む", "보이는 프로필 사진 불러오기"],
-    preferences_avatars_hint: ["仅本次运行。向 QQ 官方服务请求用户和群头像，关闭后清空缓存。", "僅限本次執行。向 QQ 官方服務請求使用者和群組頭像，關閉後清空快取。", "Fetch user and group avatars from QQ for this session. Turning this off clears the cache.", "今回の実行のみ。QQ 公式サービスからユーザーとグループのアバターを取得し、オフにするとキャッシュを消去します。", "이번 실행에만 적용됩니다. QQ 공식 서비스에서 사용자 및 그룹 프로필 사진을 요청하며, 끄면 캐시를 비웁니다."],
+    preferences_avatars_hint: ["向 QQ 官方服务加载用户和群头像。关闭后清空内存缓存并记住选择。", "向 QQ 官方服務載入使用者和群組頭像。關閉後清除記憶體快取並記住選擇。", "Load user and group avatars from QQ. Turning this off clears the memory cache and saves your choice.", "QQ からユーザーとグループの画像を取得します。オフにするとキャッシュを消去し、設定を保存します。", "QQ에서 사용자와 그룹 프로필 사진을 가져옵니다. 끄면 메모리 캐시를 비우고 설정을 저장합니다."],
 
     // 偏好设置：外观页
     preferences_theme: ["主题", "主題", "Theme", "テーマ", "테마"],

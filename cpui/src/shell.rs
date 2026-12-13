@@ -402,10 +402,15 @@ fn navigate(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 pub fn room_avatar(ui: &mut Ui<'_>, chat: &Chat, room: &Room, size: f32) {
-    let image = chat
+    let image = if chat
         .bridge
         .as_ref()
-        .and_then(|bridge| bridge.avatar(room, None));
+        .is_none_or(|bridge| bridge.can_dispatch(room))
+    {
+        chat.avatar(room.account, room.remote_id, room.group)
+    } else {
+        None
+    };
     avatar_image(ui, &room.avatar, room.color, size, image);
 }
 

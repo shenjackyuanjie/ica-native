@@ -179,13 +179,21 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         && continues(&room.messages[index - 1], message);
                     let avatar = if reading.density == Density::Comfortable
                         && !joined
+                        && !chat.preferences.hide_avatars
                         && !message.system
                         && !message.hidden
                         && message.sender_id > 0
-                    {
-                        chat.bridge
+                        && chat
+                            .bridge
                             .as_ref()
-                            .and_then(|bridge| bridge.avatar(room, Some(message.sender_id)))
+                            .is_none_or(|bridge| bridge.can_dispatch(room))
+                    {
+                        crate::media::avatars::lookup(
+                            chat.bridge.as_ref(),
+                            room.account,
+                            message.sender_id,
+                            false,
+                        )
                     } else {
                         None
                     };

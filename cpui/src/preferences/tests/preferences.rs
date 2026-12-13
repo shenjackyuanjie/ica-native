@@ -319,3 +319,47 @@ fn grouped_plain_messages_keep_individual_actions_and_display_only_spacing() {
     let out = h.click(Role::MenuItem, "复制文本");
     assert_eq!(out.clipboard.as_deref(), Some("第2条CPUI消息"));
 }
+
+#[test]
+fn avatar_opt_out_survives_restart_and_does_not_disable_demo_pictures() {
+    let dir = isolated_dir("avatars");
+    let start = || {
+        let (bridge, _rx) = Bridge::simulated(1);
+        let mut chat = Chat::new(Some(bridge));
+        chat.rooms[0].account = 1;
+        storage::bind(&mut chat, Some(dir.clone()), true);
+        Harness::with(
+            Setup::new().size(920, 760),
+            App {
+                chat,
+                ..Default::default()
+            },
+        )
+    };
+    let mut h = start();
+    assert!(h.app.chat.bridge.as_ref().unwrap().avatars.enabled());
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    h.click(Role::Switch, "加载可见头像");
+    h.click(Role::Button, "完成");
+    assert!(!start().app.chat.bridge.as_ref().unwrap().avatars.enabled());
+    let mut demo = Chat::default();
+    storage::bind(&mut demo, Some(dir.clone()), false);
+    let room = demo.room();
+    let group = demo
+        .avatar(room.account, room.remote_id, room.group)
+        .unwrap();
+    let sender = demo
+        .avatar(room.account, room.messages[0].sender_id, false)
+        .unwrap();
+    let direct = demo
+        .rooms
+        .iter()
+        .find(|r| !r.group && r.name == room.messages[0].author)
+        .unwrap();
+    assert!(
+        group != sender && demo.avatar(direct.account, direct.remote_id, false) == Some(sender)
+    );
+    fs::remove_file(dir.join("bridge.json")).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

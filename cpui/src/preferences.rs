@@ -19,6 +19,7 @@ const DIALOG: &str = "preferences";
 pub struct Preferences {
     pub hide_previews: bool,
     pub hide_images: bool,
+    pub hide_avatars: bool,
     reading: Reading,
     pub download_dir: String,
     pub auto_detect_file_type: bool,
@@ -38,6 +39,7 @@ impl Default for Preferences {
         Self {
             hide_previews: false,
             hide_images: false,
+            hide_avatars: false,
             reading: Reading::default(),
             download_dir: String::new(),
             auto_detect_file_type: true,
@@ -54,7 +56,7 @@ impl Default for Preferences {
     }
 }
 
-// 明确列出可落盘字段，避免保存会话、Bridge 状态或头像服务授权。
+// 明确列出可落盘字段，避免保存会话、Bridge 状态或头像内容。
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
@@ -66,6 +68,8 @@ struct Settings {
     reading: Reading,
     hide_previews: bool,
     hide_images: bool,
+    #[serde(default)]
+    hide_avatars: bool,
     hide_rail: bool,
     hide_badges: bool,
     alerts: Alerts,
@@ -291,6 +295,7 @@ impl Settings {
             reading: p.reading,
             hide_previews: p.hide_previews,
             hide_images: p.hide_images,
+            hide_avatars: p.hide_avatars,
             hide_rail: chat.groups.disable_chat_group || chat.groups.hide_chat_group_sidebar,
             hide_badges: chat.groups.disable_chat_group_dot,
             alerts: p.alerts,
@@ -307,6 +312,10 @@ impl Settings {
         p.reading = self.reading;
         p.hide_previews = self.hide_previews;
         p.hide_images = self.hide_images;
+        p.hide_avatars = self.hide_avatars;
+        if let Some(bridge) = &chat.bridge {
+            bridge.avatars.set_enabled(!self.hide_avatars);
+        }
         if !self.hide_rail {
             chat.groups.disable_chat_group = false;
         }

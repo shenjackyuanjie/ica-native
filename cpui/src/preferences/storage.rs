@@ -58,7 +58,14 @@ pub fn bind(chat: &mut Chat, dir: Option<PathBuf>, connected: bool) {
             store.path = path;
             store.previous = settings;
         }
-        Err(error) => store.warning = Some(error),
+        Err(error) => {
+            // 无法确认是否已关闭头像时，不自动向 QQ 发起请求。
+            if connected && let Some(bridge) = &chat.bridge {
+                bridge.avatars.set_enabled(false);
+                chat.preferences.hide_avatars = true;
+            }
+            store.warning = Some(error);
+        }
     }
     store.observed = Settings::current(chat);
     chat.preferences.store = store;
