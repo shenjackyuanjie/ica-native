@@ -1,5 +1,6 @@
 use crate::App;
-use crate::model::Room;
+use crate::ica::IcaCommand;
+use crate::model::{Chat, Message, Room};
 use cpui::{Key, Shortcut};
 use cpui_test::{Harness, Role, Setup};
 
@@ -101,4 +102,153 @@ fn removal_rechecks_identity_and_draft_after_confirmation() {
     h.click(Role::Button, "确认移除");
     assert_eq!(h.app.chat.rooms.len(), 1);
     assert_eq!(h.app.chat.room().name, "保留");
+}
+
+#[test]
+fn previews_decode_mention_markup_before_truncating() {
+    let text = format!(
+        "{}<IcaAt qq=23>@小明&amp;</IcaAt>看 <IcalinguaAt qq=24>%40C</IcalinguaAt>",
+        "前".repeat(78)
+    );
+    let preview = super::preview::excerpt(&text);
+    assert_eq!(preview.chars().count(), 80);
+    assert!(preview.ends_with("@小"), "{preview}");
+    assert!(
+        !preview.contains('<') && !preview.contains("IcaAt"),
+        "{preview}"
+    );
+}
+
+#[test]
+fn snapshot_previews_decode_group_mentions_before_history_arrives() {
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "读书".into(),
+        group: true,
+        snapshot: Some(Box::new(Message {
+            author: "林栀".into(),
+            avatar: "林".into(),
+            sender_id: 7,
+            time: "12:30".into(),
+            text: "<IcaAt qq=7>@小明&amp;</IcaAt>见".into(),
+            ..Default::default()
+        })),
+        ..Room::default()
+    }];
+    let h = Harness::with(Setup::new().size(920, 600), app);
+    assert!(h.find(Role::Label, "林栀：@小明&见").is_some());
+}
+
+#[test]
+fn hidden_messages_keep_the_sender_and_body_out_of_the_list() {
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "读书".into(),
+        group: true,
+        messages: vec![Message {
+            author: "林栀".into(),
+            avatar: "林".into(),
+            sender_id: 7,
+            time: "12:30".into(),
+            text: "消息已隐藏".into(),
+            hidden: true,
+            ..Default::default()
+        }],
+        ..Room::default()
+    }];
+    let h = Harness::with(Setup::new().size(920, 600), app);
+    let labels: Vec<_> = h
+        .all(Role::Label)
+        .iter()
+        .filter_map(|label| label.name().map(str::to_owned))
+        .collect();
+    assert!(
+        labels.iter().any(|label| label == "消息已隐藏"),
+        "{labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|label| label.contains("林栀")),
+        "{labels:?}"
+    );
+}
+
+#[test]
+fn offline_single_account_menu_omits_online_status_and_keeps_the_room() {
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        account: 0,
+        name: "唯一".into(),
+        remote_id: 1,
+        ..Room::default()
+    }];
+    app.chat.selected = 0;
+    let mut h = Harness::with(Setup::new().size(920, 600), app);
+    h.click(Role::Button, "账号菜单");
+    assert!(h.find(Role::MenuItem, "在线状态").is_none());
+    assert!(h.find(Role::MenuItem, "隐身").is_none());
+    assert_eq!(h.app.chat.room().id, 1);
+}
+
+#[test]
+fn online_status_is_sent_only_after_the_user_picks_one() {
+    let (bridge, mut commands) = crate::bridge::Bridge::simulated(1);
+    bridge.inject(crate::ica::BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        serde_json::json!([{"uin": 1, "online": true}]),
+    ));
+    let mut chat = Chat::new(Some(bridge));
+    for _ in 0..200 {
+        if chat
+            .bridge
+            .as_ref()
+            .is_some_and(|bridge| !bridge.accounts().is_empty())
+        {
+            break;
+        }
+        pump(&mut chat);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        chat.bridge
+            .as_ref()
+            .is_some_and(|bridge| !bridge.accounts().is_empty()),
+        "内存会话未就绪"
+    );
+    chat.rooms = vec![Room {
+        id: 1,
+        account: 1,
+        name: "唯一".into(),
+        remote_id: -1,
+        ..Room::default()
+    }];
+    chat.selected = 0;
+    let mut h = Harness::with(
+        Setup::new().size(920, 600),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.click(Role::Button, "账号菜单");
+    // 打开菜单不发送，必须先由用户点选状态。
+    assert!(commands[0].try_recv().is_err());
+    h.click(Role::MenuItem, "在线状态");
+    h.click(Role::MenuItem, "隐身");
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SetOnlineStatus(41))
+    ));
+}
+
+fn pump(chat: &mut Chat) {
+    chat.bridge.as_mut().unwrap().poll(
+        &mut chat.rooms,
+        &mut chat.selected,
+        &mut chat.status,
+        &mut chat.groups,
+    );
 }

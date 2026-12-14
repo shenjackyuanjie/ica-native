@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::Message;
+use crate::model::{Message, Picture};
 use tokio::sync::mpsc;
 
 fn room(account: usize) -> Room {
@@ -228,6 +228,46 @@ fn original_retry_keeps_preview_then_replaces_its_cache_entry() {
     assert_eq!(pic.bytes.as_deref(), Some([8, 9].as_slice()));
     assert_eq!(loader.cached.len(), 1);
     assert_eq!(loader.cached[0].1, 2);
+}
+
+#[test]
+fn cache_eviction_keeps_the_cap_and_waits_for_a_click() {
+    // 上限是硬约束，超出就淘汰。被淘汰的图片留一条标记，自动加载不会立刻把它下回来，
+    // 否则可见图片多到装不下时会形成"淘汰 → 再请求"的循环。
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut loader = Loader::default();
+    let mut rooms = [room(1)];
+    let remote = rooms[0].messages[0].images[0].remote.clone().unwrap();
+    rooms[0].messages[0].images = (0..41)
+        .map(|_| Picture {
+            remote: Some(remote.clone()),
+            ..Default::default()
+        })
+        .collect();
+    for index in 0..40 {
+        click(&mut loader, &rt, &mut rooms[0], index).unwrap();
+        deliver(
+            &mut loader.pending[0],
+            Ok((Arc::from([index as u8]), Quality::Original)),
+        );
+        loader.poll(&mut rooms);
+        // 取消的任务要等运行时回收后才归还并发名额。
+        rt.block_on(tokio::task::yield_now());
+    }
+    assert_eq!(loader.cached.len(), CACHE_IMAGES);
+    {
+        let pics = &rooms[0].messages[0].images;
+        assert!(pics[0].bytes.is_none());
+        assert_eq!(pics[0].error, Some(EVICTED));
+        assert!(pics[40].error.is_none());
+    }
+    // 点按重试会清掉标记并重新请求。
+    click(&mut loader, &rt, &mut rooms[0], 0).unwrap();
+    let pic = &rooms[0].messages[0].images[0];
+    assert!(pic.loading && pic.error.is_none());
+    loader.cancel(1, &mut rooms);
 }
 
 #[test]

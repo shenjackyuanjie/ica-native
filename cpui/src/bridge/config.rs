@@ -31,7 +31,11 @@ pub fn group_key(endpoint: &[u8; 32], identity: i64) -> String {
 
 #[derive(Deserialize)]
 pub struct IcaBridge {
+    /// 路由只看内部序号，展示名允许重复。
+    #[serde(skip)]
     pub name: String,
+    #[serde(default, rename = "name")]
+    pub label: String,
     pub url: String,
     pub private_key: String,
     #[serde(default = "enabled")]
@@ -70,6 +74,18 @@ pub fn parse(source: &str) -> Result<Config, &'static str> {
         }
         // 原 run_bridge 会把空名称回退为 URL。改用不泄漏地址且不会重名的内部键。
         bridge.name = (bridges.len() + 1).to_string();
+        bridge.label = if bridge.label.contains("://") {
+            String::new()
+        } else {
+            bridge
+                .label
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(18)
+                .collect()
+        };
         bridges.push(bridge);
     }
     if bridges.is_empty() {

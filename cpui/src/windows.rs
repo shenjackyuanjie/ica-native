@@ -141,11 +141,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 }
             });
         if chat.bridge.is_some() {
-            ui.text(&chat.status)
-                .text_sm()
+            ui.row()
+                .w_fill()
                 .muted()
-                .truncate()
-                .tooltip(&chat.status);
+                .gap(8)
+                .px(16)
+                .children(|ui| shell::status_line(ui, chat, index));
         }
         conversation(ui, chat, index);
     });

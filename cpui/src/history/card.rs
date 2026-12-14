@@ -84,6 +84,8 @@ pub fn show(
         };
     let compact = reading.density.compact();
     let plain = reading.density.text_only();
+    // 气泡布局本来就把自己的消息放右边；纯文本布局由偏好决定，默认也靠右。
+    let right = msg.mine && (!plain || !reading.left_align_self);
     let narrow = width < 480.0 || compact;
     let inset = if narrow { 10.0 } else { 22.0 };
     let size = if narrow { 30.0 } else { 36.0 };
@@ -103,11 +105,16 @@ pub fn show(
     ui.row()
         .w_fill()
         .px(inset)
-        .pt(if joined { 1 } else { padding + extra })
-        .pb(padding)
+        // 留白主要放在新发言组之前，连发气泡间只留一条窄缝。
+        .pt(if joined {
+            1
+        } else {
+            padding * 2 - padding.min(3) + extra
+        })
+        .pb(padding.min(3))
         .gap(if plain { 7 } else { 10 })
         .items_start()
-        .when(msg.mine && !plain, |row| row.justify_end())
+        .when(right, |row| row.justify_end())
         .children(|ui| {
             actions.selection.checkbox(ui, msg);
             if plain {
@@ -188,7 +195,8 @@ fn sender(
         if avatar.clicked() {
             actions.pending = Some(Action::Profile(msg.sender_id));
         }
-        actions.context(ui, &avatar, None);
+        // 头像右键只给成员操作，正文和气泡仍用消息菜单。
+        actions.member_menu(ui, &avatar);
     }
 }
 
@@ -384,6 +392,12 @@ fn bubble(
                 message_text(ui, actions, reading);
             }
         });
+    if reading.merge
+        && msg.timestamp_ms > 0
+        && let Some(at) = chrono::DateTime::from_timestamp_millis(msg.timestamp_ms)
+    {
+        ui.tooltip(&card, at.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S"));
+    }
     actions.context(ui, &card, None);
 }
 

@@ -17,7 +17,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
     let room = &mut chat.rooms[index];
     let id = room.id;
     let face_key = ("faces", id);
-    let ready = room.draft.sendable();
+    let ready = room.draft.sendable()
+        && chat
+            .bridge
+            .as_ref()
+            .is_none_or(|bridge| bridge.can_dispatch(room));
     let mut send = false;
     let mut mode = chat.send_key;
     let mut focus = false;

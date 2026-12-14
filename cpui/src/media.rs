@@ -1,4 +1,5 @@
-//! 只响应显式点击。任务和缓存归属于原始消息中的一个图片槽，不依赖当前窗口。
+//! 可见的远程图片按需加载，必要时也能只响应点击。任务和缓存归属于原始消息中的
+//! 一个图片槽，不依赖当前窗口。
 
 pub mod avatars;
 pub mod motion;
@@ -24,6 +25,8 @@ const MAX_PENDING: usize = 3;
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
 const CACHE_IMAGES: usize = 32;
 const TIMEOUT: Duration = Duration::from_secs(35);
+// 命中缓存上限而释放的图片。留着这条标记，自动加载就不会立即把它再下回来。
+const EVICTED: &str = "图片已移出缓存";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Quality {
@@ -233,6 +236,9 @@ impl Loader {
             if let Some(pic) = target.find(rooms) {
                 pic.bytes = None;
                 pic.preview = None;
+                // 命中上限时必须释放，哪怕是正在看的图片。标记后自动加载不再重试，
+                // 由用户点按重新加载，避免"淘汰 → 立即再请求"的循环。
+                pic.error = Some(EVICTED);
             }
         }
     }

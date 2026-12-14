@@ -148,9 +148,9 @@ fn narrow_folder_edit_and_account_switch_keep_same_numbered_rooms_apart() {
     assert!(
         h.all(Role::Label).iter().any(|label| {
             let (x, y) = label.center();
-            label.name() == Some("4") && folder.contains(x, y)
+            label.name() == Some("1") && folder.contains(x, y)
         }),
-        "文件夹徽标只应统计当前账号的成员未读"
+        "同群四条消息只计一个会话，不叠加其他账号"
     );
     assert!(h.find(Role::Button, "北岸读书社").is_some());
     assert!(h.find(Role::Button, "写作笔记").is_none());
@@ -222,7 +222,7 @@ fn photo_chat() -> (Harness<App>, Vec<UnboundedReceiver<IcaCommand>>) {
 
 fn switch_account(h: &mut Harness<App>, account: usize) {
     h.click(Role::Button, "切换账号");
-    h.click(Role::MenuItem, &format!("账号 {account}"));
+    h.click(Role::MenuItem, &format!("[{account}] QQ {account}"));
     h.settle();
     assert_eq!(h.app.chat.room().account, account);
 }

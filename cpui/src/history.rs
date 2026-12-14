@@ -5,6 +5,8 @@ mod body;
 mod card;
 mod content;
 mod media;
+// 会话列表的单行摘要与正文共用同一套 @ 标记解析。
+pub use content::readable;
 #[cfg(test)]
 #[path = "history/tests/history.rs"]
 mod tests;
@@ -33,6 +35,9 @@ struct Position {
     page_starts: HashSet<u64>,
     jump: Option<Jump>,
     highlight: Option<(u64, Duration)>,
+    // 进入会话时的未读边界。只用于显示分隔线和用户主动跳转，不参与已读上报。
+    unread: Option<UnreadBoundary>,
+    opened: bool,
 }
 
 enum Jump {
@@ -40,7 +45,83 @@ enum Jump {
     Message(u64),
 }
 
+#[derive(Default)]
+struct UnreadBoundary {
+    count: usize,
+    tail_time: i64,
+    read_through: i64,
+    anchor: Option<u64>,
+    checked: Option<(usize, u64, u64)>,
+    jumped: bool,
+}
+
+impl UnreadBoundary {
+    /// 以列表下发的未读数和尾端时间为边界；没有未读时不创建边界。
+    fn opening(room: &Room) -> Option<Self> {
+        (room.unread > 0 && !room.manual_unread).then(|| Self {
+            count: room.unread,
+            tail_time: room.activity_ms.max(
+                room.messages
+                    .last()
+                    .map_or(0, |message| message.timestamp_ms),
+            ),
+            read_through: room.read_through_ms,
+            ..Self::default()
+        })
+    }
+
+    /// 优先使用已读水位，缺失时按未读数和尾端时间从后向前定位。
+    ///
+    /// 只读取已加载消息；找不到边界时保持未解析，等后续历史页到达后再试。
+    fn resolve(&mut self, messages: &[Message]) -> Option<u64> {
+        if let Some(id) = self.anchor {
+            return Some(id);
+        }
+        // 未读量大于本地历史时不要每帧重扫，等列表翻页或收到消息再定位。
+        let span = (messages.len(), messages.first()?.id, messages.last()?.id);
+        if self.checked == Some(span) {
+            return None;
+        }
+        self.checked = Some(span);
+        if self.read_through > 0
+            && let Some(message) = messages.iter().find(|message| {
+                !message.system
+                    && !message.hidden
+                    && !message.mine
+                    && message.timestamp_ms > self.read_through
+                    && message.timestamp_ms <= self.tail_time
+            })
+        {
+            self.anchor = Some(message.id);
+            return self.anchor;
+        }
+        let mut suffix = messages
+            .iter()
+            .rev()
+            .filter(|message| message.timestamp_ms <= self.tail_time)
+            .peekable();
+        // 尾端消息必须已加载，否则无法确认未读段确实在本地历史里。
+        if suffix
+            .peek()
+            .is_some_and(|message| message.timestamp_ms == self.tail_time)
+            && let Some(message) = suffix
+                .filter(|message| !message.system && !message.hidden && !message.mine)
+                .nth(self.count - 1)
+        {
+            self.anchor = Some(message.id);
+        }
+        self.anchor
+    }
+}
+
 impl History {
+    /// 切换会话时重建未读边界，不修改未读计数。
+    pub fn begin_room(&mut self, room: &Room) {
+        let position = self.positions.entry(room.id).or_default();
+        position.opened = true;
+        position.unread = UnreadBoundary::opening(room);
+    }
+
     pub fn jump_to_end(&mut self, room_id: i64) {
         self.positions.entry(room_id).or_default().jump = Some(Jump::End);
     }
@@ -51,9 +132,24 @@ impl History {
 }
 
 impl Position {
+    fn ensure_opening(&mut self, room: &Room) {
+        if self.opened {
+            return;
+        }
+        self.opened = true;
+        self.unread = UnreadBoundary::opening(room);
+    }
+
+    fn unread_anchor(&mut self, messages: &[Message]) -> Option<u64> {
+        self.unread
+            .as_mut()
+            .and_then(|boundary| boundary.resolve(messages))
+    }
+
     fn after_layout(&mut self, ui: &mut Ui<'_>, list: &Response, room: &Room) -> bool {
         // 只在检索跳转或重建列表时查找消息；日常滚动不扫描整个会话。
         let jump = self.jump.take();
+        let unread = self.unread.as_mut().filter(|u| !u.jumped);
         let target = match jump {
             Some(Jump::Message(id)) => Some((id, 0.0)),
             None if ui.scroll_metrics(list).is_none() => self.anchor,
@@ -63,6 +159,15 @@ impl Position {
             && let Some(index) = room.messages.iter().position(|m| m.id == id)
         {
             ui.set_top_row(list, index, offset);
+            return false;
+        }
+        // 只滚动到边界，不触发已读上报；默认贴底行为保持不变。
+        if let Some(boundary) = unread
+            && let Some(id) = boundary.anchor
+            && jump_unread_button(ui)
+        {
+            boundary.jumped = true;
+            self.jump = Some(Jump::Message(id));
             return false;
         }
         if matches!(jump, Some(Jump::End)) {
@@ -130,7 +235,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let mut load = false;
     let mut mark_read = false;
     let mut command = None;
-    let mut request = None;
+    let mut requests = media::Requests::default();
+    // 默认自动补图；偏好要求手动时只保留占位按钮，等用户点按。
+    let auto_images = !reading.manual_images;
     ui.key(("messages", room.id), |ui| {
         ui.column().fill().children(|ui| {
             if room.messages.is_empty() {
@@ -152,7 +259,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 _ => None,
             });
             let pos = history.positions.entry(room.id).or_default();
+            pos.ensure_opening(room);
             pos.page_starts.insert(room.messages[0].id);
+            let unread_anchor = pos.unread_anchor(&room.messages);
             let highlighted = pos.highlight(ui);
             let highlight = ui.theme().accent.alpha(0.15);
             let width = ui.available_width();
@@ -170,6 +279,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     let joined = reading.merge
                         && !page_start
                         && index > 0
+                        // 未读分隔线是一个新组的开始，不与更早的发言合并。
+                        && unread_anchor != Some(message.id)
                         && continues(&room.messages[index - 1], message);
                     let avatar = if reading.density == Density::Comfortable
                         && !joined
@@ -207,6 +318,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     }
                                 });
                             }
+                            if unread_anchor == Some(message.id) {
+                                unread_separator(ui);
+                            }
                             if let Some(action) = card::show(
                                 ui,
                                 card::Options {
@@ -228,7 +342,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                         room: room.id,
                                         message: message.id,
                                     },
-                                    request: &mut request,
+                                    requests: &mut requests,
+                                    auto: auto_images,
                                     images: &mut chat.thumbnails,
                                     viewer: &mut chat.viewer,
                                 },
@@ -256,8 +371,14 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if let Some((row, action)) = command {
         actions::handle(ui, chat, room_index, row, action);
     }
-    if let Some((message_id, slot)) = request {
+    if let Some((message_id, slot)) = requests.clicked {
         chat.load_picture(room_index, message_id, slot);
+    }
+    if !requests.auto.is_empty() {
+        // 同一行在一次布局里可能被测量多次，先归并再提交。
+        requests.auto.sort_unstable();
+        requests.auto.dedup();
+        media::auto_load(chat, room_index, &requests.auto);
     }
     if load {
         chat.load_older_at(room_index);
@@ -272,6 +393,29 @@ fn older(ui: &mut Ui<'_>, loading: bool) -> bool {
         .loading(loading)
         .disabled(loading)
         .clicked()
+}
+
+fn unread_separator(ui: &mut Ui<'_>) {
+    let accent = ui.theme().accent;
+    ui.row().w_fill().h(28).center().children(|ui| {
+        ui.text("以下为未读消息").text_sm().text_color(accent);
+    });
+}
+
+fn jump_unread_button(ui: &mut Ui<'_>) -> bool {
+    ui.row()
+        .absolute()
+        .right(18)
+        .top(12)
+        .rounded_md()
+        .shadow_md()
+        .children(|ui| {
+            ui.button("跳到首条未读")
+                .small()
+                .icon(IconName::ArrowUp)
+                .outline()
+                .clicked()
+        })
 }
 
 fn jump_button(ui: &mut Ui<'_>, unread: usize) -> bool {

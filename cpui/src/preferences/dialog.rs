@@ -126,6 +126,15 @@ impl Editor {
         if ui.switch(&mut badges, tr.preferences_show_badges).changed() {
             s.hide_badges = !badges;
         }
+        if badges {
+            ui.segmented(&mut s.count_messages)
+                .w_fill()
+                .aria_label(tr.preferences_badge_unit)
+                .children(|group| {
+                    group.item(false, tr.preferences_badge_rooms);
+                    group.item(true, tr.preferences_badge_messages);
+                });
+        }
         ui.switch(&mut s.hide_previews, tr.preferences_hide_previews);
         ui.text(tr.preferences_hide_previews_hint).muted().text_sm();
         ui.switch(&mut s.hide_images, tr.preferences_hide_images);
@@ -146,6 +155,10 @@ impl Editor {
             .aria_label(tr.preferences_avatar_shape)
             .tooltip(tr.preferences_avatar_shape);
         });
+        let mut speaker = !s.reading.hide_speaker_avatar;
+        if ui.switch(&mut speaker, tr.preferences_speaker).changed() {
+            s.reading.hide_speaker_avatar = !speaker;
+        }
         if self.connected {
             ui.text(tr.preferences_avatars_hint).muted().text_sm();
         }
@@ -286,6 +299,10 @@ impl Editor {
                     }
                 });
         }
+        let mut right = !r.left_align_self;
+        if ui.switch(&mut right, tr.preferences_own_right).changed() {
+            r.left_align_self = !right;
+        }
         ui.switch(&mut r.merge, tr.preferences_merge)
             .tooltip(tr.preferences_merge_hint);
         ui.row().w_fill().items_center().gap(8).children(|ui| {
@@ -348,6 +365,13 @@ impl Editor {
         if s.alerts != Alerts::Off {
             ui.switch(&mut s.quiet_nights, tr.preferences_quiet_nights);
             ui.text(tr.preferences_quiet_nights_hint).muted().text_sm();
+        }
+        let mut automatic = !s.reading.manual_images;
+        if ui
+            .switch(&mut automatic, tr.preferences_auto_images)
+            .changed()
+        {
+            s.reading.manual_images = !automatic;
         }
         let mut thumbnails = !s.reading.original_images;
         if ui

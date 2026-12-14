@@ -86,6 +86,7 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
 
     h.click(Role::Button, "偏好设置");
     h.settle();
+    h.click(Role::RadioButton, "未读消息数");
     h.click(Role::RadioButton, "外观");
     h.click(Role::RadioButton, "深色");
     h.click(Role::RadioButton, "紧凑");
@@ -95,6 +96,7 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     let mut restarted = start(false);
     assert!(restarted.ctx.theme().is_dark());
     assert!(restarted.app.chat.preferences.reading().density.compact());
+    assert!(restarted.app.chat.groups.count_messages);
     restarted.click(Role::MultilineTextInput, "消息输入框");
     restarted.type_text("试写");
     restarted.key(Key::Enter);
@@ -299,7 +301,6 @@ fn grouped_plain_messages_keep_individual_actions_and_display_only_spacing() {
     h.settle();
     h.click(Role::RadioButton, "外观");
     h.click(Role::RadioButton, "纯文本");
-    h.click(Role::Switch, "合并连续消息");
     h.click(Role::RadioButton, "消息");
     h.click(Role::Switch, "高亮可点击的网页链接");
     h.click(Role::Switch, "中英文、数字间自动加空格");
@@ -318,6 +319,19 @@ fn grouped_plain_messages_keep_individual_actions_and_display_only_spacing() {
     h.settle();
     let out = h.click(Role::MenuItem, "复制文本");
     assert_eq!(out.clipboard.as_deref(), Some("第2条CPUI消息"));
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    h.click(Role::RadioButton, "外观");
+    h.click(Role::Switch, "合并连续消息");
+    h.click(Role::Button, "完成");
+    h.settle();
+    assert_eq!(
+        h.all(Role::Label)
+            .iter()
+            .filter(|e| e.name() == Some("同名成员"))
+            .count(),
+        3
+    );
 }
 
 #[test]
@@ -382,6 +396,34 @@ fn avatar_opt_out_survives_restart_and_does_not_disable_demo_pictures() {
 }
 
 #[test]
+fn own_text_keeps_its_time_column_and_wraps_in_a_narrow_window() {
+    for density in [super::Density::Plain, super::Density::Qq2008] {
+        let mut app = App::default();
+        app.chat.preferences.reading.density = density;
+        let long = "很长的一段话".repeat(12);
+        app.chat.room_mut().messages = [("短句", "12:01"), (long.as_str(), "12:02")]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (text, time))| Message {
+                id: i as u64 + 1,
+                author: "我".into(),
+                text: text.into(),
+                time: time.into(),
+                mine: true,
+                ..Default::default()
+            })
+            .collect();
+        let mut h = Harness::with(Setup::new().size(380, 640), app);
+        h.settle();
+        let rect = |label| h.get(Role::Label, label).rect();
+        assert!(rect("短句").right() > 220.);
+        let body = rect(&long);
+        assert!(body.x >= 0. && body.right() <= 380. && body.h > 30.);
+        assert!((rect("12:01").x - rect("12:02").x).abs() < 0.5);
+    }
+}
+
+#[test]
 fn classic_transcript_aligns_both_senders_and_keeps_the_second_message_actionable() {
     let mut app = App::default();
     let room = app.chat.room_mut();
@@ -409,7 +451,15 @@ fn classic_transcript_aligns_both_senders_and_keeps_the_second_message_actionabl
     let incoming = h.get(Role::Label, "收到").rect();
     let outgoing = h.get(Role::Label, "稍后见").rect();
     assert!(incoming.y > author.y && incoming.x > author.x);
-    assert!((incoming.x - outgoing.x).abs() < 1.0);
+    assert!(outgoing.x > incoming.x + 120.0);
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    h.click(Role::RadioButton, "外观");
+    h.click(Role::Switch, "纯文字 / QQ 2008：自己的消息靠右");
+    h.click(Role::Button, "完成");
+    h.settle();
+    let restored = h.get(Role::Label, "稍后见").rect();
+    assert!((incoming.x - restored.x).abs() < 1.0);
     h.secondary_click(Role::Label, "稍后见");
     h.settle();
     h.click(Role::MenuItem, "回复");

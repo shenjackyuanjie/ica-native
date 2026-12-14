@@ -238,3 +238,209 @@ fn group_message_menu_triggers_set_essence_only_for_remote_group_messages() {
     ph.secondary_click(Role::Label, &m.text);
     assert!(ph.find(Role::MenuItem, "设为群精华").is_none());
 }
+
+#[test]
+fn only_pictures_without_a_result_are_auto_requested() {
+    // 已加载、加载中、失败和已移出缓存的槽位都不再自动请求，否则会按帧反复下载。
+    let remote = crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo").unwrap();
+    let remote = Picture {
+        remote: Some(remote),
+        ..Default::default()
+    };
+    assert!(super::media::auto_ready(&remote));
+    for done in [
+        Picture {
+            loading: true,
+            ..remote.clone()
+        },
+        Picture {
+            preview: Some(([7].as_slice()).into()),
+            ..remote.clone()
+        },
+        Picture {
+            bytes: Some(([7].as_slice()).into()),
+            ..remote.clone()
+        },
+        Picture {
+            error: Some("图片已移出缓存"),
+            ..remote.clone()
+        },
+    ] {
+        assert!(!super::media::auto_ready(&done));
+    }
+    assert!(!super::media::auto_ready(&Picture::local(
+        &include_bytes!("../../demo/city.png")[..]
+    )));
+}
+
+// 只注册内存会话并确认身份，不建立任何连接；图片传输在测试构建里直接失败。
+fn connected_chat() -> Chat {
+    let (bridge, _commands) = crate::bridge::Bridge::simulated(1);
+    for (name, payload) in [
+        (
+            "onlineData",
+            serde_json::json!([{"uin": 1, "online": true}]),
+        ),
+        (
+            "setAllRooms",
+            serde_json::json!([[{
+                "roomId": -7, "roomName": "示例群", "index": 0, "unreadCount": 0,
+                "priority": 1, "utime": 1, "lastMessage": {}
+            }]]),
+        ),
+    ] {
+        bridge.inject(crate::ica::BridgeEvent::from_protocol("1", name, payload));
+    }
+    let mut chat = Chat::new(Some(bridge));
+    let found = |chat: &Chat| {
+        chat.rooms
+            .iter()
+            .position(|room| room.account == 1 && room.remote_id == -7)
+    };
+    for _ in 0..200 {
+        if found(&chat).is_some() {
+            break;
+        }
+        pump(&mut chat);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let index = found(&chat).expect("会话快照应创建群会话");
+    chat.selected = index;
+    chat
+}
+
+fn pump(chat: &mut Chat) -> bool {
+    let bridge = chat.bridge.as_mut().unwrap();
+    bridge.poll(
+        &mut chat.rooms,
+        &mut chat.selected,
+        &mut chat.status,
+        &mut chat.groups,
+    )
+}
+
+#[test]
+fn visible_pictures_load_without_a_click_and_stop_auto_retrying_after_a_failure() {
+    let remote = crate::media::Remote::parse(
+        "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=demo&rkey=old",
+    )
+    .unwrap();
+    let mut chat = connected_chat();
+    let index = chat.selected;
+    chat.rooms[index].messages = vec![Message {
+        id: 1,
+        images: vec![Picture {
+            remote: Some(remote),
+            ..Default::default()
+        }],
+        ..message(1)
+    }];
+    let room_id = chat.rooms[index].id;
+    let picture = |chat: &Chat| {
+        chat.rooms
+            .iter()
+            .find(|room| room.id == room_id)
+            .expect("会话仍在")
+            .messages[0]
+            .images[0]
+            .clone()
+    };
+    let mut h = Harness::with(Setup::new().size(380, 460), Timeline(chat));
+    // 转圈会持续请求重绘，只画一帧即可看到自动请求已经发出。
+    h.frame();
+    // 进入视口即提交，不需要点按；占位仍是加载中的转圈。
+    assert!(picture(&h.app.0).loading);
+    assert!(h.app.0.status.is_empty());
+    // 测试构建的传输立即失败，交给加载器落成错误。
+    for _ in 0..200 {
+        if !picture(&h.app.0).loading {
+            break;
+        }
+        pump(&mut h.app.0);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.frame();
+    let pic = picture(&h.app.0);
+    assert!(pic.error.is_some() && !pic.loading);
+    assert!(h.find(Role::Button, "重试加载").is_some());
+    // 失败槽位不再自动重试，也不写提示条；重试仍由用户点按发起。
+    h.frame();
+    h.frame();
+    assert!(!picture(&h.app.0).loading);
+    assert!(h.app.0.status.is_empty());
+    h.click(Role::Button, "重试加载");
+    assert!(picture(&h.app.0).loading);
+}
+
+#[test]
+fn sender_avatar_right_click_offers_member_actions_instead_of_the_message_menu() {
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        remote_id: -99,
+        group: true,
+        messages: vec![Message {
+            id: 1,
+            sender_id: 23,
+            author: "赵四".into(),
+            avatar: "赵".into(),
+            text: "留个记号".into(),
+            time: "12:00".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(460, 480), Timeline(chat));
+    // 头像是纯文字标签，非可选中的文字会把指针交给头像那一行。
+    h.secondary_click(Role::Label, "赵");
+    assert!(h.find(Role::MenuItem, "成员资料").is_some());
+    assert!(h.find(Role::MenuItem, "TA 的发言记录").is_some());
+    assert!(h.find(Role::MenuItem, "复制文本").is_none());
+    assert!(h.find(Role::MenuItem, "删除消息").is_none());
+}
+
+#[test]
+fn unread_boundary_breaks_grouping_and_jump_keeps_unread() {
+    let mut chat = Chat::connecting();
+    let messages = (1..=4)
+        .map(|id| {
+            let mut item = message(id);
+            item.sender_id = 23;
+            item.timestamp_ms = id as i64 * 1000;
+            item
+        })
+        .collect();
+    chat.rooms.push(Room {
+        id: 1,
+        messages,
+        unread: 2,
+        read_through_ms: 2000,
+        activity_ms: 4000,
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(460, 520), Timeline(chat));
+    h.settle();
+    // 初始帧可能已按默认贴底清掉未读；恢复计数后关闭聚焦，验证跳转本身不清未读。
+    h.ctx.set_window_focused(false);
+    h.app.0.room_mut().unread = 2;
+    h.frame();
+    assert!(h.find(Role::Label, "以下为未读消息").is_some());
+    // 第 3 条不能并入已读段，同一人的第 4 条仍与它合并。
+    let authors = h
+        .all(Role::Label)
+        .into_iter()
+        .filter(|label| label.name() == Some("Ali"))
+        .count();
+    assert_eq!(authors, 2);
+    assert_eq!(h.app.0.room().unread, 2);
+    // 默认仍然贴底，最新一条直接可见。
+    assert!(h.find(Role::Label, &message(4).text).is_some());
+
+    h.click(Role::Button, "跳到首条未读");
+    h.settle();
+    assert_eq!(h.app.0.room().unread, 2);
+    assert!(h.find(Role::Label, &message(3).text).is_some());
+    assert!(h.find(Role::Button, "跳到首条未读").is_none());
+    // 默认贴底没有被改变：最新一条仍在视口内。
+    assert!(h.find(Role::Label, &message(4).text).is_some());
+}

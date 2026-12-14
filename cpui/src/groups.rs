@@ -59,6 +59,7 @@ pub struct Groups {
     pub mute_all: bool,
     pub disable_chat_group: bool,
     pub disable_chat_group_dot: bool,
+    pub count_messages: bool,
     pub hide_chat_group_sidebar: bool,
 }
 
@@ -71,6 +72,7 @@ impl Default for Groups {
             mute_all: false,
             disable_chat_group: false,
             disable_chat_group_dot: false,
+            count_messages: false,
             hide_chat_group_sidebar: false,
         }
     }
@@ -175,7 +177,9 @@ impl Groups {
                     && (r.priority >= self.notify_level || r.at_me || (r.at_all && !self.mute_all))
                     && self.matches(account, filter, r)
             })
-            .fold(0usize, |total, r| total.saturating_add(r.unread))
+            .fold(0usize, |total, r| {
+                total.saturating_add(if self.count_messages { r.unread } else { 1 })
+            })
     }
 
     pub fn revision(&self, account: usize) -> u64 {

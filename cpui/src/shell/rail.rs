@@ -4,10 +4,19 @@ use std::collections::BTreeMap;
 
 use cpui::{Align, Color, IconName, Response, Shortcut, Theme, Ui};
 
-use crate::{group_editor, groups::Filter, model::Chat};
+use crate::{group_editor, groups::Filter, ica::IcaCommand, model::Chat};
 
 pub const WIDTH: f32 = 68.;
 const ROW: f32 = 62.;
+
+const ONLINE_STATUSES: [(u8, &str); 6] = [
+    (11, "在线"),
+    (31, "离开"),
+    (41, "隐身"),
+    (50, "忙碌"),
+    (60, "Q我吧"),
+    (70, "请勿打扰"),
+];
 
 fn category(index: usize) -> Filter {
     match index {
@@ -45,6 +54,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
         let mut edit = None;
         let mut toggle = None;
         let groups = chat.groups.custom(account);
+        let unit = if chat.groups.count_messages {
+            tr.unread_suffix
+        } else {
+            tr.unread_chats_suffix
+        };
         let list = ui
             .list(3 + groups.len())
             .fill()
@@ -59,7 +73,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
                 };
                 let unread = chat.groups.unread(account, &chat.rooms, filter);
                 let button = ui.key((account, index, label, chat.room().id), |ui| {
-                    item(ui, label, icon, selected == filter, unread)
+                    item(ui, label, icon, selected == filter, unread, unit)
                 });
                 if button.clicked() {
                     choice = Some(index);
@@ -95,7 +109,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
             ui.set_top_row(&list, 0, 0);
         }
         ui.row().w_fill().mx(12).h(1).bg(t.border);
-        if item(ui, tr.rail_edit, IconName::Edit, false, 0).clicked() {
+        if item(ui, tr.rail_edit, IconName::Edit, false, 0, unit).clicked() {
             group_editor::open(chat);
         } else if let Some(i) = edit {
             group_editor::open_at(chat, account, i);
@@ -117,7 +131,14 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
     })
 }
 
-fn item(ui: &mut Ui<'_>, label: &str, icon: IconName, selected: bool, count: usize) -> Response {
+fn item(
+    ui: &mut Ui<'_>,
+    label: &str,
+    icon: IconName,
+    selected: bool,
+    count: usize,
+    unit: &str,
+) -> Response {
     let tr = crate::i18n::text(ui);
     let t = ui.theme();
     let active = if t.is_dark() {
@@ -184,7 +205,7 @@ fn item(ui: &mut Ui<'_>, label: &str, icon: IconName, selected: bool, count: usi
                     if icon == IconName::Edit {
                         hit.tooltip(tr.rail_edit_group).response()
                     } else {
-                        hit.aria_description(format_args!("{count} {}", tr.unread_suffix))
+                        hit.aria_description(format_args!("{count} {unit}"))
                             .tooltip(label)
                             .response()
                     }
@@ -209,14 +230,24 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
     } else {
         account.to_string()
     };
+    let label = |number| {
+        let identity = chat
+            .bridge
+            .as_ref()
+            .map(|b| b.account_label(number))
+            .unwrap_or_default();
+        if identity.is_empty() {
+            format!("{} {number}", tr.account)
+        } else {
+            format!("[{number}] {identity}")
+        }
+    };
+    let single = accounts.len() == 1;
     let trigger = ui.row().size(size, size).center().children(|ui| {
         chat.preferences
             .reading()
             .avatar_shape
             .show(ui, &name, 0x2f9eb4, size, avatar.as_ref());
-        if accounts.len() == 1 {
-            return None;
-        }
         ui.row()
             .absolute()
             .bottom(-2)
@@ -228,7 +259,7 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
             .children(|ui| {
                 ui.icon(IconName::ChevronDown).size(12);
             });
-        Some(ui.with_theme(
+        ui.with_theme(
             Theme {
                 control_height: size,
                 ..t
@@ -238,23 +269,27 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
                     .link()
                     .absolute()
                     .inset(0)
-                    .aria_label(tr.rail_switch_account)
-                    .tooltip(format_args!(
-                        "{} {account} · {}",
-                        tr.account, tr.rail_switch_account
-                    ))
+                    .aria_label(if single {
+                        "账号菜单"
+                    } else {
+                        tr.rail_switch_account
+                    })
+                    .tooltip(if single {
+                        label(account)
+                    } else {
+                        format!("{} · {}", label(account), tr.rail_switch_account)
+                    })
                     .response()
             },
-        ))
+        )
     });
-    let Some(trigger) = trigger else {
-        return false;
-    };
     let mut next = None;
+    let mut status = None;
     ui.dropdown_menu(&trigger).children(|ui| {
+        // 账号列表放在最上面，切换账号不必先跨过在线状态选项。
         for (number, index) in accounts {
             if ui
-                .menu_item(format_args!("{} {number}", tr.account))
+                .menu_item(label(number))
                 .when(number == account, |item| item.icon(IconName::Check))
                 .clicked()
                 && number != account
@@ -262,7 +297,31 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
                 next = Some(index);
             }
         }
+        // 离线演示没有可发送的连接，不展示在线状态入口。
+        if chat.bridge.is_some() {
+            let ready = chat.account_uid(account).is_some();
+            ui.menu_separator();
+            ui.submenu("在线状态").children(|ui| {
+                ui.menu_label(format!("仅作用于 {}", label(account)));
+                for (code, name) in ONLINE_STATUSES {
+                    if ui.menu_item(name).disabled(!ready).clicked() {
+                        status = Some((code, name));
+                    }
+                }
+            });
+        }
     });
+    // 只在用户点选状态项时提交；打开菜单或绘制账号列表都不发送。
+    if let Some((code, name)) = status {
+        match chat.dispatch_account(account, IcaCommand::SetOnlineStatus(code)) {
+            Ok(()) => {
+                ui.toast(format!("已请求切换在线状态为 {name}"));
+            }
+            Err(error) => {
+                ui.toast(error).warning();
+            }
+        }
+    }
     if let Some(index) = next {
         chat.shell.query.clear();
         chat.shell.unread_only = false;

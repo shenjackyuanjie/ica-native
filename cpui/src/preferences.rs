@@ -72,6 +72,8 @@ struct Settings {
     hide_avatars: bool,
     hide_rail: bool,
     hide_badges: bool,
+    #[serde(default)]
+    count_messages: bool,
     alerts: Alerts,
     quiet_nights: bool,
 }
@@ -130,7 +132,7 @@ impl Density {
     }
 }
 
-#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Reading {
     pub density: Density,
@@ -139,9 +141,33 @@ pub struct Reading {
     pub extra_gap: u8,
     pub disable_links: bool,
     pub pangu_spacing: bool,
+    pub quit_on_close: bool,
+    pub left_align_self: bool,
+    pub hide_speaker_avatar: bool,
+    pub manual_images: bool,
     pub original_images: bool,
     pub single_image: bool,
     pub disable_gestures: bool,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Self {
+            density: Density::default(),
+            avatar_shape: shell::AvatarShape::default(),
+            merge: true,
+            extra_gap: 0,
+            disable_links: false,
+            pangu_spacing: false,
+            quit_on_close: false,
+            left_align_self: false,
+            hide_speaker_avatar: false,
+            manual_images: false,
+            original_images: false,
+            single_image: false,
+            disable_gestures: false,
+        }
+    }
 }
 
 // 旧版顶层 compact 只是布尔开关。读入后统一使用新的阅读设置。
@@ -307,6 +333,7 @@ impl Settings {
             hide_avatars: p.hide_avatars,
             hide_rail: chat.groups.disable_chat_group || chat.groups.hide_chat_group_sidebar,
             hide_badges: chat.groups.disable_chat_group_dot,
+            count_messages: chat.groups.count_messages,
             alerts: p.alerts,
             quiet_nights: p.quiet_nights,
         }
@@ -330,6 +357,7 @@ impl Settings {
         }
         chat.groups.hide_chat_group_sidebar = self.hide_rail;
         chat.groups.disable_chat_group_dot = self.hide_badges;
+        chat.groups.count_messages = self.count_messages;
         p.alerts = self.alerts;
         p.quiet_nights = self.quiet_nights;
     }

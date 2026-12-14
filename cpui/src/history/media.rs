@@ -1,18 +1,27 @@
-//! 列表只为进入视口的图片解码；限制解码尺寸和常驻缩略图的数量。
+//! 列表只为进入视口的图片请求和解码；限制解码尺寸和常驻缩略图的数量。
 
-use crate::media::Thumbnails;
+use crate::media::{Quality, Request, Thumbnails};
 use cpui::{Bitmap, ClipboardImage, CursorIcon, IconName, Response, Ui};
 use image::DynamicImage;
 
-use crate::model::{Message, Picture};
+use crate::model::{Chat, Message, Picture};
 use crate::viewer::{Origin, Viewer, decode};
+
+/// 本帧的图片请求：点按由用户触发，自动加载只补充真正画出来的槽位。
+#[derive(Default)]
+pub struct Requests {
+    pub clicked: Option<(u64, usize)>,
+    pub auto: Vec<(u64, usize)>,
+}
 
 pub struct Photo<'a> {
     pub origin: Origin,
     pub messages: &'a [Message],
     pub images: &'a mut Thumbnails,
     pub viewer: &'a mut Viewer,
-    pub request: &'a mut Option<(u64, usize)>,
+    pub requests: &'a mut Requests,
+    /// 关闭后保留原有点按加载，不主动补图。
+    pub auto: bool,
 }
 
 impl Photo<'_> {
@@ -44,7 +53,7 @@ impl Photo<'_> {
                             let image = pic.display_bytes().and_then(|b| {
                                 self.viewer.frame(ui, b).or_else(|| self.images.get(b))
                             });
-                            // 远程图片与占位尺寸相同。点按加载、失败、重试都不改变行高。
+                            // 远程图片与占位尺寸相同。自动加载、点按、失败和重试都不改变行高。
                             let (w, h) = if count == 1
                                 && pic.remote.is_none()
                                 && let Some(img) = &image
@@ -86,13 +95,49 @@ impl Photo<'_> {
                                 }
                                 menu(ui, &photo, slot);
                             } else if tile.children(|ui| placeholder(ui, pic, w, slot, count)) {
-                                *self.request = Some((message.id, slot));
+                                self.requests.clicked = Some((message.id, slot));
+                            } else if self.auto && auto_ready(pic) {
+                                self.requests.auto.push((message.id, slot));
                             }
                         });
                     }
                 });
             }
         });
+    }
+}
+
+/// 自动加载只补充还没有结果的远程图片。已加载的由绘制直接显示，不必再问加载器；
+/// 加载中不重复提交；失败和已移出缓存的停在"重试加载"等用户点按，不会按帧反复请求。
+pub fn auto_ready(pic: &Picture) -> bool {
+    pic.remote.is_some()
+        && !pic.loading
+        && pic.error.is_none()
+        && pic.bytes.is_none()
+        && pic.preview.is_none()
+}
+
+/// 自动补图与点按共用同一个加载器和 QQ 规格：用户关掉"优先加载缩略图"时取原图，
+/// 否则取 720 预览；表情和 GIF 由加载器统一改成原图。名额已满、来源失效或账号
+/// 不匹配时静默跳过，等这些槽位下次绘制再试，不占用提示条。
+pub fn auto_load(chat: &mut Chat, room_index: usize, slots: &[(u64, usize)]) {
+    let quality = if chat.preferences.reading().original_images {
+        Quality::Original
+    } else {
+        Quality::Preview
+    };
+    let (Some(bridge), Some(room)) = (&mut chat.bridge, chat.rooms.get_mut(room_index)) else {
+        return;
+    };
+    for &(message, index) in slots {
+        let _ = bridge.load_picture(
+            room,
+            Request {
+                message,
+                index,
+                quality,
+            },
+        );
     }
 }
 
