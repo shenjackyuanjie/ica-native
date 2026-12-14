@@ -12,6 +12,7 @@ fn legacy_config() -> IcaCfg {
         private_key: "00".repeat(32),
         enable: true,
         allow_protocol_mismatch: false,
+        noticer: Default::default(),
     });
     let screen = cfg.screen.get_or_insert_with(Default::default);
     screen.width = 1280.0;
@@ -47,7 +48,9 @@ fn legacy_config() -> IcaCfg {
     cfg.cache_path = Some("cache".into());
     cfg.image_cache_max_bytes = 7;
     cfg.tokio_rt_work_thread = 9;
-    cfg.noticer.default_bridge = "主账号".into();
+    cfg.noticer.enabled = true;
+    cfg.noticer.port = 12345;
+    cfg.bridges[0].noticer.token = "legacy-noticer-token".into();
     cfg
 }
 
@@ -111,7 +114,9 @@ fn legacy_fields_map_to_cpui_defaults_and_sync_back_only_known_fields() {
     assert_eq!(cfg.image_cache_max_bytes, 7);
     assert_eq!(cfg.tokio_rt_work_thread, 9);
     assert_eq!(cfg.screen.as_ref().map(|screen| screen.width), Some(1280.0));
-    assert_eq!(cfg.noticer.default_bridge, "主账号");
+    assert!(cfg.noticer.enabled);
+    assert_eq!(cfg.noticer.port, 12345);
+    assert_eq!(cfg.bridges[0].noticer.token, "legacy-noticer-token");
     assert_eq!(cfg.lang.as_deref(), Some("ja-JP"));
 }
 

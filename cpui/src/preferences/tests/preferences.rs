@@ -1472,6 +1472,7 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
             private_key: "11".repeat(32),
             enable: true,
             allow_protocol_mismatch: true,
+            noticer: Default::default(),
         },
         IcaBridge {
             name: "停用".into(),
@@ -1479,6 +1480,7 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
             private_key: String::new(),
             enable: false,
             allow_protocol_mismatch: false,
+            noticer: Default::default(),
         },
     ];
     let screen = cfg.screen.get_or_insert_with(Default::default);
@@ -1521,8 +1523,8 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
     cfg.disk_image_cache_max_bytes = 67890;
     cfg.tokio_rt_work_thread = 7;
     cfg.noticer.port = 10088;
-    cfg.noticer.default_bridge = "主账号".into();
-    cfg.noticer.auth_token = "noticer-secret-token".into();
+    cfg.noticer.enabled = true;
+    cfg.bridges[0].noticer.token = "noticer-secret-token".into();
     let mut source = toml::to_string_pretty(&cfg).unwrap();
     assert!(!source.contains("[cpui"));
     // 已废弃的 Agent 上下文段不再解析或参与联动校验，下次保存时移除。

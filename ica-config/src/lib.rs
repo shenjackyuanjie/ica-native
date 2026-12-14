@@ -15,7 +15,7 @@ mod store;
 pub use appearance::ChatAppearanceSettings;
 pub use chat_groups::ChatGroups;
 pub use cpui::CpuiConfig;
-pub use noticer::{NoticerConfig, NoticerRoom};
+pub use noticer::{NoticerBridgeConfig, NoticerConfig, NoticerRoom};
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
 pub use store::{ConfigPaths, ConfigStore};
@@ -77,7 +77,7 @@ pub struct IcaCfg {
     /// tokio 运行线程数
     #[serde(default = "tokio_rt_work_thread_default")]
     pub tokio_rt_work_thread: u32,
-    /// Noticer 配置模型与校验；CPUI 暂不启动 Noticer 服务，配置原样保留。
+    /// Noticer 全局配置；令牌与房间按 bridge 配置在 `IcaBridge::noticer`。
     #[serde(default)]
     pub noticer: NoticerConfig,
     /// CPUI 专属偏好；两段都未保存时序列化省略整个 `[cpui]` 段。
@@ -120,10 +120,7 @@ fn ica_bridge_enable_default() -> bool {
 }
 
 impl IcaCfg {
-    /// 校验全部启用中 bridge 的私钥，并联动校验保留的 Noticer 配置。
-    ///
-    /// 私钥必须是 32 字节的十六进制字符串；Noticer 配置继续按既有规则校验，
-    /// 便于后续 CPUI 接入；当前 CPUI 不启动 Noticer HTTP 服务。
+    /// 校验全部启用中 bridge 的私钥；Noticer 配置独立校验，错误不影响主配置。
     pub fn validate_private_keys(&self) -> anyhow::Result<()> {
         for (idx, bridge) in self.bridges.iter().enumerate() {
             if !bridge.enable {
@@ -159,7 +156,6 @@ impl IcaCfg {
                 );
             }
         }
-        self.noticer.validate(&self.bridges)?;
         Ok(())
     }
 }
@@ -187,6 +183,9 @@ pub struct IcaBridge {
     /// 允许连接协议版本与客户端预期不一致的 Bridge。
     #[serde(default)]
     pub allow_protocol_mismatch: bool,
+    /// 该账号在 Noticer 中的独立令牌与房间配置；缺省不参与 Noticer。
+    #[serde(default)]
+    pub noticer: NoticerBridgeConfig,
 }
 
 impl IcaBridge {

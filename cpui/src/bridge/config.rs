@@ -12,6 +12,8 @@ use std::path::Path;
 pub struct Connection {
     /// 路由只看内部序号，展示名允许重复。
     pub name: String,
+    /// 配置文件中稳定标识（IcaBridge::key），Noticer 按它把令牌绑定到启用条目。
+    pub key: String,
     /// 清洗后的展示名，不含地址；空名称不泄漏 URL。
     pub label: String,
     pub url: String,
@@ -70,7 +72,7 @@ fn sanitize_label(name: &str) -> String {
         .collect()
 }
 
-/// 校验完整配置：启用 Bridge 的私钥与端点，以及保留的 Noticer 配置约束。
+/// 校验完整配置：只校验启用 Bridge 的私钥与端点；Noticer 配置由独立入口校验。
 ///
 /// 返回的文案不含地址、名称或私钥片段，可直接展示在启动页与配置编辑器。
 pub fn validate_cfg(cfg: &IcaCfg) -> Result<(), &'static str> {
@@ -83,7 +85,7 @@ pub fn validate_cfg(cfg: &IcaCfg) -> Result<(), &'static str> {
         }
     }
     cfg.validate_private_keys()
-        .map_err(|_| "配置校验失败，请检查 Bridge 私钥与 Noticer 设置")?;
+        .map_err(|_| "配置校验失败，请检查 Bridge 私钥")?;
     Ok(())
 }
 
@@ -93,6 +95,7 @@ fn connections(cfg: &IcaCfg) -> Result<Vec<Connection>, &'static str> {
     for bridge in cfg.bridges.iter().filter(|bridge| bridge.enable) {
         bridges.push(Connection {
             name: (bridges.len() + 1).to_string(),
+            key: bridge.key().to_string(),
             label: sanitize_label(&bridge.name),
             url: bridge.url.clone(),
             private_key: bridge.private_key.clone(),
