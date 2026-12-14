@@ -4,12 +4,13 @@ version = "0.1.22"
 edition = "2024"
 
 [workspace]
-members = ["ica-core", "cpui"]
+members = ["ica-core", "ica-config", "cpui"]
 default-members = ["."]
 resolver = "3"
 
 [dependencies]
 ica-core = { path = "ica-core" }
+ica-config = { path = "ica-config" }
 
 eframe = { version = "0.36", default-features = false, features = [
     "accesskit",

@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 ica-core = { path = "../ica-core" }
+ica-config = { path = "../ica-config" }
 
 cpui = { version = "0.3", features = ["jpeg", "png", "webp"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }

@@ -6,7 +6,6 @@
 //! 路径优先级：命令行 `--config` > 环境变量 `ICA_NATIVE_CONFIG` > 默认 `ica_native.toml`。
 
 #[cfg(test)]
-#[path = "tests/store.rs"]
 mod tests;
 
 use super::{CFG_ENV_VAR, DEFAULT_CFG_PATH, IcaCfg};

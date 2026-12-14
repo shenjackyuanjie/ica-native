@@ -8,13 +8,13 @@
 //! 启动顺序：`main` → `init_logging` → `egui_main`；
 //! 窗口关闭后由 `egui_main` 负责把运行期内可能变化的配置写回磁盘。
 
+pub use ica_config as config;
 pub use ica_core as ica;
 pub use ica_core::StopGetter;
 
 pub mod agent_context;
 pub mod app;
 pub mod assets;
-pub mod config;
 pub mod face_data;
 pub mod image_loader;
 pub mod memory_probe;

@@ -1,15 +1,12 @@
 //! 独立桌面入口。无参尝试连接默认配置，显式 --offline 进入离线体验。
 
+pub use ica_config::chat_groups;
 pub use ica_core as ica;
 pub use ica_core::StopGetter;
 
 mod account;
 mod auto_sign;
 mod bridge;
-// 复用主 crate 源码：CPUI 只用其中一部分，告警按主 crate 的配置检查。
-#[allow(dead_code, clippy::pedantic)]
-#[path = "../../src/config/chat_groups.rs"]
-mod chat_groups;
 mod composer;
 mod config_editor;
 mod demo;

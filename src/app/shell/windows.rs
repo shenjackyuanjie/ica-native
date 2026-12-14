@@ -11,6 +11,7 @@
 
 use crate::app::IcaApp;
 use crate::app::online_mode::OnlineMode;
+use crate::app::settings::ChatAppearanceSettingsUi as _;
 use crate::config::ReEditDraftConflictMode;
 use std::sync::atomic::Ordering;
 
