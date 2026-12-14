@@ -1,7 +1,7 @@
 //! 会话导航与账户内批量操作。保留稳定键，不保留可漂移的列表下标。
 
-use super::{Action, actions};
 use crate::model::{Chat, Room};
+use crate::shell::{Action, actions};
 use cpui::{IconName, Key, Shortcut, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

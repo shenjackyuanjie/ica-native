@@ -6,7 +6,7 @@
 #[path = "tests/transport.rs"]
 mod tests;
 
-use super::{BridgeEvent, BridgeHandle, IcaCommand, Session, config::IcaBridge};
+use crate::bridge::{BridgeEvent, BridgeHandle, IcaCommand, Session, config::IcaBridge};
 use crate::ica::{self, BridgeEventKind as Event};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};

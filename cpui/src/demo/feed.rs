@@ -2,7 +2,7 @@
 #[path = "tests/feed.rs"]
 mod tests;
 
-use super::{WALK, incoming, stories};
+use crate::demo::{WALK, incoming, stories};
 use crate::model::{Chat, Picture};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TrySendError};
 use std::thread;

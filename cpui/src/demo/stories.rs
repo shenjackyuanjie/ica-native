@@ -1,6 +1,6 @@
 //! 只保留虚构的会话和随包插画。所有消息（包括文件分享）都不依赖外部资源。
 
-use super::{ARCHIVE, DEVELOPMENT, RESERVE, WALK};
+use crate::demo::{ARCHIVE, DEVELOPMENT, RESERVE, WALK};
 use crate::model::{Message, Picture, Room};
 
 type Person = (&'static str, u32);

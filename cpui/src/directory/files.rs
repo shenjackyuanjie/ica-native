@@ -1,9 +1,12 @@
 //! 群文件：目录浏览、上传、下载链接与文件列表解析（E10）。
 
+use crate::directory::{Key, group_gin};
+use crate::ica::IcaCommand;
+use crate::model::Chat;
+
 use cpui::{FileDialog, FileDialogOutcome, IconName, Ui};
 use serde_json::{Value, json};
 
-use super::*;
 use crate::ica::types::files::MessageFile;
 
 #[derive(Clone)]

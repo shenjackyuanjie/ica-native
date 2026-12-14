@@ -1,6 +1,6 @@
 //! 一次点击对应一个独立任务。丢弃接收端取消下载、停止输出，旧任务无法写入新播放器。
 
-use super::record;
+use crate::voice::record;
 use rodio::Source;
 use std::{
     io::Cursor,

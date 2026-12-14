@@ -1,7 +1,7 @@
 //! 麦克风采集线程：仅在用户点击开始录音后打开默认输入设备。
 
-use super::sound::Update;
-use super::wav::{self, MAX_RECORD_SECONDS};
+use crate::voice::sound::Update;
+use crate::voice::wav::{self, MAX_RECORD_SECONDS};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};

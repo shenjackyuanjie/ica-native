@@ -3,7 +3,9 @@
 use chrono::{DateTime, Local};
 use cpui::{Color, Ui};
 
-use super::{Action, Actions, content, game_badge, message_text, struct_card_preview, timestamp};
+use crate::history::card::{
+    Action, Actions, content, game_badge, message_text, struct_card_preview, timestamp,
+};
 use crate::preferences::{Density, Reading};
 
 pub fn show(

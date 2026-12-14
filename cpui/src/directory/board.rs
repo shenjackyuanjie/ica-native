@@ -1,9 +1,14 @@
 //! 群公告仅在用户切换到公告页时加载；读写请求各自匹配账号、会话和请求号。
-use super::*;
 use crate::ica::types::announcement::{
     GroupAnnouncement, GroupAnnouncementDraft as Draft, parse_announcement_list,
 };
 use cpui::Ui;
+
+use serde_json::{Value, json};
+
+use crate::directory::{Key, panel};
+use crate::ica::IcaCommand;
+use crate::model::Chat;
 
 #[derive(Default)]
 pub struct Board {

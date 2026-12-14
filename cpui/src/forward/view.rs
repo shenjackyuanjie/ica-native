@@ -4,7 +4,7 @@ use std::{mem, slice, time::Duration};
 
 use cpui::{IconName, Shortcut, Ui};
 
-use super::{Card, Page, State, View, details, open_by_res_id, open_manual};
+use crate::forward::{Card, Page, State, View, details, open_by_res_id, open_manual};
 use crate::{
     media::Thumbnails,
     model::{Chat, Message},

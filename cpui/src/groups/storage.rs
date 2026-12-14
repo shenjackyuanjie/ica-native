@@ -4,7 +4,7 @@
 #[path = "tests/storage.rs"]
 mod tests;
 
-use super::{ChatGroups, Groups};
+use crate::groups::{ChatGroups, Groups};
 use std::{
     env, fs,
     io::{self, Write},

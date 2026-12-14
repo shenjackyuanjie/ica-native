@@ -1,7 +1,13 @@
 //! Bridge 一次返回一个完整部件。两个部件独立完成，失败时保留上次成功的列表。
-use super::*;
 use crate::ica::types::contact::{FriendContact, GroupContact};
 use serde::Deserialize;
+
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+use crate::ica::IcaCommand;
+use crate::model::Chat;
 
 pub struct Contact {
     pub remote: i64,

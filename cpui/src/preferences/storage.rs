@@ -1,6 +1,6 @@
 //! 仅启动入口绑定存储；测试夹具和其他 Chat 实例默认只用内存。
 
-use super::{Chat, Settings};
+use crate::preferences::{Chat, Settings};
 
 /// 偏好文件上限；下载目录等自由文本超长时宁可拒绝保存，也不写出读不回的文件。
 const MAX_BYTES: usize = 16_384;
