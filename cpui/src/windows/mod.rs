@@ -22,9 +22,12 @@ struct Detached {
 }
 
 impl Windows {
-    pub fn retain(&mut self, open: &[Window]) {
+    /// 丢掉已关闭的窗口记录，返回是否有游离聊天窗或检索窗被移除。
+    pub fn retain(&mut self, open: &[Window]) -> bool {
+        let before = self.searches.len() + self.chats.len();
         self.searches.retain(|window, _| open.contains(window));
         self.chats.retain(|window, _| open.contains(window));
+        before != self.searches.len() + self.chats.len()
     }
 }
 
