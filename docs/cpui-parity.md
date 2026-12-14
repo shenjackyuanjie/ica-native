@@ -234,8 +234,8 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 - **F02**：[收藏写操作](../cpui/src/resources/browse.rs) 支持协议允许的文本、链接、HTML 笔记新建与单条删除，请求按账号隔离、提交中冻结表单、未确认回执恢复列表并刷新。
 - **F08**：[系统桌面通知](../cpui/src/desktop/notice.rs) 在 Windows 用托盘气泡按共享提醒门槛通知，点击校验账号槽、UIN 与会话归宿后恢复窗口；支持锁屏屏蔽、托盘随 Chat 重建与通知去重。托盘气泡不含系统通知的按钮/内联回复，真机弹泡与点击未人工验证。
 - **B08 / F09 / F11**：[会话通知](../cpui/src/shell/assistant.rs) 批量清理改为 Bridge `removeChat` 并按账号/代际/超时回滚；群助手折叠 `notifyMode=2` 会话并按账号落盘展开状态，列表/导航/托盘/提醒共用屏蔽与仅提及（@我 或未被静音统计的 @全体）谓词；同步 QQ 通知设置按账号代际匹配并按配置版本回滚。
-- **G02 / G05 / G06 / G09 / G12 / G13**：[偏好](../cpui/src/preferences/mod.rs) 扩展缩放八档、系统图片查看器（只交真实原图并等原图加载）、视频直接交系统播放器、贴图三档排序与底部停靠布局、启动自动拉取与静默模式、历史加载三档策略；旧配置布尔值迁移兼容。egui 自绘窗口没有系统菜单栏/标题栏开关，作为平台差异保留。
-- **G10 语音链路**：[共享 WAV 重采样](../ica-core/src/wav.rs) 以带抗混叠低通替代线性插值，CPUI 与 egui 共用；Bridge 对已校验的 24 kHz 单声道 PCM WAV 直喂 SILK 编码器。SILK 封装不暴露码率/采样率档位，仍未提供可选的语音画质开关。
+- **G02 / G05 / G06 / G09 / G12 / G13**：[偏好](../cpui/src/preferences/mod.rs) 扩展缩放八档、系统图片查看器（只交真实原图并等原图加载）、视频直接交系统播放器、贴图三档排序与底部停靠布局、启动自动拉取与静默模式、历史加载三档策略；旧配置布尔值迁移兼容。CPUI 的独立自绘窗口没有系统菜单栏/标题栏开关，作为平台差异保留。
+- **G10 语音链路**：[共享 WAV 重采样](../ica-core/src/wav.rs) 以带抗混叠低通替代线性插值，CPUI 录音与 Bridge 复用同一份实现；Bridge 对已校验的 24 kHz 单声道 PCM WAV 直喂 SILK 编码器。SILK 封装不暴露码率/采样率档位，仍未提供可选的语音画质开关。
 - **A02 仍缺失**：CPUI 不内嵌 QQ 协议栈或浏览器，无法在 Rust 侧重写登录、T544 签名与滑块/设备验证；Bridge 的 `login-*` 接口属于已登录 Electron 驱动的代理登录，登录仍由 Bridge/原版承担。
 
 ## 历史 egui 客户端能力处置（不计分）
@@ -245,6 +245,6 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 | 历史能力 | 当前处置 |
 | --- | --- |
 | 本机 Agent 聊天上下文授权与快照 | 已废弃并移除运行时与配置模型；旧 `[agent_context]` 段被忽略，并在下次保存配置时移除 |
-| 内建 Noticer 通知服务 | 旧 egui 运行时已移除；`ica_config::noticer` 配置模型与校验保留，CPUI 当前暂不启用服务，后续独立接入 |
+| 内建 Noticer 通知服务 | 旧 egui 运行时已移除；CPUI 已在进程内重新接入：[Noticer 模块](../cpui/src/noticer/mod.rs)。按启用账号的独立令牌与房间配置运行，提供发送、提问回复与 SSE 等待，利用 Windows 托盘隐藏期间的常驻事件循环服务；配置错误只停 Noticer 不挡聊天。不提供独立无头入口，非 Windows 或托盘不可用时随主窗退出 |
 | QQ 关系网可视化 | 已迁到 CPUI：[关系网模块](../cpui/src/relation/mod.rs) |
 | 全群定时签到 | 已在 CPUI 实现：[自动签到](../cpui/src/auto_sign/mod.rs)，不再是 egui 独有能力 |
