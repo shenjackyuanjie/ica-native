@@ -11,7 +11,7 @@ use cpui::{
 use crate::media::motion::Motion;
 use crate::model::{Message, Picture, Room};
 use crate::viewer::opened::{Opened, Swipe};
-use crate::viewer::{BAR, Origin, button, window};
+use crate::viewer::{BAR, Origin, button, source_url, window};
 
 #[derive(Default)]
 pub struct Viewer {
@@ -28,6 +28,8 @@ pub struct Viewer {
     drag: Option<(f32, f32)>,
     pending_save: bool,
     pub request_original: bool,
+    // 定位要改动会话与历史锚点，只在这里记意图，交给持有 Chat 的调用方执行。
+    pub locate: bool,
 }
 
 impl Viewer {
@@ -303,6 +305,26 @@ impl Viewer {
                                     .file_name(format!("ica-image.{ext}")),
                             );
                         }
+                    }
+                    if button(ui, "复制图片链接", IconName::Link) {
+                        // 只有远程图有源地址；内嵌与本地图片不伪造链接。
+                        match opened
+                            .origin
+                            .find(rooms)
+                            .and_then(|message| message.images.get(opened.slot))
+                            .and_then(source_url)
+                        {
+                            Some(url) => {
+                                ui.copy_text(url);
+                                ui.toast("已复制图片链接");
+                            }
+                            None => {
+                                ui.toast("该图片没有可复制的链接").warning();
+                            }
+                        }
+                    }
+                    if button(ui, "在聊天中定位", IconName::Search) {
+                        self.locate = true;
                     }
                     if button(ui, "关闭", IconName::Close) {
                         ui.close_window();

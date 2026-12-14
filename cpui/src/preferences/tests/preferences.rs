@@ -130,6 +130,7 @@ fn language_override_survives_restart_and_can_follow_the_bridge_config_again() {
             chat,
             connect: None,
             feed: Default::default(),
+            ..Default::default()
         };
         Harness::with(Setup::new().size(920, 680), app)
     };
@@ -785,4 +786,50 @@ fn popped_preferences_return_to_the_modal_when_their_window_is_missing() {
     h.click(Role::Button, "取消");
     assert_eq!(h.ctx.zoom(), 1.0);
     assert!(h.app.chat.preferences.editor.is_none());
+}
+
+#[test]
+fn select_marks_read_only_when_the_preference_is_on_and_still_advances_the_watermark() {
+    let rooms = || {
+        vec![Room {
+            id: 1,
+            name: "演示".into(),
+            unread: 3,
+            activity_ms: 9_000,
+            read_through_ms: 2_000,
+            ..Room::default()
+        }]
+    };
+    let mut chat = Chat {
+        rooms: rooms(),
+        ..Chat::default()
+    };
+    chat.select(0);
+    // 默认关：进会话保持现有行为，未读数与已读水位都不动。
+    assert_eq!(chat.rooms[0].unread, 3);
+    assert_eq!(chat.rooms[0].read_through_ms, 2_000);
+
+    chat.preferences.reading.select_marks_read = true;
+    chat.rooms = rooms();
+    chat.select(0);
+    assert_eq!(chat.rooms[0].unread, 0);
+    assert_eq!(chat.rooms[0].read_through_ms, 9_000);
+    assert!(!chat.rooms[0].manual_unread);
+}
+
+#[test]
+fn high_contrast_uses_its_own_palette_and_still_follows_dark_mode() {
+    let standard = super::Display::default();
+    let contrast = super::Display {
+        high_contrast: true,
+        ..standard
+    };
+    let (light, dark) = contrast.themes();
+    let (plain_light, _) = standard.themes();
+    assert_ne!(light.background, plain_light.background);
+    assert_ne!(light.foreground, plain_light.foreground);
+    // 深浅仍然正交：开关只拉对比，不改明暗。
+    assert!(!light.is_dark());
+    assert!(dark.is_dark());
+    assert_ne!(light.background, dark.background);
 }

@@ -13,6 +13,7 @@ pub fn sidebar(
     focus_search: bool,
     mut reset: bool,
     has_rail: bool,
+    socket: &mut crate::socket::SocketUi,
 ) {
     let tr = crate::i18n::text(ui);
     ui.row().w_fill().h(62).pl(18).pr(14).gap(7).children(|ui| {
@@ -94,7 +95,7 @@ pub fn sidebar(
             shell.unread_only = !shell.unread_only;
             reset = true;
         }
-        manage::button(ui, chat);
+        manage::button(ui, chat, socket);
         search.submitted()
     });
     let shell = &mut chat.shell;
@@ -173,7 +174,7 @@ pub fn sidebar(
             }
             if let Some(action) = ui
                 .context_menu(&hit)
-                .children(|ui| actions::menu(ui, room, true, chat.shell.navigation.quick(room)))
+                .children(|ui| actions::menu(ui, room, true, actions::is_quick(chat, room)))
                 .flatten()
             {
                 pending = Some((index, action));

@@ -1,5 +1,9 @@
 //! 协议消息与视图消息之间的单向转换。保留原始字符串 ID 做分页、去重、引用。
 
+#[cfg(test)]
+#[path = "tests/messages.rs"]
+mod tests;
+
 use crate::ica::IcaCommand;
 use crate::ica::types::message::{
     At, LastMessage, Message as WireMessage, ReplyMessage, SendMessage,
@@ -9,6 +13,7 @@ use crate::model::{
     ACCENT_OTHER, ACCENT_SELF, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture,
     Reaction, Room,
 };
+use crate::preferences::{self, ImageQuality};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{Local, TimeZone};
 use serde_json::Value;
@@ -221,6 +226,7 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
         return Err("一次最多发送 9 张图片");
     }
     // 全部校验通过才构造一个发送命令；绝不把失败的图文退化成纯文本或拆单。
+    let quality = preferences::image_quality();
     let mut total = 0;
     let mut images = Vec::with_capacity(message.images.len());
     for picture in &message.images {
@@ -229,10 +235,6 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
             .as_ref()
             .filter(|_| picture.remote.is_none())
             .ok_or("请先添加本地图片")?;
-        if bytes.len() > MAX_IMAGE_BYTES || total + bytes.len() > MAX_TOTAL_BYTES {
-            return Err("图片超出单张或合计大小限制");
-        }
-        total += bytes.len();
         let format = image::guess_format(bytes).map_err(|_| "无法识别图片格式")?;
         if !matches!(
             format,
@@ -243,7 +245,23 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
         ) {
             return Err("不支持的图片格式");
         }
-        images.push((format.to_mime_type().to_owned(), bytes.clone()));
+        // 原图、表情、GIF/WebP（可能是动图）一律原样发送，重编码只会丢帧。
+        let keep = quality == ImageQuality::Original
+            || picture.sticker
+            || picture.gif
+            || !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg);
+        let (image_type, data) = if keep {
+            (format.to_mime_type().to_owned(), bytes.clone())
+        } else {
+            let (image_type, encoded) = send_copy(bytes, format, quality)?;
+            (image_type, std::sync::Arc::from(encoded))
+        };
+        // 压缩后再统一判上限：压不进限制就报错，不把超限数据硬发出去。
+        if data.len() > MAX_IMAGE_BYTES || total + data.len() > MAX_TOTAL_BYTES {
+            return Err("图片超出单张或合计大小限制");
+        }
+        total += data.len();
+        images.push((image_type, data));
     }
     if images.len() == 1 {
         let (image_type, image_data) = images.remove(0);
@@ -264,6 +282,72 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
             images,
         })
     }
+}
+
+/// 发送副本的长边上限：标准 1280、高质量 2048；原图档不缩放。
+const STANDARD_EDGE: u32 = 1280;
+const HIGH_EDGE: u32 = 2048;
+/// JPEG 质量：标准 82 在聊天尺寸下看不出损失，高质量 90 多留细节；
+/// 两档都比源图小得多，且不改变已接收图片与本地原件。
+const STANDARD_JPEG: u8 = 82;
+const HIGH_JPEG: u8 = 90;
+
+/// 把一张本地 PNG/JPEG 压成发送副本：先按长边缩放，再编码。
+///
+/// 带透明通道的 PNG 优先保持 PNG（聊天截图常见）；压不进单张上限时压白底 JPEG，
+/// 仍超限就交给调用方报错，不硬塞。
+pub fn send_copy(
+    bytes: &[u8],
+    format: image::ImageFormat,
+    quality: ImageQuality,
+) -> Result<(String, Vec<u8>), &'static str> {
+    let (edge, jpeg_quality) = if quality == ImageQuality::Standard {
+        (STANDARD_EDGE, STANDARD_JPEG)
+    } else {
+        (HIGH_EDGE, HIGH_JPEG)
+    };
+    let image =
+        image::load_from_memory_with_format(bytes, format).map_err(|_| "图片损坏，无法压缩")?;
+    let image = if image.width().max(image.height()) > edge {
+        image.resize(edge, edge, image::imageops::FilterType::Lanczos3)
+    } else {
+        image
+    };
+    let mut out = Vec::new();
+    if format == image::ImageFormat::Png && image.color().has_alpha() {
+        image
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .map_err(|_| "图片压缩失败")?;
+        if out.len() <= MAX_IMAGE_BYTES {
+            return Ok(("image/png".to_owned(), out));
+        }
+        out.clear();
+        // 透明图放不进单张上限：压白底 JPEG，聊天气泡里几乎看不出差异。
+        let mut flattened = image.to_rgba8();
+        for pixel in flattened.pixels_mut() {
+            let alpha = f32::from(pixel[3]) / 255.0;
+            for channel in 0..3 {
+                pixel[channel] = (f32::from(pixel[channel]) * alpha + 255.0 * (1.0 - alpha)) as u8;
+            }
+        }
+        let rgb = image::DynamicImage::ImageRgba8(flattened).to_rgb8();
+        encode_jpeg(&rgb, jpeg_quality, &mut out)?;
+        return Ok(("image/jpeg".to_owned(), out));
+    }
+    let rgb = image.to_rgb8();
+    encode_jpeg(&rgb, jpeg_quality, &mut out)?;
+    Ok(("image/jpeg".to_owned(), out))
+}
+
+fn encode_jpeg(rgb: &image::RgbImage, quality: u8, out: &mut Vec<u8>) -> Result<(), &'static str> {
+    image::codecs::jpeg::JpegEncoder::new_with_quality(out, quality)
+        .encode(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|_| "图片压缩失败")
 }
 
 pub fn picture(url: &str, remaining: &mut usize) -> Picture {

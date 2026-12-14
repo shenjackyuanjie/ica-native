@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::desktop::Snapshot;
 use cpui::{Bitmap, Waker};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -20,10 +21,11 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
-    HICON, ICONINFO, IDI_APPLICATION, LoadIconW, MF_STRING, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    HICON, HMENU, ICONINFO, IDI_APPLICATION, LoadIconW, MENU_ITEM_FLAGS, MF_GRAYED, MF_SEPARATOR,
+    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SM_CXSMICON, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL,
+    WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -31,10 +33,25 @@ const WM_REFRESH: u32 = WM_APP + 2;
 const WM_TIP: u32 = WM_APP + 3;
 const ID_OPEN: usize = 1;
 const ID_QUIT: usize = 2;
+/// 未读条目的命令号从这里开始，按菜单里的顺序递增。
+const ID_ROOM: usize = 100;
 const TIP: &str = "Icalingua";
 
 /// 等建窗和加图标的时限；超时按注册失败处理，线程自己收尾。
 const READY: Duration = Duration::from_secs(1);
+
+/// 托盘菜单文案；换语言时整体替换，托盘线程只读。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Labels {
+    pub open: &'static str,
+    pub quit: &'static str,
+    /// 未读会话区标题。
+    pub unread: &'static str,
+    /// 没有未读时的说明。
+    pub empty: &'static str,
+    /// 溢出计数后缀，例如「个未读会话」。
+    pub more: &'static str,
+}
 
 /// 一个进程只有一个托盘，窗口过程靠它找回状态。
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
@@ -49,7 +66,11 @@ struct Shared {
     taskbar: AtomicU32,
     /// 提示里要显示的未读数；`None` 用品牌名，不带任何人名或消息内容。
     tip: Mutex<Option<u32>>,
-    labels: Mutex<(&'static str, &'static str)>,
+    /// 主线程算好的未读快照；右键时照它现拼菜单。
+    unread: Mutex<Snapshot>,
+    /// 点中的会话界面键，等主线程取走。
+    pick: Mutex<Option<i64>>,
+    labels: Mutex<Labels>,
     waker: Waker,
 }
 
@@ -61,11 +82,7 @@ pub struct Tray {
 }
 
 impl Tray {
-    pub fn start(
-        waker: Waker,
-        labels: (&'static str, &'static str),
-        icon: Option<Bitmap>,
-    ) -> Option<Tray> {
+    pub fn start(waker: Waker, labels: Labels, icon: Option<Bitmap>) -> Option<Tray> {
         let shared = Arc::new(Shared {
             hwnd: AtomicIsize::new(0),
             icon: AtomicBool::new(false),
@@ -75,6 +92,8 @@ impl Tray {
             hicon: AtomicIsize::new(0),
             taskbar: AtomicU32::new(0),
             tip: Mutex::new(None),
+            unread: Mutex::new(Snapshot::default()),
+            pick: Mutex::new(None),
             labels: Mutex::new(labels),
             waker,
         });
@@ -105,7 +124,7 @@ impl Tray {
         self.shared.icon.load(Ordering::Relaxed)
     }
 
-    pub fn set_labels(&self, labels: (&'static str, &'static str)) {
+    pub fn set_labels(&self, labels: Labels) {
         let mut current = self
             .shared
             .labels
@@ -138,6 +157,27 @@ impl Tray {
         if changed {
             self.post(WM_TIP);
         }
+    }
+
+    /// 菜单用的未读快照；只有真的变了才换，省掉每帧复制会话名。
+    pub fn set_unread(&self, snapshot: &Snapshot) {
+        let mut current = self
+            .shared
+            .unread
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if *current != *snapshot {
+            current.clone_from(snapshot);
+        }
+    }
+
+    /// 托盘里点中的会话界面键；主线程取走后接管。
+    pub fn take_room(&self) -> Option<i64> {
+        self.shared
+            .pick
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
     }
 
     pub fn take_reopen(&self) -> bool {
@@ -301,20 +341,48 @@ unsafe fn tray_event(shared: &Shared, hwnd: HWND, lparam: LPARAM) {
     }
 }
 
-/// 右键菜单：打开主窗口或退出。
+/// 右键菜单：未读会话直达、打开主窗口或退出。
+/// 菜单每次右键照快照现拼，托盘线程只读 `Snapshot`，不碰 `Chat`。
 unsafe fn menu(shared: &Shared, hwnd: HWND) {
     unsafe {
         let handle = CreatePopupMenu();
         if handle.is_null() {
             return;
         }
-        let (open, quit) = *shared
+        let labels = *shared
             .labels
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let (open, quit) = (wide(open), wide(quit));
-        AppendMenuW(handle, MF_STRING, ID_OPEN, open.as_ptr());
-        AppendMenuW(handle, MF_STRING, ID_QUIT, quit.as_ptr());
+        let unread = shared
+            .unread
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        if unread.rooms.is_empty() {
+            append(handle, 0, MF_STRING | MF_GRAYED, labels.empty);
+        } else {
+            append(
+                handle,
+                0,
+                MF_STRING | MF_GRAYED,
+                &format!("{} · {}", labels.unread, unread.total),
+            );
+            for (index, room) in unread.rooms.iter().enumerate() {
+                let text = format!("{} ({})", shorten(&room.name), room.unread);
+                append(handle, ID_ROOM + index, MF_STRING, &text);
+            }
+            if unread.more > 0 {
+                append(
+                    handle,
+                    0,
+                    MF_STRING | MF_GRAYED,
+                    &format!("{} {}", unread.more, labels.more),
+                );
+            }
+        }
+        AppendMenuW(handle, MF_SEPARATOR, 0, std::ptr::null());
+        append(handle, ID_OPEN, MF_STRING, labels.open);
+        append(handle, ID_QUIT, MF_STRING, labels.quit);
         let mut point = POINT::default();
         GetCursorPos(&raw mut point);
         SetForegroundWindow(hwnd);
@@ -329,12 +397,40 @@ unsafe fn menu(shared: &Shared, hwnd: HWND) {
         ) as usize;
         PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(handle);
-        match chosen {
-            ID_OPEN => act(shared, Act::Reopen),
-            ID_QUIT => act(shared, Act::Quit),
-            _ => {}
+        if chosen == ID_OPEN {
+            act(shared, Act::Reopen);
+        } else if chosen == ID_QUIT {
+            act(shared, Act::Quit);
+        } else if let Some(room) = chosen
+            .checked_sub(ID_ROOM)
+            .and_then(|index| unread.rooms.get(index))
+        {
+            // 只回传界面键，下标和选中留给主线程。
+            *shared
+                .pick
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = Some(room.id);
+            shared.waker.wake();
         }
     }
+}
+
+/// 追加一条菜单项；`command` 为 0 时只是不可点的说明行。
+unsafe fn append(handle: HMENU, command: usize, flags: MENU_ITEM_FLAGS, text: &str) {
+    let text = wide(text);
+    unsafe { AppendMenuW(handle, flags, command, text.as_ptr()) };
+}
+
+/// 长会话名截断，免得菜单被撑到半屏。
+fn shorten(name: &str) -> String {
+    const LIMIT: usize = 24;
+    if name.chars().count() <= LIMIT {
+        return name.to_owned();
+    }
+    name.chars()
+        .take(LIMIT)
+        .chain(std::iter::once('…'))
+        .collect()
 }
 
 /// 按当前想要的状态增删图标；`force` 用于 Explorer 重启后无条件重加。

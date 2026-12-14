@@ -9,6 +9,11 @@ use crate::ica::types::room::Room as WireRoom;
 use crate::model::{ACCENT_OTHER, ACCENT_SELF, Room};
 use serde_json::Value;
 
+/// Bridge 只把「提醒」折算成高优先级，其余三档一律落到 1；反向推断只能回到最接近的一档。
+pub fn notify_mode_from_priority(priority: u8) -> u8 {
+    if priority < 3 { 4 } else { 1 }
+}
+
 pub fn retain_rooms(
     session: &mut Session,
     account: usize,
@@ -85,8 +90,17 @@ fn update_room(
     room.pinned = wire.index > 0;
     room.priority = wire.priority;
     room.muted = wire.priority < 3;
-    if let Some(mode) = raw.get("notifyMode").and_then(Value::as_u64) {
-        room.notify_mode = mode as u8;
+    // 下发里没有 notifyMode 时保留本地选择（含离线时的本机设置）；只有从未确定过
+    // 才按优先级推断，与 Bridge 的 notifyModeToPriority 互逆。
+    if let Some(mode) = raw
+        .get("notifyMode")
+        .and_then(Value::as_u64)
+        .and_then(|mode| u8::try_from(mode).ok())
+        .filter(|mode| (1..=4).contains(mode))
+    {
+        room.notify_mode = mode;
+    } else if room.notify_mode == 0 {
+        room.notify_mode = notify_mode_from_priority(wire.priority);
     }
     if let Some(ad) = raw.get("autoDownload").and_then(Value::as_bool) {
         room.auto_download = Some(ad);

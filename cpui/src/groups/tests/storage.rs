@@ -49,3 +49,32 @@ fn failed_load_never_overwrites_recoverable_data_with_server_edits() {
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn damaged_shortcuts_never_hand_a_shortcut_to_another_room() {
+    let dir = isolated_dir("shortcuts");
+    assert!(
+        super::read_shortcuts(Some(&dir)).is_empty(),
+        "没有文件时没有快捷会话"
+    );
+    // 旧版本按账号序号存快捷键，账号顺序一变就指到别人：整份当损坏，不猜不迁移。
+    fs::write(dir.join(super::SHORTCUTS_FILE), b"[[1,-8]]").unwrap();
+    assert!(super::read_shortcuts(Some(&dir)).is_empty());
+    fs::write(dir.join(super::SHORTCUTS_FILE), b"[[1,-8]").unwrap();
+    assert!(
+        super::read_shortcuts(Some(&dir)).is_empty(),
+        "损坏的文件只能退回空表，不能把别的会话顶上来"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn shortcut_key_is_the_group_file_key_not_the_account_index() {
+    // 快捷会话沿用分组文件键（Bridge 地址 + 登录身份），所以配置里账号顺序变了也不会串。
+    let dir = isolated_dir("shortcut-key");
+    let mut groups = Groups::default();
+    groups.load_from(2, "beta", Some(dir.clone())).unwrap();
+    assert_eq!(groups.local_key(2).as_deref(), Some("beta"));
+    assert_eq!(groups.local_key(1), None, "没绑定身份的账号没有账号键");
+    fs::remove_dir(dir).unwrap();
+}

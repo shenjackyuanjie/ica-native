@@ -91,4 +91,22 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         }
         ui.request_repaint();
     }
+    if std::mem::take(&mut chat.viewer.locate) {
+        locate(ui, chat);
+    }
+}
+
+/// 跳回主窗的消息位置。原会话关闭或消息已不在本地时只提示，不改动当前选中会话。
+pub fn locate(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let Some(origin) = chat.viewer.opened.as_ref().map(|opened| opened.origin) else {
+        return;
+    };
+    let Some((index, message)) = crate::viewer::locate_target(&chat.rooms, origin) else {
+        ui.toast("原消息已不在本地会话中").warning();
+        return;
+    };
+    chat.select(index);
+    chat.history.jump_to_message(chat.rooms[index].id, message);
+    ui.close_window();
+    ui.request_repaint();
 }

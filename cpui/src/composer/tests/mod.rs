@@ -399,3 +399,52 @@ fn pangu_send_spaces_new_messages_but_leaves_edit_resend_alone() {
         .unwrap();
     assert_eq!(edited.text, "第3版");
 }
+
+#[test]
+fn copying_message_pictures_into_the_draft_reuses_the_attachment_limits() {
+    // 复制到编辑区复用发送附件的上限：一条消息 9 张、单张 16 MiB。
+    let lake: &[u8] = include_bytes!("../../demo/lake.png");
+    let mut draft = Draft::default();
+    let many: Vec<Picture> = (0..10).map(|_| Picture::local(lake)).collect();
+    assert_eq!(
+        draft
+            .copy_from(String::new(), &many, None, false)
+            .unwrap_err(),
+        "一条消息最多添加 9 张图片"
+    );
+    let oversized = Picture::local(vec![0u8; crate::model::MAX_IMAGE_BYTES + 1]);
+    assert_eq!(
+        draft
+            .copy_from(String::new(), &[oversized], None, false)
+            .unwrap_err(),
+        "单张图片不能超过 16 MiB"
+    );
+    // 装配失败时不能留下半份草稿。
+    assert!(draft.is_empty());
+    // 已经有草稿时拒绝替换。
+    draft.text = "正在写的草稿".into();
+    assert_eq!(
+        draft
+            .copy_from("新的".into(), &[], None, false)
+            .unwrap_err(),
+        "编辑区已有草稿，请先发送或清空后再复制"
+    );
+    assert_eq!(draft.text, "正在写的草稿");
+    // 正常复制：正文与两张本地图一起进入待发送列表。
+    draft.text.clear();
+    let both: Vec<Picture> = [
+        &include_bytes!("../../demo/lake.png")[..],
+        &include_bytes!("../../demo/summit.png")[..],
+    ]
+    .into_iter()
+    .map(Picture::local)
+    .collect();
+    assert_eq!(
+        draft
+            .copy_from("看这两张".into(), &both, None, false)
+            .unwrap(),
+        2
+    );
+    assert_eq!(draft.text, "看这两张");
+    assert_eq!(draft.message_parts().images.len(), 2);
+}

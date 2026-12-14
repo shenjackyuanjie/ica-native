@@ -22,13 +22,16 @@ pub fn show(
     if let Some(error) = &resources.browse.error {
         ui.text(error).text_sm().text_color(theme.danger);
     }
-    if let Some(note) = resources.browse.note {
+    if let Some(note) = &resources.browse.note {
         ui.text(note).text_sm().muted();
     }
     let Some(id) = resources.browse.fileset.clone() else {
         ui.text("还没有打开闪传目录。").text_sm().muted();
         return;
     };
+    if resources.pending_flash.is_some() {
+        ui.text("选择保存目录后开始下载…").text_sm().muted();
+    }
     nav(ui, resources, &id, ready, actions);
     entries(ui, resources, &id, ready, actions);
 }
@@ -87,6 +90,25 @@ fn nav(
             .muted()
             .truncate();
         ui.spacer();
+        if ui
+            .button("下载当前目录")
+            .primary()
+            .small()
+            .disabled(!ready || resources.browse.files.is_empty())
+            .clicked()
+        {
+            // 目录项由 Bridge 递归展开，这里只把当前层条目原样交回去。
+            let files = resources
+                .browse
+                .files
+                .iter()
+                .map(|file| file.wire_value())
+                .collect();
+            actions.push(Action::Flash {
+                files,
+                prefix: String::new(),
+            });
+        }
         let can_up = !resources.browse.folders.is_empty();
         if ui
             .button("上一级")
@@ -153,9 +175,24 @@ fn entries(
                     }));
                 }
             } else {
-                ui.text(format!("文件 · {}{}", file.name, file.size_text()))
-                    .text_sm()
-                    .truncate();
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text(format!("文件 · {}{}", file.name, file.size_text()))
+                        .text_sm()
+                        .truncate();
+                    ui.spacer();
+                    if ui
+                        .button("下载")
+                        .outline()
+                        .small()
+                        .disabled(!ready)
+                        .clicked()
+                    {
+                        actions.push(Action::Flash {
+                            files: vec![file.wire_value()],
+                            prefix: String::new(),
+                        });
+                    }
+                });
             }
         }
     });

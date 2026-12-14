@@ -19,6 +19,27 @@ pub fn theme(dark: bool) -> Theme {
     }
 }
 
+/// 高对比度：在标准配色上直接拉开分隔与明暗，不换色相。
+///
+/// 相对标准配色的调整：
+/// - 背景更远离表面（浅色压成浅灰蓝、深色压到近黑），层次一眼可见；
+/// - border 加深到能当分隔线用，border_strong 再进一步，卡片与输入框轮廓成立；
+/// - muted_foreground 往主前景靠（浅色 0x657188→0x2f3a4d，深色 0xa5b2c8→0xd7dfee）；
+/// - muted 这个选中/强调底更实，accent 加深或提亮，强调色块上的文字对比足够。
+pub fn high_contrast_theme(dark: bool) -> Theme {
+    let tone = |light, night| Color::hex(if dark { night } else { light });
+    Theme {
+        background: tone(0xedf1f7, 0x080b10),
+        surface: tone(0xffffff, 0x1b2230),
+        foreground: tone(0x0b1220, 0xffffff),
+        muted: tone(0xdfe5f0, 0x2a3345),
+        muted_foreground: tone(0x2f3a4d, 0xd7dfee),
+        border: tone(0x8e9bb3, 0x5b6a85),
+        border_strong: tone(0x4a5568, 0x8fa0bd),
+        ..theme(dark).with_accent(tone(0x1f31a8, 0xc2ceff))
+    }
+}
+
 /// 取自 Icalingua++ 的 vac-mod/themes/index.js 中的深浅配色。
 pub fn ica_theme(dark: bool) -> Theme {
     if !dark {

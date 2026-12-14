@@ -1,6 +1,7 @@
 //! 一个窗口一张资料卡，命令发送前再次校验来源窗口与会话。
 
 mod contacts;
+mod files;
 mod members;
 mod tabs;
 

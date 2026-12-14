@@ -1,5 +1,7 @@
 //! 卡片只记录操作；列表结束后再按触发窗口与消息处理，避免编辑错会话。
 
+use std::path::PathBuf;
+
 use crate::history::{content, media};
 use crate::{
     composer, directory, lookup, message_ops,
@@ -130,8 +132,7 @@ impl Actions<'_> {
         if ui.menu_item("表情回应").icon(IconName::Smile).clicked() {
             self.pending = Some(Action::React);
         }
-        if !msg.text.is_empty() && ui.menu_item("复制到编辑区").icon(IconName::Edit).clicked()
-        {
+        if copyable(msg) && ui.menu_item("复制到编辑区").icon(IconName::Edit).clicked() {
             self.pending = Some(Action::CopyDraft);
         }
         if msg.mine && !msg.system && ui.menu_item("编辑重发").clicked() {
@@ -336,22 +337,84 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             }
         }
         Action::CopyDraft => {
-            let text = content::readable(&msg.text).into_owned();
+            // 先解析文件、引用与偏好，再借出会话，避免同时可变借用 chat 的两个字段。
+            let account = chat.rooms[index].account;
+            let saved = downloaded(chat, account, &msg);
+            let auto_detect = !chat.preferences.committed_reading().disable_type_detection;
+            let quote = msg
+                .quote_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .and_then(|id| {
+                    chat.rooms[index]
+                        .messages
+                        .iter()
+                        .find(|m| !m.system && !m.hidden && m.remote_id == id)
+                        .map(Message::as_reference)
+                });
             let room = &mut chat.rooms[index];
-            room.draft.text = text;
-            if let Some(quote_id) = &msg.quote_id
-                && let Some(orig) = room
-                    .messages
-                    .iter()
-                    .find(|m| !m.system && !m.hidden && m.remote_id == *quote_id)
-            {
-                room.reply = Some(orig.as_reference());
+            // 复制是整份草稿的替换：编辑区里有正文、附件、引用或正在编辑重发时都不静默覆盖，
+            // 否则正文会变成编辑重发的提交内容，或者用户正在写的草稿被清掉。
+            if !room.draft.is_empty() || room.reply.is_some() {
+                ui.toast("编辑区已有草稿，请先发送或清空后再复制").warning();
+                return;
             }
-            *windows::focus(chat, ui.window()) = true;
-            if !msg.images.is_empty() || msg.file.is_some() {
-                ui.toast("已复制文字到编辑区（附件请用 +1 或转发）");
+            // 卡片与转发消息只带正文和引用，不把卡片里的媒体硬塞进编辑区。
+            let (pictures, file) = if msg.forward.is_none() {
+                (&msg.images[..], saved)
             } else {
-                ui.toast("已复制到编辑区");
+                (&[][..], None)
+            };
+            // 附件都带不进来、消息又没有正文时，保持原草稿不变，只说明原因。
+            if msg.text.is_empty()
+                && !pictures.iter().any(|pic| pic.bytes.is_some())
+                && file.is_none()
+            {
+                ui.toast(if msg.images.is_empty() {
+                    "文件还没有下载，请先下载"
+                } else {
+                    "图片还没有加载，无法复制到编辑区"
+                })
+                .warning();
+                return;
+            }
+            let count = match room.draft.copy_from(
+                content::readable(&msg.text).into_owned(),
+                pictures,
+                file.as_deref(),
+                auto_detect,
+            ) {
+                Ok(count) => count,
+                Err(error) => {
+                    ui.toast(error).warning();
+                    return;
+                }
+            };
+            room.reply = quote;
+            *windows::focus(chat, ui.window()) = true;
+            let mut notes = Vec::new();
+            let failed = count < pictures.len();
+            if count > 0 {
+                notes.push(format!("{count} 张图片"));
+            }
+            if failed {
+                notes.push(format!("{} 张未加载", pictures.len() - count));
+            }
+            if let Some(path) = &file {
+                let name = path
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                notes.push(name);
+            }
+            let text = if notes.is_empty() {
+                "已复制到编辑区".to_owned()
+            } else {
+                format!("已复制到编辑区：{}", notes.join("，"))
+            };
+            if failed {
+                ui.toast(text).warning();
+            } else {
+                ui.toast(text);
             }
         }
         Action::EditResend => {
@@ -465,4 +528,39 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             }
         }
     }
+}
+
+/// 正文、图片或附件至少有一项，才值得复制到编辑区。
+fn copyable(msg: &Message) -> bool {
+    !msg.text.is_empty()
+        || !msg.images.is_empty()
+        || !msg.downloads.is_empty()
+        || msg.file.is_some()
+}
+
+/// 附件本地副本的判定：必须是同一账号、同一个下载地址，且文件仍在磁盘上。
+/// URL 缺失或只是同名同大小时一律不认，宁可让用户先下载，也不塞进别人的文件。
+pub fn same_download(
+    account: usize,
+    job_account: usize,
+    job_url: Option<&str>,
+    file_url: &str,
+) -> bool {
+    account == job_account && !file_url.is_empty() && job_url.is_some_and(|url| url == file_url)
+}
+
+fn downloaded(chat: &Chat, account: usize, msg: &Message) -> Option<PathBuf> {
+    chat.transfers.jobs.iter().find_map(|job| {
+        if job.status != transfers::JobStatus::Done {
+            return None;
+        }
+        let name = job.saved_name.as_deref()?;
+        let url = job.url.as_deref();
+        let same = msg
+            .downloads
+            .iter()
+            .any(|file| same_download(account, job.account, url, &file.url));
+        same.then(|| job.folder.join(name))
+            .filter(|path| path.is_file())
+    })
 }

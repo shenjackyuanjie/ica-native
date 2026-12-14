@@ -355,7 +355,7 @@ fn bubble(
                 });
             }
             if !msg.downloads.is_empty() {
-                attachments_card(ui, actions, voice_stage);
+                attachments_card(ui, actions, voice_stage, reading);
             } else if let Some(file) = &msg.file {
                 ui.row().items_center().gap(8).children(|ui| {
                     ui.icon(IconName::File).size(22).text_color(theme.accent);
@@ -420,6 +420,7 @@ fn attachments_card(
     ui: &mut Ui<'_>,
     actions: &mut Actions<'_>,
     voice_stage: Option<crate::voice::PlayStage>,
+    reading: Reading,
 ) {
     let msg = actions.message;
     let theme = ui.theme();
@@ -457,6 +458,22 @@ fn attachments_card(
                     if ui.button(btn_label).icon(icon).outline().small().clicked() {
                         actions.pending = Some(Action::PlayVoice(dl.url.clone()));
                     }
+                    ui.text(name).text_sm().muted().truncate();
+                });
+            continue;
+        }
+
+        // 隐藏视频：只留占位与文件名，不提供播放与缩略渲染入口。
+        if is_video && reading.hide_videos {
+            ui.row()
+                .w_fill()
+                .p(6)
+                .gap(8)
+                .rounded(8)
+                .bg(theme.muted)
+                .items_center()
+                .children(|ui| {
+                    ui.icon(IconName::Video).size(20).text_color(theme.accent);
                     ui.text(name).text_sm().muted().truncate();
                 });
             continue;

@@ -1,4 +1,6 @@
 //! 仅通过内存命令通道与合成的 Bridge 事件验证。
+mod group_files;
+
 use super::*;
 use crate::{App, bridge::Bridge};
 use cpui_test::{Harness, Role, Setup};

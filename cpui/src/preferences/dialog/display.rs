@@ -25,12 +25,19 @@ impl Editor {
         };
         let dark = d.dark.unwrap_or(system_dark);
         let (_, standard, ica) = palette(dark);
+        let contrast = tr.preferences_high_contrast;
         ui.row().w_fill().items_center().children(|ui| {
             ui.text(tr.preferences_theme).font_medium();
             ui.spacer();
-            ui.text(if d.ica(dark) { ica } else { standard })
-                .text_sm()
-                .muted();
+            ui.text(if d.high_contrast {
+                contrast
+            } else if d.ica(dark) {
+                ica
+            } else {
+                standard
+            })
+            .text_sm()
+            .muted();
         });
         ui.row().w_fill().children(|ui| {
             let width = ui.available_width();
@@ -188,5 +195,8 @@ impl Editor {
             ui.text("24").text_sm().muted();
         });
         Self::toggle(ui, &mut d.reduce_motion, tr.preferences_reduce_motion, None);
+        // 高对比度与深浅正交：勾上后仍按当前明暗取对应的高对比配色。
+        // 放在页面末尾，前面既有控件的位置不变。
+        Self::toggle(ui, &mut d.high_contrast, tr.preferences_high_contrast, None);
     }
 }

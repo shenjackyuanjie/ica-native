@@ -99,6 +99,11 @@ fn classic_query(query: &str) -> bool {
 }
 
 impl Remote {
+    /// 只读源地址：查看器与相册据此提供「复制图片链接」，不暴露签名与刷新细节。
+    pub fn source_url(&self) -> &str {
+        self.0.url.as_str()
+    }
+
     pub fn parse(raw: &str) -> Option<Self> {
         // 先校验原始路径，避免 URL 规范化吞掉用户信息、反斜线或相对路径段。
         if raw.len() > 8192

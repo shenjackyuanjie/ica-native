@@ -9,6 +9,7 @@ mod tests;
 use chrono::{Local, Timelike};
 use cpui::{Appearance, Attention, IconName, Locale, Shortcut, TextScale, Theme, Ui, Window};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::{
     composer::SendKey,
@@ -28,7 +29,7 @@ pub struct Preferences {
     pub download_dir: String,
     lang: Language,
     apply_language: bool,
-    display: Display,
+    pub display: Display,
     alerts: Alerts,
     quiet_nights: bool,
     pending: usize,
@@ -138,6 +139,43 @@ impl Density {
     }
 }
 
+/// 发送图片的压图档位：只影响本次上传的副本，已接收的图与本地原件都不动。
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImageQuality {
+    /// 原样发送，和没有这个开关时完全一致。
+    #[default]
+    Original,
+    /// 长边 2048、JPEG 90。
+    High,
+    /// 长边 1280、JPEG 82。
+    Standard,
+}
+
+impl ImageQuality {
+    fn code(self) -> u8 {
+        match self {
+            Self::Original => 0,
+            Self::High => 1,
+            Self::Standard => 2,
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::High,
+            2 => Self::Standard,
+            _ => Self::Original,
+        }
+    }
+}
+
+/// 发送侧在 GUI 之外构造命令，拿不到 Chat；用这个镜像跟随已保存的档位。
+static IMAGE_QUALITY: AtomicU8 = AtomicU8::new(0);
+
+pub fn image_quality() -> ImageQuality {
+    ImageQuality::from_code(IMAGE_QUALITY.load(Ordering::Relaxed))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Reading {
@@ -169,6 +207,12 @@ pub struct Reading {
     pub show_unread_badge: bool,
     /// 发送文件时不做类型识别；界面用正向开关取反。
     pub disable_type_detection: bool,
+    /// 视频附件只留占位与文件名，不提供播放入口。
+    pub hide_videos: bool,
+    /// 打开会话就标为已读，不必等滚动到底与窗口聚焦。
+    pub select_marks_read: bool,
+    /// 发送图片的压图档位，默认原样发送。
+    pub image_quality: ImageQuality,
 }
 
 impl Reading {
@@ -203,6 +247,9 @@ impl Default for Reading {
             preload_older: false,
             show_unread_badge: false,
             disable_type_detection: false,
+            hide_videos: false,
+            select_marks_read: false,
+            image_quality: ImageQuality::Original,
         }
     }
 }
@@ -267,7 +314,7 @@ pub fn toggle_theme(ui: &mut Ui<'_>, chat: &mut Chat) {
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Display {
+pub struct Display {
     // 沿用旧 JSON 的固定深浅布尔值，null 表示由系统决定。
     dark: Option<bool>,
     #[serde(default)]
@@ -277,6 +324,9 @@ struct Display {
     zoom: Zoom,
     font: Font,
     reduce_motion: bool,
+    /// 在标准配色上再拉高对比度；与深浅模式相互独立。
+    #[serde(default)]
+    high_contrast: bool,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -334,18 +384,28 @@ impl Display {
         if dark { self.ica_black } else { self.ica_white }
     }
 
-    fn apply(self, ui: &mut Ui<'_>) {
-        let theme = |dark| {
-            let mut theme = if self.ica(dark) {
-                shell::ica_theme(dark)
-            } else {
-                shell::theme(dark)
-            };
-            if self.reduce_motion {
-                theme.motion = 0.0;
-            }
-            theme
+    /// 高对比度优先于 ICA 配色：它只改对比，不改深浅。
+    pub fn theme(self, dark: bool) -> Theme {
+        let mut theme = if self.high_contrast {
+            shell::high_contrast_theme(dark)
+        } else if self.ica(dark) {
+            shell::ica_theme(dark)
+        } else {
+            shell::theme(dark)
         };
+        if self.reduce_motion {
+            theme.motion = 0.0;
+        }
+        theme
+    }
+
+    /// 启动时注册给宿主的两套主题；高对比度也走这里，首帧就不会闪回标准配色。
+    pub fn themes(self) -> (Theme, Theme) {
+        (self.theme(false), self.theme(true))
+    }
+
+    fn apply(self, ui: &mut Ui<'_>) {
+        let theme = |dark| self.theme(dark);
         ui.set_themes(theme(false), theme(true));
         ui.set_appearance(match self.dark {
             None => Appearance::System,
@@ -424,6 +484,8 @@ impl Settings {
         p.alerts = self.alerts;
         p.quiet_nights = self.quiet_nights;
         p.download_dir = self.download_dir.clone();
+        // 发送侧只认已保存的档位：草稿预览不会影响下一次发送。
+        IMAGE_QUALITY.store(self.reading.image_quality.code(), Ordering::Relaxed);
     }
 
     /// 通知与分组计数共用 Reading 上的通知级别：普通会话必须达到门槛。

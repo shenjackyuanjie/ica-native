@@ -189,6 +189,7 @@ fn photo_chat() -> (Harness<App>, Vec<UnboundedReceiver<IcaCommand>>) {
         chat: Chat::new(Some(bridge)),
         connect: None,
         feed: Default::default(),
+        ..Default::default()
     };
     for account in [1, 2] {
         inject(

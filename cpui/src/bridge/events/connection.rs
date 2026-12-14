@@ -68,6 +68,16 @@ pub fn apply_connection(
         Event::BridgeProtocolMismatch(_) => {
             connection(session, "协议版本不匹配，请核对客户端及 Bridge 版本");
         }
+        Event::BridgeVersionInfo(data) => {
+            session.version = data
+                .get("version")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            session.protocol = data
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        }
         Event::LoginVerify(_)
         | Event::LoginQrcode(_)
         | Event::LoginSmsCode(_)

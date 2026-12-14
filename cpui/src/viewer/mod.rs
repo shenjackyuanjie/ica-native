@@ -12,6 +12,7 @@ use std::io::Cursor;
 use cpui::{IconName, Ui, Window};
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
+use crate::media::Remote;
 use crate::model::{MAX_IMAGE_BYTES, Message, Picture, Room};
 
 pub use original::show;
@@ -84,6 +85,24 @@ pub fn room_pictures(messages: &[Message]) -> impl Iterator<Item = (u64, usize, 
                 .enumerate()
                 .map(move |(slot, pic)| (m.id, slot, pic))
         })
+}
+
+/// 可复制的图片链接：只有远程图有源地址，内嵌或本地图片没有。
+pub fn source_url(picture: &Picture) -> Option<&str> {
+    picture.remote.as_ref().map(Remote::source_url)
+}
+
+/// 定位目标：原会话仍在、消息还在本地列表里，才允许跳回聊天。
+/// 窗口存续期间会话可能重排或被关闭，所以每次重新按账号和会话键查找。
+pub fn locate_target(rooms: &[Room], origin: Origin) -> Option<(usize, u64)> {
+    let index = rooms
+        .iter()
+        .position(|room| room.account == origin.account && room.id == origin.room)?;
+    let message = rooms[index]
+        .messages
+        .iter()
+        .any(|message| message.id == origin.message && !message.system && !message.hidden);
+    message.then_some((index, origin.message))
 }
 
 pub fn button(ui: &mut Ui<'_>, name: &str, icon: IconName) -> bool {

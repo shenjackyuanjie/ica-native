@@ -9,6 +9,9 @@ pub mod stickers;
 mod tests;
 mod toolbar;
 
+use std::path::Path;
+use std::sync::Arc;
+
 use crate::ica::types::message::Mention;
 use crate::model::{Chat, Message, Picture, Room};
 use attachment::Attachments;
@@ -104,6 +107,39 @@ impl Draft {
         } else {
             self.retry = false;
         }
+    }
+
+    /// 复制消息到编辑区：先在一个空附件表里装配，成功后才整体替换正文、附件与编辑态。
+    /// 失败时原草稿原样保留，不会出现"改了正文却留下旧附件"的中间状态。
+    /// 图片与文件沿用选择文件的上限（9 张、单张 16 MiB、合计 32 MiB）。
+    pub fn copy_from(
+        &mut self,
+        text: String,
+        pictures: &[Picture],
+        file: Option<&Path>,
+        auto_detect: bool,
+    ) -> Result<usize, &'static str> {
+        if !self.is_empty() {
+            return Err("编辑区已有草稿，请先发送或清空后再复制");
+        }
+        let mut attachments = Attachments::default();
+        let bytes: Vec<Arc<[u8]>> = pictures
+            .iter()
+            .filter_map(|picture| picture.bytes.clone())
+            .collect();
+        let count = bytes.len();
+        if !bytes.is_empty() {
+            attachments.append(bytes.into_iter().map(Ok))?;
+        }
+        if let Some(path) = file {
+            attachments.load(&[path.to_path_buf()], false, false, auto_detect)?;
+        }
+        self.text = text;
+        self.attachments = attachments;
+        self.editing = None;
+        self.tags = Default::default();
+        self.retry = false;
+        Ok(count)
     }
 
     fn sendable(&self) -> bool {

@@ -7,6 +7,7 @@ mod bridge;
 #[path = "../../src/config/chat_groups.rs"]
 mod chat_groups;
 mod composer;
+mod config_editor;
 mod demo;
 mod desktop;
 mod directory;
@@ -31,9 +32,11 @@ mod model;
 mod preferences;
 mod resources;
 mod shell;
+mod socket;
 mod startup;
 #[cfg(test)]
 mod tests;
+mod topic;
 mod transfers;
 mod viewer;
 mod voice;
@@ -50,8 +53,10 @@ pub type StopGetter = tokio::sync::oneshot::Receiver<()>;
 #[derive(Default)]
 struct App {
     chat: Chat,
+    config_editor: config_editor::ConfigEditor,
     feed: demo::Feed,
     connect: Option<Startup>,
+    socket: socket::SocketUi,
 }
 
 impl cpui::App for App {
@@ -168,7 +173,8 @@ impl cpui::App for App {
             let waker = ui.waker();
             self.feed.poll(&mut self.chat, move || waker.wake());
         }
-        shell::show(ui, &mut self.chat);
+        shell::show(ui, &mut self.chat, &mut self.socket);
+        socket::show(ui, &mut self.chat, &mut self.socket);
         forward::show(ui, &mut self.chat);
         directory::show(ui, &mut self.chat);
         group_editor::show(ui, &mut self.chat);
@@ -191,8 +197,15 @@ fn options() -> Options {
     options
 }
 
+/// 启动首帧就按已保存的外观注册主题：高对比度不必等第一次 sync 才生效。
+fn startup_options(app: &App) -> Options {
+    let (light, dark) = app.chat.preferences.display.themes();
+    options().themes(light, dark)
+}
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let app = startup::launch(&args)?;
-    cpui::run(options(), app).map_err(|error| anyhow::anyhow!("窗口启动失败：{error}"))
+    let options = startup_options(&app);
+    cpui::run(options, app).map_err(|error| anyhow::anyhow!("窗口启动失败：{error}"))
 }

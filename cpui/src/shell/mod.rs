@@ -25,7 +25,7 @@ use sidebar::sidebar;
 
 pub use actions::{event, mark_read, options};
 pub use avatar::{AvatarShape, contact_avatar, room_avatar, room_avatar_with_speaker};
-pub use palette::{ChatColors, ica_theme, theme};
+pub use palette::{ChatColors, high_contrast_theme, ica_theme, theme};
 
 #[derive(Default)]
 pub struct Shell {
@@ -38,7 +38,7 @@ pub struct Shell {
     removing: Option<(usize, i64, i64)>,
 }
 
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::SocketUi) {
     let tr = crate::i18n::text(ui);
     let width = ui.window_size().0;
     let narrow = width < 720.0;
@@ -93,7 +93,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     .h_fill()
                     .bg(colors.sidebar)
                     .children(|ui| {
-                        sidebar(ui, chat, search, reset, has_rail);
+                        sidebar(ui, chat, search, reset, has_rail, socket);
                     });
                 if narrow {
                     return;

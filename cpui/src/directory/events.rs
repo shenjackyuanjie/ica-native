@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::directory::essence::{fetch_essence, parse_essence_item};
 use crate::directory::files::{
-    extract_download_error, extract_first_string, fetch_files, parse_file_list,
+    apply_list, extract_download_error, extract_first_string, fetch_files, write_notice,
 };
 use crate::directory::honor::parse_honor_rows;
 
@@ -24,27 +24,29 @@ pub fn on_event(chat: &mut Chat, account: usize, name: &str, data: &Value) {
             else {
                 return;
             };
-            let st = chat.directory.extras.files.entry(key).or_default();
-            match ev {
-                "ls" => {
-                    st.loading = false;
-                    st.entries = parse_file_list(&data["ack"]);
+            // 目录列表由 files 模块判定是不是当前目录的回包：迟到的旧回包直接丢弃。
+            if ev == "ls" {
+                apply_list(chat, key, &data["ack"]);
+                return;
+            }
+            // 写操作的成败只能从回执判断：失败时 Bridge 返回 {error}，不能照抄成功文案。
+            // 先重拉列表再把结论写回，否则拉取时的清理会把失败原因冲掉。
+            if matches!(ev, "mkdir" | "rm" | "rename" | "mv") {
+                let notice = write_notice(ev, &data["ack"]);
+                fetch_files(chat, key);
+                chat.directory.extras.files.entry(key).or_default().notice = Some(notice);
+                return;
+            }
+            if ev == "download" {
+                let st = chat.directory.extras.files.entry(key).or_default();
+                if let Some(url) = extract_first_string(&data["ack"]) {
+                    st.last_download_url = Some(("下载链接".into(), url.clone()));
+                    st.notice = Some(format!("已获取下载链接：{url}"));
+                } else if let Some(err) = extract_download_error(&data["ack"]) {
+                    st.notice = Some(format!("获取下载链接失败：{err}"));
+                } else {
+                    st.notice = Some("获取下载链接失败".into());
                 }
-                "download" => {
-                    if let Some(url) = extract_first_string(&data["ack"]) {
-                        st.last_download_url = Some(("下载链接".into(), url.clone()));
-                        st.notice = Some(format!("已获取下载链接：{url}"));
-                    } else if let Some(err) = extract_download_error(&data["ack"]) {
-                        st.notice = Some(format!("获取下载链接失败：{err}"));
-                    } else {
-                        st.notice = Some("获取下载链接失败".into());
-                    }
-                }
-                "mkdir" | "rm" | "rename" => {
-                    st.notice = Some("目录操作已完成".into());
-                    fetch_files(chat, key);
-                }
-                _ => {}
             }
         }
         "groupFileUploadCompleted" => {
