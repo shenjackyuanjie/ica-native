@@ -9,7 +9,6 @@ mod menu;
 mod recall;
 mod share;
 #[cfg(test)]
-#[path = "tests/mod.rs"]
 mod tests;
 
 pub use edit::{begin_edit, begin_edit_room, submit_edit};

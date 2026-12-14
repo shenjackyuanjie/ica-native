@@ -3,10 +3,8 @@
 pub mod config;
 mod events;
 mod messages;
-pub use messages::picture;
 pub mod outbox;
 #[cfg(test)]
-#[path = "tests/mod.rs"]
 mod tests;
 mod transport;
 
@@ -27,6 +25,8 @@ use tokio::{
     runtime::Runtime,
     sync::{mpsc, oneshot},
 };
+
+pub use messages::picture;
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 type Outcome = Result<(), &'static str>;

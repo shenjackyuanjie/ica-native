@@ -4,7 +4,6 @@
 #[path = "tests/tray.rs"]
 mod tests;
 #[cfg(windows)]
-#[path = "tray.rs"]
 mod tray;
 
 use crate::ica::BridgeEvent;

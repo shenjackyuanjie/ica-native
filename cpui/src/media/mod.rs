@@ -3,23 +3,23 @@
 
 pub mod avatars;
 pub mod motion;
-mod thumbnails;
-pub use thumbnails::Thumbnails;
 mod nt;
 #[cfg(test)]
-#[path = "tests/mod.rs"]
 mod tests;
+mod thumbnails;
 pub mod visual;
 
 use crate::ica::BridgeHandle;
 use crate::model::{Picture, Room};
-pub use nt::{Remote, Stamp};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::{
     runtime::Runtime,
     sync::{Semaphore, oneshot},
     task::AbortHandle,
 };
+
+pub use nt::{Remote, Stamp};
+pub use thumbnails::Thumbnails;
 
 const MAX_PENDING: usize = 3;
 const CACHE_BYTES: usize = 64 * 1024 * 1024;

@@ -11,7 +11,6 @@ mod manage;
 mod original;
 mod panel;
 #[cfg(test)]
-#[path = "tests/mod.rs"]
 mod tests;
 use crate::{
     ica::{BridgeEvent, IcaCommand},

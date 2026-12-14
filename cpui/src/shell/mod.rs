@@ -2,23 +2,23 @@
 
 mod actions;
 mod avatar;
-pub use avatar::{AvatarShape, contact_avatar, room_avatar, room_avatar_with_speaker};
 mod manage;
 mod palette;
 mod preview;
 mod rail;
-use actions::Action;
-pub use actions::{event, mark_read, options};
 #[cfg(test)]
 #[path = "tests/shell.rs"]
 mod tests;
 
-use cpui::{IconName, Key, Shortcut, Theme, Ui};
-pub use palette::{ChatColors, ica_theme, theme};
-
 use crate::groups::{self, Filter};
 use crate::model::{Chat, Room};
 use crate::{directory, lookup, preferences, windows};
+use actions::Action;
+use cpui::{IconName, Key, Shortcut, Theme, Ui};
+
+pub use actions::{event, mark_read, options};
+pub use avatar::{AvatarShape, contact_avatar, room_avatar, room_avatar_with_speaker};
+pub use palette::{ChatColors, ica_theme, theme};
 
 #[derive(Default)]
 pub struct Shell {
