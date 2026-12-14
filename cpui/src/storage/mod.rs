@@ -26,23 +26,11 @@ pub struct Storage {
     pub mirror: Option<sync::Mirror>,
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-/// 本地数据目录：`ICA_CPUI_DATA_DIR` 优先，否则 `%LOCALAPPDATA%/ica-cpui/data`（类 Unix 用 `$XDG_DATA_HOME`）。
+/// 本地历史库根目录：统一数据根下的 `data/`，旧 `ICA_CPUI_DATA_DIR` 仍可直接覆盖。
 pub fn data_dir() -> Option<PathBuf> {
-    if let Some(dir) = env_path("ICA_CPUI_DATA_DIR") {
-        return Some(dir);
-    }
-    #[cfg(windows)]
-    let base = env_path("LOCALAPPDATA")?;
-    #[cfg(not(windows))]
-    let base =
-        env_path("XDG_DATA_HOME").or_else(|| env_path("HOME").map(|p| p.join(".local/share")))?;
-    Some(base.join("ica-cpui").join("data"))
+    ica_config::paths::DataPaths::current()
+        .data_dir()
+        .map(Path::to_path_buf)
 }
 
 /// 账号 UIN 对应的库文件；目录布局与 Electron 的 `<userData>/data/databases/<uin>.db` 一致。
@@ -79,7 +67,7 @@ pub fn resolve_target(target: &str) -> Result<(PathBuf, i64), String> {
     if uin <= 0 {
         return Err(format!("账号 UIN 无效：{trimmed}"));
     }
-    let dir = data_dir().ok_or("无法定位本地历史数据目录（可设置 ICA_CPUI_DATA_DIR）")?;
+    let dir = data_dir().ok_or("无法定位本地历史数据目录（可设置 ICA_NATIVE_DATA_DIR）")?;
     let path = database_path(&dir, uin);
     if !path.is_file() {
         return Err(format!("账号 {uin} 的本地历史库不存在：{}", path.display()));
@@ -98,7 +86,7 @@ pub fn open_offline(target: &str) -> Result<Chat, String> {
 
 /// 真实连接建立后调用：开启本地镜像。失败由调用方写到启动状态里。
 pub fn enable(chat: &mut Chat) -> Result<(), String> {
-    let dir = data_dir().ok_or("无法定位本地数据目录，可设置 ICA_CPUI_DATA_DIR")?;
+    let dir = data_dir().ok_or("无法定位本地数据目录，可设置 ICA_NATIVE_DATA_DIR")?;
     sync::attach(chat, dir);
     Ok(())
 }

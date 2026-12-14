@@ -140,7 +140,9 @@ pub fn stage_for_system_viewer(bytes: &[u8]) -> Result<std::path::PathBuf, &'sta
         use sha2::Digest as _;
         hex::encode(sha2::Sha256::digest(bytes))
     };
-    let dir = std::env::temp_dir().join("ica-cpui-images");
+    let dir = ica_config::paths::DataPaths::current()
+        .images_temp_dir()
+        .to_path_buf();
     std::fs::create_dir_all(&dir).map_err(|_| "无法创建临时图片目录")?;
     let path = dir.join(format!("{digest}.{ext}"));
     // 内容寻址：已有副本与本次字节逐字节一致才复用，残缺或被改动的旧文件不当作命中。

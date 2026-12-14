@@ -21,7 +21,23 @@ fn default_config() -> PathBuf {
     preferences::default_config_path()
 }
 
+/// 迁移读取 `sticker_path` 时使用的配置路径：显式 `--config/--bridge` 优先，其余沿用默认配置路径。
+fn migration_config_path(args: &[OsString]) -> PathBuf {
+    match args {
+        [mode, path] if (mode == "--bridge" || mode == "--config") && !path.is_empty() => {
+            PathBuf::from(path)
+        }
+        _ => default_config(),
+    }
+}
+
 pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
+    // 数据根一次性导入必须先于任何模块读取状态，尤其是随后立即执行的 Lock::load。
+    // 测试不触碰真实用户目录；迁移规则由 ica-config 的注入环境用例覆盖。
+    if !cfg!(test) {
+        let config_path = migration_config_path(args);
+        ica_config::migration::migrate_default(Some(&config_path));
+    }
     let start = match args {
         [] => Startup::Pending(default_config()),
         [mode] if mode == "--offline" || mode == "offline" || mode == "--demo" => return Ok(demo()),

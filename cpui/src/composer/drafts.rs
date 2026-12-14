@@ -3,7 +3,7 @@
 
 use std::{
     collections::HashMap,
-    env, fs,
+    fs,
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -275,19 +275,9 @@ impl Drafts {
 }
 
 fn directory() -> Option<PathBuf> {
-    let path = |name: &str| {
-        env::var_os(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    if let Some(dir) = path("ICA_CPUI_DRAFTS_DIR") {
-        return Some(dir);
-    }
-    #[cfg(windows)]
-    let base = path("LOCALAPPDATA")?;
-    #[cfg(not(windows))]
-    let base = path("XDG_DATA_HOME").or_else(|| path("HOME").map(|p| p.join(".local/share")))?;
-    Some(base.join("ica-cpui").join("drafts"))
+    ica_config::paths::DataPaths::current()
+        .drafts_dir()
+        .map(Path::to_path_buf)
 }
 
 /// 账号键与协议编号都会成为路径片段，只接受不会跳出目录的字符。

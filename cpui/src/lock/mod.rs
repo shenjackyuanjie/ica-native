@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::hash_map::RandomState,
-    env, fs,
+    fs,
     hash::{BuildHasher, Hasher},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -78,19 +78,9 @@ pub struct Lock {
 }
 
 fn default_dir() -> Option<PathBuf> {
-    let path = |name: &str| {
-        env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    if let Some(dir) = path("ICA_CPUI_LOCK_DIR") {
-        return Some(dir);
-    }
-    #[cfg(windows)]
-    let base = path("LOCALAPPDATA")?;
-    #[cfg(not(windows))]
-    let base = path("XDG_DATA_HOME").or_else(|| path("HOME").map(|p| p.join(".local/share")))?;
-    Some(base.join("ica-cpui"))
+    ica_config::paths::DataPaths::current()
+        .lock_dir()
+        .map(Path::to_path_buf)
 }
 
 fn load_from(path: Option<&Path>) -> Result<Option<Verifier>, ()> {

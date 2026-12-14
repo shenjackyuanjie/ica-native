@@ -16,6 +16,52 @@ fn isolated(case: &str) -> PathBuf {
 }
 
 #[test]
+fn migrated_lock_record_still_requires_unlocking_and_damaged_record_stays_fail_closed() {
+    use ica_config::migration::migrate_with;
+    use ica_config::paths::{MapEnv, Platform, resolve};
+
+    let base = isolated("migration-valid");
+    let local = base.join("local");
+    let legacy_dir = local.join("ica-cpui");
+    let new_dir = local.join("ica-native");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let env =
+        MapEnv::new(base.join("temp")).with("LOCALAPPDATA", local.to_string_lossy().into_owned());
+    let paths = resolve(&env, Platform::Windows);
+    let mut source = Lock::bind(Some(legacy_dir.clone()));
+    source.set_password("secret").unwrap();
+    let raw = fs::read(legacy_dir.join(FILE)).unwrap();
+
+    let report = migrate_with(&env, Platform::Windows, None);
+    assert!(report.is_clean(), "{report:?}");
+    assert_eq!(fs::read(new_dir.join(FILE)).unwrap(), raw);
+    let mut migrated = Lock::bind(paths.lock_dir().map(PathBuf::from));
+    assert!(migrated.is_locked() && migrated.has_password() && !migrated.is_damaged());
+    assert!(migrated.verify("secret"));
+    assert!(!migrated.unlock("wrong"));
+    assert!(migrated.unlock("secret"));
+    let _ = fs::remove_dir_all(&base);
+
+    let base = isolated("migration-damaged");
+    let local = base.join("local");
+    let legacy_dir = local.join("ica-cpui");
+    let new_dir = local.join("ica-native");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    fs::write(legacy_dir.join(FILE), b"{broken-lock").unwrap();
+    let env =
+        MapEnv::new(base.join("temp")).with("LOCALAPPDATA", local.to_string_lossy().into_owned());
+    let paths = resolve(&env, Platform::Windows);
+    let report = migrate_with(&env, Platform::Windows, None);
+    assert!(report.is_clean(), "{report:?}");
+    assert_eq!(fs::read(new_dir.join(FILE)).unwrap(), b"{broken-lock");
+    let mut damaged = Lock::bind(paths.lock_dir().map(PathBuf::from));
+    assert!(damaged.is_locked() && damaged.has_password() && damaged.is_damaged());
+    assert!(!damaged.unlock("anything"));
+    assert!(damaged.is_locked());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
 fn password_derivation_matches_pbkdf2_hmac_sha256_vectors() {
     // RFC 7914 / 常见 PBKDF2-HMAC-SHA256 测试向量：口令、盐、迭代次数与 32 字节结果。
     let encode = |password: &[u8], salt: &[u8], iterations: u32| {

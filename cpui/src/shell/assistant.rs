@@ -1,7 +1,7 @@
 //! 群助手：notifyMode=2 的群聊折叠成一组，只有提及才浮出；展开状态按账号键保存。
 
 use std::collections::BTreeMap;
-use std::{env, fs, io::Write, path::Path, path::PathBuf};
+use std::{fs, io::Write, path::Path, path::PathBuf};
 
 use cpui::Ui;
 
@@ -63,27 +63,14 @@ pub fn counts_unread(room: &Room, reading: Reading) -> bool {
     room.priority >= reading.notify_level || room.at_me || (room.at_all && !reading.mute_all)
 }
 
-/// 会话状态目录沿用分组状态的位置：`ICA_CPUI_GROUPS_DIR` 的上一级，或系统数据目录的 `ica-cpui`。
+/// 会话状态目录沿用统一数据根；旧 `ICA_CPUI_GROUPS_DIR` 仍取其上一级。
 pub fn state_directory() -> Option<PathBuf> {
-    let path = |name: &str| {
-        env::var_os(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    if let Some(dir) = path("ICA_CPUI_GROUPS_DIR") {
-        return dir
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .map(Path::to_path_buf);
-    }
     if cfg!(test) {
         return None;
     }
-    #[cfg(windows)]
-    let base = path("LOCALAPPDATA")?;
-    #[cfg(not(windows))]
-    let base = path("XDG_DATA_HOME").or_else(|| path("HOME").map(|p| p.join(".local/share")))?;
-    Some(base.join("ica-cpui"))
+    ica_config::paths::DataPaths::current()
+        .state_dir()
+        .map(Path::to_path_buf)
 }
 
 /// 读不到或格式损坏都退回空表（全部折叠），不阻断会话列表。
