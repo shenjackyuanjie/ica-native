@@ -2,10 +2,17 @@
 
 use crate::bridge::Session;
 use crate::bridge::events::EventEffect;
+use crate::bridge::gateway::Gateway;
 use crate::ica::BridgeEventKind as Event;
 use crate::model::Room;
 use serde_json::Value;
 
+/// 依事件更新会话 UI 状态，并同步共享网关的句柄与就绪状态。
+///
+/// 网关的代际规则：SocketConnecting 先清空旧代际再轮换新句柄；Reconnecting /
+/// RequireAuth 与各类断开失败清空旧句柄，等 authSucceed / onlineData 确认后重新
+/// 安装当前句柄。这样旧代际的在途发送会尽快失败，而不会拖到请求超时。
+#[allow(clippy::too_many_arguments)]
 pub fn apply_connection(
     session: &mut Session,
     account: usize,
@@ -14,6 +21,7 @@ pub fn apply_connection(
     rooms: &mut [Room],
     selected_account: Option<usize>,
     mut notice: impl FnMut(&str),
+    gateway: &Gateway,
 ) -> Option<EventEffect> {
     let mut refresh = false;
     // 连接状态属于单个账号，不能用最后一个事件覆盖其他窗口。
@@ -28,14 +36,15 @@ pub fn apply_connection(
             Some("authSucceed") => {
                 session.ready = true;
                 refresh = true;
+                gateway.install_handle(account, session.handle.clone());
                 connection(session, "认证成功");
             }
             Some("authFailed") => {
-                session.disconnect(account, rooms);
+                session.disconnect(account, rooms, gateway);
                 connection(session, "认证失败，请检查 Bridge 配置");
             }
             Some("authRequired") => {
-                session.disconnect(account, rooms);
+                session.disconnect(account, rooms, gateway);
                 connection(session, "等待认证");
             }
             _ => {}
@@ -43,16 +52,22 @@ pub fn apply_connection(
         Event::AuthSucceed(_) | Event::SetOnline(_) => {
             session.ready = true;
             refresh = true;
+            gateway.install_handle(account, session.handle.clone());
             connection(session, "已连接");
         }
         Event::OnlineData(_) => {
-            return Some(apply_online_data(session, account, data, rooms, connection));
+            let effect = apply_online_data(session, account, data, rooms, connection, gateway);
+            if session.ready && session.identity_confirmed {
+                gateway.install_handle(account, session.handle.clone());
+            }
+            return Some(effect);
         }
         Event::SocketConnecting(_) | Event::SocketReconnecting(_) | Event::RequireAuth(_) => {
+            // 先断开清空旧状态；SocketConnecting 紧随的新代际句柄轮换后重新安装。
+            session.disconnect(account, rooms, gateway);
             if matches!(kind, Event::SocketConnecting(_)) {
-                session.rotate();
+                session.rotate(account, gateway);
             }
-            session.disconnect(account, rooms);
             connection(session, "连接中");
         }
         Event::AuthFailed(_)
@@ -62,7 +77,7 @@ pub fn apply_connection(
         | Event::SocketConnectFailed(_)
         | Event::SocketReconnectExhausted(_)
         | Event::Fatal(_) => {
-            session.disconnect(account, rooms);
+            session.disconnect(account, rooms, gateway);
             connection(session, connection_error(kind));
         }
         Event::BridgeProtocolMismatch(_) => {
@@ -103,12 +118,14 @@ pub fn connection_error(kind: &Event) -> &'static str {
     }
 }
 
+/// 处理 onlineData：确认登录身份与在线状态；离线时断开并清空代际句柄。
 pub fn apply_online_data(
     session: &mut Session,
     account: usize,
     data: &Value,
     rooms: &mut [Room],
     mut connection: impl FnMut(&mut Session, &'static str),
+    gateway: &Gateway,
 ) -> EventEffect {
     let identity = data.get("uin").and_then(Value::as_i64).filter(|&id| id > 0);
     session.identity_confirmed = identity.is_some();
@@ -122,7 +139,7 @@ pub fn apply_online_data(
             session.ready = true;
             connection(session, "在线");
         } else {
-            session.disconnect(account, rooms);
+            session.disconnect(account, rooms, gateway);
             connection(session, "离线");
         }
         return EventEffect::Refresh;

@@ -751,3 +751,144 @@ fn copied_pictures_keep_their_original_sticker_channel_when_sent() {
         assert_eq!(as_sticker, expected);
     }
 }
+
+#[test]
+fn shared_gateway_tracks_directory_submits_handles_and_publishes_confirmed_inbound() {
+    use crate::bridge::gateway::SubmitError;
+    use crate::ica::{IcaCommand, NoticerSendPayload};
+
+    let mut f = Fixture::new();
+    f.emit(1, "authSucceed", Value::Null);
+    let mut inbound = f.chat.bridge.as_ref().unwrap().gateway.attach_inbound();
+    {
+        let gateway = &f.chat.bridge.as_ref().unwrap().gateway;
+        assert!(gateway.ready(1));
+        assert_eq!(gateway.uin(1), Some(1));
+        assert!(gateway.contains_room(1, -7));
+    }
+    // updateRoom 旁路补进完整目录；不依赖 Session.rooms 或 raw_events。
+    f.emit(
+        1,
+        "updateRoom",
+        json!([{"roomId":-8,"roomName":"二号群","index":0,"priority":3,"unreadCount":0,"utime":2,"lastMessage":{}}]),
+    );
+    assert!(f.chat.bridge.as_ref().unwrap().gateway.contains_room(1, -8));
+
+    // 发送网关取当前代际句柄，经模拟命令通道提交。
+    let payload = NoticerSendPayload {
+        room_id: -7,
+        content: "提醒".to_string(),
+        images: Vec::new(),
+        as_sticker: false,
+    };
+    let receipt = f
+        .chat
+        .bridge
+        .as_ref()
+        .unwrap()
+        .gateway
+        .submit(1, payload)
+        .unwrap();
+    let mut delivered = false;
+    while let Ok(command) = f.first.try_recv() {
+        if let IcaCommand::SendNoticerMessage { payload, result_tx } = command {
+            assert_eq!(payload.room_id, -7);
+            result_tx.send(Ok(())).unwrap();
+            delivered = true;
+        }
+    }
+    assert!(delivered, "网关提交的命令应进入当前句柄通道");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    assert_eq!(runtime.block_on(receipt).unwrap(), Ok(()));
+
+    // 入站旁路包含自发回显与字段、reply 以及撤回/隐藏/系统标记。
+    f.emit(
+        1,
+        "addMessage",
+        json!([{"roomId":-7,"message":{
+            "_id":"m1","senderId":1,"username":"我","content":"回显",
+            "replyMessage":{"_id":"q1","content":"问题","username":"提问者"},
+            "time":1_700_000_000
+        }}]),
+    );
+    let message = inbound.try_recv().expect("已确认账号的入站消息应投递");
+    assert_eq!(message.account, 1);
+    assert_eq!(message.msg_id, "m1");
+    assert_eq!(message.room_id, -7);
+    assert_eq!(message.sender_id, 1);
+    assert_eq!(message.sender_name, "我");
+    assert_eq!(message.content, "回显");
+    let reply = message.reply.expect("应包含 reply 摘要");
+    assert_eq!(
+        (reply.msg_id.as_str(), reply.content.as_str()),
+        ("q1", "问题")
+    );
+    assert!(!message.recalled && !message.hidden && !message.system);
+
+    // 断线清空就绪状态与句柄：submit 立即失败；未确认期间暂存的 addMessage 不提前投递。
+    f.emit(1, "authFailed", Value::Null);
+    {
+        let gateway = &f.chat.bridge.as_ref().unwrap().gateway;
+        assert!(!gateway.ready(1));
+        let payload = NoticerSendPayload {
+            room_id: -7,
+            content: "断线".to_string(),
+            images: Vec::new(),
+            as_sticker: false,
+        };
+        assert!(matches!(
+            gateway.submit(1, payload),
+            Err(SubmitError::NotReady)
+        ));
+    }
+    f.emit(
+        1,
+        "addMessage",
+        json!([{"roomId":-7,"message":{
+            "_id":"m2","senderId":2,"username":"对端","content":"等待中","time":1_700_000_001
+        }}]),
+    );
+    assert!(
+        inbound.try_recv().is_err(),
+        "身份未确认的暂存消息不能提前旁路"
+    );
+    f.emit(1, "onlineData", json!([{"uin":1,"online":true}]));
+    let replayed = inbound.try_recv().expect("身份确认重放后应投递");
+    assert_eq!(replayed.msg_id, "m2");
+
+    // 重新鉴权并同步目录后，当前句柄重新安装，可继续提交。
+    f.emit(1, "authSucceed", Value::Null);
+    f.emit(
+        1,
+        "setAllRooms",
+        json!([[{"roomId":-7,"roomName":"示例群","index":0,"unreadCount":0,"priority":1,"utime":1,"lastMessage":{}}]]),
+    );
+    assert!(f.chat.bridge.as_ref().unwrap().gateway.ready(1));
+    let receipt = f
+        .chat
+        .bridge
+        .as_ref()
+        .unwrap()
+        .gateway
+        .submit(
+            1,
+            NoticerSendPayload {
+                room_id: -7,
+                content: "重连".to_string(),
+                images: Vec::new(),
+                as_sticker: false,
+            },
+        )
+        .unwrap();
+    drop(receipt);
+    let mut redelivered = false;
+    while let Ok(command) = f.first.try_recv() {
+        if let IcaCommand::SendNoticerMessage { result_tx, .. } = command {
+            let _ = result_tx.send(Ok(()));
+            redelivered = true;
+        }
+    }
+    assert!(redelivered, "重连后应重新安装可提交的当前代际句柄");
+}

@@ -2,12 +2,14 @@
 
 pub mod config;
 mod events;
+pub mod gateway;
 pub mod messages;
 pub mod outbox;
 #[cfg(test)]
 mod tests;
 mod transport;
 
+use self::gateway::Gateway;
 use crate::groups::Groups;
 use crate::ica::{BridgeEvent, BridgeHandle, IcaCommand};
 use crate::media::{Loader, Quality, Request};
@@ -72,6 +74,10 @@ pub struct Bridge {
     loader: Loader,
     pub refresh_windows: bool,
     event_log: RefCell<VecDeque<EventRecord>>,
+    /// 跨任务共享的账号状态、房间目录与当前代际发送句柄。
+    pub gateway: Arc<Gateway>,
+    /// 进程内 Noticer 服务句柄；未启用或配置错误时为 Disabled/InvalidConfig。
+    pub noticer: crate::noticer::NoticerHandle,
     runtime: Runtime,
 }
 
@@ -136,6 +142,7 @@ impl Bridge {
             session.label = std::mem::take(&mut config.label);
             session.http_url = Some(http_base);
             session.rotations = Some(rotations);
+            bridge.gateway.set_key(account, config.key.clone());
             bridge.runtime.spawn(transport::supervise(
                 config,
                 stop,
@@ -143,6 +150,14 @@ impl Bridge {
                 handles,
             ));
         }
+        // Noticer 在账号 runtime 建立后尝试启动；错误只记录状态与日志，不影响连接。
+        let noticer = crate::noticer::start(
+            &bridge.runtime,
+            &loaded.cfg,
+            &loaded.bridges,
+            Arc::clone(&bridge.gateway),
+        );
+        bridge.noticer = noticer;
         Ok(bridge)
     }
 
@@ -185,6 +200,8 @@ impl Bridge {
             loader: Loader::default(),
             refresh_windows: false,
             event_log: RefCell::new(VecDeque::new()),
+            gateway: Gateway::new(),
+            noticer: crate::noticer::NoticerHandle::default(),
             runtime,
         })
     }
@@ -196,12 +213,16 @@ impl Bridge {
     ) -> (crate::StopGetter, mpsc::UnboundedReceiver<IcaCommand>) {
         let (stop, stopped) = oneshot::channel();
         let (tx, commands) = mpsc::unbounded_channel();
+        let handle = BridgeHandle::new(account.to_string(), tx);
+        // 网关初始持有占位句柄；真正的连接在 SocketConnecting 轮换时替换它。
+        self.gateway.register(account, account.to_string());
+        self.gateway.install_handle(account, handle.clone());
         self.sessions.insert(
             account,
             Session {
                 label: String::new(),
                 connection: "正在连接…",
-                handle: BridgeHandle::new(account.to_string(), tx),
+                handle,
                 rotations: None,
                 _stop: stop,
                 ready: false,
@@ -319,6 +340,22 @@ impl Bridge {
         self.sessions
             .get(&account)
             .map_or(0, |session| session.generation)
+    }
+
+    /// Noticer 当前运行状态；用于界面状态行与测试观察。
+    pub fn noticer_status(&self) -> crate::noticer::NoticerStatus {
+        self.noticer.status()
+    }
+
+    /// 测试专用：在模拟 Bridge 的 runtime 上按给定配置启动进程内 Noticer。
+    #[cfg(test)]
+    pub fn start_noticer_for_test(
+        &mut self,
+        cfg: &ica_config::IcaCfg,
+        connections: &[config::Connection],
+    ) {
+        self.noticer =
+            crate::noticer::start(&self.runtime, cfg, connections, Arc::clone(&self.gateway));
     }
 
     /// 记录一条收发事件；摘要脱敏后只保留最近 MAX_EVENT_LOG 条。
