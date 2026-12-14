@@ -400,7 +400,7 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             message_ops::send_poke(ui, chat, index, uid, &msg.author);
         }
         Action::SenderHistory(uid, name) => {
-            lookup::open_sender(chat, index, uid, &name);
+            lookup::open_sender(ui, chat, index, uid, &name);
         }
         Action::MarkUnread => {
             let unread_count = chat.rooms[index].messages.len().saturating_sub(row).max(1);

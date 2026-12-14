@@ -13,6 +13,7 @@ use crate::{composer, history, lookup, message_ops, model::Chat, shell};
 #[derive(Default)]
 pub struct Windows {
     chats: HashMap<Window, Detached>,
+    pub searches: HashMap<Window, (usize, i64)>,
 }
 
 struct Detached {
@@ -22,6 +23,7 @@ struct Detached {
 
 impl Windows {
     pub fn retain(&mut self, open: &[Window]) {
+        self.searches.retain(|window, _| open.contains(window));
         self.chats.retain(|window, _| open.contains(window));
     }
 }
