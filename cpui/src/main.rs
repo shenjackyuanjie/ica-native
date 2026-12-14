@@ -1,5 +1,6 @@
 //! 独立桌面入口。无参尝试连接默认配置，显式 --offline 进入离线体验。
 
+mod account;
 mod auto_sign;
 mod bridge;
 // 复用主 crate 源码：CPUI 只用其中一部分，告警按主 crate 的配置检查。
@@ -25,6 +26,7 @@ mod i18n;
 #[allow(dead_code, unused_imports, clippy::pedantic)]
 #[path = "../../src/ica/mod.rs"]
 mod ica;
+mod lock;
 mod lookup;
 mod media;
 mod message_ops;
@@ -34,6 +36,8 @@ mod resources;
 mod shell;
 mod socket;
 mod startup;
+mod storage;
+mod superface;
 #[cfg(test)]
 mod tests;
 mod topic;
@@ -57,34 +61,64 @@ struct App {
     feed: demo::Feed,
     connect: Option<Startup>,
     socket: socket::SocketUi,
+    account: account::Account,
+    lock: lock::Lock,
 }
 
 impl cpui::App for App {
     fn update(&mut self, app: &mut AppControl<'_>) {
         if !app.windows().contains(&Window::MAIN) {
+            // 主窗被系统销毁或托盘退出时没有经过 close_requested，这里补最后一次落盘。
+            composer::drafts::flush(&mut self.chat);
             app.quit();
             return;
         }
         let chat = &mut self.chat;
+        // 账号注销重建 Chat 后，旧账号留下的独立窗口在本次更新统一关闭。
+        if self.account.take_reset_windows() {
+            let open = app.windows().to_vec();
+            for window in open {
+                if window != Window::MAIN {
+                    app.close_window(window);
+                }
+            }
+        }
         // 签到靠它把定时任务叫醒：主窗隐藏后没有重绘，只剩这条唤醒路径。
         chat.auto_sign.waker = Some(app.waker());
         chat.viewer.update(app);
-        chat.windows.retain(app.windows());
+        if chat.windows.retain(app.windows()) {
+            // 独立聊天窗合并回主窗或被直接关掉时，先把它的草稿写完。
+            composer::drafts::flush(chat);
+        }
         chat.forward.retain(app.windows());
         chat.gallery.update(app);
         chat.resources.update(app);
         chat.transfers.update(app);
         chat.voice.update(app);
+        // 锁定先于托盘与通知处理：上锁即撤气泡与托盘摘要，锁定期间不投递新通知。
+        chat.desktop.set_locked(self.lock.is_locked());
         chat.desktop.update(app);
+        // 锁定期间除主窗外的窗口先隐藏，解锁后恢复，避免旧画面留在桌面。
+        self.lock.sync_windows(app);
         if let Some(Startup::Pending(path)) = &self.connect {
             let waker = app.waker();
+            // 快照在 Bridge 读取同一份配置前生成；连接成功后再确认磁盘未被改写。
+            let snapshot = account::snapshot(path);
             match Bridge::connect(path, move || waker.wake()) {
                 Ok(bridge) => {
+                    self.account.bind_snapshot(path.clone(), snapshot);
                     self.connect = None;
                     *chat = Chat::new(Some(bridge));
                     preferences::load(chat, true);
+                    // 只有真实连接才把 Bridge 数据镜像进本地历史库；失败只提示，不影响聊天。
+                    if let Err(error) = storage::enable(chat) {
+                        chat.status = format!("本地历史同步未启用：{error}");
+                    }
                 }
-                Err(error) => self.connect = Some(Startup::Failed(path.clone(), error)),
+                Err(error) => {
+                    self.account.unbind();
+                    self.connect = Some(Startup::Failed(path.clone(), error));
+                }
             }
         }
         let previous = chat.rooms.get(chat.selected).map(|room| room.id);
@@ -102,6 +136,10 @@ impl cpui::App for App {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        // 登录/重连完成后为最近会话补拉历史；事件已在 route_updates 中回流。
+        // 每个请求要挂超时唤醒，后台没有新帧时也能结算。
+        chat.history.auto.waker = Some(app.waker());
+        crate::history::auto_fetch::tick(chat);
         // 签到按账号推进：放在这里与哪个窗口在绘制无关，隐藏全部窗口时随帧一起暂停。
         crate::auto_sign::tick(chat);
         desktop::refresh(chat);
@@ -127,12 +165,23 @@ impl cpui::App for App {
             self.chat.preferences.discard();
             return true;
         }
+        // 主窗隐藏到托盘或独立聊天窗关闭都先落盘草稿；偏好窗只回滚自己的编辑。
+        composer::drafts::flush(&mut self.chat);
         let quit_on_close = self.chat.preferences.committed_reading().quit_on_close;
         self.chat.desktop.close_requested(window, quit_on_close)
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
+        lock::shortcut(ui, &mut self.lock);
+        self.chat.desktop.set_locked(self.lock.is_locked());
+        // 锁定页先于一切业务绘制：启动、主窗、独立聊天窗与查看器都只显示解锁界面。
+        if self.lock.is_locked() {
+            lock::screen(ui, &mut self.lock);
+            return;
+        }
+        // 设置框只在发起它的那个窗口绘制；其它窗口调用会直接返回。
+        lock::settings(ui, &mut self.lock);
         if self.connect.is_some() {
             // 启动页不驻留托盘，关闭主窗口直接退出。
             desktop::show(ui, &mut self.chat);
@@ -169,11 +218,32 @@ impl cpui::App for App {
         if startup::waiting(ui, self) {
             return;
         }
-        if self.chat.bridge.is_none() && !self.chat.rooms.is_empty() {
+        // 只读历史库沿用无桥接的界面，但不能被离线演示的定时来信写入。
+        if self.chat.is_demo() && !self.chat.rooms.is_empty() {
             let waker = ui.waker();
             self.feed.poll(&mut self.chat, move || waker.wake());
         }
-        shell::show(ui, &mut self.chat, &mut self.socket);
+        let mut host = shell::Host {
+            account: &mut self.account,
+            lock: &mut self.lock,
+        };
+        shell::show(ui, &mut self.chat, &mut self.socket, &mut host);
+        // 注销成功后断开全部旧连接：还有账号就按已清理的配置重连，全部注销则回启动页选配置。
+        if let Some(restart) = account::confirm(ui, &mut self.account, &mut self.chat) {
+            // 注销会丢掉当前 Chat：重建前按原账号身份把全部账号尚未落盘的草稿与本地快照写完。
+            composer::drafts::flush(&mut self.chat);
+            crate::storage::sync(&mut self.chat);
+            self.chat = Chat::connecting();
+            self.socket = socket::SocketUi::default();
+            self.connect = Some(match restart {
+                account::Restart::Reconnect(path) => Startup::Pending(path),
+                account::Restart::Welcome => Startup::Welcome,
+            });
+            // 旧 Bridge 已随 Chat 丢弃：必须唤醒宿主 update，否则不会重连或切到启动页。
+            ui.request_repaint();
+            ui.waker().wake();
+            return;
+        }
         socket::show(ui, &mut self.chat, &mut self.socket);
         forward::show(ui, &mut self.chat);
         directory::show(ui, &mut self.chat);

@@ -84,6 +84,9 @@ pub struct Message {
     pub time: String,
     pub text: String,
     pub mine: bool,
+    /// 仅表情面板显式插入的超级表情为真：正文是真实 QLottie 标记，Bridge 应还原成表情元素；
+    /// 手打的同形文本为假，按普通文字原样发送。
+    pub super_face: bool,
     pub images: Vec<Picture>,
     /// 只保留协议引用所需的文件描述，不回传原始图片地址或内嵌数据。
     pub reply_files: Vec<crate::ica::types::files::MessageFile>,
@@ -164,6 +167,15 @@ impl Room {
     }
 }
 
+/// 会话数据来源：演示只存在于内存；只读历史来自本地 SQLite；实时来自 Bridge。
+/// 只读模式没有桥接，但不是演示：禁止演示假数据、假动作与任何写操作。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Demo,
+    ReadOnly,
+    Live,
+}
+
 pub struct Chat {
     pub rooms: Vec<Room>,
     pub selected: usize,
@@ -178,6 +190,7 @@ pub struct Chat {
     pub windows: crate::windows::Windows,
     pub preferences: crate::preferences::Preferences,
     pub favorites: composer::Favorites,
+    pub drafts: crate::composer::drafts::Drafts,
     pub directory: crate::directory::Directory,
     pub forward: crate::forward::Forward,
     pub gallery: crate::gallery::Gallery,
@@ -188,6 +201,8 @@ pub struct Chat {
     pub auto_sign: crate::auto_sign::AutoSign,
     pub groups: crate::groups::Groups,
     pub group_editor: crate::group_editor::GroupEditor,
+    /// 本地历史库：只读离线历史（A07）或 Bridge 事件镜像（G14），默认未启用。
+    pub storage: crate::storage::Storage,
     pub bridge: Option<Bridge>,
 }
 
@@ -198,6 +213,29 @@ impl Default for Chat {
 }
 
 impl Chat {
+    /// 统一门禁：所有按数据来源分流的判断都从这里取，不再各自看 `bridge.is_none()`。
+    pub fn mode(&self) -> Mode {
+        if self.bridge.is_some() {
+            Mode::Live
+        } else if self.storage.local.is_some() {
+            Mode::ReadOnly
+        } else {
+            Mode::Demo
+        }
+    }
+
+    pub fn is_demo(&self) -> bool {
+        self.mode() == Mode::Demo
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.mode() == Mode::ReadOnly
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.mode() == Mode::Live
+    }
+
     pub fn new(bridge: Option<Bridge>) -> Self {
         let mut chat = Self::connecting();
         if let Some(connection) = bridge {
@@ -230,6 +268,7 @@ impl Chat {
             windows: Default::default(),
             preferences: Default::default(),
             favorites: Default::default(),
+            drafts: Default::default(),
             directory: Default::default(),
             forward: Default::default(),
             gallery: Default::default(),
@@ -240,6 +279,7 @@ impl Chat {
             auto_sign: Default::default(),
             groups: Default::default(),
             group_editor: Default::default(),
+            storage: Default::default(),
             bridge: None,
         }
     }
@@ -294,7 +334,11 @@ impl Chat {
             crate::voice::on_event(self, uin, &event);
             crate::desktop::on_event(self, uin, &event);
             crate::composer::stickers::on_event(self, uin, &event);
+            // 本地历史库镜像（G14）：只写已确认账号自己的库，失败写状态栏。
+            crate::storage::on_event(self, uin, &event);
         }
+        // 房间与分组是快照式状态，事件分发完成后按指纹增量落盘。
+        crate::storage::sync(self);
     }
 
     pub fn room(&self) -> &Room {
@@ -310,14 +354,21 @@ impl Chat {
             return;
         }
         let changed = self.selected != index;
+        if changed {
+            // 切走前先把原会话未落盘的草稿写完，切到新会话再读回它的落盘草稿。
+            let previous = self.selected;
+            crate::composer::drafts::flush_room(self, previous);
+        }
         self.selected = index;
         if changed {
+            crate::composer::drafts::open(self, index);
             // 只在进入会话时记录未读边界；不读取或修改未读计数。
             // 先记录再清手动未读，避免把“标为未读”误当成真实未读边界。
             self.history.begin_room(&self.rooms[index]);
         }
         self.rooms[index].manual_unread = false;
         self.focus_composer = true;
+        // 离线只读库的首屏不受网络偏好约束；联网首屏是否向 Bridge 自动拉取由 fetch 内部按偏好判断。
         self.fetch(index, false);
         // 选中即已读：边界已在上面记录，这里只把本地与远端未读推进到当前消息。
         if self.preferences.committed_reading().select_marks_read {
@@ -365,7 +416,11 @@ impl Chat {
     pub fn account_uid(&self, account: usize) -> Option<i64> {
         match &self.bridge {
             Some(bridge) => bridge.account_uid(account),
-            None => (account == 0 && !self.rooms.is_empty()).then_some(10001),
+            None => match &self.storage.local {
+                // 只读历史库记住自己属于哪个账号，离线界面不再冒充演示账号。
+                Some(history) => (account == 0).then_some(history.uin),
+                None => (account == 0 && !self.rooms.is_empty()).then_some(10001),
+            },
         }
     }
 
@@ -424,6 +479,17 @@ impl Chat {
     }
 
     pub fn fetch(&mut self, index: usize, older: bool) {
+        if !self.is_live() {
+            // 无桥接时只有只读历史库会真的取页；离线演示在这里是空操作。
+            if self.is_read_only() {
+                crate::storage::fetch_local(self, index, older);
+            }
+            return;
+        }
+        // 「切换会话时自动获取历史」只约束自动向 Bridge 取最近首屏；用户上翻旧页与本地读取不受影响。
+        if !older && !self.preferences.committed_reading().fetch_history_on_open {
+            return;
+        }
         if let Some(bridge) = &mut self.bridge
             && let Err(error) = bridge.fetch(&mut self.rooms[index], older)
         {
@@ -437,14 +503,19 @@ impl Chat {
     }
 
     pub fn load_older_at(&mut self, index: usize) {
+        let live = self.is_live();
+        let read_only = self.is_read_only();
         let Some(room) = self.rooms.get_mut(index) else {
             return;
         };
         if room.loading || !room.has_older {
             return;
         }
-        if self.bridge.is_some() {
+        if live {
             self.fetch(index, true);
+        } else if read_only {
+            // 只读历史库：上面已检查过 loading 与 has_older，交给分页器按游标往前读。
+            crate::storage::fetch_local(self, index, true);
         } else {
             demo::load_older(room);
         }
@@ -471,7 +542,7 @@ impl Chat {
     }
 
     pub fn simulate(&mut self) {
-        if self.bridge.is_none() {
+        if self.is_demo() {
             let room = self.room_mut();
             room.messages.push(demo::incoming(room));
             room.activity_ms = room.messages.last().map_or(0, |m| m.timestamp_ms);
@@ -487,6 +558,11 @@ impl Chat {
 
     /// 返回成功表示可以清空编辑器；连接模式的送达回显仍由服务端驱动。
     pub fn send_at(&mut self, index: usize, mut message: Message) -> bool {
+        // 只读历史库不允许本地假发送：直接拒绝并说明原因。
+        if self.is_read_only() {
+            self.status = "只读历史库不能发送消息".into();
+            return false;
+        }
         let Some(room) = self.rooms.get_mut(index) else {
             return false;
         };
