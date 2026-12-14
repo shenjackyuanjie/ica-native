@@ -2,15 +2,16 @@
 
 mod actions;
 mod body;
-pub use body::launch as launch_browser;
 mod card;
 mod content;
 mod media;
-// 会话列表的单行摘要与正文共用同一套 @ 标记解析；发送端复用同一套链接与排版判定。
-pub use content::{pangu_skipping, readable};
 #[cfg(test)]
 #[path = "tests/history.rs"]
 mod tests;
+
+// 会话列表的单行摘要与正文共用同一套 @ 标记解析；发送端复用同一套链接与排版判定。
+pub use body::launch as launch_browser;
+pub use content::{pangu_skipping, readable};
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;

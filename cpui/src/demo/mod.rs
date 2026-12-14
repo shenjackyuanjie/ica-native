@@ -2,7 +2,6 @@
 
 mod avatars;
 mod feed;
-pub use avatars::avatar;
 mod stories;
 #[cfg(test)]
 #[path = "tests/demo.rs"]
@@ -10,8 +9,10 @@ mod tests;
 
 use crate::model::{Message, Room};
 use chrono::{DateTime, Local, TimeDelta};
-pub use feed::Feed;
 use stories::{album, conversation, follow_up};
+
+pub use avatars::avatar;
+pub use feed::Feed;
 
 const WALK: i64 = 1;
 const DEVELOPMENT: i64 = 2;

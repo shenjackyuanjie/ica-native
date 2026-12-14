@@ -2,20 +2,20 @@
 mod attachment;
 pub mod faces;
 mod mentions;
-pub mod stickers;
-use crate::ica::types::message::Mention;
-pub use faces::Favorites;
-pub use mentions::mention;
 mod preview;
 mod spacing;
+pub mod stickers;
 #[cfg(test)]
-#[path = "tests/mod.rs"]
 mod tests;
 mod toolbar;
 
+use crate::ica::types::message::Mention;
 use crate::model::{Chat, Message, Picture, Room};
 use attachment::Attachments;
 use cpui::{IconName, Key, KeyCode, Mods, Response, Shortcut, Ui};
+
+pub use faces::Favorites;
+pub use mentions::mention;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SendKey {

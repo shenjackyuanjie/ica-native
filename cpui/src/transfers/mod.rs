@@ -1,10 +1,13 @@
 //! 文件收发、下载队列、URL 刷新、视频卡片与按会话自动下载（C13, D16, D18, D19）。
 
+mod queue;
+mod rules;
 pub mod storage;
-
 #[cfg(test)]
-#[path = "tests/mod.rs"]
 mod tests;
+mod video;
+mod view;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::AtomicU64, mpsc};
@@ -13,11 +16,6 @@ use cpui::AppControl;
 use serde::{Deserialize, Serialize};
 
 use crate::ica::types::files::MessageFile;
-
-mod queue;
-mod rules;
-mod video;
-mod view;
 
 pub use queue::{on_event, start_download};
 pub use rules::{default_download_dir, ensure_rules_loaded, resolve_download_dir};
