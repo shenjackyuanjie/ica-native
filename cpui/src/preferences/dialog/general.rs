@@ -8,6 +8,7 @@ use cpui::Ui;
 impl Editor {
     pub fn general(&mut self, ui: &mut Ui<'_>) {
         let tr = crate::i18n::text(ui);
+        let connected = self.connected;
         let s = &mut self.draft;
         ui.row().w_fill().items_center().gap(12).children(|ui| {
             ui.text(tr.preferences_language_label).font_medium();
@@ -37,13 +38,11 @@ impl Editor {
                 }
             });
         let mut rail = !s.hide_rail;
-        if ui.switch(&mut rail, tr.preferences_show_rail).changed() {
-            s.hide_rail = !rail;
-        }
+        Self::toggle(ui, &mut rail, tr.preferences_show_rail, None);
+        s.hide_rail = !rail;
         let mut badges = !s.hide_badges;
-        if ui.switch(&mut badges, tr.preferences_show_badges).changed() {
-            s.hide_badges = !badges;
-        }
+        Self::toggle(ui, &mut badges, tr.preferences_show_badges, None);
+        s.hide_badges = !badges;
         if badges {
             ui.segmented(&mut s.count_messages)
                 .w_fill()
@@ -53,38 +52,40 @@ impl Editor {
                     group.item(true, tr.preferences_badge_messages);
                 });
         }
-        ui.switch(&mut s.hide_previews, tr.preferences_hide_previews);
-        ui.text(tr.preferences_hide_previews_hint).muted().text_sm();
-        ui.switch(&mut s.hide_images, tr.preferences_hide_images);
-        ui.row().w_fill().gap(8).items_center().children(|ui| {
-            let mut avatars = !s.hide_avatars;
-            if ui.switch(&mut avatars, tr.preferences_avatars).changed() {
-                s.hide_avatars = !avatars;
-            }
-            ui.spacer();
-            ui.select(
-                &mut s.reading.avatar_shape,
-                &[
-                    (AvatarShape::Circle, tr.preferences_avatar_circle),
-                    (AvatarShape::Rounded, tr.preferences_avatar_rounded),
-                ],
-            )
-            .w(144)
-            .aria_label(tr.preferences_avatar_shape)
-            .tooltip(tr.preferences_avatar_shape);
-        });
+        Self::toggle(
+            ui,
+            &mut s.hide_previews,
+            tr.preferences_hide_previews,
+            Some(tr.preferences_hide_previews_hint),
+        );
+        Self::toggle(ui, &mut s.hide_images, tr.preferences_hide_images, None);
+        let mut avatars = !s.hide_avatars;
+        Self::toggle_with(
+            ui,
+            &mut avatars,
+            tr.preferences_avatars,
+            connected.then_some(tr.preferences_avatars_hint),
+            |ui| {
+                ui.select(
+                    &mut s.reading.avatar_shape,
+                    &[
+                        (AvatarShape::Circle, tr.preferences_avatar_circle),
+                        (AvatarShape::Rounded, tr.preferences_avatar_rounded),
+                    ],
+                )
+                .w(144)
+                .aria_label(tr.preferences_avatar_shape)
+                .tooltip(tr.preferences_avatar_shape);
+            },
+        );
+        s.hide_avatars = !avatars;
         let mut speaker = !s.reading.hide_speaker_avatar;
-        if ui.switch(&mut speaker, tr.preferences_speaker).changed() {
-            s.reading.hide_speaker_avatar = !speaker;
-        }
-        if self.connected {
-            ui.text(tr.preferences_avatars_hint).muted().text_sm();
-            if cfg!(windows) {
-                let mut tray = !s.reading.quit_on_close;
-                if ui.switch(&mut tray, tr.preferences_tray).changed() {
-                    s.reading.quit_on_close = !tray;
-                }
-            }
+        Self::toggle(ui, &mut speaker, tr.preferences_speaker, None);
+        s.reading.hide_speaker_avatar = !speaker;
+        if connected && cfg!(windows) {
+            let mut tray = !s.reading.quit_on_close;
+            Self::toggle(ui, &mut tray, tr.preferences_tray, None);
+            s.reading.quit_on_close = !tray;
         }
         // 会话列表与托盘的新选项放在页面末尾，既有控件的位置保持不变。
         Self::toggle(

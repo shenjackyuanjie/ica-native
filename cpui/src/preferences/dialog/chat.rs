@@ -33,7 +33,7 @@ impl Editor {
         let border = ui.theme().border;
         ui.row().w_fill().h(1).bg(border);
         ui.text(tr.preferences_download_dir).font_semibold();
-        // 只展示生效目录，不给手填入口：路径由窗口选择器写入，点完成才落盘。
+        // 只展示生效目录，不给手填入口：路径由窗口选择器写入，点应用或完成才落盘。
         ui.text(
             crate::transfers::resolve_download_dir(&s.download_dir)
                 .display()
@@ -65,10 +65,9 @@ impl Editor {
             );
         }
         let mut links = !s.reading.disable_links;
-        if ui.switch(&mut links, tr.preferences_links).changed() {
-            s.reading.disable_links = !links;
-        }
-        ui.switch(&mut s.reading.pangu_spacing, tr.preferences_pangu);
+        Self::toggle(ui, &mut links, tr.preferences_links, None);
+        s.reading.disable_links = !links;
+        Self::toggle(ui, &mut s.reading.pangu_spacing, tr.preferences_pangu, None);
         Self::toggle(
             ui,
             &mut s.reading.pangu_send,
@@ -76,12 +75,8 @@ impl Editor {
             Some(tr.preferences_pangu_send_hint),
         );
         let mut detect = !s.reading.disable_type_detection;
-        if ui
-            .switch(&mut detect, tr.preferences_type_detection)
-            .changed()
-        {
-            s.reading.disable_type_detection = !detect;
-        }
+        Self::toggle(ui, &mut detect, tr.preferences_type_detection, None);
+        s.reading.disable_type_detection = !detect;
         ui.text(tr.preferences_alerts).font_medium();
         ui.segmented(&mut s.alerts)
             .w_fill()
@@ -92,8 +87,12 @@ impl Editor {
                 g.item(Alerts::All, tr.preferences_alerts_all);
             });
         if s.alerts != Alerts::Off {
-            ui.switch(&mut s.quiet_nights, tr.preferences_quiet_nights);
-            ui.text(tr.preferences_quiet_nights_hint).muted().text_sm();
+            Self::toggle(
+                ui,
+                &mut s.quiet_nights,
+                tr.preferences_quiet_nights,
+                Some(tr.preferences_quiet_nights_hint),
+            );
         }
         // 手改配置可能落在范围外：渲染前归一，下拉不会出现空选。
         s.reading.notify_level = s.reading.notify_level.clamp(1, 5);
@@ -108,33 +107,30 @@ impl Editor {
         });
         ui.text(tr.preferences_notify_level_hint).muted().text_sm();
         let mut count_all = !s.reading.mute_all;
-        if ui.switch(&mut count_all, tr.preferences_mute_all).changed() {
-            s.reading.mute_all = !count_all;
-        }
-        ui.text(tr.preferences_mute_all_hint).muted().text_sm();
+        Self::toggle(
+            ui,
+            &mut count_all,
+            tr.preferences_mute_all,
+            Some(tr.preferences_mute_all_hint),
+        );
+        s.reading.mute_all = !count_all;
         let mut automatic = !s.reading.manual_images;
-        if ui
-            .switch(&mut automatic, tr.preferences_auto_images)
-            .changed()
-        {
-            s.reading.manual_images = !automatic;
-        }
+        Self::toggle(ui, &mut automatic, tr.preferences_auto_images, None);
+        s.reading.manual_images = !automatic;
         let mut thumbnails = !s.reading.original_images;
-        if ui
-            .switch(&mut thumbnails, tr.preferences_thumbnails)
-            .changed()
-        {
-            s.reading.original_images = !thumbnails;
-        }
-        ui.text(tr.preferences_thumbnails_hint).muted().text_sm();
+        Self::toggle(
+            ui,
+            &mut thumbnails,
+            tr.preferences_thumbnails,
+            Some(tr.preferences_thumbnails_hint),
+        );
+        s.reading.original_images = !thumbnails;
         let mut paging = !s.reading.single_image;
-        if ui.switch(&mut paging, tr.preferences_paging).changed() {
-            s.reading.single_image = !paging;
-        }
+        Self::toggle(ui, &mut paging, tr.preferences_paging, None);
+        s.reading.single_image = !paging;
         let mut gestures = !s.reading.disable_gestures;
-        if ui.switch(&mut gestures, tr.preferences_gestures).changed() {
-            s.reading.disable_gestures = !gestures;
-        }
+        Self::toggle(ui, &mut gestures, tr.preferences_gestures, None);
+        s.reading.disable_gestures = !gestures;
         Self::toggle(
             ui,
             &mut s.reading.disable_super_face,

@@ -17,6 +17,7 @@ about_full_changelog: ["查看完整日志", "檢視完整日誌", "Full changel
 about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バージョンをコピー", "버전 복사"],
     preferences_reset: ["恢复默认", "恢復預設", "Reset", "既定に戻す", "기본값 복원"],
     preferences_cancel: ["取消", "取消", "Cancel", "キャンセル", "취소"],
+    preferences_apply: ["应用", "套用", "Apply", "適用", "적용"],
     preferences_done: ["完成", "完成", "Done", "完了", "완료"],
     preferences_popout: ["在独立窗口中打开", "在獨立視窗中開啟", "Open in a separate window", "別ウィンドウで開く", "별도 창에서 열기"],
     preferences_language_label: ["界面语言 / Language", "介面語言 / Language", "Language", "表示言語 / Language", "인터페이스 언어 / Language"],
@@ -153,7 +154,7 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
 
     // 偏好设置：默认下载目录（消息页末，独立成组便于维护）
     preferences_download_dir: ["默认下载目录", "預設下載目錄", "Default download folder", "既定のダウンロード先", "기본 다운로드 폴더"],
-    preferences_download_dir_hint: ["附件、图片和视频默认保存在这里；选择后点完成才生效。", "附件、圖片和影片預設儲存在這裡；選擇後按完成才生效。", "Attachments, images and videos go here by default. A choice applies when you click Done.", "添付ファイル・画像・動画の既定の保存先です。選択後に「完了」を押すと適用されます。", "첨부 파일, 이미지, 동영상이 기본으로 저장되는 위치입니다. 선택한 뒤 완료를 눌러야 적용됩니다."],
+    preferences_download_dir_hint: ["附件、图片和视频默认保存在这里；选择后点完成或应用生效。", "附件、圖片和影片預設儲存在這裡；選擇後按完成或套用生效。", "Attachments, images and videos go here by default. A choice applies when you click Done or Apply.", "添付ファイル・画像・動画の既定の保存先です。選択後に「完了」または「適用」を押すと適用されます。", "첨부 파일, 이미지, 동영상이 기본으로 저장되는 위치입니다. 선택한 뒤 완료 또는 적용을 눌러야 적용됩니다."],
     preferences_download_dir_choose: ["选择文件夹…", "選擇資料夾…", "Choose folder…", "フォルダーを選択…", "폴더 선택…"],
     preferences_download_dir_restore: ["还原默认", "還原預設", "Use default folder", "標準の場所に戻す", "기본 위치로"],
 
