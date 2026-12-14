@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Changed
+- 整理 CPUI 源码结构：`directory/extras.rs`、`lookup/archive.rs`、`composer/stickers.rs`、`message_ops.rs`、`transfers.rs` 五个 900 行以上的文件按职责拆成独立模块，群扩展拆为群文件、群精华、群荣誉、导出与事件回执，服务端检索拆为命中、会话、全局与发送者，消息操作拆为编辑、撤回、互动、转发与菜单。对外函数路径与既有行为保持不变。
+- CPUI 生产代码不再使用 `use super::*` 和相对路径导入，统一从 `crate::` 引用；父子模块之间不再隐式传递依赖，跨模块使用的项一律裸 `pub`。
+- CPUI 启用 clippy `all = deny` 与 `pedantic = warn` 作为构建门禁，清理全部告警：字符串拼接改用 `write!`、静态缓存与局部枚举前置、精华解析不再包一层 `Option`、重复 match 分支合并；颜色字面量、中文文档术语、视图函数长度、像素与比例换算等按项目取舍显式豁免并注明原因。
+
 ## [0.2.1] - 2026-12-14（CPUI 预发布）
 
 本次仅发布 Windows x64 版 `ica-cpui.exe`。原版 egui 客户端 `ica-native` 仍为 0.1.22。
