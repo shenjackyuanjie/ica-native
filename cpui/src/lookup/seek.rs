@@ -1,4 +1,4 @@
-//! 定位只推进当前窗口的当前会话。每批限定请求页数，未取得更早的游标时不重试。
+//! 定位只推进当前窗口的当前会话。默认每五页暂停，可切为连续定位，未取得更早的游标时不重试。
 
 use crate::model::{Chat, Room};
 use cpui::Ui;
@@ -44,11 +44,18 @@ pub fn start(chat: &mut Chat, index: usize, target: Target) {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum Mode {
+    Batch,
+    Paused,
+    Continuous,
+}
+
 pub struct Seek {
     target: Target,
     before: Option<u64>,
     pages: usize,
-    paused: bool,
+    mode: Mode,
 }
 
 impl Seek {
@@ -57,7 +64,7 @@ impl Seek {
             target,
             before: None,
             pages: 0,
-            paused: false,
+            mode: Mode::Batch,
         }
     }
 }
@@ -67,7 +74,7 @@ pub fn advance(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let Some(mut seek) = room.lookup.seek.take() else {
         return;
     };
-    if !room.loading && !seek.paused {
+    if !room.loading && seek.mode != Mode::Paused {
         if let Some(pos) = seek.target.position(room) {
             let m = &room.messages[pos];
             chat.history.jump_to_message(room.id, m.id);
@@ -83,32 +90,60 @@ pub fn advance(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
             ui.toast("未能加载更早的记录，请重新定位").warning();
             return;
         }
-        seek.paused = seek.pages == 5;
-        seek.before = first;
+        if seek.mode == Mode::Batch && seek.pages > 0 && seek.pages.is_multiple_of(5) {
+            seek.mode = Mode::Paused;
+        }
     }
     let mut cancel = false;
-    ui.row().w_fill().px(12).gap(8).h(38).children(|ui| {
-        if seek.paused {
-            ui.text("已加载 5 页").muted().text_sm();
-            if ui.button("继续定位").small().clicked() {
-                seek.pages = 0;
-                seek.paused = false;
+    ui.row()
+        .w_fill()
+        .px(10)
+        .gap(6)
+        .items_center()
+        .h(38)
+        .children(|ui| {
+            let label = if seek.mode == Mode::Paused {
+                format!("已加载 {} 页", seek.pages)
+            } else if seek.mode == Mode::Continuous {
+                format!("持续定位中 · 第 {} 页", seek.pages.max(1))
+            } else {
+                "正在定位…".to_owned()
+            };
+            ui.text(label).text_sm().muted().truncate();
+            if seek.mode == Mode::Paused
+                && ui
+                    .button("继续定位")
+                    .small()
+                    .tooltip("再加载 5 页")
+                    .clicked()
+            {
+                seek.mode = Mode::Batch;
             }
-        } else {
-            ui.text("正在加载上下文…").muted().text_sm();
-        }
-        ui.spacer();
-        cancel = ui.button("取消定位").ghost().small().clicked();
-    });
-    if !cancel {
-        let load = !room.loading && !seek.paused;
-        if load {
-            seek.pages += 1;
-        }
-        room.lookup.seek = Some(seek);
-        if load {
-            chat.load_older_at(index);
-            ui.request_repaint();
-        }
+            if seek.mode != Mode::Continuous
+                && ui
+                    .button("一直定位")
+                    .small()
+                    .primary()
+                    .tooltip("逐页查找到目标或最早记录，可随时取消")
+                    .clicked()
+            {
+                seek.mode = Mode::Continuous;
+            }
+            ui.spacer();
+            cancel = ui.button("取消定位").ghost().small().clicked();
+        });
+    if cancel {
+        ui.request_repaint();
+        return;
+    }
+    let load = !room.loading && seek.mode != Mode::Paused;
+    if load {
+        seek.before = room.messages.first().map(|m| m.id);
+        seek.pages += 1;
+    }
+    room.lookup.seek = Some(seek);
+    if load {
+        chat.load_older_at(index);
+        ui.request_repaint();
     }
 }

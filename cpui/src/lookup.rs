@@ -222,6 +222,7 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
 
 pub fn on_reset(chat: &mut Chat, account: usize, _removed: bool) {
     for room in chat.rooms.iter_mut().filter(|r| r.account == account) {
+        room.lookup.seek = None;
         if room.lookup.archive.loading() {
             room.lookup.archive.fail("连接已断开，检索中止");
         }
