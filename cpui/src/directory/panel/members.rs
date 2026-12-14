@@ -102,6 +102,23 @@ impl Panel {
             if chat.bridge.is_some() && ui.button("群签到").small().clicked() {
                 self.confirm = Some(Action::Sign);
             }
+            if ui.button("网页管理").small().ghost().clicked() {
+                let opened = reqwest::Url::parse(&format!(
+                    "https://qun.qq.com/manage.html#/gid/{}",
+                    key.remote.unsigned_abs()
+                ))
+                .map_err(|_| "群管理地址无效")
+                .and_then(|url| crate::history::launch_browser(&url).map_err(|_| "无法启动浏览器"));
+                match opened {
+                    Ok(()) => {
+                        ui.toast("已在浏览器打开群管理页面，登录后可继续操作")
+                            .success();
+                    }
+                    Err(error) => {
+                        ui.toast(error).warning();
+                    }
+                }
+            }
             if ui.button("导出成员").small().outline().clicked() {
                 chat.directory.extras.pending_export_members = Some(key);
                 ui.show_file_dialog(
