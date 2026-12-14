@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use crate::viewer::decode;
+use crate::media::viewer::decode;
 
 // 单图气泡最大宽度 320 逻辑像素，保留 1.5 倍像素密度。
 const SIDE: u32 = 480;

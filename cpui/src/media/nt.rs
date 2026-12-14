@@ -292,7 +292,7 @@ impl Remote {
 }
 
 fn validate(bytes: Vec<u8>) -> Result<Arc<[u8]>, &'static str> {
-    crate::viewer::decode(&bytes).ok_or("图片损坏或尺寸过大")?;
+    crate::media::viewer::decode(&bytes).ok_or("图片损坏或尺寸过大")?;
     Ok(bytes.into())
 }
 

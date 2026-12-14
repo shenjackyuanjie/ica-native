@@ -1,0 +1,435 @@
+//! 下载队列：启动任务、线程回执与 Bridge 事件。
+
+use std::path::PathBuf;
+use std::sync::{Arc, atomic::AtomicU64, mpsc};
+
+use cpui::Ui;
+use serde_json::{Value, json};
+
+use crate::directory::Key;
+use crate::ica::{BridgeEvent, IcaCommand, types::files::MessageFile};
+use crate::media::transfers::{
+    JobStatus, PendingResolve, ResolveTarget, Result, TransferJob, default_download_dir,
+    rules::ensure_rules_loaded, storage,
+};
+use crate::model::Chat;
+
+pub fn start_download(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    index: usize,
+    file: &MessageFile,
+    folder: Option<PathBuf>,
+    open_after: bool,
+) {
+    let Some(room) = chat.rooms.get(index) else {
+        return;
+    };
+    let account = room.account;
+    let is_group = room.group;
+    let room_path = room.download_path.clone();
+    let target_dir = folder.unwrap_or_else(|| {
+        room_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map_or_else(|| default_download_dir(chat), PathBuf::from)
+    });
+    let file_name = file
+        .name
+        .clone()
+        .filter(|s| storage::safe_name(s))
+        .unwrap_or_else(|| "ica-download.bin".into());
+    let expected = file.size.filter(|&n| n > 0).map(|n| n as u64);
+
+    chat.transfers.next_id += 1;
+    let job_id = chat.transfers.next_id;
+
+    if !file.url.trim().is_empty() {
+        let mut job = TransferJob {
+            id: job_id,
+            account,
+            file_name: file_name.clone(),
+            url: Some(file.url.clone()),
+            folder: target_dir,
+            saved_name: None,
+            expected_size: expected,
+            progress: Arc::new(AtomicU64::new(0)),
+            status: JobStatus::Downloading,
+            error: None,
+            open_after,
+            rx: None,
+        };
+        spawn_download(&mut job, ui);
+        chat.transfers.jobs.insert(0, job);
+        ui.toast(format!("开始下载：{file_name}"));
+        return;
+    }
+
+    let Some(fid) = file.fid.as_deref().filter(|s| !s.is_empty()) else {
+        ui.toast("该附件缺少下载地址或文件 ID").warning();
+        return;
+    };
+    if chat.bridge.is_none() {
+        ui.toast("离线演示附件没有远端地址").warning();
+        return;
+    }
+
+    chat.transfers.jobs.insert(
+        0,
+        TransferJob {
+            id: job_id,
+            account,
+            file_name: file_name.clone(),
+            url: None,
+            folder: target_dir,
+            saved_name: None,
+            expected_size: expected,
+            progress: Arc::new(AtomicU64::new(0)),
+            status: JobStatus::ResolvingUrl,
+            error: None,
+            open_after,
+            rx: None,
+        },
+    );
+    // 下载入口同样按会话定位连接：账号离线时直接失败，不会退回到别的账号。
+    let key = Key::of(room);
+    let request = PendingResolve {
+        job_id,
+        key,
+        fid: fid.to_owned(),
+        group: is_group,
+    };
+    ui.toast(resolve_download(chat, request));
+}
+
+/// 排一次地址解析并返回给用户的一句话；同一账号同一目标串行，前面的回包到了才派发下一个。
+pub fn resolve_download(chat: &mut Chat, request: PendingResolve) -> String {
+    let lane = request.lane();
+    let name = chat
+        .transfers
+        .jobs
+        .iter()
+        .find(|job| job.id == request.job_id)
+        .map_or_else(|| "附件".to_owned(), |job| job.file_name.clone());
+    let queue = chat.transfers.resolving.entry(lane).or_default();
+    queue.push(request);
+    if queue.len() > 1 {
+        return format!("正在排队获取下载地址：{name}");
+    }
+    match pump(chat, lane) {
+        Ok(()) => format!("正在获取下载地址：{name}"),
+        Err(error) => error,
+    }
+}
+
+/// 派发队首请求；失败时整条队列一起落到 Failed，后面的任务不会无限等下去。
+fn pump(chat: &mut Chat, lane: (usize, ResolveTarget)) -> std::result::Result<(), String> {
+    let request = chat
+        .transfers
+        .resolving
+        .get(&lane)
+        .and_then(|queue| queue.first().cloned());
+    let Some(request) = request else {
+        chat.transfers.resolving.remove(&lane);
+        return Ok(());
+    };
+    match dispatch(chat, &request) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            fail(chat, lane, &error);
+            Err(error)
+        }
+    }
+}
+
+/// 按会话定位派发一次地址解析；账号离线或会话消失时返回可读原因，绝不回退到别的连接。
+fn dispatch(chat: &mut Chat, request: &PendingResolve) -> std::result::Result<(), String> {
+    let Some(index) = request.key.index(chat) else {
+        return Err("会话已失效，下载地址未请求".into());
+    };
+    let fid = request.fid.clone();
+    if request.group {
+        chat.dispatch(index, move |remote_id| IcaCommand::FileManagerCall {
+            gin: remote_id.abs(),
+            event: "download".into(),
+            args: vec![json!(fid)],
+            expect_ack: true,
+        })
+        .map_err(|error| format!("群文件下载地址未请求：{error}"))
+    } else {
+        chat.dispatch(index, move |_| IcaCommand::SocketApiCall {
+            event: "getPrivateFileUrl".into(),
+            args: vec![json!(fid)],
+            expect_ack: true,
+        })
+        .map_err(|error| format!("私聊文件下载地址未请求：{error}"))
+    }
+}
+
+fn fail(chat: &mut Chat, lane: (usize, ResolveTarget), reason: &str) {
+    let Some(queue) = chat.transfers.resolving.remove(&lane) else {
+        return;
+    };
+    for request in queue {
+        if let Some(job) = chat
+            .transfers
+            .jobs
+            .iter_mut()
+            .find(|job| job.id == request.job_id)
+        {
+            job.status = JobStatus::Failed;
+            job.error = Some(reason.to_owned());
+        }
+    }
+}
+
+/// 收到回包：按 FIFO 结算队首，再派发下一个；回包不带文件 ID，顺序就是唯一的对应关系。
+fn settle(chat: &mut Chat, lane: (usize, ResolveTarget), url: Option<String>, reason: &str) {
+    let request = chat
+        .transfers
+        .resolving
+        .get_mut(&lane)
+        .and_then(|queue| (!queue.is_empty()).then(|| queue.remove(0)));
+    let Some(request) = request else {
+        return;
+    };
+    if let Some(job) = chat
+        .transfers
+        .jobs
+        .iter_mut()
+        .find(|job| job.id == request.job_id)
+    {
+        if let Some(url) = url {
+            job.url = Some(url);
+            job.status = JobStatus::Downloading;
+            spawn_download_silent(job);
+        } else {
+            job.status = JobStatus::Failed;
+            job.error = Some(reason.to_owned());
+        }
+    }
+    if chat
+        .transfers
+        .resolving
+        .get(&lane)
+        .is_some_and(Vec::is_empty)
+    {
+        chat.transfers.resolving.remove(&lane);
+    } else {
+        let _ = pump(chat, lane);
+    }
+}
+
+fn spawn_download(job: &mut TransferJob, ui: &Ui<'_>) {
+    let Some(url) = job.url.clone() else {
+        return;
+    };
+    let folder = job.folder.clone();
+    let name = job.file_name.clone();
+    let expected = job.expected_size;
+    let progress = job.progress.clone();
+    let waker = ui.waker();
+    let (tx, rx) = mpsc::channel();
+    job.rx = Some(rx);
+    std::thread::Builder::new()
+        .name("ica-native-download".into())
+        .spawn(move || {
+            let res = (|| -> Result<String> {
+                std::fs::create_dir_all(&folder).map_err(|_| "无法创建下载目录")?;
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|_| "无法启动下载运行时")?;
+                let bytes = rt.block_on(storage::fetch(&url, expected, &progress))?;
+                storage::save(&folder, &name, &bytes)
+            })();
+            let _ = tx.send(res);
+            waker.wake();
+        })
+        .ok();
+}
+
+fn spawn_download_silent(job: &mut TransferJob) {
+    let Some(url) = job.url.clone() else {
+        return;
+    };
+    let folder = job.folder.clone();
+    let name = job.file_name.clone();
+    let expected = job.expected_size;
+    let progress = job.progress.clone();
+    let (tx, rx) = mpsc::channel();
+    job.rx = Some(rx);
+    std::thread::Builder::new()
+        .name("ica-native-autodl".into())
+        .spawn(move || {
+            let res = (|| -> Result<String> {
+                std::fs::create_dir_all(&folder).map_err(|_| "无法创建下载目录")?;
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|_| "无法启动下载运行时")?;
+                let bytes = rt.block_on(storage::fetch(&url, expected, &progress))?;
+                storage::save(&folder, &name, &bytes)
+            })();
+            let _ = tx.send(res);
+        })
+        .ok();
+}
+
+pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
+    ensure_rules_loaded(&mut chat.transfers);
+    // 回包要按账号落到自己的队列：事件里的 bridge_key 就是账号序号。
+    let account = event.bridge_key.parse::<usize>().ok();
+    let name = event.name();
+    let payload = event.payload();
+    let data = payload.get(0).unwrap_or(payload);
+
+    if name == "addMessage" {
+        let remote_room = data.get("roomId").and_then(Value::as_i64);
+        let msg = data.get("message").unwrap_or(data);
+        if let Some(remote_id) = remote_room
+            && let Some(room) = chat.rooms.iter().find(|r| r.remote_id == remote_id)
+        {
+            let rule = chat.transfers.rules.get(&(room.account, room.remote_id));
+            let enabled = room
+                .auto_download
+                .or_else(|| rule.map(|r| r.auto_download))
+                .unwrap_or(false);
+            if enabled {
+                let folder = room
+                    .download_path
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        rule.map(|r| r.path.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                    })
+                    .map_or_else(|| default_download_dir(chat), PathBuf::from);
+                if let Some(files) = msg.get("files").and_then(Value::as_array) {
+                    for f in files {
+                        if let Ok(mf) = serde_json::from_value::<MessageFile>(f.clone()) {
+                            let kind = mf.file_type.to_ascii_lowercase();
+                            if kind != "image"
+                                && !kind.starts_with("image/")
+                                && !mf.url.trim().is_empty()
+                                && storage::validate(&mf.url).is_ok()
+                            {
+                                chat.transfers.next_id += 1;
+                                let mut job = TransferJob {
+                                    id: chat.transfers.next_id,
+                                    account: room.account,
+                                    file_name: mf
+                                        .name
+                                        .clone()
+                                        .filter(|s| storage::safe_name(s))
+                                        .unwrap_or_else(|| "auto-file.bin".into()),
+                                    url: Some(mf.url),
+                                    folder: folder.clone(),
+                                    saved_name: None,
+                                    expected_size: mf.size.filter(|&n| n > 0).map(|n| n as u64),
+                                    progress: Arc::new(AtomicU64::new(0)),
+                                    status: JobStatus::Downloading,
+                                    error: None,
+                                    open_after: false,
+                                    rx: None,
+                                };
+                                spawn_download_silent(&mut job);
+                                chat.transfers.jobs.insert(0, job);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    match name {
+        // 回包只带 gin（私聊连 gin 都没有），按账号 + 目标找到对应队列，再按 FIFO 结算队首。
+        "fileManagerResponse" if data["event"].as_str() == Some("download") => {
+            if let Some(account) = account {
+                let gin = data["gin"].as_i64().unwrap_or_default();
+                settle(
+                    chat,
+                    (account, ResolveTarget::Group(gin)),
+                    extract_url(&data["ack"]),
+                    "无法获取群文件下载链接",
+                );
+            }
+        }
+        "socketApiResponse" if data["event"].as_str() == Some("getPrivateFileUrl") => {
+            if let Some(account) = account {
+                settle(
+                    chat,
+                    (account, ResolveTarget::Private),
+                    extract_url(&data["ack"]),
+                    "无法获取私聊文件下载链接",
+                );
+            }
+        }
+        // 取地址失败时 Bridge 会用 commandFailed 报错；不消费它，任务会一直停在“解析中”。
+        "commandFailed" => {
+            let reason = data["message"]
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .unwrap_or("下载地址获取失败");
+            if let Some(account) = account {
+                match data["kind"].as_str() {
+                    Some("fileManagerCall") => {
+                        let gin = data["gin"].as_i64().unwrap_or_default();
+                        settle(chat, (account, ResolveTarget::Group(gin)), None, reason);
+                    }
+                    Some("socketApiCall")
+                        if data["event"].as_str() == Some("getPrivateFileUrl") =>
+                    {
+                        settle(chat, (account, ResolveTarget::Private), None, reason);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "socketApiResponse" if data["event"].as_str() == Some("getMsgNewURL") => {
+            if let Some(url) = extract_url(&data["ack"])
+                && let Some(video) = &mut chat.transfers.video
+            {
+                video.file.url = url;
+                chat.status = "已刷新视频地址".into();
+            }
+        }
+        "renewMessage" => {
+            if let Some(id) = data["messageId"].as_str()
+                && let Some(video) = &mut chat.transfers.video
+                && video.remote_msg_id == id
+                && let Some(files) = data.pointer("/message/files").and_then(Value::as_array)
+                && let Some(first) = files.first()
+                && let Ok(mf) = serde_json::from_value::<MessageFile>(first.clone())
+                && !mf.url.is_empty()
+            {
+                video.file = mf;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn extract_url(val: &Value) -> Option<String> {
+    if let Some(s) = val.as_str() {
+        return (!s.trim().is_empty() && s != "error").then(|| s.trim().to_owned());
+    }
+    if let Some(arr) = val.as_array() {
+        for item in arr {
+            if let Some(found) = extract_url(item) {
+                return Some(found);
+            }
+        }
+    }
+    if let Some(obj) = val.as_object() {
+        for key in ["url", "downloadUrl", "data"] {
+            if let Some(found) = obj.get(key).and_then(extract_url) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}

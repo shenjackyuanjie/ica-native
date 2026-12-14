@@ -1,0 +1,260 @@
+//! 转发目标选择与逐条/合并转发执行。
+
+use chrono::Local;
+use cpui::Ui;
+use serde_json::{Value, json};
+
+use crate::chat::message_ops::dialogs::{FORWARD_DIALOG, ForwardDialog, build_forward_node};
+use crate::ica::{IcaCommand, types::message::Message as WireMessage};
+use crate::model::{Chat, Message};
+
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
+    let Some(mut dlg) = chat.rooms[index].selection.forward.take() else {
+        if ui.is_dialog_open(FORWARD_DIALOG) {
+            ui.close_dialog(FORWARD_DIALOG);
+        }
+        return;
+    };
+    if std::mem::take(&mut dlg.opening) {
+        ui.open_dialog(FORWARD_DIALOG);
+    }
+    let account = chat.rooms[index].account;
+    let demo = chat.is_demo();
+    let rooms_list: Vec<(i64, String, bool)> = chat
+        .rooms
+        .iter()
+        .filter(|r| (demo || r.account == account) && !(r.id == 0 && r.name.is_empty()))
+        .map(|r| (r.id, r.name.clone(), r.group))
+        .collect();
+
+    let mut submit = false;
+    let mut close = false;
+    let height = (ui.window_size().1 - 150.0).clamp(240.0, 500.0);
+    ui.dialog(FORWARD_DIALOG)
+        .title(format!("转发 {} 条消息", dlg.ids.len()))
+        .children(|ui| {
+            ui.column().w(400).h(height).gap(10).children(|ui| {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.segmented(&mut dlg.merged)
+                        .w_fill()
+                        .aria_label("转发方式")
+                        .children(|g| {
+                            g.item(false, "逐条转发");
+                            g.item(true, "合并转发");
+                        });
+                });
+                if dlg.merged {
+                    ui.checkbox(&mut dlg.hide_sender, "隐藏发送者（匿名转发）");
+                }
+                ui.text_input(&mut dlg.query)
+                    .placeholder("搜索目标会话…")
+                    .aria_label("搜索转发目标会话")
+                    .clearable()
+                    .w_fill();
+                let needle = dlg.query.trim().to_lowercase();
+                ui.scroll().fill().gap(4).children(|ui| {
+                    for (rid, name, is_group) in &rooms_list {
+                        if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+                            continue;
+                        }
+                        let mut checked = dlg.targets.contains(rid);
+                        let tag = if *is_group { "[群] " } else { "" };
+                        if ui.checkbox(&mut checked, format!("{tag}{name}")).changed() {
+                            if checked {
+                                dlg.targets.insert(*rid);
+                            } else {
+                                dlg.targets.remove(rid);
+                            }
+                        }
+                    }
+                });
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text(format!("已选 {} 个目标", dlg.targets.len()))
+                        .text_sm()
+                        .muted();
+                    ui.spacer();
+                    if ui.button("取消").ghost().clicked() {
+                        close = true;
+                    }
+                    if ui
+                        .button("确认转发")
+                        .primary()
+                        .disabled(dlg.targets.is_empty())
+                        .clicked()
+                    {
+                        submit = true;
+                    }
+                });
+            });
+        });
+
+    if submit {
+        execute(ui, chat, index, &dlg);
+        chat.rooms[index].selection.ids.clear();
+        ui.close_dialog(FORWARD_DIALOG);
+        return;
+    }
+    if close || !ui.is_dialog_open(FORWARD_DIALOG) {
+        ui.close_dialog(FORWARD_DIALOG);
+        return;
+    }
+    chat.rooms[index].selection.forward = Some(dlg);
+}
+
+fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardDialog) {
+    // 只读历史库没有发送通道：整条转发（逐条/合并）都直接拒绝，不走演示的本地假发送。
+    if chat.is_read_only() {
+        ui.toast("只读历史库不能转发消息").warning();
+        return;
+    }
+    let source_remote = chat.rooms[source_index].remote_id;
+    let source_group = chat.rooms[source_index].group;
+    let messages: Vec<Message> = chat.rooms[source_index]
+        .messages
+        .iter()
+        .filter(|m| !m.system && !m.hidden && dlg.ids.contains(&m.id))
+        .cloned()
+        .collect();
+    if messages.is_empty() {
+        ui.toast("所选消息已不可用").warning();
+        return;
+    }
+    let targets: Vec<usize> = chat
+        .rooms
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| dlg.targets.contains(&r.id))
+        .map(|(i, _)| i)
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+
+    if !dlg.merged {
+        let mut sent = 0usize;
+        let online = chat.bridge.is_some();
+        for &target_idx in &targets {
+            for msg in &messages {
+                if online && let Some(raw) = &msg.raw_msg {
+                    let target_remote = chat.rooms[target_idx].remote_id;
+                    let account_uid = chat.account_uid(chat.rooms[target_idx].account);
+                    let content = match raw {
+                        Value::Array(_) => raw.clone(),
+                        Value::Object(_) => json!([raw]),
+                        _ => continue,
+                    };
+                    if chat.send_command(
+                        account_uid,
+                        IcaCommand::SendRawMessage {
+                            room_id: target_remote,
+                            content,
+                        },
+                    ) {
+                        sent += 1;
+                    }
+                } else {
+                    let mut cloned = msg.clone();
+                    cloned.id = 0;
+                    cloned.remote_id.clear();
+                    cloned.quote = None;
+                    cloned.quote_id = None;
+                    if chat.send_at(target_idx, cloned) {
+                        sent += 1;
+                    }
+                }
+            }
+        }
+        ui.toast(format!("已逐条转发 {sent} 条消息")).success();
+        return;
+    }
+
+    if chat.bridge.is_some() {
+        let nodes: Vec<Value> = messages
+            .iter()
+            .map(|m| build_forward_node(m, dlg.hide_sender))
+            .collect();
+        let origin = source_group.then(|| source_remote.abs());
+        let mut sent_targets = 0usize;
+        for &target_idx in &targets {
+            let target_remote = chat.rooms[target_idx].remote_id;
+            let account_uid = chat.account_uid(chat.rooms[target_idx].account);
+            if chat.send_command(
+                account_uid,
+                IcaCommand::SendMergedForward {
+                    nodes: nodes.clone(),
+                    direct_message: target_remote > 0,
+                    origin,
+                    target_room_id: target_remote,
+                },
+            ) {
+                sent_targets += 1;
+            }
+        }
+        ui.toast(format!("已向 {sent_targets} 个会话提交合并转发"))
+            .success();
+    } else {
+        let mut preview_lines = Vec::new();
+        let mut wire_rows = Vec::new();
+        for m in &messages {
+            let author = if dlg.hide_sender {
+                "匿名成员"
+            } else {
+                m.author.as_str()
+            };
+            let body = if m.text.trim().is_empty() {
+                m.file.as_deref().unwrap_or("[媒体消息]")
+            } else {
+                m.text.as_str()
+            };
+            preview_lines.push(format!(
+                "{author}: {}",
+                body.chars().take(40).collect::<String>()
+            ));
+            wire_rows.push(json!({
+                "_id": format!("fwd-{}", m.id),
+                "senderId": if dlg.hide_sender { 10000 } else { m.sender_id },
+                "username": author,
+                "content": body,
+                "time": m.timestamp_ms,
+                "files": [],
+            }));
+        }
+        let wire = WireMessage {
+            msg_id: "local-forward".into(),
+            sender_id: 10001,
+            sender_name: "我".into(),
+            content: "[Forward: local-demo]".into(),
+            code: Value::Array(wire_rows),
+            time: Local::now().to_utc(),
+            time_text: Local::now().format("%H:%M:%S").to_string(),
+            date_text: Local::now().format("%Y/%m/%d").to_string(),
+            role: "member".into(),
+            files: vec![],
+            reply: None,
+            at: crate::ica::types::message::At::None,
+            deleted: false,
+            system: false,
+            mirai: Value::Null,
+            reveal: false,
+            flash: false,
+            title: String::new(),
+            anonymous_id: None,
+            hide: false,
+            bubble_id: 1,
+            subid: 1,
+            head_img: Value::Null,
+            raw_msg: None,
+        };
+        let card = crate::chat::forward::parse(&wire);
+        for &target_idx in &targets {
+            let msg = Message {
+                text: "[合并转发]".into(),
+                forward: card.clone(),
+                ..Default::default()
+            };
+            chat.send_at(target_idx, msg);
+        }
+        ui.toast(format!("已向 {} 个会话发送合并转发", targets.len()))
+            .success();
+    }
+}

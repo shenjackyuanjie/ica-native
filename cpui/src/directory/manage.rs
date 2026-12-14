@@ -183,7 +183,7 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
     });
     if want.mention {
         let name = m.name().to_owned();
-        crate::composer::mention(chat, ui, id, &name);
+        crate::chat::composer::mention(chat, ui, id, &name);
         return (true, None);
     }
     if want.direct {
@@ -206,7 +206,7 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
 fn identity(ui: &mut Ui<'_>, chat: &Chat, account: usize, m: &Member, uid: i64, now: i64) {
     ui.card().children(|ui| {
         ui.row().w_fill().gap(12).items_center().children(|ui| {
-            crate::shell::contact_avatar(ui, chat, account, m.id, false, m.name(), 56.);
+            crate::chat::shell::contact_avatar(ui, chat, account, m.id, false, m.name(), 56.);
             ui.column().w_fill().gap(4).children(|ui| {
                 ui.text(m.name())
                     .font_semibold()

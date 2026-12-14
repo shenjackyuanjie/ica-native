@@ -293,7 +293,7 @@ impl Outbox {
         self.entries.iter().any(|entry| {
             entry.images.is_empty()
                 && !entry.super_face
-                && crate::superface::parse(&entry.text).is_some()
+                && crate::chat::superface::parse(&entry.text).is_some()
         })
     }
 

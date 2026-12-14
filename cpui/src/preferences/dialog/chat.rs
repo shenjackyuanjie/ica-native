@@ -11,7 +11,7 @@ const DOWNLOAD_DIR: &str = "preferences-download-dir";
 
 impl Editor {
     pub fn chat(&mut self, ui: &mut Ui<'_>) {
-        let tr = crate::i18n::text(ui);
+        let tr = crate::app::i18n::text(ui);
         let s = &mut self.draft;
         ui.text(tr.send_shortcut).font_medium();
         ui.segmented(&mut s.send_key)
@@ -35,7 +35,7 @@ impl Editor {
         ui.text(tr.preferences_download_dir).font_semibold();
         // 只展示生效目录，不给手填入口：路径由窗口选择器写入，点应用或完成才落盘。
         ui.text(
-            crate::transfers::resolve_download_dir(&s.download_dir)
+            crate::media::transfers::resolve_download_dir(&s.download_dir)
                 .display()
                 .to_string(),
         )

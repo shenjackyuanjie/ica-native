@@ -63,6 +63,7 @@
 - CPUI 生产代码不再出现 `super::` 内联路径，统一改用 `crate::` 绝对路径；默认标识色收敛为 `model::ACCENT_SELF`（本人发言与群聊）与 `model::ACCENT_OTHER`（他人发言与好友）。
 - 清理 `model.rs` 与 `bridge/mod.rs` 上失效的 `#[allow(dead_code)]`，为其余 lint 豁免补上适用理由。
 - 清理 CPUI 运行代码、测试与文档中的旧 egui/ica-cpui 命名和过期描述：内部线程名与测试临时目录改用 `ica-native` 前缀，更新视图、关系网、WAV、公告与旧配置字段注释，旧客户端贴图迁移根的内部访问器改名为 `legacy_client_data_root`。旧配置字段名、`ICA_CPUI_*` 环境变量、旧目录路径、账号指纹与锁定盐的派生域种子全部保持兼容不变。
+- CPUI 源码按业务域收拢：`cpui/src` 顶层由 30 余个平级目录整理为 `app`（启动、账号、锁定、窗口、托盘、离线演示、本地存储、国际化与诊断）、`bridge`（含进程内 `noticer`）、`chat`（会话壳、输入区、消息记录与操作、检索、分组、转发、话题、表情）、`directory`、`features`（自动签到、关系网、收藏与闪传）、`media`（媒体加载、相册、查看器、语音与文件传输）和 `preferences`（含配置编辑器）七个域，根目录只保留 `main.rs` 与共享会话模型 `model.rs`；同步更新模块导入、测试资源相对路径与文档链接，行为与对外接口不变。清理 `ica-core` 的 `src/ack/`、`src/handler/file_upload/` 等无主空目录及 CPUI 遗留空目录。
 
 ### Removed
 - 删除旧 egui 客户端主体：根 `src/` 全部旧源码与测试（egui `app`、`image_loader`、旧 `noticer` HTTP 运行时、旧 `agent_context` 服务、`assets.rs`、`memory_probe`、`window_trace` 等）；移除旧 egui 专用资源 `assets/fonts`、`assets/svg`、`assets/webp` 与旧专项文档 `docs/testing/scroll-and-images.md`。旧 egui 测试不再编译运行。

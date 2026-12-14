@@ -1,13 +1,13 @@
 //! 常用页：语言、缩放、分组栏与头像等常用开关。
 
+use crate::chat::shell::AvatarShape;
 use crate::preferences::dialog::Editor;
 use crate::preferences::{Language, Zoom};
-use crate::shell::AvatarShape;
 use cpui::Ui;
 
 impl Editor {
     pub fn general(&mut self, ui: &mut Ui<'_>) {
-        let tr = crate::i18n::text(ui);
+        let tr = crate::app::i18n::text(ui);
         let connected = self.connected;
         let s = &mut self.draft;
         ui.row().w_fill().items_center().gap(12).children(|ui| {

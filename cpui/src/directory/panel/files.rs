@@ -50,7 +50,7 @@ pub fn show_private_files(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         }
     });
     if let Some(file) = download {
-        crate::transfers::start_download(ui, chat, index, &file, None, false);
+        crate::media::transfers::start_download(ui, chat, index, &file, None, false);
     }
 }
 

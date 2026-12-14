@@ -5,7 +5,7 @@
 #[path = "tests/avatars.rs"]
 mod tests;
 
-use crate::{bridge::Bridge, demo, viewer::bounded_decode};
+use crate::{app::demo, bridge::Bridge, media::viewer::bounded_decode};
 use cpui::Bitmap;
 use image::RgbaImage;
 use reqwest::{Client, StatusCode};

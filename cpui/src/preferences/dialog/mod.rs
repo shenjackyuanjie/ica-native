@@ -25,7 +25,7 @@ pub fn window() -> Window {
 }
 
 fn options(ui: &Ui<'_>) -> Options {
-    let tr = crate::i18n::text(ui);
+    let tr = crate::app::i18n::text(ui);
     Options::new(tr.preferences_title)
         .size(520, 720)
         .min_size(380, 480)
@@ -103,7 +103,7 @@ fn settle(ui: &mut Ui<'_>, chat: &mut Chat, choice: Choice) -> bool {
 
 /// 对话框放在侧栏之外，缩放预览跨过窄屏断点后仍可操作。
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
-    let tr = crate::i18n::text(ui);
+    let tr = crate::app::i18n::text(ui);
     if ui.shortcut_pressed(Shortcut::command(',')) {
         open(ui);
     }
@@ -159,7 +159,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 
 /// 独立窗口铺满偏好页面；Esc 与标题栏关闭都回滚同一份草稿。
 pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat) {
-    let tr = crate::i18n::text(ui);
+    let tr = crate::app::i18n::text(ui);
     if chat
         .preferences
         .editor
@@ -210,7 +210,7 @@ impl Editor {
         height: f32,
         popped: bool,
     ) -> Choice {
-        let tr = crate::i18n::text(ui);
+        let tr = crate::app::i18n::text(ui);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.segmented(&mut self.page)
@@ -287,9 +287,9 @@ impl Editor {
     }
 
     fn preview(&self, ui: &mut Ui<'_>, height: Option<u32>, include_reply: bool) {
-        let tr = crate::i18n::text(ui);
+        let tr = crate::app::i18n::text(ui);
         let t = ui.theme();
-        let colors = crate::shell::ChatColors::new(t, self.draft.display.ica(t.is_dark()));
+        let colors = crate::chat::shell::ChatColors::new(t, self.draft.display.ica(t.is_dark()));
         ui.column()
             .w_fill()
             .when_some(height, |c, h| c.h(h))
@@ -306,7 +306,7 @@ impl Editor {
                         .text_sm();
                 });
                 let example = |ui: &mut Ui<'_>| {
-                    crate::history::preview(
+                    crate::chat::history::preview(
                         ui,
                         self.draft.reading,
                         colors,
@@ -359,7 +359,7 @@ impl Editor {
     }
 
     fn font_input(ui: &mut Ui<'_>, font: &mut Font, mut px: u8) {
-        let label = crate::i18n::text(ui).preferences_font;
+        let label = crate::app::i18n::text(ui).preferences_font;
         if ui
             .number_input(&mut px, Font::MIN..=Font::MAX)
             .steppers_around()

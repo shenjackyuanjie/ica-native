@@ -8,11 +8,11 @@ mod tabs;
 use cpui::{FileDialogOutcome, Ui, Window};
 use serde_json::json;
 
+use crate::app::windows;
 use crate::directory::manage::Action;
 use crate::directory::{Key, avatar_url, export, members as group_members};
 use crate::ica::IcaCommand;
 use crate::model::Chat;
-use crate::windows;
 
 const DIALOG: &str = "ica-directory";
 

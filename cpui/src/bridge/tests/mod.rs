@@ -148,7 +148,7 @@ fn wire(id: &str, seconds: i64) -> Value {
 
 #[test]
 fn queued_groups_bind_to_confirmed_account_not_a_same_numbered_room() {
-    use crate::groups::Filter;
+    use crate::chat::groups::Filter;
 
     let mut f = Fixture::new();
     f.emit(2, "socketDisconnected", Value::Null);
@@ -536,7 +536,7 @@ fn single_picture_reply_keeps_text_and_file_references_in_one_room_command() {
     assert!(original.images[0].remote.is_none() && original.images[0].error.is_some());
     assert!(original.images[1].bytes.is_some());
     f.chat.room_mut().reply = Some(original.as_reference());
-    let bytes = include_bytes!("../../demo/city.png").as_slice();
+    let bytes = include_bytes!("../../app/demo/city.png").as_slice();
     let mut outbound = Message {
         text: "这张是桥边的晚霞".into(),
         images: vec![Picture::local(bytes), Picture::default()],
@@ -678,7 +678,7 @@ fn sticker_pictures_take_the_sticker_channel_and_keep_their_bytes() {
     f.chat.select(1);
     let _ = f.first.try_recv();
     let _ = f.second.try_recv();
-    let bytes = include_bytes!("../../demo/city.png").as_slice();
+    let bytes = include_bytes!("../../app/demo/city.png").as_slice();
     let mut sticker = Picture::local(bytes);
     sticker.sticker = true;
     assert!(f.chat.send(Message {
@@ -704,7 +704,7 @@ fn plain_pictures_stay_normal_images_and_multiple_pictures_never_use_the_sticker
     f.chat.select(1);
     let _ = f.first.try_recv();
     let _ = f.second.try_recv();
-    let photo = Picture::local(include_bytes!("../../demo/city.png").as_slice());
+    let photo = Picture::local(include_bytes!("../../app/demo/city.png").as_slice());
     assert!(f.chat.send(Message {
         images: vec![photo.clone()],
         ..Default::default()
@@ -714,7 +714,7 @@ fn plain_pictures_stay_normal_images_and_multiple_pictures_never_use_the_sticker
     };
     assert!(!as_sticker, "普通图片不能占用表情通道");
     // 多图即使含表情也走多图命令，该命令本身没有 as_sticker 语义。
-    let mut sticker = Picture::local(include_bytes!("../../demo/lake.png").as_slice());
+    let mut sticker = Picture::local(include_bytes!("../../app/demo/lake.png").as_slice());
     sticker.sticker = true;
     assert!(f.chat.send(Message {
         images: vec![sticker, photo],
@@ -733,14 +733,14 @@ fn copied_pictures_keep_their_original_sticker_channel_when_sent() {
     f.chat.select(1);
     let _ = f.first.try_recv();
     let _ = f.second.try_recv();
-    let bytes = include_bytes!("../../demo/city.png").as_slice();
+    let bytes = include_bytes!("../../app/demo/city.png").as_slice();
     let plain = Picture::local(bytes);
     let sticker = Picture {
         sticker: true,
         ..Picture::local(bytes)
     };
     for (source, expected) in [(plain, false), (sticker, true)] {
-        let mut draft = crate::composer::Draft::default();
+        let mut draft = crate::chat::composer::Draft::default();
         draft
             .copy_from(String::new(), &[source], None, false)
             .unwrap();

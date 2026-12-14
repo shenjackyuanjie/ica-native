@@ -89,7 +89,10 @@ impl Redactions {
 
 /// 单行摘要：超级表情显示为 `[表情名]`，其余正文照旧截取前 96 个字符。
 fn preview_text(text: &str) -> String {
-    crate::superface::summary(text).chars().take(96).collect()
+    crate::chat::superface::summary(text)
+        .chars()
+        .take(96)
+        .collect()
 }
 
 fn update_subtitle(room: &mut Room) {
@@ -205,7 +208,7 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
         .cloned()
         .collect();
     if let Some(pending) = &message.pending_file {
-        let file_data = crate::transfers::storage::load(&pending.path, pending.size)?;
+        let file_data = crate::media::transfers::storage::load(&pending.path, pending.size)?;
         return Ok(IcaCommand::SendFileMessage {
             room_id: remote,
             content,
@@ -226,7 +229,7 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
         // 只有表情面板显式选中的超级表情才让 Bridge 还原成表情元素。
         // 手打的同形文本一旦整串匹配就会被 Bridge 改写，这里改走 raw 链按字面发送；
         // 引用关系仍由 raw 链里的 reply 元素保留，不因避开改写而丢失。
-        if crate::superface::parse(&content).is_some() && !message.super_face {
+        if crate::chat::superface::parse(&content).is_some() && !message.super_face {
             let mut chain = Vec::with_capacity(2);
             if let Some(reply) = &reply_to {
                 chain.push(json!({"type": "reply", "data": {"id": reply.msg_id}}));
@@ -520,9 +523,9 @@ fn convert(
     blocked: &Redactions,
 ) -> Message {
     let mine = mine == Some(wire.sender_id);
-    let forward = crate::forward::parse(&wire);
+    let forward = crate::chat::forward::parse(&wire);
     let text = if forward.is_some() {
-        crate::forward::summary(&wire.content)
+        crate::chat::forward::summary(&wire.content)
     } else {
         wire.content
     };
