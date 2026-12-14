@@ -107,13 +107,22 @@ impl cpui::App for App {
         }
     }
 
+    /// 关闭主窗口时按偏好留在托盘；真实 Bridge 不可用或偏好要求时照常退出。
+    fn close_requested(&mut self, window: Window) -> bool {
+        let quit_on_close = self.chat.preferences.reading().quit_on_close;
+        self.chat.desktop.close_requested(window, quit_on_close)
+    }
+
     fn ui(&mut self, ui: &mut Ui<'_>) {
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
         if self.connect.is_some() {
+            // 启动页不驻留托盘，关闭主窗口直接退出。
+            desktop::show(ui, &mut self.chat);
             startup::show(ui, self);
             return;
         }
         preferences::sync(ui, &mut self.chat);
+        desktop::show(ui, &mut self.chat);
         if ui.window() == viewer::window() {
             viewer::show(ui, &mut self.chat);
             return;
@@ -142,7 +151,6 @@ impl cpui::App for App {
         resources::show(ui, &mut self.chat);
         transfers::show(ui, &mut self.chat);
         voice::show(ui, &mut self.chat);
-        desktop::show(ui, &mut self.chat);
     }
 }
 

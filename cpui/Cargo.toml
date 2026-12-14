@@ -30,5 +30,15 @@ rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", 
     "rustls-tls-native-roots",
 ] }
 
+# 系统托盘只用已缓存的 windows-sys，与 ica-native 同版本。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
 cpui-test = "0.3"
