@@ -1,0 +1,4 @@
+interface:
+  display_name: "Noticer 进度上报"
+  short_description: "通过 CPUI 进程内 Noticer 按账号上报进度、交付图片，或用 --ask 提问并等待回复"
+  default_prompt: "使用 $noticer-progress，通过 uv run --no-project --no-cache --python 3.12 运行仓库内技能脚本。多账号用 --bridge 选择，指定群号或发回原群时用 --group 查所选账号白名单，只查别名用 --resolve-room-id；不猜别名、不擅自直连。重要进度、暂停/等待确认和完成分别用 start/progress/blocked/complete 上报，停下来等人前先发带具体问题的 blocked；需要对方回复时用 --ask 与 --ask-timeout，可加 --responder 限定 QQ。需要交付图片时用 --image 或 --render。"
