@@ -269,7 +269,7 @@ fn link_dialog(ui: &mut Ui<'_>, id: u64, label: &str, url: &reqwest::Url) {
 }
 
 // 只将已正规化的 HTTP(S) 地址作为单独参数，不拼接命令行。
-fn launch(url: &reqwest::Url) -> std::io::Result<()> {
+pub fn launch(url: &reqwest::Url) -> std::io::Result<()> {
     let app = if cfg!(windows) {
         "explorer.exe"
     } else if cfg!(target_os = "macos") {

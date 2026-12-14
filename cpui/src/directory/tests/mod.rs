@@ -40,6 +40,25 @@ fn fixture() -> (App, Vec<UnboundedReceiver<IcaCommand>>) {
 }
 
 #[test]
+fn header_opens_group_notices_only_for_the_active_account_in_both_widths() {
+    for width in [1100, 400] {
+        let (app, mut commands) = fixture();
+        let mut h = Harness::with(Setup::new().size(width, 680), app);
+        if width == 400 {
+            h.click(Role::Button, "会话选项");
+            h.click(Role::MenuItem, "群公告");
+        } else {
+            h.click(Role::Button, "群公告");
+        }
+        assert!(matches!(
+            commands[0].try_recv(),
+            Ok(IcaCommand::FetchGroupAnnouncements { room_id: -7, .. })
+        ));
+        assert!(commands[1].try_recv().is_err());
+    }
+}
+
+#[test]
 fn combined_directory_rejects_wrong_account_and_stale_parts_before_opening_a_new_room() {
     let (mut app, mut rx) = fixture();
     open(&mut app.chat);
@@ -136,6 +155,76 @@ fn demo_member_profile_inserts_a_mention_not_a_message() {
     h.settle();
     assert!(h.app.chat.room().draft.text.contains(&expected));
     assert_eq!(h.app.chat.room().messages.len(), before);
+}
+
+#[test]
+fn member_card_shows_identity_first_and_keeps_moderation_collapsed_until_opened() {
+    let (mut app, mut rx) = fixture();
+    let index = app.chat.selected;
+    load_members(&mut app.chat, index, false).unwrap();
+    rx[0].try_recv().unwrap();
+    inject(
+        &mut app,
+        1,
+        "groupMembersResponse",
+        json!({
+            "roomId": -7,
+            "members": [
+                {"user_id": 11, "nickname": "我自己", "role": "admin"},
+                {"user_id": 33, "nickname": "小树", "card": "树木", "level": "LV9", "role": "member"}
+            ]
+        }),
+    );
+    open(&mut app.chat);
+    let IcaCommand::FetchContacts { request_id } = rx[0].try_recv().unwrap() else {
+        panic!("expected FetchContacts");
+    };
+    inject(
+        &mut app,
+        1,
+        "contactsPartResponse",
+        json!({
+            "requestId": request_id,
+            "part": "groups",
+            "items": [{"group_id": 7, "group_name": "示例群"}]
+        }),
+    );
+    // 连接态下界面每帧都要求重绘，按时间推进而不是等静止。
+    let wait = std::time::Duration::from_millis(400);
+    let mut h = Harness::with(Setup::new().size(960, 660), app);
+    h.click(Role::Button, "群聊 1");
+    h.advance(wait);
+    h.click(Role::Button, "示例群的资料");
+    h.advance(wait);
+    h.click(Role::Button, "树木 · 33");
+    h.advance(wait);
+    // 身份信息先读到，管理动作默认不展开。
+    assert!(h.find(Role::Label, "QQ 号 33").is_some());
+    assert!(h.find(Role::Label, "等级 LV9").is_some());
+    assert!(h.find(Role::Button, "群管理").is_some());
+    assert!(h.find(Role::Button, "移出群聊").is_none());
+    // 窄窗下按钮换行，不越过窗口右缘。
+    let width = 420.0;
+    h.resize(width, 560.0);
+    h.advance(wait);
+    for button in h.all(Role::Button) {
+        let rect = button.rect();
+        assert!(rect.w > 0.0, "按钮 {:?} 宽度为 0", button.name());
+        assert!(
+            rect.x + rect.w <= width,
+            "按钮 {:?} 溢出窗口",
+            button.name()
+        );
+    }
+    // 回到宽窗再展开管理：窄窗下这块在滚动区之外，点不到。
+    h.resize(960.0, 660.0);
+    h.advance(wait);
+    h.click(Role::Button, "群管理");
+    h.advance(wait);
+    assert!(h.find(Role::Button, "禁言 10 分钟").is_some());
+    h.click(Role::Button, "移出并拒加");
+    h.advance(wait);
+    assert!(h.find(Role::Button, "确认操作").is_some());
 }
 
 #[test]

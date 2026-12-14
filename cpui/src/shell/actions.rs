@@ -6,7 +6,55 @@ use crate::ica::IcaCommand;
 use crate::model::{Chat, Room};
 use crate::{directory, gallery, lookup, transfers, windows};
 
+fn group_tools(tr: &crate::i18n::Text) -> [(&'static str, IconName, Action); 4] {
+    use directory::GroupTab;
+    [
+        (
+            tr.group_notices,
+            IconName::VolumeHigh,
+            Action::Tab(GroupTab::Notices),
+        ),
+        (
+            tr.group_files,
+            IconName::Folder,
+            Action::Tab(GroupTab::Files),
+        ),
+        (tr.group_album, IconName::Image, Action::Album),
+        (
+            tr.group_essence,
+            IconName::MessageSquare,
+            Action::Tab(GroupTab::Essence),
+        ),
+    ]
+}
+
+fn inline_tools(ui: &Ui<'_>) -> bool {
+    let width = ui.window_size().0;
+    if ui.window() == Window::MAIN && width >= 720. {
+        width >= 880.
+    } else {
+        width >= 570.
+    }
+}
+
 pub fn options(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
+    let tr = crate::i18n::text(ui);
+    if chat.rooms[index].group && inline_tools(ui) {
+        for (label, icon, action) in group_tools(tr) {
+            let tip = if matches!(action, Action::Album) && chat.bridge.is_some() {
+                tr.group_album_hint
+            } else {
+                label
+            };
+            let clicked = ui.key(("group-tool", chat.rooms[index].id, label), |ui| {
+                let button = ui.button(label).ghost().icon(icon).icon_only().tooltip(tip);
+                button.clicked()
+            });
+            if clicked {
+                apply(ui, chat, index, action);
+            }
+        }
+    }
     let room = &chat.rooms[index];
     let trigger = ui.key(("room-tools", room.account, room.id), |ui| {
         ui.button("会话选项")
@@ -69,6 +117,8 @@ pub enum Action {
     Open,
     Detached,
     Details,
+    Tab(directory::GroupTab),
+    Album,
     Search,
     Tools,
     Gallery,
@@ -99,6 +149,12 @@ pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<
             Action::Detached,
         );
         item(ui, "搜索聊天记录", IconName::Search, Action::Search);
+    }
+    if room.group && !context && !inline_tools(ui) {
+        for (label, icon, action) in group_tools(crate::i18n::text(ui)) {
+            item(ui, label, icon, action);
+        }
+        ui.menu_separator();
     }
     item(ui, "高级检索与漫游", IconName::Search, Action::Tools);
     item(ui, "会话相册", IconName::Image, Action::Gallery);
@@ -255,6 +311,23 @@ fn execute(
             windows::open_at(ui, chat, index);
         }
         Action::Details => directory::details(ui, chat, index),
+        Action::Tab(tab) => directory::open_tab(ui, chat, index, tab),
+        Action::Album => {
+            if !connected {
+                gallery::open(chat, index);
+            } else if room.group
+                && room.remote_id < 0
+                && windows::index(chat, ui.window()) == Some(index)
+            {
+                // 与 Electron 群相册使用同一个官方页面，浏览器自行登录。
+                let url = reqwest::Url::parse(&format!(
+                    "https://h5.qzone.qq.com/groupphoto/album?inqq=1&groupId={}",
+                    room.remote_id.unsigned_abs()
+                ))
+                .map_err(|_| "群相册地址无效")?;
+                crate::history::launch_browser(&url).map_err(|_| "无法启动浏览器")?;
+            }
+        }
         Action::Pin => {
             let pin = !room.pinned;
             if connected {

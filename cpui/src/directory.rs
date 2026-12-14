@@ -15,7 +15,7 @@ use crate::{
 };
 pub use extras::set_essence;
 use original::GroupMember;
-pub use panel::{details, open, profile, show};
+pub use panel::{GroupTab, details, open, open_tab, profile, show};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
