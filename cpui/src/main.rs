@@ -1,6 +1,7 @@
 //! 独立桌面入口。无参尝试连接默认配置，显式 --offline 进入离线体验。
 
 mod bridge;
+// 复用主 crate 源码：CPUI 只用其中一部分，告警按主 crate 的配置检查。
 #[allow(dead_code, clippy::pedantic)]
 #[path = "../../src/config/chat_groups.rs"]
 mod chat_groups;
@@ -8,6 +9,7 @@ mod composer;
 mod demo;
 mod desktop;
 mod directory;
+// 复用主 crate 源码：CPUI 只用其中一部分，告警按主 crate 的配置检查。
 #[allow(dead_code, clippy::pedantic)]
 #[path = "../../src/face_data.rs"]
 mod face_data;
@@ -17,6 +19,7 @@ mod group_editor;
 mod groups;
 mod history;
 mod i18n;
+// 复用主 crate 源码：CPUI 只用其中一部分，告警按主 crate 的配置检查。
 #[allow(dead_code, unused_imports, clippy::pedantic)]
 #[path = "../../src/ica/mod.rs"]
 mod ica;

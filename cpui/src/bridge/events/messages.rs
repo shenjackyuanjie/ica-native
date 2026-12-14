@@ -1,0 +1,196 @@
+//! 历史分页、撤回与复读、已读同步与服务端失败回执。
+
+use crate::bridge::events::EventEffect;
+use crate::bridge::{Session, messages};
+use crate::ica::BridgeEventKind as Event;
+use crate::ica::types::message::Message as WireMessage;
+use crate::model::Room;
+use serde::Deserialize;
+use serde_json::Value;
+
+pub fn apply_history(
+    session: &mut Session,
+    kind: &Event,
+    data: &Value,
+    rooms: &mut [Room],
+    next_message: &mut u64,
+    media_changed: &mut bool,
+    mut notice: impl FnMut(&str),
+) -> EventEffect {
+    let Some(remote) = data["roomId"].as_i64() else {
+        return EventEffect::Ignore;
+    };
+    let Some((state, room)) = session.find(data, rooms) else {
+        return EventEffect::Ignore;
+    };
+    if matches!(kind, Event::AppendOlderMessages(_)) && state.request.is_none() {
+        return EventEffect::Ignore;
+    }
+    if matches!(kind, Event::AppendOlderMessages(_)) {
+        state.request = None;
+    }
+    room.loading = state.request.is_some();
+    let Ok(page) = Vec::<WireMessage>::deserialize(&data["messages"]) else {
+        notice("历史消息格式无效，请重新加载");
+        return EventEffect::Ignore;
+    };
+    state.snapshot = true;
+    let before = room.messages.len();
+    // 同一页中的引用也要服从该页后面才出现的撤回标记。
+    let mut changed = false;
+    for msg in &page {
+        changed |= session.redactions.record(remote, msg);
+    }
+    if changed {
+        *media_changed |= session.redactions.apply(remote, room);
+    }
+    messages::merge(
+        room,
+        page,
+        session.user,
+        next_message,
+        remote,
+        &session.redactions,
+    );
+    if let Some(raw_list) = data["messages"].as_array() {
+        messages::apply_extras(room, raw_list);
+    }
+    room.has_older = if matches!(kind, Event::SetMessages(_)) {
+        !room.messages.is_empty()
+    } else {
+        room.messages.len() > before
+    };
+    EventEffect::Continue
+}
+
+pub fn apply_redaction(
+    session: &mut Session,
+    account: usize,
+    kind: &Event,
+    data: &Value,
+    rooms: &mut [Room],
+    media_changed: &mut bool,
+) -> EventEffect {
+    let Some(id) = data.as_str().or_else(|| data.get("messageId")?.as_str()) else {
+        return EventEffect::Ignore;
+    };
+    let scope = data.get("roomId").and_then(Value::as_i64);
+    if data.is_object() && scope.is_none() {
+        return EventEffect::Ignore;
+    }
+    let reason = if matches!(kind, Event::DeleteMessage(_)) {
+        "消息已撤回"
+    } else {
+        "消息已隐藏"
+    };
+    session.redactions.remember(scope, id, reason);
+    let snapshot_room = scope.or_else(|| messages::legacy_room(id)).or_else(|| {
+        rooms
+            .iter()
+            .find(|r| r.account == account && r.messages.iter().any(|m| m.remote_id == id))
+            .map(|r| r.remote_id)
+    });
+    for room in rooms
+        .iter_mut()
+        .filter(|r| r.account == account && scope.is_none_or(|target| r.remote_id == target))
+    {
+        // 字符串撤回没有房间号。不能定位时保守清除该账号未核实的摘要，
+        // 同一活跃时间的列表重放也不能恢复已撤回的原文。
+        if snapshot_room.is_none_or(|remote| remote == room.remote_id)
+            && (room.snapshot.is_some() || (scope.is_some() && room.messages.is_empty()))
+        {
+            room.snapshot = None;
+            room.snapshot_floor_ms = room.snapshot_floor_ms.max(room.activity_ms);
+            room.subtitle = if room.group { "群聊" } else { "好友" }.into();
+        }
+        *media_changed |= session.redactions.apply(room.remote_id, room);
+    }
+    EventEffect::Continue
+}
+
+pub fn apply_renewal(
+    session: &mut Session,
+    data: &Value,
+    rooms: &mut [Room],
+    media_changed: &mut bool,
+) -> EventEffect {
+    let (Some(remote), Some(id), Some(update)) = (
+        data["roomId"].as_i64(),
+        data["messageId"].as_str(),
+        data.get("message"),
+    ) else {
+        return EventEffect::Ignore;
+    };
+    let Some((_, room)) = session.find(data, rooms) else {
+        return EventEffect::Ignore;
+    };
+    let reason = if update["deleted"] == true {
+        Some("消息已撤回")
+    } else if update["flash"] == true {
+        Some("闪照不支持查看")
+    } else if update["hide"] == true && update["reveal"] != true {
+        Some("消息已隐藏")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        session.redactions.remember(Some(remote), id, reason);
+        *media_changed |= session.redactions.apply(remote, room);
+    } else if let Some(index) = room
+        .messages
+        .iter()
+        .position(|m| !m.system && m.remote_id == id)
+    {
+        if let Some(content) = update["content"].as_str() {
+            room.messages[index].text = content.into();
+            room.messages[index].forward = None;
+        }
+        if let Some(md) = update.get("markdown").and_then(Value::as_bool) {
+            room.messages[index].markdown = md;
+        }
+        if update.get("button_rows").is_some() {
+            room.messages[index].button_rows =
+                messages::parse_button_rows(update.get("button_rows"));
+        }
+        if update.get("emoji_reactions").is_some() {
+            room.messages[index].reactions =
+                messages::parse_reactions(update.get("emoji_reactions"));
+        }
+        messages::revised(room, index);
+    }
+    EventEffect::Continue
+}
+
+pub fn apply_sync_read(session: &Session, data: &Value, rooms: &mut [Room]) -> EventEffect {
+    if let Some(c) = data.as_i64().and_then(|id| session.rooms.get(&id))
+        && let Some(room) = rooms.iter_mut().find(|r| r.id == c.local_id)
+    {
+        room.read_through_ms = room.read_through_ms.max(room.activity_ms);
+        room.unread = usize::from(room.manual_unread);
+    }
+    EventEffect::Continue
+}
+
+pub fn apply_command_failed(
+    session: &mut Session,
+    data: &Value,
+    rooms: &mut [Room],
+    mut notice: impl FnMut(&str),
+) -> EventEffect {
+    let Some((state, room)) = session.find(data, rooms) else {
+        return EventEffect::RouteOnly;
+    };
+    match data["kind"].as_str() {
+        Some("olderTimeout") if state.request != data["request"].as_u64() => {}
+        Some("fetchMessages" | "olderTimeout") => {
+            state.request = None;
+            room.loading = false;
+            notice("加载失败，请重试");
+        }
+        Some("sendMessage" | "sendImageMessage" | "sendMultiImageMessage") => {
+            notice(state.pending.failed(room));
+        }
+        _ => {}
+    }
+    EventEffect::Continue
+}

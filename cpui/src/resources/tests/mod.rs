@@ -4,6 +4,7 @@ use super::*;
 use crate::App;
 use crate::bridge::Bridge;
 use crate::ica::{BridgeEvent, IcaCommand};
+use crate::resources::requests::{Kind, State};
 use cpui_test::{Harness, Role, Setup};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};

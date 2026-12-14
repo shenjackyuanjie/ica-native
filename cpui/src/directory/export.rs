@@ -22,7 +22,7 @@ pub fn escape_csv(field: &str) -> String {
 
 pub fn export_contacts_to(
     path: &Path,
-    rows: &[super::contacts::Contact],
+    rows: &[crate::directory::contacts::Contact],
     group: bool,
 ) -> Result<(), &'static str> {
     let ext_json = path

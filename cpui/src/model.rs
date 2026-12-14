@@ -14,6 +14,11 @@ pub struct PendingFile {
     pub file_type: String,
 }
 
+/// 本人发言与群聊会话的默认标识色。
+pub const ACCENT_SELF: u32 = 0x0047_60D9;
+/// 他人发言与好友会话的默认标识色。
+pub const ACCENT_OTHER: u32 = 0x0036_8677;
+
 pub const MAX_IMAGES: usize = 9;
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
@@ -337,7 +342,6 @@ impl Chat {
             .dispatch_account(account, command)
     }
 
-    #[allow(dead_code)]
     pub fn send_command(&mut self, account: Option<i64>, command: IcaCommand) -> bool {
         self.bridge
             .as_mut()
@@ -400,7 +404,7 @@ impl Chat {
                 name,
                 avatar,
                 group: remote_id < 0,
-                color: 0x4760D9,
+                color: ACCENT_SELF,
                 priority: 3,
                 has_older: self.bridge.is_some(),
                 ..Default::default()

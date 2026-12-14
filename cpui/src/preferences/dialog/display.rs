@@ -1,0 +1,192 @@
+//! 外观页：主题配色、字号密度与消息预览。
+
+use crate::preferences::dialog::Editor;
+use crate::preferences::{Density, Display, Font};
+use cpui::{IconName, Ui};
+
+impl Editor {
+    fn theme(ui: &mut Ui<'_>, d: &mut Display) {
+        let tr = crate::i18n::text(ui);
+        let system_dark = ui.theme().is_dark();
+        let palette = |dark| {
+            if dark {
+                (
+                    tr.preferences_dark_palette,
+                    tr.preferences_dark_slate,
+                    tr.preferences_dark_black,
+                )
+            } else {
+                (
+                    tr.preferences_light_palette,
+                    tr.preferences_light_default,
+                    tr.preferences_light_white,
+                )
+            }
+        };
+        let dark = d.dark.unwrap_or(system_dark);
+        let (_, standard, ica) = palette(dark);
+        ui.row().w_fill().items_center().children(|ui| {
+            ui.text(tr.preferences_theme).font_medium();
+            ui.spacer();
+            ui.text(if d.ica(dark) { ica } else { standard })
+                .text_sm()
+                .muted();
+        });
+        ui.row().w_fill().children(|ui| {
+            let width = ui.available_width();
+            ui.segmented(&mut d.dark)
+                .w_fill()
+                .aria_label(tr.preferences_theme)
+                .children(|g| {
+                    g.item(None, tr.preferences_theme_system);
+                    g.item(Some(true), tr.preferences_theme_dark);
+                    g.item(Some(false), tr.preferences_theme_light);
+                });
+            // 配色按钮独立于分段选择。系统项沿用当前生效的明暗，不写死模式。
+            for (index, mode) in [None, Some(true), Some(false)].into_iter().enumerate() {
+                if mode.is_none() && d.dark.is_some() {
+                    continue;
+                }
+                let dark = mode.unwrap_or(system_dark);
+                let (label, standard, ica) = palette(dark);
+                let name = if mode.is_none() {
+                    format!("{} · {label}", tr.preferences_theme_system)
+                } else {
+                    label.to_owned()
+                };
+                let right = width * (2 - index) as f32 / 3.0 + 3.0;
+                ui.key(("theme-palette", mode, dark), |ui| {
+                    let trigger = ui
+                        .row()
+                        .absolute()
+                        .right(right)
+                        .inset_y(0)
+                        .items_center()
+                        .children(|ui| {
+                            ui.button(&name)
+                                .ghost()
+                                .small()
+                                .icon(IconName::ChevronDown)
+                                .icon_only()
+                                .tooltip(&name)
+                                .response()
+                        });
+                    ui.dropdown_menu(&trigger).children(|ui| {
+                        ui.menu_label(label);
+                        for (use_ica, title) in [(false, standard), (true, ica)] {
+                            if ui
+                                .menu_item(title)
+                                .when(d.ica(dark) == use_ica, |item| item.icon(IconName::Check))
+                                .clicked()
+                            {
+                                d.dark = mode;
+                                if dark {
+                                    d.ica_black = use_ica;
+                                } else {
+                                    d.ica_white = use_ica;
+                                }
+                            }
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    pub fn display(&mut self, ui: &mut Ui<'_>) {
+        let tr = crate::i18n::text(ui);
+        let d = &mut self.draft.display;
+        Self::theme(ui, d);
+        let narrow = ui.available_width() < 24.0 * ui.theme().font_size;
+        let mut px = Font::pixels(ui);
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.text(tr.preferences_reading).font_semibold();
+            ui.spacer();
+            let mut system = d.font == Font::System;
+            if ui.switch(&mut system, tr.preferences_system).changed() {
+                d.font = if system {
+                    Font::System
+                } else {
+                    Font::Pixels(px)
+                };
+            }
+            if !narrow {
+                Self::font_input(ui, &mut d.font, px);
+            }
+        });
+        if narrow {
+            Self::font_input(ui, &mut d.font, px);
+        }
+        ui.row().w_fill().gap(10).items_center().children(|ui| {
+            ui.text("12").muted().text_sm();
+            if ui
+                .slider(&mut px, Font::MIN..=Font::MAX)
+                .w_fill()
+                .step(1)
+                .aria_label(tr.preferences_font)
+                .tooltip(tr.preferences_font_hint)
+                .changed()
+            {
+                d.font = Font::Pixels(px);
+            }
+            ui.text("20").muted().text_sm();
+        });
+        let border = ui.theme().border;
+        ui.row().w_fill().h(1).bg(border);
+        let r = &mut self.draft.reading;
+        ui.text(tr.preferences_density).font_semibold();
+        let choices = [
+            (Density::Comfortable, tr.preferences_density_comfortable),
+            (Density::Compact, tr.preferences_density_compact),
+            (Density::Plain, tr.preferences_density_plain),
+            (Density::Qq2008, "QQ 2008"),
+        ];
+        if narrow {
+            ui.select(&mut r.density, &choices)
+                .w_fill()
+                .aria_label(tr.preferences_density);
+        } else {
+            ui.segmented(&mut r.density)
+                .w_fill()
+                .aria_label(tr.preferences_density)
+                .children(|g| {
+                    for (density, name) in choices {
+                        g.item(density, name);
+                    }
+                });
+        }
+        Self::toggle(
+            ui,
+            &mut r.merge,
+            tr.preferences_merge,
+            Some(tr.preferences_merge_hint),
+        );
+        Self::toggle(
+            ui,
+            &mut r.compact_avatars,
+            tr.preferences_compact_avatars,
+            None,
+        );
+        if r.density.text_only() {
+            let mut right = !r.left_align_self;
+            Self::toggle(ui, &mut right, tr.preferences_own_right, None);
+            r.left_align_self = !right;
+        }
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.text(tr.preferences_gap).font_medium().w_fill();
+            ui.number_input(&mut r.extra_gap, 0..=24)
+                .steppers_around()
+                .w(64)
+                .aria_label(tr.preferences_gap);
+        });
+        ui.row().w_fill().items_center().gap(10).children(|ui| {
+            ui.text("0").text_sm().muted();
+            ui.slider(&mut r.extra_gap, 0..=24)
+                .step(1)
+                .w_fill()
+                .aria_label(tr.preferences_gap);
+            ui.text("24").text_sm().muted();
+        });
+        Self::toggle(ui, &mut d.reduce_motion, tr.preferences_reduce_motion, None);
+    }
+}

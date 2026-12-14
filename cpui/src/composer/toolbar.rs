@@ -1,3 +1,5 @@
+//! 输入区工具条：发送键、表情与附件入口，以及工具按钮的统一外观。
+
 use crate::composer::{Chat, SendKey, attachment, faces, mentions};
 use cpui::{Align, IconName, Response, Side, Ui};
 

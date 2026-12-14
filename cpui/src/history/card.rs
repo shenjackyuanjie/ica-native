@@ -1,3 +1,5 @@
+//! 聊天记录条目：作者、时间、气泡、附件与转发卡片的排布。
+
 mod transcript;
 
 use chrono::{Datelike, Local};

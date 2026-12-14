@@ -9,7 +9,7 @@ use crate::transfers::{
     DIALOG, JobStatus, default_download_dir, ensure_rules_loaded,
     queue::start_download,
     rules::{set_room_download_path, toggle_room_auto_download},
-    video::open_path_externally,
+    video::{open_path_externally, show_video_dialog},
 };
 use crate::windows;
 
@@ -66,7 +66,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         }
     }
 
-    super::video::show_video_dialog(ui, chat);
+    show_video_dialog(ui, chat);
     show_manager_dialog(ui, chat);
 }
 
