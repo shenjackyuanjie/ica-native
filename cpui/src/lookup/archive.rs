@@ -51,7 +51,24 @@ pub struct Hit {
     pub author: String,
     pub sender_id: i64,
     pub time: i64,
-    pub summary: String,
+    pub summary: Summary,
+}
+
+impl Hit {
+    pub fn local(room: &Room, msg: &Message, keyword: &str) -> Self {
+        Hit {
+            account: room.account,
+            room_id: room.id,
+            remote_room_id: room.remote_id,
+            room_name: room.name.clone(),
+            target: Target::Local(msg.id),
+            remote_msg_id: msg.remote_id.clone(),
+            author: msg.author.clone(),
+            sender_id: msg.sender_id,
+            time: msg.timestamp_ms,
+            summary: summary(&msg.text, msg.file.as_deref(), keyword),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -100,16 +117,57 @@ impl DateRange {
     }
 }
 
-pub fn summary(text: &str, file: Option<&str>) -> String {
-    let body = if text.trim().is_empty() {
+#[derive(Clone)]
+pub struct Summary {
+    pub text: String,
+    pub emphasis: Option<std::ops::Range<usize>>,
+}
+
+// 选取包含命中词的片段。ASCII 大小写折叠不改变 UTF-8 字节偏移。
+fn summary(text: &str, file: Option<&str>, keyword: &str) -> Summary {
+    let find = |body: &str| {
+        if keyword.is_empty() {
+            None
+        } else if keyword.bytes().any(|b| b.is_ascii_alphabetic()) {
+            body.to_ascii_lowercase()
+                .find(&keyword.to_ascii_lowercase())
+        } else {
+            body.find(keyword)
+        }
+    };
+    let mut body = if text.trim().is_empty() {
         file.unwrap_or("[附件]")
     } else {
         text
     };
-    body.chars()
-        .take(180)
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .collect()
+    let mut hit = find(body);
+    if hit.is_none()
+        && let Some(file) = file
+        && let Some(at) = find(file)
+    {
+        body = file;
+        hit = Some(at);
+    }
+    let mut text = String::new();
+    let mut emphasis = None;
+    let clean = |c: char| if c.is_whitespace() { ' ' } else { c };
+    if let Some(at) = hit {
+        let prefix = &body[..at];
+        let start = if prefix.chars().nth(27).is_some() {
+            text.push('…');
+            prefix.char_indices().rev().nth(11).map_or(0, |(i, _)| i)
+        } else {
+            0
+        };
+        text.extend(prefix[start..].chars().map(clean));
+        let begin = text.len();
+        text.extend(body[at..at + keyword.len()].chars().take(180).map(clean));
+        emphasis = Some(begin..text.len());
+        body = &body[at + keyword.len()..];
+    }
+    let remaining = 180usize.saturating_sub(text.chars().count());
+    text.extend(body.chars().take(remaining).map(clean));
+    Summary { text, emphasis }
 }
 
 pub fn format_time(time_ms: i64) -> String {
@@ -190,7 +248,6 @@ pub struct Archive {
     pub results: Vec<Hit>,
     pub more: bool,
     pub error: Option<String>,
-    pub reset_scroll: bool,
     query: Option<RoomQuery>,
     offset: usize,
     waiting: Option<PendingRoomSearch>,
@@ -200,6 +257,14 @@ pub struct Archive {
 }
 
 impl Archive {
+    pub fn clear_search(&mut self) {
+        let redacted = std::mem::take(&mut self.redacted);
+        *self = Self {
+            redacted,
+            ..Self::default()
+        };
+    }
+
     pub fn loading(&self) -> bool {
         self.waiting.is_some()
     }
@@ -243,18 +308,11 @@ impl Archive {
             }
             self.seen_remote.insert(msg.remote_id.clone());
         }
-        self.results.push(Hit {
-            account: room.account,
-            room_id: room.id,
-            remote_room_id: room.remote_id,
-            room_name: room.name.clone(),
-            target: Target::Local(msg.id),
-            remote_msg_id: msg.remote_id.clone(),
-            author: msg.author.clone(),
-            sender_id: msg.sender_id,
-            time: msg.timestamp_ms,
-            summary: summary(&msg.text, msg.file.as_deref()),
-        });
+        self.results.push(Hit::local(
+            room,
+            msg,
+            self.query.as_ref().map_or("", |q| &q.keyword),
+        ));
     }
 
     fn apply_response(&mut self, room: &Room, data: &Value) {
@@ -272,6 +330,7 @@ impl Archive {
             return;
         }
         let dates = query.dates.clone();
+        let keyword = query.keyword.clone();
         let Ok(page) = Vec::<WireMessage>::deserialize(&data["messages"]) else {
             self.fail("搜索响应格式无效，请重试");
             return;
@@ -306,7 +365,11 @@ impl Archive {
                 author: m.sender_name,
                 sender_id: m.sender_id,
                 time,
-                summary: summary(&m.content, m.files.first().and_then(|f| f.name.as_deref())),
+                summary: summary(
+                    &m.content,
+                    m.files.first().and_then(|f| f.name.as_deref()),
+                    &keyword,
+                ),
             });
         }
         self.results.sort_by_key(|h| std::cmp::Reverse(h.time));
@@ -348,7 +411,6 @@ pub fn request_room(chat: &mut Chat, index: usize, more: bool) {
         a.seen_remote.clear();
         a.seen_local.clear();
         a.more = false;
-        a.reset_scroll = true;
     }
 
     if demo {
@@ -531,18 +593,11 @@ impl GlobalSearch {
             }
             self.seen_remote.insert((room.id, msg.remote_id.clone()));
         }
-        self.results.push(Hit {
-            account: room.account,
-            room_id: room.id,
-            remote_room_id: room.remote_id,
-            room_name: room.name.clone(),
-            target: Target::Local(msg.id),
-            remote_msg_id: msg.remote_id.clone(),
-            author: msg.author.clone(),
-            sender_id: msg.sender_id,
-            time: msg.timestamp_ms,
-            summary: summary(&msg.text, msg.file.as_deref()),
-        });
+        self.results.push(Hit::local(
+            room,
+            msg,
+            self.query.as_ref().map_or("", |q| &q.keyword),
+        ));
     }
 }
 
@@ -752,18 +807,7 @@ impl SenderSearch {
             }
             self.seen_remote.insert((room.id, msg.remote_id.clone()));
         }
-        self.results.push(Hit {
-            account: room.account,
-            room_id: room.id,
-            remote_room_id: room.remote_id,
-            room_name: room.name.clone(),
-            target: Target::Local(msg.id),
-            remote_msg_id: msg.remote_id.clone(),
-            author: msg.author.clone(),
-            sender_id: msg.sender_id,
-            time: msg.timestamp_ms,
-            summary: summary(&msg.text, msg.file.as_deref()),
-        });
+        self.results.push(Hit::local(room, msg, ""));
     }
 }
 
@@ -1029,14 +1073,16 @@ pub fn advance_sender_all(chat: &mut Chat, index: usize) {
 }
 
 /// 点击任意检索结果跳转到目标会话并定位原文。
-pub fn jump_to_hit(chat: &mut Chat, hit: &Hit) -> Option<usize> {
-    let target_index = if let Some(idx) = chat.rooms.iter().position(|r| r.id == hit.room_id) {
+pub fn jump_to_hit(chat: &mut Chat, hit: &Hit, detached: bool) -> Option<usize> {
+    let target_index = if let Some(idx) = chat.rooms.iter().position(|r| {
+        r.account == hit.account && r.id == hit.room_id && r.remote_id == hit.remote_room_id
+    }) {
         idx
     } else {
         chat.open_room(hit.account, hit.remote_room_id, hit.room_name.clone())
             .ok()?
     };
-    if chat.selected != target_index {
+    if !detached && chat.selected != target_index {
         chat.select(target_index);
     }
     seek::start(chat, target_index, hit.target.clone());
@@ -1220,6 +1266,7 @@ fn apply_global_response(g: &mut GlobalSearch, data: &Value) -> bool {
         return false;
     }
     let dates = query.dates.clone();
+    let keyword = query.keyword.clone();
     let req = g.waiting.take().unwrap();
     g.searched_rooms += 1;
     if let Ok(page) = Vec::<WireMessage>::deserialize(&data["messages"]) {
@@ -1246,7 +1293,11 @@ fn apply_global_response(g: &mut GlobalSearch, data: &Value) -> bool {
                 author: m.sender_name,
                 sender_id: m.sender_id,
                 time,
-                summary: summary(&m.content, m.files.first().and_then(|f| f.name.as_deref())),
+                summary: summary(
+                    &m.content,
+                    m.files.first().and_then(|f| f.name.as_deref()),
+                    &keyword,
+                ),
             });
         }
         g.results.sort_by_key(|h| std::cmp::Reverse(h.time));
@@ -1305,7 +1356,11 @@ fn apply_sender_response(s: &mut SenderSearch, data: &Value) -> bool {
             author: m.sender_name,
             sender_id: m.sender_id,
             time,
-            summary: summary(&m.content, m.files.first().and_then(|f| f.name.as_deref())),
+            summary: summary(
+                &m.content,
+                m.files.first().and_then(|f| f.name.as_deref()),
+                "",
+            ),
         });
     }
     s.results.sort_by_key(|h| std::cmp::Reverse(h.time));

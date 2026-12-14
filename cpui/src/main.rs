@@ -127,6 +127,10 @@ impl cpui::App for App {
             viewer::show(ui, &mut self.chat);
             return;
         }
+        if let Some(&key) = self.chat.windows.searches.get(&ui.window()) {
+            lookup::show_window(ui, &mut self.chat, key);
+            return;
+        }
         if ui.window() != Window::MAIN {
             windows::show(ui, &mut self.chat);
             forward::show(ui, &mut self.chat);

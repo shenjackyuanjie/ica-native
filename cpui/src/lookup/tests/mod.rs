@@ -1,4 +1,4 @@
-use super::{Tab, archive, open_tools, roam};
+use super::{archive, roam};
 use crate::App;
 use crate::bridge::Bridge;
 use crate::ica::{BridgeEvent, IcaCommand};
@@ -7,6 +7,43 @@ use chrono::{Local, TimeZone};
 use cpui::{Key, Shortcut};
 use cpui_test::{Harness, Role, Setup};
 use serde_json::json;
+
+#[test]
+fn history_window_stays_bound_after_reordering_and_keeps_results_on_jump() {
+    let mut app = App::default();
+    let chat = &mut app.chat;
+    chat.rooms[0].messages[0].text = format!("{}唯一目标", "很长的聊天正文".repeat(50));
+    chat.rooms[1].draft.text = "保留草稿".into();
+    let source = chat.rooms[0].id;
+    let mut h = Harness::with(Setup::new().size(1024, 700), app);
+    let child = h.shortcut(Shortcut::command('h').shift()).open_windows[0].0;
+    let both = [cpui::Window::MAIN, child];
+    h.ctx.set_windows(cpui::Window::MAIN, &both);
+    h.app.chat.rooms.swap(0, 1);
+    h.settle();
+    h.ctx.set_windows(child, &both);
+    h.resize(420, 440);
+    h.settle();
+    h.type_text("唯一目标");
+    h.key(Key::Enter);
+    h.settle();
+    assert_eq!(h.app.chat.room().draft.text, "保留草稿");
+    let results = &h.app.chat.rooms[1].lookup.archive.results;
+    assert_eq!(results.len(), 1);
+    assert!(results[0].summary.text.contains("唯一目标"));
+    h.resize(860, 720);
+    h.settle();
+    let jump = h.click(Role::Button, "定位到聊天");
+    assert!(!jump.close_window);
+    assert_eq!(jump.open_windows[0].0, cpui::Window::MAIN);
+    assert_eq!(h.app.chat.room().id, source);
+    h.settle();
+    h.get(Role::Button, "定位到聊天");
+    h.app.chat.rooms.remove(1);
+    h.app.chat.select(0);
+    assert!(h.key(Key::Enter).close_window);
+    assert_eq!(h.app.chat.room().draft.text, "保留草稿");
+}
 
 #[test]
 fn continuous_seek_passes_multiple_batches_and_stops_on_the_target_page() {
@@ -255,7 +292,6 @@ fn archive_global_and_sender_search_jump_and_respect_redaction() {
         ..Default::default()
     });
 
-    open_tools(&mut chat, 0, Tab::Room);
     chat.rooms[0].lookup.archive.form.keyword = "总结".into();
     chat.rooms[0].lookup.archive.form.start = "2026-01-01".into();
     chat.rooms[0].lookup.archive.form.end = "2026-01-31".into();
@@ -267,7 +303,7 @@ fn archive_global_and_sender_search_jump_and_respect_redaction() {
     archive::request_global(&mut chat, 0);
     assert_eq!(chat.rooms[0].lookup.global.results.len(), 1);
     let hit = chat.rooms[0].lookup.global.results[0].clone();
-    assert_eq!(archive::jump_to_hit(&mut chat, &hit), Some(1));
+    assert_eq!(archive::jump_to_hit(&mut chat, &hit, false), Some(1));
     assert_eq!(chat.selected, 1);
 
     chat.rooms[0].lookup.sender.scope = archive::SenderScope::AllRooms;

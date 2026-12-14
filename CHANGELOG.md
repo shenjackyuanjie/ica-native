@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Changed
+- CPUI「历史与检索」改为可拖动、缩放的独立聊天记录窗口。按账号和会话复用，定位后保留检索列表；支持浏览近期已加载记录、日期筛选和按发言人选取群成员，结果显示头像、时间与命中片段。
 - CPUI 消息定位仍默认每五页暂停，可点「继续定位」再查五页，或点「一直定位」逐页查到目标。支持随时取消；到达最早记录、断线或翻页无进展时停止。
 - 升级 Socket.IO 客户端依赖 `rust_socketio` 到 0.8.1（rev `ffd3dcf`）：WebSocket 一帧按单包解码（原先沿用 polling 的 `0x1e` 分批规则，附件里出现该字节会被截断）、握手响应里同批到达的包不再丢失、同步客户端按手动/服务端/传输三种原因决定重连、建连握手、WebSocket 升级探测与 polling 发送请求（POST）都有 15 秒期限、待确认 ACK 在连接结束时回收（首个 Pong 与命名空间 CONNECT 的写入不在这 15 秒内）。本仓库调用的 API 未变，只需跟随 revision。
 - 升级 Socket.IO 客户端依赖 `rust_socketio` 到 0.8.0（rev `d29a1b9`），主程序与 CPUI 同步：上游删掉了弃用的 `Payload::String` 变体与 `SocketBuilder`/`Socket` 别名，统一了同步/异步的附件收集与 ACK id 分配，异步 polling 改为整篇响应读完再解码。本仓库不使用被删掉的 API，调用点无需改动。

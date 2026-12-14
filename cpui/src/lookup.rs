@@ -12,9 +12,10 @@ mod tests;
 use crate::ica::BridgeEvent;
 use crate::model::{Chat, Message};
 use crate::windows;
-use cpui::{IconName, Key, Shortcut, Ui};
+use cpui::{IconName, Key, Options, Shortcut, Ui, Window};
+pub use view::show_window;
 
-#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Tab {
     #[default]
     Room,
@@ -32,8 +33,11 @@ pub struct Lookup {
     matches: Vec<u64>,
     cursor: usize,
     seek: Option<seek::Seek>,
-    pub tools_open: bool,
-    pub tools_opening: bool,
+    focus_tools: bool,
+    dates_open: bool,
+    picking_sender: bool,
+    reset_results: bool,
+    located: Option<(i64, seek::Target)>,
     pub tab: Tab,
     pub archive: archive::Archive,
     pub global: archive::GlobalSearch,
@@ -76,7 +80,7 @@ impl Lookup {
         };
     }
 
-    fn bar(&mut self, ui: &mut Ui<'_>, messages: &[Message]) -> Option<u64> {
+    fn bar(&mut self, ui: &mut Ui<'_>, messages: &[Message], tools: &mut bool) -> Option<u64> {
         let tr = crate::i18n::text(ui);
         let input = ui
             .text_input(&mut self.query)
@@ -124,8 +128,7 @@ impl Lookup {
             .tooltip(tr.lookup_tools_tooltip)
             .clicked()
         {
-            self.tools_open = true;
-            self.tools_opening = true;
+            *tools = true;
             if !self.query.trim().is_empty() && self.archive.form.keyword.trim().is_empty() {
                 self.archive.form.keyword = self.query.trim().to_owned();
             }
@@ -174,16 +177,26 @@ pub fn open(chat: &mut Chat, index: usize) {
     }
 }
 
-pub fn open_tools(chat: &mut Chat, index: usize, tab: Tab) {
-    if let Some(room) = chat.rooms.get_mut(index) {
-        room.lookup.tab = tab;
-        room.lookup.tools_open = true;
-        room.lookup.tools_opening = true;
-    }
+pub fn open_tools(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, tab: Tab) {
+    let Some(room) = chat.rooms.get_mut(index) else {
+        return;
+    };
+    room.lookup.tab = tab;
+    room.lookup.focus_tools = true;
+    let key = (room.account, room.id);
+    let window = Window::named(("chat-history", key));
+    chat.windows.searches.insert(window, key);
+    ui.open_window(
+        window,
+        Options::new(format!("聊天记录 · {}", room.name))
+            .size(640, 740)
+            .min_size(420, 440)
+            .resizable(true)
+            .centered(),
+    );
 }
 
-#[allow(dead_code)]
-pub fn open_sender(chat: &mut Chat, index: usize, sender_id: i64, name: &str) {
+pub fn open_sender(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, sender_id: i64, name: &str) {
     if let Some(room) = chat.rooms.get_mut(index) {
         let s = &mut room.lookup.sender;
         s.form.selected_id = (sender_id > 0).then_some(sender_id);
@@ -193,9 +206,9 @@ pub fn open_sender(chat: &mut Chat, index: usize, sender_id: i64, name: &str) {
         } else {
             name.to_owned()
         };
-        room.lookup.tab = Tab::Sender;
-        room.lookup.tools_open = true;
-        room.lookup.tools_opening = true;
+        room.lookup.picking_sender = false;
+        room.lookup.reset_results = true;
+        open_tools(ui, chat, index, Tab::Sender);
     }
     archive::request_sender(chat, index, false);
 }
@@ -267,10 +280,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
         open(chat, index);
     }
     if ui.shortcut_pressed(Shortcut::command('h').shift()) {
-        open_tools(chat, index, chat.rooms[index].lookup.tab);
+        open_tools(ui, chat, index, chat.rooms[index].lookup.tab);
     }
     seek::advance(ui, chat, index);
-    view::show_dialog(ui, chat, index);
+
     if !chat.rooms[index].lookup.open {
         return false;
     }
@@ -281,6 +294,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
     let compact = ui.available_width() < 560.0;
     let surface = ui.theme().surface;
     let scope = tr.lookup_scope;
+    let mut tools = false;
     let target = ui.key(("lookup", room.id), |ui| {
         ui.column()
             .w_fill()
@@ -296,13 +310,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
                     if !compact {
                         ui.text(scope).text_sm().muted();
                     }
-                    room.lookup.bar(ui, &room.messages)
+                    room.lookup.bar(ui, &room.messages, &mut tools)
                 })
             })
     });
     if let Some(id) = target {
         chat.history.jump_to_message(room.id, id);
         ui.request_repaint();
+    }
+    if tools {
+        open_tools(ui, chat, index, Tab::Room);
     }
     false
 }

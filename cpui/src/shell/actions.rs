@@ -281,11 +281,7 @@ fn execute(
     let room = chat.rooms.get(index).ok_or("会话已失效")?;
     let connected = chat.bridge.is_some();
     match action {
-        Action::Open
-        | Action::Search
-        | Action::Tools
-        | Action::Gallery
-        | Action::UnreadPosition => {
+        Action::Open | Action::Search | Action::Gallery | Action::UnreadPosition => {
             if ui.window() == Window::MAIN {
                 chat.shell
                     .navigation
@@ -298,12 +294,12 @@ fn execute(
             }
             match action {
                 Action::Search => lookup::open(chat, index),
-                Action::Tools => lookup::open_tools(chat, index, lookup::Tab::Room),
                 Action::Gallery => gallery::open(chat, index),
                 Action::UnreadPosition => lookup::unread(chat, index),
                 _ => {}
             }
         }
+        Action::Tools => lookup::open_tools(ui, chat, index, lookup::Tab::Room),
         Action::Transfers => transfers::open_manager(chat),
         Action::Quick => chat.shell.navigation.toggle(ui, &chat.rooms[index]),
         Action::Detached => {
