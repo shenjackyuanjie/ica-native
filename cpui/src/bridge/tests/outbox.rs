@@ -4,6 +4,8 @@ use super::*;
 use crate::ica::{BridgeEvent, IcaCommand};
 use crate::model::Chat;
 use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio::sync::mpsc;
 
 fn emit(chat: &mut Chat, account: usize, name: &str, payload: Value) {
     let bridge = chat.bridge.as_mut().unwrap();
@@ -103,4 +105,194 @@ fn consecutive_sends_survive_foreign_echo_failure_and_disconnect_without_replayi
     assert_eq!(room.draft.text, "第二份");
     assert!(state.pending.entries.is_empty());
     assert!(commands[0].try_recv().is_err());
+}
+
+fn connected() -> (Chat, Vec<mpsc::UnboundedReceiver<IcaCommand>>) {
+    let (bridge, mut commands) = Bridge::simulated(1);
+    let mut chat = Chat::new(Some(bridge));
+    emit(&mut chat, 1, "onlineData", json!([{"uin":1,"online":true}]));
+    emit(
+        &mut chat,
+        1,
+        "setAllRooms",
+        json!([[{
+            "roomId":-7,"roomName":"示例群","index":0,"unreadCount":0,
+            "priority":1,"utime":1,"lastMessage":{}
+        }]]),
+    );
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::FetchMessages(-7))
+    ));
+    (chat, commands)
+}
+
+fn state(chat: &mut Chat) -> &mut Outbox {
+    split(chat).1
+}
+
+/// 同时拿到会话与它自己的副本队列：两个字段互不重叠，可以分别借用。
+fn split(chat: &mut Chat) -> (&mut Room, &mut Outbox) {
+    let pending = &mut chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .sessions
+        .get_mut(&1)
+        .unwrap()
+        .rooms
+        .get_mut(&-7)
+        .unwrap()
+        .pending;
+    (&mut chat.rooms[0], pending)
+}
+
+/// 副本是否已绑定候选回显。
+fn bound(chat: &mut Chat) -> Vec<bool> {
+    state(chat)
+        .entries
+        .iter()
+        .map(|entry| entry.echo.is_bound())
+        .collect()
+}
+
+/// 自己发送的图文消息在真实 Bridge 上只回正文与图片附件：转码改不了数量。
+fn own_echo(id: &str, content: &str, images: usize) -> Value {
+    let files: Vec<Value> = (0..images)
+        .map(|index| {
+            json!({
+                "type":"image/jpeg",
+                "url":format!("https://gchat.qpic.cn/gchatpic_new/0/0-0-{index}/0"),
+                "name":format!("{id}-{index}.jpg"),
+            })
+        })
+        .collect();
+    json!([{"roomId":-7,"message":{
+        "_id":id,"senderId":1,"username":"自己","content":content,"files":files
+    }}])
+}
+
+#[test]
+fn plain_text_echo_still_settles_and_image_copies_do_not_block_it() {
+    // 命令通道必须活到测试结束，否则提交会按「连接已关闭」失败。
+    let (mut chat, _commands) = connected();
+    let photo = Picture::local(include_bytes!("../../demo/city.png").as_slice());
+    // 图片配额被旧副本占满后，纯文本仍能提交，不会被图片副本堵死。
+    for _ in 0..64 {
+        assert!(chat.send(Message {
+            images: vec![photo.clone()],
+            ..Default::default()
+        }));
+    }
+    assert!(chat.send(Message {
+        text: "还在吗".into(),
+        ..Default::default()
+    }));
+    assert_eq!(state(&mut chat).entries.len(), 65);
+    // 纯文本回显唯一命中时照旧直接结算；图片副本一个都不动。
+    emit(
+        &mut chat,
+        1,
+        "addMessage",
+        json!([{"roomId":-7,"message":{
+            "_id":"文字回显","senderId":1,"username":"自己","content":"还在吗"
+        }}]),
+    );
+    let pending = state(&mut chat);
+    assert_eq!(pending.entries.len(), 64);
+    assert!(pending.entries.iter().all(|entry| !entry.images.is_empty()));
+}
+
+#[test]
+fn image_echo_binds_candidate_and_settles_only_on_identical_original_bytes() {
+    let (mut chat, mut commands) = connected();
+    let city = Picture::local(include_bytes!("../../demo/city.png").as_slice());
+    let lake = Picture::local(include_bytes!("../../demo/lake.png").as_slice());
+    assert!(chat.send(Message {
+        text: "看图".into(),
+        images: vec![city],
+        ..Default::default()
+    }));
+    assert!(chat.send(Message {
+        text: "看图".into(),
+        images: vec![lake],
+        ..Default::default()
+    }));
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SendImageMessage { .. })
+    ));
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SendImageMessage { .. })
+    ));
+    // 正文、图片数或附件类型对不上的自消息都不绑定候选。
+    emit(
+        &mut chat,
+        1,
+        "addMessage",
+        own_echo("别的正文", "看图吗", 1),
+    );
+    emit(&mut chat, 1, "addMessage", own_echo("多一张", "看图", 2));
+    emit(
+        &mut chat,
+        1,
+        "addMessage",
+        json!([{"roomId":-7,"message":{
+            "_id":"带附件","senderId":1,"username":"自己","content":"看图",
+            "files":[{"type":"image/jpeg","url":"https://gchat.qpic.cn/a"},
+                      {"type":"application/zip","url":"https://gchat.qpic.cn/b","name":"a.zip"}]
+        }}]),
+    );
+    assert_eq!(bound(&mut chat), [false, false]);
+    assert_eq!(state(&mut chat).unconfirmed(), 2);
+    // 对得上的回显只给「可能匹配」：副本、红点与恢复路径都保留。
+    emit(&mut chat, 1, "addMessage", own_echo("一致", "看图", 1));
+    emit(&mut chat, 1, "addMessage", own_echo("不一致", "看图", 1));
+    assert_eq!(bound(&mut chat), [true, true]);
+    assert_eq!(state(&mut chat).unconfirmed(), 0);
+    let (room, pending) = split(&mut chat);
+    // 原图还没加载时不下结论，也不为核对额外下载。
+    pending.verify(room);
+    assert_eq!(pending.entries.len(), 2);
+    // 原图就绪后逐张比对：字节一致才核销，不一致的保留候选交给人工。
+    let city: Arc<[u8]> = Arc::from(include_bytes!("../../demo/city.png").as_slice());
+    for message in &mut room.messages {
+        match message.remote_id.as_str() {
+            "一致" => message.images[0].bytes = Some(city.clone()),
+            // 第二份副本是 lake.png，这里回 city.png 的字节制造不一致。
+            "不一致" => message.images[0].bytes = Some(city.clone()),
+            _ => {}
+        }
+    }
+    pending.verify(room);
+    assert_eq!(pending.entries.len(), 1);
+    assert!(matches!(pending.entries[0].echo, Echo::Differ));
+}
+
+#[test]
+fn consecutive_image_sends_are_bound_one_by_one() {
+    let (mut chat, _commands) = connected();
+    let city = Picture::local(include_bytes!("../../demo/city.png").as_slice());
+    let lake = Picture::local(include_bytes!("../../demo/lake.png").as_slice());
+    assert!(chat.send(Message {
+        text: "看图".into(),
+        images: vec![city],
+        ..Default::default()
+    }));
+    assert!(chat.send(Message {
+        text: "看图".into(),
+        images: vec![lake],
+        ..Default::default()
+    }));
+    // 一张接一张：每个回显只绑定最旧一份还没候选的副本，漏发的那份继续待核实。
+    emit(&mut chat, 1, "addMessage", own_echo("第一张", "看图", 1));
+    assert_eq!(bound(&mut chat), [true, false]);
+    assert_eq!(state(&mut chat).unconfirmed(), 1);
+    emit(&mut chat, 1, "addMessage", own_echo("第二张", "看图", 1));
+    assert_eq!(bound(&mut chat), [true, true]);
+    assert_eq!(state(&mut chat).unconfirmed(), 0);
+    // 重复推送已经落库的同一条回显不再改变状态。
+    emit(&mut chat, 1, "addMessage", own_echo("第一张", "看图", 1));
+    assert_eq!(bound(&mut chat), [true, true]);
 }

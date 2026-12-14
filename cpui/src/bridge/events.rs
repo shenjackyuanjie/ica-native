@@ -410,6 +410,7 @@ impl Bridge {
                 let Some((state, room)) = session.find(data, rooms) else {
                     return;
                 };
+                let own_media = mine == Some(new.msg.sender_id) && !new.msg.files.is_empty();
                 if mine == Some(new.msg.sender_id) {
                     state.pending.echo(room, &new.msg);
                 }
@@ -426,6 +427,9 @@ impl Bridge {
                     remote,
                     &session.redactions,
                 );
+                if own_media && let Some(state) = session.rooms.get_mut(&remote) {
+                    state.pending.verify(room);
+                }
                 if let Some(raw_msg) = data.get("message") {
                     messages::apply_extras(room, std::slice::from_ref(raw_msg));
                 }

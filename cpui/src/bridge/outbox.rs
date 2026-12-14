@@ -1,5 +1,6 @@
 //! 发送只入队一次。Bridge 的失败回报没有客户端流水号，不能猜测失败的是哪一条。
 //! 每个会话保留独立副本，人工恢复只写空草稿，绝不在此重发。
+//! 纯文本按唯一回显直接结算；带图副本要等原图就绪、逐张字节一致才核销。
 
 #[cfg(test)]
 #[path = "tests/outbox.rs"]
@@ -10,10 +11,18 @@ use crate::ica::types::message::{Mention, Message as WireMessage};
 use crate::model::{Message, Picture, Room};
 use cpui::Ui;
 
+/// 纯文本与带图副本各自计数：旧的图片副本再多也不能挡住文字发送。
+const MAX_TEXT_COPIES: usize = 64;
+const MAX_IMAGE_COPIES: usize = 64;
+/// 带图副本的合计上限，图片 Arc 与发送命令共享同一份数据。
+const MAX_IMAGE_BYTES: usize = 128 * 1024 * 1024;
+
 #[derive(Default)]
 pub struct Outbox {
     entries: Vec<Entry>,
     sequence: u64,
+    /// 批量清理需要再点一次确认，避免误删全部副本。
+    confirm_clear: Vec<u64>,
 }
 
 struct Entry {
@@ -24,6 +33,23 @@ struct Entry {
     reply: Option<(u64, String)>,
     forwarded: bool,
     uncertain: bool,
+    echo: Echo,
+}
+
+/// 带图副本与回显的核对进度：协议没有逐图 ID，只有原图字节全等才算核销。
+enum Echo {
+    /// 还没有对得上的回显。
+    Missing,
+    /// 已绑定一条候选回显消息，原图字节还没全部就绪。
+    Waiting(String),
+    /// 原图逐张比对后不一致，多半被桥端转码；副本留给人工核对。
+    Differ,
+}
+
+impl Echo {
+    fn is_bound(&self) -> bool {
+        !matches!(self, Echo::Missing)
+    }
 }
 
 impl Entry {
@@ -36,6 +62,47 @@ impl Entry {
                 .map(|b| b.len())
                 .sum::<usize>()
     }
+
+    /// 状态文案：回显只是候选，核对通过前不宣称送达。
+    fn status(&self) -> &'static str {
+        match &self.echo {
+            Echo::Waiting(_) => "可能匹配 · 待核对",
+            Echo::Differ => "可能匹配 · 原图不一致",
+            Echo::Missing if self.uncertain => "结果未知",
+            Echo::Missing => "待核实",
+        }
+    }
+}
+
+/// 回显能对上的图片数量：附件全是图片时返回附件数，混有普通附件时返回 `None`。
+///
+/// 桥端按 media 顺序一图一附件，转码只改格式与尺寸，数量不会变；
+/// 普通附件不会出现在带图副本里，出现就说明这条回显不能当任何副本的答案。
+fn image_count(message: &WireMessage) -> Option<usize> {
+    message
+        .files
+        .iter()
+        .all(|file| {
+            let kind = file.file_type.to_ascii_lowercase();
+            kind == "image" || kind.starts_with("image/")
+        })
+        .then_some(message.files.len())
+}
+
+/// 回显消息与副本逐张比对原图字节；任一张还没加载就返回 `None`，绝不为核对额外下载。
+fn same_images(entry: &Entry, message: &Message) -> Option<bool> {
+    if message.images.len() != entry.images.len() {
+        return Some(false);
+    }
+    for (local, echo) in entry.images.iter().zip(&message.images) {
+        let (Some(local), Some(echo)) = (local.bytes.as_ref(), echo.bytes.as_ref()) else {
+            return None;
+        };
+        if local != echo {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 impl Bridge {
@@ -70,12 +137,29 @@ impl Bridge {
             reply: target.reply.as_ref().map(|r| (r.id, r.remote_id.clone())),
             forwarded: forward,
             uncertain: false,
+            echo: Echo::Missing,
         };
         // 图片与命令共享 Arc；宁可在入队前提示清理，也不覆盖尚未核实的旧稿。
-        if pending.entries.len() >= 64
-            || pending.entries.iter().map(Entry::bytes).sum::<usize>() + entry.bytes()
-                > 128 * 1024 * 1024
-        {
+        let images = pending
+            .entries
+            .iter()
+            .filter(|entry| !entry.images.is_empty())
+            .count();
+        let texts = pending.entries.len() - images;
+        let full = if entry.images.is_empty() {
+            texts >= MAX_TEXT_COPIES
+        } else {
+            images >= MAX_IMAGE_COPIES
+                || pending
+                    .entries
+                    .iter()
+                    .filter(|entry| !entry.images.is_empty())
+                    .map(Entry::bytes)
+                    .sum::<usize>()
+                    + entry.bytes()
+                    > MAX_IMAGE_BYTES
+        };
+        if full {
             return Err("发送副本已满，请先打开「待核」核对并移除已送达的副本");
         }
         handle.send(command).map_err(|_| "连接已关闭，消息未提交")?;
@@ -98,6 +182,13 @@ impl Bridge {
     }
 }
 
+/// 对话框里一次操作的结果。
+enum Action {
+    Restore(usize),
+    Remove(usize),
+    ClearEchoed,
+}
+
 impl Outbox {
     pub fn disconnect(&mut self) {
         for entry in &mut self.entries {
@@ -105,36 +196,101 @@ impl Outbox {
         }
     }
 
+    /// 还没收到回显的副本数量；红点只按这个数字提示。
+    pub fn unconfirmed(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| !entry.echo.is_bound())
+            .count()
+    }
+
+    /// 收到回显的副本数量，供批量清理入口展示。
+    fn echoed(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.echo.is_bound())
+            .count()
+    }
+
+    /// 把一条新到的自消息回显对回副本。
+    ///
+    /// 纯文本没有逐图凭据可核对，维持原规则：同文、同引用且候选唯一才结算。
+    /// 带图回显只绑定候选消息 ID，同一批同形副本分不清，核销留给 `verify`。
     pub fn echo(&mut self, room: &Room, message: &WireMessage) {
-        // 协议不携带请求 ID。只结算新到的唯一同文、同引用、无附件回显；
-        // 多图在桥端可能被转码，不能仅凭图片数量或空正文认领。
-        if message.deleted
+        if message.msg_id.is_empty()
+            || message.deleted
             || message.hide
             || message.system
             || message.flash
-            || !message.files.is_empty()
             || room.messages.iter().any(|m| m.remote_id == message.msg_id)
         {
             return;
         }
-        let mut candidates = self.entries.iter().enumerate().filter(|(_, e)| {
-            !e.uncertain
-                && e.images.is_empty()
-                && e.text == message.content
-                && e.reply.as_ref().map(|(_, id)| id) == message.reply.as_ref().map(|r| &r.msg_id)
-        });
-        if let Some((index, _)) = candidates.next()
-            && candidates.next().is_none()
-        {
-            self.entries.remove(index);
+        // 桥端按 media 顺序一图一附件，转码只改格式尺寸，数量不会变；
+        // 混入普通附件的回显不属于任何带图副本。
+        let Some(images) = image_count(message) else {
+            return;
+        };
+        let reply = message.reply.as_ref().map(|r| &r.msg_id);
+        if images == 0 {
+            let mut candidates = self.entries.iter().enumerate().filter(|(_, entry)| {
+                !entry.uncertain
+                    && entry.images.is_empty()
+                    && entry.text == message.content
+                    && entry.reply.as_ref().map(|(_, id)| id) == reply
+            });
+            if let Some((index, _)) = candidates.next()
+                && candidates.next().is_none()
+            {
+                self.entries.remove(index);
+            }
+            return;
         }
+        let Some(entry) = self.entries.iter_mut().find(|entry| {
+            !entry.uncertain
+                && !entry.echo.is_bound()
+                && entry.images.len() == images
+                && entry.text == message.content
+                && entry.reply.as_ref().map(|(_, id)| id) == reply
+        }) else {
+            return;
+        };
+        entry.echo = Echo::Waiting(message.msg_id.clone());
+    }
+
+    /// 原图就绪后逐张核对带图副本：每张原始字节都一致才核销，缺证据一律保留。
+    pub fn verify(&mut self, room: &Room) {
+        self.entries.retain_mut(|entry| {
+            let Echo::Waiting(id) = &entry.echo else {
+                return true;
+            };
+            let Some(message) = room
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.remote_id == *id && m.mine && !m.hidden && !m.system)
+            else {
+                return true;
+            };
+            let Some(same) = same_images(entry, message) else {
+                return true;
+            };
+            if same {
+                self.confirm_clear.retain(|id| *id != entry.id);
+                return false;
+            }
+            entry.echo = Echo::Differ;
+            true
+        });
     }
 
     pub fn failed(&mut self, room: &mut Room) -> &'static str {
         // 同房间连续提交没有逐条 ACK，不以“最后一次”或队首代替真正失败的消息。
+        // 已有回显的副本不再写回草稿：那多半正是重复发送该消息的原因。
         if let [only] = self.entries.as_slice()
             && !only.forwarded
             && !only.uncertain
+            && matches!(only.echo, Echo::Missing)
             && self.restore(0, room)
         {
             return "草稿已恢复，请核实记录后再发送";
@@ -172,24 +328,39 @@ impl Outbox {
     fn show(&mut self, ui: &mut Ui<'_>, room: &mut Room) -> bool {
         let key = ("outbox", room.id);
         if self.entries.is_empty() {
+            self.confirm_clear.clear();
             if ui.is_dialog_open(key) {
                 ui.close_dialog(key);
             }
             return false;
         }
-        if ui
-            .button(format!("待核 {}", self.entries.len()))
-            .small()
-            .w(55)
-            .tooltip("查看尚未确认的发送副本")
-            .clicked()
-        {
+        // 红点只统计还没收到回显的副本；有回显的走「核对」入口或批量清理。
+        let unconfirmed = self.unconfirmed();
+        let badge = if unconfirmed > 0 {
+            ui.button(format!("待核 {unconfirmed}"))
+                .small()
+                .w(55)
+                .tooltip("查看尚未收到回显的发送副本")
+        } else {
+            ui.button(format!("核对 {}", self.entries.len()))
+                .small()
+                .ghost()
+                .w(55)
+                .tooltip("查看已收到回显、仍待确认的发送副本")
+        };
+        if badge.clicked() {
             ui.open_dialog(key);
+        }
+        let echoed = self.echoed();
+        // 确认只覆盖按下“移除”时已有的匹配副本，不波及后来才到达的回显。
+        let mut confirm = std::mem::take(&mut self.confirm_clear);
+        if !ui.is_dialog_open(key) {
+            confirm.clear();
         }
         let mut action = None;
         ui.dialog(key).title("核对发送记录").children(|ui| {
             ui.text(&room.name).truncate().w_fill();
-            ui.text("请先核实聊天记录。恢复只填入输入框，移除不撤回消息。副本仅在本次会话中保留。")
+            ui.text("请先核实聊天记录：恢复只填入输入框，移除不撤回消息，副本仅在本次会话中保留。")
                 .muted()
                 .text_sm();
             let blocked = !room.draft.is_empty() || room.reply.is_some();
@@ -197,25 +368,28 @@ impl Outbox {
                 ui.text("请先处理当前草稿和引用，再恢复其他消息。")
                     .text_sm();
             }
-            let height = (ui.window_size().1 - 260.0).clamp(90.0, 350.0);
+            let height = (ui.window_size().1 - 330.0)
+                .clamp(80.0, 350.0)
+                .min(98.0 * self.entries.len() as f32);
             ui.scroll().w_fill().h(height).children(|ui| {
                 for (index, item) in self.entries.iter().enumerate().rev() {
                     ui.key(item.id, |ui| {
                         ui.column().w_fill().gap(5).p(6).children(|ui| {
                             let kind = if item.forwarded { "转发" } else { "发送" };
-                            let status = if item.uncertain {
-                                "结果未知"
-                            } else {
-                                "待核实"
-                            };
                             let images = if item.images.is_empty() {
                                 String::new()
                             } else {
                                 format!(" · {} 张图", item.images.len())
                             };
-                            ui.text(format!("{} #{} · {}{}", kind, item.id, status, images))
-                                .muted()
-                                .text_sm();
+                            ui.text(format!(
+                                "{} #{} · {}{}",
+                                kind,
+                                item.id,
+                                item.status(),
+                                images
+                            ))
+                            .muted()
+                            .text_sm();
                             if !item.text.is_empty() {
                                 ui.text(item.text.chars().take(120).collect::<String>())
                                     .truncate()
@@ -223,31 +397,73 @@ impl Outbox {
                             }
                             ui.row().gap(8).children(|ui| {
                                 if ui.button("恢复草稿").small().disabled(blocked).clicked() {
-                                    action = Some((index, true));
+                                    action = Some(Action::Restore(index));
                                 }
                                 if ui.button("移除副本").small().ghost().clicked() {
-                                    action = Some((index, false));
+                                    action = Some(Action::Remove(index));
                                 }
                             });
                         });
                     });
                 }
             });
+            // 有回显的图片副本证明不了送达，只能由用户确认后批量清理，别让旧副本堆满。
+            if echoed > 0 {
+                if !confirm.is_empty() {
+                    ui.text(format!(
+                        "确认移除 {} 份可能匹配的副本？只删本地副本，不撤回消息。",
+                        confirm.len()
+                    ))
+                    .text_sm();
+                    ui.row().gap(8).children(|ui| {
+                        if ui.button("确认移除").small().danger().clicked() {
+                            action = Some(Action::ClearEchoed);
+                        }
+                        if ui.button("取消").small().ghost().clicked() {
+                            confirm.clear();
+                        }
+                    });
+                } else if ui
+                    .button(format!("移除可能匹配的副本（{echoed}）"))
+                    .small()
+                    .ghost()
+                    .clicked()
+                {
+                    confirm = self
+                        .entries
+                        .iter()
+                        .filter(|e| e.echo.is_bound())
+                        .map(|e| e.id)
+                        .collect();
+                }
+            }
             if ui.button("关闭").clicked() {
                 ui.close_dialog(key);
             }
         });
-        if let Some((index, recover)) = action {
-            if !recover {
-                self.entries.remove(index);
-            } else if self.restore(index, room) {
-                ui.close_dialog(key);
+        self.confirm_clear = confirm;
+        match action {
+            Some(Action::ClearEchoed) => {
+                self.entries
+                    .retain(|entry| !self.confirm_clear.contains(&entry.id));
+                self.confirm_clear.clear();
                 ui.request_repaint();
-                return true;
-            } else {
-                ui.toast("恢复失败，已保留发送副本").warning();
             }
-            ui.request_repaint();
+            Some(Action::Remove(index)) => {
+                self.entries.remove(index);
+                self.confirm_clear.clear();
+                ui.request_repaint();
+            }
+            Some(Action::Restore(index)) => {
+                if self.restore(index, room) {
+                    ui.close_dialog(key);
+                    ui.request_repaint();
+                    return true;
+                }
+                ui.toast("恢复失败，已保留发送副本").warning();
+                ui.request_repaint();
+            }
+            None => {}
         }
         false
     }
