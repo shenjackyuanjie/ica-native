@@ -23,12 +23,12 @@ icalingua but native
 
 本仓库是 Rust workspace：
 
-- 默认成员 `cpui/`，包名与可执行文件均为 `ica-native`（当前版本 0.3.0），即 CPUI 桌面客户端；
+- 默认成员 `cpui/`，包名与可执行文件均为 `ica-native`（当前版本 0.2.2），即 CPUI 桌面客户端；
 - `ica-core/`：Socket.IO 协议核心与共享 WAV 编解码；
 - `ica-config/`：完整 `ica_native.toml` 配置模型、统一数据路径与一次性迁移；
 - `vendor/cpui`：通过 `[patch.crates-io]` 使用的 CPUI 0.3.0 vendored 源码。
 
-0.3.0 起原 egui 客户端已移除，CPUI 接管 `ica-native` 包名与默认入口。旧版本发布的 `ica-cpui.exe` 不会被自动覆盖，请改用新构建的 `ica-native.exe`（或 `target/release/ica-native.exe`）。历史版本的更新记录仍保留在 [CHANGELOG](CHANGELOG.md)。功能对照见 [CPUI 与 ICA 桌面版对照](docs/cpui-parity.md)。
+0.2.2 起原 egui 客户端已移除，CPUI 接管 `ica-native` 包名与默认入口。旧版本发布的 `ica-cpui.exe` 不会被自动覆盖，请改用新构建的 `ica-native.exe`（或 `target/release/ica-native.exe`）。历史版本的更新记录仍保留在 [CHANGELOG](CHANGELOG.md)。功能对照见 [CPUI 与 ICA 桌面版对照](docs/cpui-parity.md)。
 
 ## 启动
 
@@ -117,6 +117,8 @@ HTTP 端点（错误体统一为 `{"status":"error","error":{"code","message"},"
 回复匹配：Noticer 先通过机器人自发的 `addMessage` 回显绑定本次提问的远端 `msg_id`（发图/贴纸同样需要绑定，因为发送回执不含 `msg_id`）；群聊只认 `reply.msg_id` 等于被绑定提问消息 ID 的回复，私聊认待答期间对端（`sender_id` 不等于自身 UIN）的下一条消息；`responders` 只收名单内 QQ；系统、撤回、隐藏消息与自发回显不算回复；首个有效回复定案，后续忽略；过期或取消后的回复丢弃。回复原文只保存在内存快照里供查询，不写日志。队列、幂等记录、待答记录与答案全都不落盘，进程退出即清空。
 
 限制：只保留确认契约中的严格发送/提问端点，不再提供旧版 `POST /send` 宽容解析与全局默认 Bridge；不提供无头常驻进程，非 Windows/托盘不可用环境无法在关闭主窗后继续服务；Noticer 与 CPUI 共用账号 runtime，连接断开、账号注销或进程退出会停止对应发送任务并清理在途回执，SSE 与待答记录随服务生命周期释放。
+
+仓库内提供适配 CPUI 进程内 Noticer 的进度上报技能：[skills/noticer-progress/SKILL.md](skills/noticer-progress/SKILL.md)。脚本按 bridge 读取本地令牌并通过 `--bridge` 选择账号，支持进度/图片/渲染交付，以及 `--ask` 提问后用 SSE 等待 QQ 回复；本地配置格式、路由与错误处理见[配置参考](skills/noticer-progress/references/configuration.md)。令牌只保存在本机配置目录，不写入仓库。
 
 ### 偏好与语言
 
