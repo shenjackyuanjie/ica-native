@@ -185,6 +185,7 @@ pub struct Chat {
     pub transfers: crate::transfers::Transfers,
     pub voice: crate::voice::Voice,
     pub desktop: crate::desktop::Desktop,
+    pub auto_sign: crate::auto_sign::AutoSign,
     pub groups: crate::groups::Groups,
     pub group_editor: crate::group_editor::GroupEditor,
     pub bridge: Option<Bridge>,
@@ -236,6 +237,7 @@ impl Chat {
             transfers: Default::default(),
             voice: Default::default(),
             desktop: Default::default(),
+            auto_sign: Default::default(),
             groups: Default::default(),
             group_editor: Default::default(),
             bridge: None,
@@ -262,6 +264,7 @@ impl Chat {
                     crate::forward::event(self, account, &event);
                 }
                 Update::Reset(account, removed) => {
+                    crate::auto_sign::reset(self, account);
                     self.directory.reset(account);
                     self.forward.disconnect(account);
                     self.gallery.reset(account, removed);
