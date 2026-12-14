@@ -34,7 +34,8 @@ impl Editor {
             .aria_label(tr.preferences_zoom)
             .children(|g| {
                 for zoom in Zoom::ALL {
-                    g.item(zoom, format!("{}%", zoom.percent()));
+                    g.item(zoom, format!("{}%", zoom.percent()))
+                        .tooltip(tr.preferences_zoom_tip);
                 }
             });
         let mut rail = !s.hide_rail;
@@ -48,8 +49,12 @@ impl Editor {
                 .w_fill()
                 .aria_label(tr.preferences_badge_unit)
                 .children(|group| {
-                    group.item(false, tr.preferences_badge_rooms);
-                    group.item(true, tr.preferences_badge_messages);
+                    group
+                        .item(false, tr.preferences_badge_rooms)
+                        .tooltip(tr.preferences_badge_unit_tip);
+                    group
+                        .item(true, tr.preferences_badge_messages)
+                        .tooltip(tr.preferences_badge_unit_tip);
                 });
         }
         Self::toggle(
@@ -75,7 +80,7 @@ impl Editor {
                 )
                 .w(144)
                 .aria_label(tr.preferences_avatar_shape)
-                .tooltip(tr.preferences_avatar_shape);
+                .tooltip(tr.preferences_avatar_shape_tip);
             },
         );
         s.hide_avatars = !avatars;
@@ -84,7 +89,7 @@ impl Editor {
         s.reading.hide_speaker_avatar = !speaker;
         if connected && cfg!(windows) {
             let mut tray = !s.reading.quit_on_close;
-            Self::toggle(ui, &mut tray, tr.preferences_tray, None);
+            Self::toggle_tip(ui, &mut tray, tr.preferences_tray, tr.preferences_tray_tip);
             s.reading.quit_on_close = !tray;
         }
         // 会话列表与托盘的新选项放在页面末尾，既有控件的位置保持不变。
@@ -94,17 +99,17 @@ impl Editor {
             tr.preferences_show_unread_badge,
             None,
         );
-        Self::toggle(
+        Self::toggle_tip(
             ui,
             &mut s.reading.select_marks_read,
             tr.preferences_select_marks_read,
-            None,
+            tr.preferences_select_marks_read_tip,
         );
-        Self::toggle(
+        Self::toggle_tip(
             ui,
             &mut s.reading.sort_priority,
             tr.preferences_sort_priority,
-            None,
+            tr.preferences_sort_priority_tip,
         );
         Self::toggle(
             ui,
