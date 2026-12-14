@@ -1,3 +1,5 @@
+//! 离线演示的消息定时投喂，让演示数据按真实节奏进入会话。
+
 #[cfg(test)]
 #[path = "tests/feed.rs"]
 mod tests;

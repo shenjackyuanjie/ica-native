@@ -8,6 +8,10 @@
 - 整理 CPUI 源码结构：`directory/extras.rs`、`lookup/archive.rs`、`composer/stickers.rs`、`message_ops.rs`、`transfers.rs` 五个 900 行以上的文件按职责拆成独立模块，群扩展拆为群文件、群精华、群荣誉、导出与事件回执，服务端检索拆为命中、会话、全局与发送者，消息操作拆为编辑、撤回、互动、转发与菜单。对外函数路径与既有行为保持不变。
 - CPUI 生产代码不再使用 `use super::*` 和相对路径导入，统一从 `crate::` 引用；父子模块之间不再隐式传递依赖，跨模块使用的项一律裸 `pub`。
 - CPUI 启用 clippy `all = deny` 与 `pedantic = warn` 作为构建门禁，清理全部告警：字符串拼接改用 `write!`、静态缓存与局部枚举前置、精华解析不再包一层 `Option`、重复 match 分支合并；颜色字面量、中文文档术语、视图函数长度、像素与比例换算等按项目取舍显式豁免并注明原因。
+- 继续拆分 CPUI 中仍由单个文件承载多块视图的模块：群资料卡改为 `directory/panel/{mod,members,contacts,tabs}.rs`（`Panel::content` 的 262 行分支降到 27 行），资源窗口改为 `resources/view/{mod,requests,favorites,flash}.rs`，群相册改为 `gallery/view/{mod,filter,grid,preview,save}.rs`（原 330 行的 `show` 按界面区域切开），会话列表改为 `shell/{sidebar,room_row,header}.rs`，消息子弹窗改为 `message_ops/dialogs/{mod,confirm,forward,card,inspect}.rs` 并把图片保存独立为 `message_ops/save.rs`，检索视图改为 `lookup/view/{mod,toolbar,results,senders,roam}.rs`，偏好编辑改为 `preferences/dialog/{mod,general,display,chat}.rs`，图片查看器改为 `viewer/{state,opened}.rs`。对外函数路径与既有行为保持不变。
+- `bridge/events.rs` 拆为 `bridge/events/{mod,apply,connection,rooms,messages}.rs`，其中 521 行的 `apply_event` 只保留身份识别、选中项与路由的前置计算和一层分发（53 行），事件判定顺序与原始事件暂存时机不变。
+- CPUI 生产代码不再出现 `super::` 内联路径，统一改用 `crate::` 绝对路径；默认标识色收敛为 `model::ACCENT_SELF`（本人发言与群聊）与 `model::ACCENT_OTHER`（他人发言与好友）。
+- 清理 `model.rs` 与 `bridge/mod.rs` 上失效的 `#[allow(dead_code)]`，为其余 lint 豁免补上适用理由。
 
 ## [0.2.1] - 2026-12-14（CPUI 预发布）
 

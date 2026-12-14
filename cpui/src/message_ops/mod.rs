@@ -7,6 +7,7 @@ mod edit;
 mod interact;
 mod menu;
 mod recall;
+mod save;
 mod share;
 #[cfg(test)]
 mod tests;

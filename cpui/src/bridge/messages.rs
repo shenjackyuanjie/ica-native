@@ -6,7 +6,8 @@ use crate::ica::types::message::{
 };
 use crate::media::Remote;
 use crate::model::{
-    MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture, Reaction, Room,
+    ACCENT_OTHER, ACCENT_SELF, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture,
+    Reaction, Room,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{Local, TimeZone};
@@ -435,7 +436,7 @@ fn convert(
         },
         reply_author: mine.then_some(wire.sender_name),
         mine,
-        color: if mine { 0x4760D9 } else { 0x368677 },
+        color: if mine { ACCENT_SELF } else { ACCENT_OTHER },
         time: if wire.time_text.trim().is_empty() {
             wire.time.with_timezone(&Local).format("%H:%M").to_string()
         } else {

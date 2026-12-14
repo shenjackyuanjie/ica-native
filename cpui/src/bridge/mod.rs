@@ -298,7 +298,6 @@ impl Bridge {
 
     /// 按账号 UIN 通过当前活跃代际 BridgeHandle 派发任意协议命令；
     /// 传入 `None` 时回退到序号最小的已确认活跃连接。
-    #[allow(dead_code)]
     pub fn send_command(&mut self, account: Option<i64>, command: IcaCommand) -> bool {
         let session = match account {
             Some(uin) => self

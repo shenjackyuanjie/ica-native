@@ -157,7 +157,7 @@ pub fn decode(bytes: Arc<[u8]>) -> Result<rodio::buffer::SamplesBuffer, String> 
 #[cfg(test)]
 #[allow(clippy::unused_async)] // 与联网实现保持同一签名，调用点无需区分测试与正式构建。
 async fn download(_: reqwest::Url) -> Result<Arc<[u8]>, String> {
-    super::wav::encode(&vec![0.1; 24_000], 24_000).map(Arc::from)
+    crate::voice::wav::encode(&vec![0.1; 24_000], 24_000).map(Arc::from)
 }
 
 #[cfg(not(test))]

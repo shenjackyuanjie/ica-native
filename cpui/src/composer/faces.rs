@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use crate::composer::{Draft, attachment::Pending, stickers::StickerHub};
+use crate::composer::{Draft, attachment::Pending, stickers, stickers::StickerHub, toolbar};
 use crate::{face_data, ica::IcaCommand, model::MAX_TOTAL_BYTES};
 use cpui::{Bitmap, Response, Ui};
 
@@ -178,12 +178,8 @@ fn favorites(ui: &mut Ui<'_>, items: &mut Vec<Pending>, draft: &mut Draft) -> bo
                         if tile(ui, &item.thumbnail, &format!("收藏表情 {}", i + 1)) {
                             clicked = Some(i);
                         }
-                        if super::toolbar::icon(
-                            ui,
-                            cpui::IconName::Close,
-                            &format!("移除收藏 {}", i + 1),
-                        )
-                        .clicked()
+                        if toolbar::icon(ui, cpui::IconName::Close, &format!("移除收藏 {}", i + 1))
+                            .clicked()
                         {
                             remove = Some(i);
                         }
@@ -264,7 +260,7 @@ pub fn show(
                 }
             }
             3 => {
-                if super::stickers::show_local_stickers(
+                if stickers::show_local_stickers(
                     ui,
                     &mut store.stickers,
                     draft,
@@ -276,7 +272,7 @@ pub fn show(
                 }
             }
             4 => {
-                if super::stickers::show_roaming_or_online(
+                if stickers::show_roaming_or_online(
                     ui,
                     &mut store.stickers,
                     draft,
@@ -288,7 +284,7 @@ pub fn show(
                 }
             }
             _ => {
-                if super::stickers::show_roaming_or_online(
+                if stickers::show_roaming_or_online(
                     ui,
                     &mut store.stickers,
                     draft,

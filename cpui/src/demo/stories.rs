@@ -4,7 +4,7 @@ use crate::demo::{ARCHIVE, DEVELOPMENT, RESERVE, WALK};
 use crate::model::{Message, Picture, Room};
 
 type Person = (&'static str, u32);
-const ME: Person = ("我", 0x4760D9);
+const ME: Person = ("我", crate::model::ACCENT_SELF);
 const ZHI: Person = ("林栀", 0xD47C54);
 const SHAN: Person = ("远山", 0x318683);
 const YU: Person = ("小雨", 0x9562B2);
