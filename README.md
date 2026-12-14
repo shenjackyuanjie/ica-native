@@ -127,4 +127,4 @@ Windows 上，连接并取得会话后关闭主窗口默认隐藏到系统托盘
 
 ## 开发与测试
 
-测试组织、命令与人工复查见 [测试指南](docs/testing/README.md)。CPUI、`ica-core`、`ica-config` 三个 crate 均通过工作区 `cargo test --offline --locked --workspace` 验证；默认 `cargo test --offline --locked` 运行 CPUI（package `ica-native`）。历史 egui 专项测试与文档已随旧客户端移除，历史记录仅在 CHANGELOG 中保留。
+测试组织、命令与人工复查见 [测试指南](docs/testing/README.md)。CPUI、`ica-core`、`ica-config` 三个 crate 均通过工作区 `cargo test --offline --locked --workspace` 验证；默认 `cargo test --offline --locked` 运行 CPUI（package `ica-native`）。历史 egui 专项测试与文档已随旧客户端移除，历史记录仅在 CHANGELOG 中保留。CPUI 上游 fork、光标闪烁补丁与撤销 vendor 的流程见 [docs/cpui-fork.md](docs/cpui-fork.md)。
