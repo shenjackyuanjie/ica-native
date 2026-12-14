@@ -49,9 +49,9 @@ pub struct IcaCfg {
     /// bridge 列表
     #[serde(default)]
     pub bridges: Vec<IcaBridge>,
-    /// 屏幕相关设置
-    #[serde(default)]
-    pub screen: Screen,
+    /// 屏幕相关设置；未配置时保持缺失，避免保存时注入默认段改变 CPUI 窗口几何。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Screen>,
     /// 界面设置相关
     #[serde(default)]
     pub ui_setting: UiSetting,
@@ -104,7 +104,7 @@ impl Default for IcaCfg {
         Self {
             lang: None,
             bridges: Vec::new(),
-            screen: Screen::default(),
+            screen: None,
             ui_setting: UiSetting::default(),
             chat_groups: ChatGroups::default(),
             custom_chat: ChatAppearanceSettings::default(),

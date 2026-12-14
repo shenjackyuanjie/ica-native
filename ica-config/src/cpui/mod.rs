@@ -644,6 +644,39 @@ pub fn settings_from_source(cfg: &IcaCfg, source: &str) -> Settings {
     settings
 }
 
+/// 旧顶层配置是否显式写入了 `[ui_setting].relation_network`；只有显式字段才视为用户值。
+pub fn legacy_relation_network(cfg: &IcaCfg, source: &str) -> Option<RelationNetworkSetting> {
+    let table = toml::from_str::<toml::Table>(source).ok()?;
+    let ui = table.get("ui_setting")?.as_table()?;
+    ui.contains_key("relation_network")
+        .then(|| cfg.ui_setting.relation_network.clone())
+}
+
+/// 原始 TOML 中指定模式的 `[cpui.<mode>]` 是否显式提供了 `relation_network`。
+pub fn cpui_section_has_relation_network(source: &str, connected: bool) -> bool {
+    let Ok(table) = toml::from_str::<toml::Table>(source) else {
+        return false;
+    };
+    table
+        .get("cpui")
+        .and_then(toml::Value::as_table)
+        .and_then(|cpui| cpui.get(if connected { "bridge" } else { "demo" }))
+        .and_then(toml::Value::as_table)
+        .is_some_and(|section| section.contains_key("relation_network"))
+}
+
+/// 来源缺省 `relation_network` 时继承旧顶层显式配置，避免默认结构体覆盖用户自定义值。
+pub fn inherit_legacy_relation_network(
+    settings: &mut Settings,
+    explicit: bool,
+    cfg: &IcaCfg,
+    source: &str,
+) {
+    if !explicit && let Some(legacy) = legacy_relation_network(cfg, source) {
+        settings.relation_network = legacy;
+    }
+}
+
 /// CPUI 保存偏好时同步更新与 `Settings` 有对应关系的旧顶层字段。
 ///
 /// 只改写已知映射字段；其余旧字段（含未实现或无语义对应项）原样保留。

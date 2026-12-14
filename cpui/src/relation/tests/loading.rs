@@ -183,9 +183,9 @@ fn failed_group_is_not_retried_forever_and_stop_halts_new_requests() {
     assert!(app.chat.relation.progress.failed_error.is_some());
     assert!(issued(&mut rx[0]).is_empty(), "失败后不自动无限重发");
 
-    // 显式重新批次可重试失败群，且仍受并发上限约束。
+    // 显式新批次先继续未尝试的缺失群，不会反复自动重试失败群。
     crate::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(Some(1)));
-    assert_eq!(issued(&mut rx[0]), vec![failed]);
+    assert_eq!(issued(&mut rx[0]), vec![-10]);
 
     // 新一批加载全部后停止：在途响应仍入缓存，但不再补充新请求。
     crate::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(None));
@@ -220,6 +220,186 @@ fn failed_group_is_not_retried_forever_and_stop_halts_new_requests() {
     assert!(issued(&mut rx[0]).is_empty(), "停止后不再补槽");
     assert_eq!(app.chat.relation.progress.pending_groups, pending_before);
     assert!(relation_node_by_id(&app.chat.relation.state.graph, "u:66").is_some());
+}
+
+fn fail_group(app: &mut App, rx: &mut UnboundedReceiver<IcaCommand>, room_id: i64) {
+    let index = app
+        .chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 1 && room.remote_id == room_id)
+        .expect("fixture 群应存在");
+    crate::directory::load_members(&mut app.chat, index, false).unwrap();
+    let _ = issued(rx);
+    inject(
+        app,
+        1,
+        "commandFailed",
+        json!({"kind":"fetchGroupMembers","roomId":room_id,"message":"timeout"}),
+    );
+}
+
+#[test]
+fn full_load_retries_failed_groups_after_a_first_wave_of_missing() {
+    let (mut app, mut rx) = fixture();
+    app.chat.relation.active = true;
+    crate::relation::tick(&mut app.chat);
+    // 末尾 3 个群先处于失败状态，前 12 个仍缺失：首波派发必须全是缺失群。
+    for offset in 12..15 {
+        fail_group(&mut app, &mut rx[0], -7 - offset);
+    }
+    assert!(issued(&mut rx[0]).is_empty());
+
+    crate::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(None));
+    let first = issued(&mut rx[0]);
+    let missing: HashSet<i64> = (-18..=-7).collect();
+    assert_eq!(first.len(), 12);
+    assert!(
+        first.iter().all(|room_id| missing.contains(room_id)),
+        "首波必须是缺失群: {first:?}"
+    );
+    let mut refill = Vec::new();
+    for room_id in &first {
+        inject(
+            &mut app,
+            1,
+            "groupMembersResponse",
+            members_response(*room_id, json!([{"user_id":88,"nickname":"成员"}])),
+        );
+        refill.extend(issued(&mut rx[0]));
+    }
+    let failed: HashSet<i64> = [-19, -20, -21].into_iter().collect();
+    assert_eq!(refill.len(), 3, "首波全是缺失群时仍需继续重试后续失败群");
+    assert!(refill.iter().all(|room_id| failed.contains(room_id)));
+
+    for room_id in &refill {
+        inject(
+            &mut app,
+            1,
+            "commandFailed",
+            json!({"kind":"fetchGroupMembers","roomId":*room_id,"message":"timeout"}),
+        );
+    }
+    assert!(
+        issued(&mut rx[0]).is_empty(),
+        "本轮重试过的失败群不能自动无限重发"
+    );
+    assert!(!app.chat.relation.state.load_all_active);
+    assert_eq!(app.chat.relation.progress.loaded_groups, 12);
+    assert_eq!(app.chat.relation.progress.failed_groups, 3);
+}
+
+#[test]
+fn full_load_retries_more_than_twelve_failed_groups_across_waves() {
+    let (mut app, mut rx) = fixture();
+    app.chat.relation.active = true;
+    crate::relation::tick(&mut app.chat);
+    for offset in 0..15 {
+        fail_group(&mut app, &mut rx[0], -7 - offset);
+    }
+    assert!(issued(&mut rx[0]).is_empty());
+
+    crate::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(None));
+    let first = issued(&mut rx[0]);
+    assert_eq!(first.len(), 12);
+    let mut all = first.clone();
+    for room_id in &first {
+        inject(
+            &mut app,
+            1,
+            "commandFailed",
+            json!({"kind":"fetchGroupMembers","roomId":*room_id,"message":"timeout"}),
+        );
+        all.extend(issued(&mut rx[0]));
+    }
+    let expected: HashSet<i64> = (-21..=-7).collect();
+    let unique: HashSet<i64> = all.iter().copied().collect();
+    assert_eq!(all.len(), 15, "超过 12 个失败群应分波各重试一次: {all:?}");
+    assert_eq!(unique, expected);
+
+    let refills: Vec<i64> = all
+        .iter()
+        .copied()
+        .filter(|room_id| !first.contains(room_id))
+        .collect();
+    assert_eq!(refills.len(), 3);
+    for room_id in &refills {
+        inject(
+            &mut app,
+            1,
+            "commandFailed",
+            json!({"kind":"fetchGroupMembers","roomId":*room_id,"message":"timeout"}),
+        );
+    }
+    assert!(
+        issued(&mut rx[0]).is_empty(),
+        "全量重试结束后失败群不能自动无限重发"
+    );
+    assert!(!app.chat.relation.state.load_all_active);
+    assert_eq!(app.chat.relation.progress.loaded_groups, 0);
+    assert_eq!(app.chat.relation.progress.failed_groups, 15);
+}
+
+#[test]
+fn batched_load_prefers_missing_groups_and_rotates_through_failed_ones() {
+    // 前 10 个群持续失败、后面 5 个群缺失：新批次不能反复挑前 10 个失败群饿死后续群。
+    let (mut app, mut rx) = fixture();
+    app.chat.relation.active = true;
+    crate::relation::tick(&mut app.chat);
+    for offset in 0..10 {
+        fail_group(&mut app, &mut rx[0], -7 - offset);
+    }
+    assert!(issued(&mut rx[0]).is_empty());
+    crate::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(Some(10)));
+    let first = issued(&mut rx[0]);
+    let missing: Vec<i64> = vec![-17, -18, -19, -20, -21];
+    assert_eq!(
+        &first[..missing.len()],
+        missing.as_slice(),
+        "分批加载必须优先缺失群"
+    );
+    assert_eq!(first.len(), 10);
+    let failed_part: HashSet<i64> = first[missing.len()..].iter().copied().collect();
+    let expected_failed: HashSet<i64> = (-11..=-7).collect();
+    assert_eq!(failed_part, expected_failed);
+
+    // 全部失败时反复分批：每次只尝试本轮尚未派发的失败群，整轮结束后显式新批次才重试。
+    let (mut app, mut rx) = fixture();
+    app.chat.relation.active = true;
+    crate::relation::tick(&mut app.chat);
+    for offset in 0..15 {
+        fail_group(&mut app, &mut rx[0], -7 - offset);
+    }
+    assert!(issued(&mut rx[0]).is_empty());
+    crate::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(Some(10)));
+    let first: HashSet<i64> = issued(&mut rx[0]).into_iter().collect();
+    let prefix: HashSet<i64> = (-16..=-7).collect();
+    assert_eq!(first, prefix);
+    for room_id in &first {
+        inject(
+            &mut app,
+            1,
+            "commandFailed",
+            json!({"kind":"fetchGroupMembers","roomId":*room_id,"message":"timeout"}),
+        );
+    }
+    assert!(issued(&mut rx[0]).is_empty());
+    crate::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(Some(10)));
+    let second = issued(&mut rx[0]);
+    let tail: Vec<i64> = vec![-17, -18, -19, -20, -21];
+    assert_eq!(second, tail, "再次分批不能重复挑前 10 个失败群");
+    for room_id in &second {
+        inject(
+            &mut app,
+            1,
+            "commandFailed",
+            json!({"kind":"fetchGroupMembers","roomId":*room_id,"message":"timeout"}),
+        );
+    }
+    assert!(issued(&mut rx[0]).is_empty());
+    crate::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(Some(10)));
+    let retried: HashSet<i64> = issued(&mut rx[0]).into_iter().collect();
+    assert_eq!(retried, prefix, "整轮尝试完后显式新批次可重新尝试失败群");
 }
 
 #[test]
