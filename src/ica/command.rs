@@ -259,6 +259,9 @@ pub enum IcaCommand {
         image_type: String,
         /// 图片原始字节。
         image_data: std::sync::Arc<[u8]>,
+        /// 是否经 QQ 的 as_sticker 通道按表情发送：客户端把这张图显示成表情，
+        /// 而不是普通图片。只有单图发送会带上它。
+        as_sticker: bool,
     },
     /// 在后台将多张图片编码为 raw 消息链后一次发送，避免阻塞 GUI 线程。
     SendMultiImageMessage {

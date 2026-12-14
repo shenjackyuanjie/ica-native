@@ -225,6 +225,8 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
     if message.images.len() > MAX_IMAGES {
         return Err("一次最多发送 9 张图片");
     }
+    // 表情通道只对单图有效：贴图库发出的那张图带着 sticker 标记，多图永远按普通图片发。
+    let as_sticker = message.images.len() == 1 && message.images[0].sticker;
     // 全部校验通过才构造一个发送命令；绝不把失败的图文退化成纯文本或拆单。
     let quality = preferences::image_quality();
     let mut total = 0;
@@ -272,6 +274,7 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
             mentions,
             image_type,
             image_data,
+            as_sticker,
         })
     } else {
         Ok(IcaCommand::SendMultiImageMessage {

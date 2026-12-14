@@ -208,9 +208,10 @@ pub async fn handle_command(
             mentions,
             image_type,
             image_data,
+            as_sticker,
         } => {
             message_commands::send_image_message(
-                ctx, room_id, content, reply_to, mentions, image_type, image_data,
+                ctx, room_id, content, reply_to, mentions, image_type, image_data, as_sticker,
             )
             .await
         }

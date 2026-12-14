@@ -164,6 +164,8 @@ impl IcaApp {
                     mentions: mentions.clone(),
                     image_type: image.mime_type.clone(),
                     image_data: image.data.clone(),
+                    // 原版界面发的都是普通图片，不占用表情通道。
+                    as_sticker: false,
                 });
             } else {
                 outgoing_commands.push(IcaCommand::SendMultiImageMessage {

@@ -93,6 +93,7 @@ pub async fn send_chat_message(ctx: CommandContext<'_>, message: SendMessage) {
 }
 
 /// 发送单图消息；图片编码在阻塞线程上完成，失败时上报 `commandFailed`。
+#[allow(clippy::too_many_arguments)] // 命令字段原样透传，再包一层结构只会多一次拆包。
 pub async fn send_image_message(
     ctx: CommandContext<'_>,
     room_id: RoomId,
@@ -101,6 +102,7 @@ pub async fn send_image_message(
     mentions: Vec<Mention>,
     image_type: String,
     image_data: std::sync::Arc<[u8]>,
+    as_sticker: bool,
 ) {
     let CommandContext {
         client,
@@ -113,7 +115,7 @@ pub async fn send_image_message(
     let encoded_message = tokio::task::spawn_blocking(move || {
         let mut message = SendMessage::new(content, room_id, reply_to);
         message.set_mentions(&mentions);
-        message.set_img(image_data.as_ref(), &image_type, false);
+        message.set_img(image_data.as_ref(), &image_type, as_sticker);
         message
     })
     .await;

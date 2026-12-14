@@ -648,3 +648,83 @@ fn mixed_attachments_keep_photo_and_sticker_metadata_on_their_image_slots() {
     assert!(!pictures[0].sticker, "大尺寸 GIF 录屏应留在图片中");
     assert!(pictures[1].sticker && pictures[2].sticker);
 }
+
+#[test]
+fn sticker_pictures_take_the_sticker_channel_and_keep_their_bytes() {
+    let mut f = Fixture::new();
+    f.chat.select(1);
+    let _ = f.first.try_recv();
+    let _ = f.second.try_recv();
+    let bytes = include_bytes!("../../demo/city.png").as_slice();
+    let mut sticker = Picture::local(bytes);
+    sticker.sticker = true;
+    assert!(f.chat.send(Message {
+        images: vec![sticker],
+        ..Default::default()
+    }));
+    let IcaCommand::SendImageMessage {
+        as_sticker,
+        image_data,
+        ..
+    } = f.second.try_recv().unwrap()
+    else {
+        panic!("单图必须作为一条图片命令提交")
+    };
+    assert!(as_sticker, "贴图库的图要走 as_sticker 通道");
+    // 表情图原样发送，压缩逻辑不碰它。
+    assert_eq!(image_data.as_ref(), bytes);
+}
+
+#[test]
+fn plain_pictures_stay_normal_images_and_multiple_pictures_never_use_the_sticker_channel() {
+    let mut f = Fixture::new();
+    f.chat.select(1);
+    let _ = f.first.try_recv();
+    let _ = f.second.try_recv();
+    let photo = Picture::local(include_bytes!("../../demo/city.png").as_slice());
+    assert!(f.chat.send(Message {
+        images: vec![photo.clone()],
+        ..Default::default()
+    }));
+    let IcaCommand::SendImageMessage { as_sticker, .. } = f.second.try_recv().unwrap() else {
+        panic!("单图必须作为一条图片命令提交")
+    };
+    assert!(!as_sticker, "普通图片不能占用表情通道");
+    // 多图即使含表情也走多图命令，该命令本身没有 as_sticker 语义。
+    let mut sticker = Picture::local(include_bytes!("../../demo/lake.png").as_slice());
+    sticker.sticker = true;
+    assert!(f.chat.send(Message {
+        images: vec![sticker, photo],
+        ..Default::default()
+    }));
+    let IcaCommand::SendMultiImageMessage { images, .. } = f.second.try_recv().unwrap() else {
+        panic!("多图必须作为一条多图命令提交")
+    };
+    assert_eq!(images.len(), 2);
+}
+
+#[test]
+fn copied_pictures_keep_their_original_sticker_channel_when_sent() {
+    // 复制消息到编辑区后发送：表情仍是表情，普通图片不会被尺寸启发式改成表情。
+    let mut f = Fixture::new();
+    f.chat.select(1);
+    let _ = f.first.try_recv();
+    let _ = f.second.try_recv();
+    let bytes = include_bytes!("../../demo/city.png").as_slice();
+    let plain = Picture::local(bytes);
+    let sticker = Picture {
+        sticker: true,
+        ..Picture::local(bytes)
+    };
+    for (source, expected) in [(plain, false), (sticker, true)] {
+        let mut draft = crate::composer::Draft::default();
+        draft
+            .copy_from(String::new(), &[source], None, false)
+            .unwrap();
+        assert!(f.chat.send(draft.message_parts()));
+        let IcaCommand::SendImageMessage { as_sticker, .. } = f.second.try_recv().unwrap() else {
+            panic!("单图必须作为一条图片命令提交")
+        };
+        assert_eq!(as_sticker, expected);
+    }
+}
