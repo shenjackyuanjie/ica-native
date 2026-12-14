@@ -2,6 +2,7 @@
 
 mod actions;
 mod body;
+pub use body::launch as launch_browser;
 mod card;
 mod content;
 mod media;

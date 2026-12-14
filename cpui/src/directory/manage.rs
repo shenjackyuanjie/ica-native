@@ -129,9 +129,17 @@ fn denied(r: &Roster, target: &Member, uid: i64) -> Option<&'static str> {
     GroupMember::moderation_denial_reason(r.find(uid).map(|m| &m.raw), &target.raw, uid)
 }
 
+/// 弹窗里点出的操作先收集，回到外层统一执行，绘制途中不改会话。
+#[derive(Default)]
+struct Wanted {
+    action: Option<Action>,
+    mention: bool,
+    direct: bool,
+}
+
 pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool, Option<Action>) {
-    let room = &chat.rooms[index];
-    let uid = chat.account_uid(room.account).unwrap_or_default();
+    let account = chat.rooms[index].account;
+    let uid = chat.account_uid(account).unwrap_or_default();
     let Some(r) = roster(chat, index) else {
         return (false, None);
     };
@@ -145,90 +153,35 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
         return (false, None);
     };
     let now = chrono::Utc::now().timestamp();
-    let mut action = None;
-    let mut mention = false;
-    let mut direct = false;
-    ui.scroll().fill().gap(6).children(|ui| {
-        crate::shell::contact_avatar(ui, chat, room.account, id, false, m.name(), 48.);
-        ui.text(format!(
-            "{} · {}",
-            m.name(),
-            m.role_label().unwrap_or("群成员")
-        ))
-        .font_semibold()
-        .selectable();
-        ui.text(format!("QQ 号 {id}")).selectable();
-        for (label, value) in [
-            ("昵称", &m.nickname),
-            ("名片", &m.card),
-            ("备注", &m.remark),
-            ("头衔", &m.title),
-            ("等级", &m.level),
-        ] {
-            if !value.trim().is_empty() {
-                ui.text(format!("{label}：{value}")).selectable();
-            }
-        }
-        if m.is_muted_at(now) {
-            ui.text(format!(
-                "禁言剩余 {} 分钟",
-                m.remaining_mute_seconds_at(now).div_ceil(60)
-            ))
-            .text_sm();
-        }
-        ui.row().gap(6).children(|ui| {
-            if ui.button("复制号码").small().clicked() {
-                ui.copy_text(id.to_string());
-            }
-            if ui.button("复制名称").small().clicked() {
-                ui.copy_text(m.name());
-            }
-            if ui.button("复制头像地址").small().clicked() {
-                ui.copy_text(super::extras::avatar_url(id, false));
-            }
-            mention = ui.button("@ 提及").small().clicked();
-            if uid != id && ui.window() == Window::MAIN {
-                direct = ui.button("私聊").small().clicked();
-            }
-            if uid != id && chat.bridge.is_some() && ui.button("戳一戳").small().clicked() {
-                action = Some(Action::Poke(id));
-            }
+    let blocked = if chat.bridge.is_some() {
+        denied(r, m, uid)
+    } else {
+        Some("离线演示不执行群管理操作")
+    };
+    let mut want = Wanted::default();
+    ui.scroll().fill().gap(10).children(|ui| {
+        identity(ui, chat, account, m, uid, now);
+        ui.grid(190).gap(8).items_stretch().children(|ui| {
+            ui.card().children(|ui| {
+                card_title(ui, "互动");
+                social(ui, m, uid, chat.bridge.is_some(), &mut want);
+            });
+            ui.card().children(|ui| {
+                card_title(ui, "分享与复制");
+                copies(ui, m);
+            });
         });
         if let Some(note) = r.error.or(r.note) {
             ui.text(note).muted().text_sm();
         }
-        if chat.bridge.is_none() {
-            ui.text("离线演示不执行群管理操作").muted();
-        } else if let Some(reason) = denied(r, m, uid) {
-            ui.text(reason).muted().text_sm();
-        } else {
-            ui.flow().gap(4).children(|ui| {
-                for (label, seconds) in [
-                    ("禁言 10 分钟", 600),
-                    ("1 小时", 3600),
-                    ("1 天", 86400),
-                    ("解禁", 0),
-                ] {
-                    if ui.button(label).small().clicked() {
-                        action = Some(Action::Ban(id, seconds));
-                    }
-                }
-                if ui.button("移出群聊").small().danger().clicked() {
-                    action = Some(Action::Kick(id, false));
-                }
-                if ui.button("移出并拒加").small().danger().clicked() {
-                    action = Some(Action::Kick(id, true));
-                }
-            });
-        }
+        management(ui, m.id, blocked, &mut want);
     });
-    if mention {
+    if want.mention {
         let name = m.name().to_owned();
         crate::composer::mention(chat, ui, id, &name);
         return (true, None);
     }
-    if direct {
-        let account = room.account;
+    if want.direct {
         let name = if m.nickname.trim().is_empty() {
             m.name().to_string()
         } else {
@@ -241,5 +194,122 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
             }
         }
     }
-    (false, action)
+    (false, want.action)
+}
+
+/// 头像、展示名和关键身份最先读到；资料项按可用宽度自动分栏，窄窗只换行不溢出。
+fn identity(ui: &mut Ui<'_>, chat: &Chat, account: usize, m: &Member, uid: i64, now: i64) {
+    ui.card().children(|ui| {
+        ui.row().w_fill().gap(12).items_center().children(|ui| {
+            crate::shell::contact_avatar(ui, chat, account, m.id, false, m.name(), 56.);
+            ui.column().w_fill().gap(4).children(|ui| {
+                ui.text(m.name())
+                    .font_semibold()
+                    .truncate()
+                    .tooltip(m.name());
+                ui.text(format!("QQ 号 {}", m.id))
+                    .text_sm()
+                    .muted()
+                    .selectable();
+                ui.flow().gap(4).items_center().children(|ui| {
+                    ui.badge(m.role_label().unwrap_or("群成员"));
+                    if m.id == uid {
+                        ui.badge("我").primary();
+                    }
+                    if !m.level.trim().is_empty() {
+                        ui.badge(format!("等级 {}", m.level.trim()));
+                    }
+                    if m.is_muted_at(now) {
+                        let minutes = m.remaining_mute_seconds_at(now).div_ceil(60);
+                        ui.badge(format!("禁言剩余 {minutes} 分钟")).warning();
+                    }
+                });
+            });
+        });
+        ui.separator();
+        ui.grid(150).gap(6).children(|ui| {
+            for (label, value) in [
+                ("昵称", &m.nickname),
+                ("群名片", &m.card),
+                ("备注", &m.remark),
+                ("头衔", &m.title),
+            ] {
+                if value.trim().is_empty() {
+                    continue;
+                }
+                ui.column().gap(1).children(|ui| {
+                    ui.text(label).text_size(11).muted();
+                    ui.text(value.as_str()).text_sm().selectable().line_clamp(2);
+                });
+            }
+        });
+    });
+}
+
+fn card_title(ui: &mut Ui<'_>, title: &str) {
+    ui.text(title).font_semibold().text_sm();
+}
+
+fn social(ui: &mut Ui<'_>, m: &Member, uid: i64, online: bool, want: &mut Wanted) {
+    ui.flow().gap(6).children(|ui| {
+        if uid != m.id
+            && ui.window() == Window::MAIN
+            && ui.button("私聊").small().primary().clicked()
+        {
+            want.direct = true;
+        }
+        if ui.button("@ 提及").small().outline().clicked() {
+            want.mention = true;
+        }
+        if uid != m.id && online && ui.button("戳一戳").small().ghost().clicked() {
+            want.action = Some(Action::Poke(m.id));
+        }
+    });
+}
+
+fn copies(ui: &mut Ui<'_>, m: &Member) {
+    ui.flow().gap(6).children(|ui| {
+        if ui.button("复制号码").small().ghost().clicked() {
+            ui.copy_text(m.id.to_string());
+        }
+        if ui.button("复制名称").small().ghost().clicked() {
+            ui.copy_text(m.name());
+        }
+        if ui.button("复制头像地址").small().ghost().clicked() {
+            ui.copy_text(super::extras::avatar_url(m.id, false));
+        }
+    });
+}
+
+/// 禁言和移出默认收起：打开后才出现按钮，权限不足时只说明原因。
+fn management(ui: &mut Ui<'_>, id: i64, blocked: Option<&'static str>, want: &mut Wanted) {
+    if let Some(reason) = blocked {
+        ui.text(reason).muted().text_sm();
+        return;
+    }
+    ui.collapsible("群管理").children(|ui| {
+        ui.text("禁言与移出会先确认，执行前再次校验权限。")
+            .text_sm()
+            .muted();
+        ui.flow().gap(6).children(|ui| {
+            for (label, seconds) in [
+                ("禁言 10 分钟", 600),
+                ("禁言 1 小时", 3600),
+                ("禁言 1 天", 86400),
+                ("解除禁言", 0),
+            ] {
+                if ui.button(label).small().outline().clicked() {
+                    want.action = Some(Action::Ban(id, seconds));
+                }
+            }
+        });
+        ui.flow().gap(6).children(|ui| {
+            if ui.button("移出群聊").small().danger().clicked() {
+                want.action = Some(Action::Kick(id, false));
+            }
+            if ui.button("移出并拒加").small().danger().clicked() {
+                want.action = Some(Action::Kick(id, true));
+            }
+        });
+    });
 }

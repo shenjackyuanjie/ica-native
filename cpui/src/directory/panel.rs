@@ -7,7 +7,7 @@ use cpui::{FileDialog, FileDialogOutcome, Ui, Window};
 const DIALOG: &str = "ica-directory";
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum GroupTab {
+pub enum GroupTab {
     #[default]
     Members,
     Notices,
@@ -67,6 +67,10 @@ fn request_user_profile(chat: &mut Chat, account: usize, remote_id: i64) {
 }
 
 pub fn details(ui: &Ui<'_>, chat: &mut Chat, index: usize) {
+    open_tab(ui, chat, index, GroupTab::Members);
+}
+
+pub fn open_tab(ui: &Ui<'_>, chat: &mut Chat, index: usize, tab: GroupTab) {
     if windows::index(chat, ui.window()) != Some(index) {
         return;
     }
@@ -81,7 +85,7 @@ pub fn details(ui: &Ui<'_>, chat: &mut Chat, index: usize) {
         ..Default::default()
     };
     if is_group {
-        panel.error = load_members(chat, index, false).err();
+        panel.switch_tab(chat, index, tab);
     } else {
         panel.fetch(chat, false);
         request_user_profile(chat, account, remote_id);
@@ -268,6 +272,28 @@ pub fn pages(ui: &mut Ui<'_>, page: &mut usize, len: usize, size: usize) -> std:
 }
 
 impl Panel {
+    fn switch_tab(&mut self, chat: &mut Chat, index: usize, tab: GroupTab) {
+        let key = Key::of(&chat.rooms[index]);
+        self.tab = tab;
+        self.error = None;
+        match tab {
+            GroupTab::Members => self.error = load_members(chat, index, false).err(),
+            GroupTab::Notices if !chat.directory.boards.contains_key(&key) => {
+                self.error = board::fetch(chat, key).err().map(String::from);
+            }
+            GroupTab::Files if !chat.directory.extras.files.contains_key(&key) => {
+                extras::fetch_files(chat, key)
+            }
+            GroupTab::Essence if !chat.directory.extras.essence.contains_key(&key) => {
+                extras::fetch_essence(chat, key, 0)
+            }
+            GroupTab::Honor if !chat.directory.extras.honor.contains_key(&key) => {
+                extras::fetch_honor(chat, key)
+            }
+            _ => {}
+        }
+    }
+
     fn fetch(&mut self, chat: &mut Chat, refresh: bool) {
         self.error = contacts::fetch(chat, self.account, refresh)
             .err()
@@ -343,50 +369,21 @@ impl Panel {
                 .when(self.tab == GroupTab::Members, |b| b.primary())
                 .clicked()
             {
-                self.tab = GroupTab::Members;
+                self.switch_tab(chat, index, GroupTab::Members);
             }
-            if ui
-                .button("群公告")
-                .small()
-                .when(self.tab == GroupTab::Notices, |b| b.primary())
-                .clicked()
-            {
-                self.tab = GroupTab::Notices;
-                if !chat.directory.boards.contains_key(&key) {
-                    self.error = board::fetch(chat, key).err().map(String::from);
-                }
-            }
-            if ui
-                .button("群文件")
-                .small()
-                .when(self.tab == GroupTab::Files, |b| b.primary())
-                .clicked()
-            {
-                self.tab = GroupTab::Files;
-                if !chat.directory.extras.files.contains_key(&key) {
-                    extras::fetch_files(chat, key);
-                }
-            }
-            if ui
-                .button("群精华")
-                .small()
-                .when(self.tab == GroupTab::Essence, |b| b.primary())
-                .clicked()
-            {
-                self.tab = GroupTab::Essence;
-                if !chat.directory.extras.essence.contains_key(&key) {
-                    extras::fetch_essence(chat, key, 0);
-                }
-            }
-            if ui
-                .button("群荣誉")
-                .small()
-                .when(self.tab == GroupTab::Honor, |b| b.primary())
-                .clicked()
-            {
-                self.tab = GroupTab::Honor;
-                if !chat.directory.extras.honor.contains_key(&key) {
-                    extras::fetch_honor(chat, key);
+            for (tab, title) in [
+                (GroupTab::Notices, "群公告"),
+                (GroupTab::Files, "群文件"),
+                (GroupTab::Essence, "群精华"),
+                (GroupTab::Honor, "群荣誉"),
+            ] {
+                if ui
+                    .button(title)
+                    .small()
+                    .when(self.tab == tab, |b| b.primary())
+                    .clicked()
+                {
+                    self.switch_tab(chat, index, tab);
                 }
             }
             ui.spacer();
