@@ -621,6 +621,9 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::Sock
         if ui.menu_item("全群自动签到").icon(IconName::Timer).clicked() {
             crate::auto_sign::open(chat);
         }
+        if ui.menu_item("QQ 关系网").clicked() {
+            crate::relation::open(ui, chat);
+        }
         // 与原版设置页的「同步 QQ 通知设置」同一个 Bridge 事件；离线演示没有可同步的账号。
         let busy = chat.shell.navigation.is_syncing(account);
         if ui

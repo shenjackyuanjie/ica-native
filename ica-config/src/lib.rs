@@ -480,7 +480,7 @@ fn relation_network_force_group_member_link_length_default() -> f32 {
 }
 
 /// QQ 关系网的渲染与布局设置；数值同时影响帧率与可读性，按机器性能调节。
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct RelationNetworkSetting {
     /// 普通视图最多参与渲染的节点数
     #[serde(default = "relation_network_max_visible_nodes_default")]

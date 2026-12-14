@@ -199,6 +199,7 @@ pub struct Chat {
     pub voice: crate::voice::Voice,
     pub desktop: crate::desktop::Desktop,
     pub auto_sign: crate::auto_sign::AutoSign,
+    pub relation: crate::relation::Relation,
     pub groups: crate::groups::Groups,
     pub group_editor: crate::group_editor::GroupEditor,
     /// 本地历史库：只读离线历史（A07）或 Bridge 事件镜像（G14），默认未启用。
@@ -277,6 +278,7 @@ impl Chat {
             voice: Default::default(),
             desktop: Default::default(),
             auto_sign: Default::default(),
+            relation: Default::default(),
             groups: Default::default(),
             group_editor: Default::default(),
             storage: Default::default(),
@@ -305,6 +307,7 @@ impl Chat {
                 }
                 Update::Reset(account, removed) => {
                     crate::auto_sign::reset(self, account);
+                    crate::relation::reset(self, account);
                     self.directory.reset(account);
                     self.forward.disconnect(account);
                     self.gallery.reset(account, removed);

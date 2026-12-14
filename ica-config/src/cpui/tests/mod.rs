@@ -72,6 +72,7 @@ fn legacy_fields_map_to_cpui_defaults_and_sync_back_only_known_fields() {
     assert_eq!(mapped.lang, Language::Config);
     assert_eq!(mapped.reading.density, Density::Comfortable);
     assert!(!mapped.hide_previews);
+    assert_eq!(mapped.relation_network.max_labels, 42);
 
     // 保存 CPUI 的新值：映射字段同步回旧顶层，未映射字段与其它段保持原样。
     let mut changed = mapped.clone();
@@ -83,6 +84,7 @@ fn legacy_fields_map_to_cpui_defaults_and_sync_back_only_known_fields() {
     changed.reading.fetch_history_on_open = false;
     changed.reading.disable_links = false;
     changed.display.high_contrast = false;
+    changed.relation_network.max_labels = 77;
     sync_legacy_fields(&mut cfg, &changed);
 
     assert_eq!(
@@ -103,7 +105,7 @@ fn legacy_fields_map_to_cpui_defaults_and_sync_back_only_known_fields() {
         cfg.ui_setting.reedit_draft_conflict_mode,
         crate::ReEditDraftConflictMode::SkipIfNonEmpty
     );
-    assert_eq!(cfg.ui_setting.relation_network.max_labels, 42);
+    assert_eq!(cfg.ui_setting.relation_network.max_labels, 77);
     assert_eq!(cfg.sticker_path.as_deref(), Some("stickers"));
     assert_eq!(cfg.cache_path.as_deref(), Some("cache"));
     assert_eq!(cfg.image_cache_max_bytes, 7);
@@ -157,6 +159,7 @@ fn legacy_source_mapping_only_uses_explicit_fields() {
     assert_eq!(mapped.send_key, SendKey::Enter);
     assert_eq!(mapped.reading.sticker_sort, StickerSort::Default);
     assert!(mapped.reading.fetch_history_on_open);
+    assert_eq!(mapped.relation_network.max_labels, 350);
     // 旧 egui 完整段按显式字段映射全部对应项。
     let full = toml::to_string_pretty(&cfg).unwrap();
     let mapped = settings_from_source(&cfg, &full);
