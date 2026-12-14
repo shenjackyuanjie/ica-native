@@ -1,5 +1,5 @@
 //! 网络响应不能指定目录。只在用户选定的目录中以安全、单一文件名排他创建。
-use super::Result;
+use crate::transfers::Result;
 use reqwest::{Client, Url, redirect};
 use std::{
     fs::{File, OpenOptions},
