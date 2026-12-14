@@ -9,6 +9,30 @@ use cpui_test::{Harness, Role, Setup};
 use serde_json::json;
 
 #[test]
+fn continuous_seek_passes_multiple_batches_and_stops_on_the_target_page() {
+    let mut app = App::default();
+    let index = app.chat.rooms.iter().position(|r| r.id == 4).unwrap();
+    app.chat.select(index);
+    // 在离线长会话的第十七页取一个真实目标，不预加载到待测窗口。
+    let mut archive = crate::demo::rooms().remove(index);
+    for _ in 0..17 {
+        crate::demo::load_older(&mut archive);
+    }
+    let target = &archive.messages[0];
+    super::seek::start(&mut app.chat, index, super::seek::Target::Local(target.id));
+    let mut h = Harness::with(Setup::new().size(960, 680), app);
+    h.settle();
+    h.click(Role::Button, "继续定位");
+    h.settle();
+    assert!(h.app.chat.room().messages[0].id > target.id);
+    h.click(Role::Button, "一直定位");
+    h.settle();
+    assert_eq!(h.app.chat.room().messages[0].id, target.id);
+    assert!(h.app.chat.room().lookup.seek.is_none());
+    h.get(Role::Label, &target.text);
+}
+
+#[test]
 fn search_locates_loaded_messages_across_resizes_without_sending_the_draft() {
     let mut chat = Chat::connecting();
     chat.rooms.push(Room {
