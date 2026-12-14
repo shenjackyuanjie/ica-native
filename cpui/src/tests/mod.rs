@@ -5,7 +5,7 @@ use crate::{
     model::{Chat, Picture, Room},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use cpui::Key;
+use cpui::{Key, Shortcut};
 use cpui_test::{Harness, Role, Setup};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -329,4 +329,13 @@ fn framework_controls_use_simplified_chinese_locale() {
     h.secondary_click(Role::MultilineTextInput, "消息输入框");
     assert!(h.find(Role::MenuItem, "Select All").is_none());
     assert!(h.find(Role::MenuItem, "全选").is_some());
+}
+
+#[test]
+fn ctrl_q_quits_completely_even_when_closing_the_main_window_stays_in_tray() {
+    let app = App::default();
+    // 默认关闭「关窗即退出」：点 X 隐藏到托盘，但 Ctrl+Q 必须结束整个应用。
+    assert!(!app.chat.preferences.committed_reading().quit_on_close);
+    let mut h = Harness::with(Setup::new().size(920, 640), app);
+    assert!(h.shortcut(Shortcut::command('q')).quit);
 }
