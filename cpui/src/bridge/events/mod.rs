@@ -5,6 +5,7 @@ mod connection;
 mod messages;
 mod rooms;
 
+use crate::bridge::gateway::Gateway;
 use crate::bridge::{Conversation, Session};
 use crate::ica::BridgeEvent;
 use crate::ica::types::room::Room as WireRoom;
@@ -80,12 +81,14 @@ impl Session {
         Some((state, room))
     }
 
-    fn disconnect(&mut self, account: usize, rooms: &mut [Room]) {
+    fn disconnect(&mut self, account: usize, rooms: &mut [Room], gateway: &Gateway) {
         // 新代际开始：旧连接的收发记录不再属于当前窗口。
         self.generation = self.generation.wrapping_add(1);
         self.ready = false;
         self.identity_confirmed = false;
         self.waiting.clear();
+        // 同步清空共享网关的就绪状态与当前代际句柄；新连接会重新安装句柄。
+        gateway.reset_connection(account, true);
         for state in self.rooms.values_mut() {
             state.snapshot = false;
             state.request = None;

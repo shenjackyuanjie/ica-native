@@ -24,6 +24,7 @@ mod lookup;
 mod media;
 mod message_ops;
 mod model;
+mod noticer;
 mod preferences;
 mod relation;
 mod resources;
@@ -109,6 +110,14 @@ impl cpui::App for App {
                             self.connect = None;
                             *chat = Chat::new(Some(bridge));
                             preferences::load_connected(chat, store, source, true);
+                            // Noticer 配置/端口错误只显示在状态行，不阻止连接与聊天。
+                            if let Some(bridge) = &chat.bridge
+                                && let crate::noticer::NoticerStatus::InvalidConfig(message)
+                                | crate::noticer::NoticerStatus::Failed(message) =
+                                    bridge.noticer_status()
+                            {
+                                chat.status = format!("Noticer 未启动：{message}");
+                            }
                             // 只有真实连接才把 Bridge 数据镜像进本地历史库；失败只提示，不影响聊天。
                             if let Err(error) = storage::enable(chat) {
                                 chat.status = format!("本地历史同步未启用：{error}");

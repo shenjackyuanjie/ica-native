@@ -22,6 +22,10 @@ toml = "1.1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 tokio = { version = "1.54", features = ["full"] }
 tracing = "0.1"
+# 进程内 Noticer HTTP/SSE 服务与随机 ask_id。
+axum = "0.8"
+rand = "0.8"
+futures-util = "0.3"
 chrono = { version = "0.4", features = ["serde"] }
 urlencoding = "2.1"
 # 本地历史库（离线只读与 Bridge 同步）使用内嵌 SQLite，不依赖系统库。

@@ -344,3 +344,116 @@ fn ctrl_q_quits_completely_even_when_closing_the_main_window_stays_in_tray() {
     let mut h = Harness::with(Setup::new().size(920, 640), app);
     assert!(h.shortcut(Shortcut::command('q')).quit);
 }
+
+#[test]
+fn tray_hidden_update_driver_can_still_send_through_in_process_noticer() {
+    use crate::noticer::NoticerStatus;
+    use ica_config::{IcaBridge, IcaCfg, NoticerBridgeConfig, NoticerRoom};
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+
+    // 模拟托盘隐藏后的运行方式：不绘制任何 UI 帧，只有 App::update/waker 推进事件应用。
+    // Noticer 通过共享网关把发送命令交到当前代际句柄，回执与界面绘制无关。
+    let (mut bridge, mut commands) = Bridge::simulated(1);
+    let mut cfg = IcaCfg::default();
+    cfg.noticer.enabled = true;
+    cfg.noticer.port = 0;
+    cfg.bridges.push(IcaBridge {
+        name: "main".into(),
+        url: "wss://example.invalid".into(),
+        private_key: "00".repeat(32),
+        enable: true,
+        allow_protocol_mismatch: false,
+        noticer: NoticerBridgeConfig {
+            token: "tray-token".into(),
+            rooms: BTreeMap::from([(
+                "notice".to_string(),
+                NoticerRoom {
+                    room_id: -7,
+                    description: String::new(),
+                },
+            )]),
+        },
+    });
+    let connections = [crate::bridge::config::Connection {
+        name: "1".into(),
+        key: "main".into(),
+        label: "main".into(),
+        url: "wss://example.invalid".into(),
+        private_key: "00".repeat(32),
+        enable: true,
+        allow_protocol_mismatch: false,
+    }];
+    bridge.start_noticer_for_test(&cfg, &connections);
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        connect: None,
+        ..Default::default()
+    };
+    inject(&mut app, 1, "authSucceed", Value::Null);
+    inject(&mut app, 1, "onlineData", json!([{"uin":1,"online":true}]));
+    inject(
+        &mut app,
+        1,
+        "setAllRooms",
+        json!([[{
+            "roomId":-7,"roomName":"示例群","index":0,"unreadCount":0,
+            "priority":1,"utime":1,"lastMessage":{}
+        }]]),
+    );
+    let mut port = None;
+    for _ in 0..300 {
+        match app.chat.bridge.as_ref().unwrap().noticer_status() {
+            NoticerStatus::Running { port: bound, .. } => {
+                port = Some(bound);
+                break;
+            }
+            NoticerStatus::Failed(error) | NoticerStatus::InvalidConfig(error) => {
+                panic!("Noticer 未启动: {error}")
+            }
+            NoticerStatus::Starting | NoticerStatus::Disabled => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+    let port = port.expect("Noticer 应在回环端口监听");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (status, body) = runtime.block_on(async {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://127.0.0.1:{port}/v1/send");
+        let request = async {
+            client
+                .post(&url)
+                .bearer_auth("tray-token")
+                .json(&json!({"room": "notice", "message": "托盘隐藏仍可发送"}))
+                .send()
+                .await
+                .unwrap()
+        };
+        let answer = async {
+            loop {
+                let command = commands[0].recv().await.expect("Noticer 应提交发送命令");
+                // 选中会话触发的历史拉取等普通命令先跳过。
+                if let IcaCommand::SendNoticerMessage {
+                    payload, result_tx, ..
+                } = command
+                {
+                    assert_eq!(payload.room_id, -7);
+                    assert_eq!(payload.content, "托盘隐藏仍可发送");
+                    result_tx.send(Ok(())).unwrap();
+                    break;
+                }
+            }
+        };
+        let (response, ()) = tokio::join!(request, answer);
+        let status = response.status();
+        let body = response.json::<Value>().await.unwrap();
+        (status, body)
+    });
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["room"], "notice");
+}

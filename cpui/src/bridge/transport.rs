@@ -6,6 +6,7 @@
 #[path = "tests/transport.rs"]
 mod tests;
 
+use crate::bridge::gateway::Gateway;
 use crate::bridge::{BridgeEvent, BridgeHandle, IcaCommand, Session, config::Connection};
 use crate::ica::{self, BridgeEventKind as Event};
 use ica_core::BridgeConfig;
@@ -18,12 +19,14 @@ type Handles = mpsc::UnboundedSender<BridgeHandle>;
 impl Session {
     // 与每次发布句柄一一对应的是 socketConnecting，不是服务鉴权成功事件。
     // 只有随后通过 onlineData 身份门禁，UI 才能取到这个新句柄发送命令。
-    pub fn rotate(&mut self) {
+    pub fn rotate(&mut self, account: usize, gateway: &Gateway) {
         if let Some(queue) = &mut self.rotations
             && let Ok(handle) = queue.try_recv()
         {
             self.handle = handle;
         }
+        // 新代际句柄同步发布到共享网关；旧句柄随旧代际任务结束而失效。
+        gateway.install_handle(account, self.handle.clone());
     }
 }
 

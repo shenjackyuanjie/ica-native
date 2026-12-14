@@ -6,6 +6,7 @@ use crate::bridge::events::messages::{
 };
 use crate::bridge::events::rooms::{apply_rooms, ensure_conversation, retain_rooms};
 use crate::bridge::events::{EventEffect, account_notice, room_updates, should_route};
+use crate::bridge::gateway::{Gateway, InboundMessage, InboundReply};
 use crate::bridge::{Bridge, Update, messages};
 use crate::chat_groups::ChatGroup;
 use crate::groups::Groups;
@@ -13,6 +14,7 @@ use crate::ica::{BridgeEvent, BridgeEventKind as Event, types::message::NewMessa
 use crate::model::Room;
 use serde::Deserialize;
 use serde_json::Value;
+use std::sync::Arc;
 
 impl Bridge {
     fn reset_features(&mut self, account: usize, removed: bool) {
@@ -34,6 +36,8 @@ impl Bridge {
     ) {
         let current = rooms.get(*selected).map(|r| r.id);
         self.sessions.remove(&account);
+        // 账号停止/注销时同步移除网关状态与当前代际句柄，Noticer 立即不可再提交。
+        self.gateway.remove_account(account);
         self.loader.cancel(account, rooms);
         self.avatars.cancel(account);
         self.reset_features(account, true);
@@ -93,11 +97,16 @@ impl Bridge {
             }
             return;
         }
+        // 网关只消费已经通过身份门禁、实际进入事件应用的事件，暂存重放不会提前改变状态。
+        self.gateway.observe(account, &event);
+        let gateway = Arc::clone(&self.gateway);
         // 会话快照由本模块完整消费，其他功能不需要再暂存一份全量 JSON。
         let raw = ((ready || matches!(event.kind, Event::OnlineData(_)))
             && !matches!(event.kind, Event::SetAllRooms(_) | Event::UpdateRoom(_)))
         .then(|| event.clone());
-        self.apply_event(account, ready, event, rooms, selected, status, groups);
+        self.apply_event(
+            account, ready, event, rooms, selected, status, groups, &gateway,
+        );
         if let Some(ev) = raw
             && let Some(uin) = self.account_uid(account)
         {
@@ -116,6 +125,7 @@ impl Bridge {
         selected: &mut usize,
         status: &mut String,
         groups: &mut Groups,
+        gateway: &Gateway,
     ) {
         let multiple = self.sessions.len() > 1;
         let selected_id = rooms.get(*selected).map(|r| r.id);
@@ -130,6 +140,7 @@ impl Bridge {
             selected_account,
             status,
             groups,
+            gateway,
         );
         let mut refresh = match effect {
             EventEffect::Continue => false,
@@ -172,6 +183,7 @@ impl Bridge {
         selected_account: Option<usize>,
         status: &mut String,
         groups: &mut Groups,
+        gateway: &Gateway,
     ) -> EventEffect {
         let Some(session) = self.sessions.get_mut(&account) else {
             return EventEffect::Ignore;
@@ -187,6 +199,7 @@ impl Bridge {
             rooms,
             selected_account,
             &mut notice,
+            gateway,
         ) {
             return effect;
         }
@@ -218,7 +231,7 @@ impl Bridge {
                 &mut self.media_changed,
                 notice,
             ),
-            Event::AddMessage(_) => self.apply_incoming(account, data, rooms, notice),
+            Event::AddMessage(_) => self.apply_incoming(account, data, rooms, notice, gateway),
             Event::DeleteMessage(_) | Event::HideMessage(_) => apply_redaction(
                 session,
                 account,
@@ -244,6 +257,7 @@ impl Bridge {
         data: &Value,
         rooms: &mut Vec<Room>,
         mut notice: impl FnMut(&str),
+        gateway: &Gateway,
     ) -> EventEffect {
         let Some(session) = self.sessions.get_mut(&account) else {
             return EventEffect::Ignore;
@@ -261,6 +275,24 @@ impl Bridge {
         let refresh = ensure_conversation(session, account, &new, rooms, &mut self.next_room);
         let Some((state, room)) = session.find(data, rooms) else {
             return EventEffect::Ignore;
+        };
+        // 先摘出入站旁路需要的字段；回复原文只随消息进入内存旁路，不写日志。
+        let inbound = InboundMessage {
+            account,
+            generation: gateway.generation(account),
+            msg_id: new.msg.msg_id.clone(),
+            room_id: new.room_id,
+            sender_id: new.msg.sender_id,
+            sender_name: new.msg.sender_name.clone(),
+            content: new.msg.content.clone(),
+            reply: new.msg.reply.as_ref().map(|reply| InboundReply {
+                msg_id: reply.msg_id.clone(),
+                content: reply.content.clone(),
+                sender_name: reply.sender_name.clone(),
+            }),
+            recalled: new.msg.deleted,
+            hidden: new.msg.hide,
+            system: new.msg.system,
         };
         let own_media = mine == Some(new.msg.sender_id) && !new.msg.files.is_empty();
         if mine == Some(new.msg.sender_id) {
@@ -290,6 +322,8 @@ impl Bridge {
         {
             self.updates.push(Update::Incoming(account, room.id));
         }
+        // 非阻塞旁路：自发回显与对端消息都在实际处理后投递给 Noticer。
+        gateway.publish_inbound(inbound);
         if refresh {
             EventEffect::Refresh
         } else {
