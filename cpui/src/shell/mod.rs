@@ -39,6 +39,11 @@ pub struct Shell {
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+    crate::auto_sign::tick(chat);
+    // 签到任务不依赖窗口是否打开：运行中持续自我唤醒，按设定间隔推进。
+    if chat.auto_sign.running {
+        ui.request_repaint_after(crate::auto_sign::REPAINT);
+    }
     let tr = crate::i18n::text(ui);
     let width = ui.window_size().0;
     let narrow = width < 720.0;
@@ -109,6 +114,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         });
     actions::confirm_remove(ui, chat);
     manage::confirm(ui, chat);
+    crate::auto_sign::view::show(ui, chat);
     preferences::show(ui, chat);
 }
 

@@ -172,6 +172,9 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat) {
         {
             crate::resources::open(chat);
         }
+        if ui.menu_item("全群自动签到").icon(IconName::Timer).clicked() {
+            crate::auto_sign::open(chat);
+        }
         for (action, label, icon) in [
             (Operation::Read, "全部已读", IconName::Check),
             (Operation::Hide, "隐藏未置顶的已读会话", IconName::EyeOff),
