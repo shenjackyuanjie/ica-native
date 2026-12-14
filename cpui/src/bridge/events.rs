@@ -83,6 +83,9 @@ impl Bridge {
                 event.kind,
                 Event::SetAllRooms(_)
                     | Event::SetAllChatGroups(_)
+                    | Event::SetSystemMessages(_)
+                    | Event::SendAddRequest(_)
+                    | Event::HandleRequest(_)
                     | Event::UpdateRoom(_)
                     | Event::SetMessages(_)
                     | Event::AppendOlderMessages(_)

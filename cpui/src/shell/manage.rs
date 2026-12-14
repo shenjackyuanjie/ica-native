@@ -165,6 +165,13 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat) {
     let mut target = None;
     ui.dropdown_menu(&trigger).children(|ui| {
         ui.menu_label("当前账号");
+        if ui
+            .menu_item(crate::i18n::text(ui).account_resources)
+            .icon(IconName::Inbox)
+            .clicked()
+        {
+            crate::resources::open(chat);
+        }
         for (action, label, icon) in [
             (Operation::Read, "全部已读", IconName::Check),
             (Operation::Hide, "隐藏未置顶的已读会话", IconName::EyeOff),
