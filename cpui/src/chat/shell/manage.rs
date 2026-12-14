@@ -887,6 +887,7 @@ pub fn confirm(ui: &mut Ui<'_>, chat: &mut Chat) {
             }
         }
         Operation::Cleanup => {
+            chat.end_startup_selection();
             let ids: std::collections::HashSet<i64> =
                 chosen.iter().map(|&i| chat.rooms[i].id).collect();
             let active = chat.room().id;
