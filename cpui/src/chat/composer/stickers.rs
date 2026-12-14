@@ -129,7 +129,8 @@ impl StickerHub {
         self.loaded = true;
         self.locals.clear();
         self.categories.clear();
-        let Some(root) = stickers_dir() else {
+        // 测试或调用方显式注入目录时沿用，不回落去扫描真实用户贴图目录。
+        let Some(root) = self.dir.clone().or_else(stickers_dir) else {
             return;
         };
         self.dir = Some(root.clone());
