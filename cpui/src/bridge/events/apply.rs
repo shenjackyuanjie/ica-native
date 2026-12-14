@@ -369,10 +369,11 @@ impl Bridge {
         if selected_account.is_none_or(|a| a == 0) && current.account != 0 {
             status.clear();
         }
-        if self
-            .sessions
-            .get(&current.account)
-            .is_some_and(|s| s.ready && s.identity_confirmed)
+        if self.fetch_history_on_open
+            && self
+                .sessions
+                .get(&current.account)
+                .is_some_and(|s| s.ready && s.identity_confirmed)
             && let Err(error) = self.fetch(current, false)
         {
             *status = format!("账号 {} · {error}", current.account);

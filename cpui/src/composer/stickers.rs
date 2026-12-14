@@ -17,6 +17,7 @@ use cpui::Bitmap;
 use sha2::{Digest, Sha256};
 
 use crate::model::MAX_IMAGE_BYTES;
+use crate::preferences::StickerSort;
 
 pub use sync::on_event;
 pub use view::{show_local_stickers, show_roaming_or_online};
@@ -52,8 +53,8 @@ pub struct StickerHub {
     pub dir: Option<PathBuf>,
     pub categories: Vec<String>,
     pub selected_category: String,
-    /// 本地贴图按修改时间倒序显示；由偏好每帧写入，选择器只读。
-    pub newest_stickers: bool,
+    /// 本地贴图排序；由偏好每帧写入，选择器只读，不改动 locals 本身。
+    pub sticker_sort: StickerSort,
     pub new_category: String,
     pub locals: Vec<LocalSticker>,
     pub importing: bool,

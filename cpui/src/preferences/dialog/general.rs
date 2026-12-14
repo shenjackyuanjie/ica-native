@@ -32,9 +32,9 @@ impl Editor {
             .w_fill()
             .aria_label(tr.preferences_zoom)
             .children(|g| {
-                g.item(Zoom::Small, "90%");
-                g.item(Zoom::Normal, "100%");
-                g.item(Zoom::Large, "110%");
+                for zoom in Zoom::ALL {
+                    g.item(zoom, format!("{}%", zoom.percent()));
+                }
             });
         let mut rail = !s.hide_rail;
         if ui.switch(&mut rail, tr.preferences_show_rail).changed() {

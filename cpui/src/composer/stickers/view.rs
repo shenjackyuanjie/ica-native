@@ -131,8 +131,8 @@ pub fn show_local_stickers(
     }
 
     let sel_cat = hub.selected_category.clone();
-    let newest_first = hub.newest_stickers;
-    let visible = hub.picker_items(newest_first);
+    let sort = hub.sticker_sort;
+    let visible = hub.picker_items(sort);
 
     if visible.is_empty() {
         ui.text("当前分类暂无本地贴图，可点击「导入贴图」。")

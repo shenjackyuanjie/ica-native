@@ -516,7 +516,7 @@ fn preloading_older_follows_the_saved_setting_on_a_manual_scroll_to_the_top() {
     // 已保存的开关打开后，用户向上滚到顶部自动补一页，并停在原来的行上。
     h.scroll_at((240.0, 260.0), 0.0, 400.0);
     h.settle();
-    h.app.0.preferences.reading.preload_older = true;
+    h.app.0.preferences.reading.optimize_method = crate::preferences::OptimizeMethod::Scroll;
     h.frame();
     assert_eq!(count(&h), after_button);
     h.scroll_at((240.0, 260.0), 0.0, -400.0);
@@ -532,12 +532,21 @@ fn preloading_older_follows_the_saved_setting_on_a_manual_scroll_to_the_top() {
     h.app.0.room_mut().messages[0].text = "brief\n".repeat(60);
     h.settle();
     assert_eq!(count(&h), after_preload);
+
+    // 关闭策略：滚动不再自动补页，顶部也不提供加载入口。
+    h.app.0.preferences.reading.optimize_method = crate::preferences::OptimizeMethod::None;
+    h.scroll_at((240.0, 260.0), 0.0, 400.0);
+    h.settle();
+    h.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
+    h.settle();
+    assert_eq!(count(&h), after_preload);
+    assert!(h.find(Role::Button, "加载更早消息").is_none());
 }
 
 #[test]
 fn preloading_older_yields_to_programmatic_jumps_and_seeks() {
     let mut chat = archive_chat();
-    chat.preferences.reading.preload_older = true;
+    chat.preferences.reading.optimize_method = crate::preferences::OptimizeMethod::Scroll;
     let mut h = Harness::with(Setup::new().size(460, 520), Timeline(chat));
     h.settle();
     let count = |h: &Harness<Timeline>| h.app.0.room().messages.len();
@@ -624,4 +633,138 @@ fn only_the_same_account_and_download_url_count_as_a_local_copy() {
         Some("https://c2cpicdw.qpic.cn/download/other"),
         url
     ));
+}
+
+#[test]
+fn super_face_renders_as_large_face_and_disable_downgrades_to_plain_face() {
+    let mut chat = Chat::connecting();
+    let mut typed = message(70);
+    typed.text = "看[QLottie: 13,114]".into();
+    let mut face = message(71);
+    face.text = "[QLottie: 13,114]".into();
+    chat.rooms.push(Room {
+        id: 12,
+        messages: vec![typed, face],
+        ..Default::default()
+    });
+    let name = crate::composer::faces::name(114).expect("114 是内置表情");
+    let detail = format!("超级表情 · {name} · 动画 13");
+    let mut h = Harness::with(Setup::new().size(520, 620), Timeline(chat));
+    // 默认开启：整串标记渲染成超级表情大图；句中夹带仍是可选择复制的原文。
+    let big = h.get(Role::Image, &detail).rect();
+    assert!(big.w >= 100.0 && big.h >= 100.0, "超级表情应显示为大图");
+    h.get(Role::Label, "看[QLottie: 13,114]");
+    // 关闭超级表情：不再有大图，同一条消息降级为普通 QQ 表情小图。
+    h.app.0.preferences.reading.disable_super_face = true;
+    h.frame();
+    assert!(h.find(Role::Image, &detail).is_none());
+    let small = h.get(Role::Image, name).rect();
+    assert!(small.w < 100.0, "降级后应为普通表情尺寸");
+}
+
+#[test]
+fn copying_a_super_face_to_the_editor_keeps_identity_but_a_typed_marker_stays_text() {
+    let marker = "[QLottie: 1,311]";
+    let build = |super_face: bool| {
+        let mut chat = Chat::connecting();
+        chat.rooms.push(Room {
+            id: 13,
+            messages: vec![Message {
+                id: 1,
+                sender_id: 10001,
+                mine: true,
+                author: "我".into(),
+                text: marker.into(),
+                super_face,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        Harness::with(Setup::new().size(520, 480), Timeline(chat))
+    };
+    let name = crate::composer::faces::name(311).expect("311 是内置表情");
+    let detail = format!("超级表情 · {name} · 动画 1");
+    // 面板选中后发出的超级表情：复制回编辑区仍是超级表情。
+    let mut real = build(true);
+    real.secondary_click(Role::Image, &detail);
+    real.click(Role::MenuItem, "复制到编辑区");
+    assert_eq!(real.app.0.room().draft.text, marker);
+    assert!(
+        real.app.0.room().draft.message_parts().super_face,
+        "真实超级表情复制后保持身份"
+    );
+    // 手打的同形文字消息：即使显示层按协议整串识别，复制回编辑区也不升级成超级表情。
+    let mut typed = build(false);
+    typed.secondary_click(Role::Image, &detail);
+    typed.click(Role::MenuItem, "复制到编辑区");
+    assert_eq!(typed.app.0.room().draft.text, marker);
+    assert!(
+        !typed.app.0.room().draft.message_parts().super_face,
+        "手打同形文本复制后仍是普通文字"
+    );
+}
+
+fn video_message(id: u64, url: &str) -> Message {
+    let mut video = message(id);
+    video.text.clear();
+    video.downloads = vec![MessageFile {
+        file_type: "video/mp4".into(),
+        url: url.into(),
+        size: Some(2048),
+        name: Some("clip.mp4".into()),
+        fid: Some("fid-1".into()),
+    }];
+    video
+}
+
+#[test]
+fn video_preview_is_default_and_system_player_failure_keeps_existing_cache() {
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![video_message(2, "")],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(520, 480), Timeline(chat));
+    h.frame();
+    // 默认：点击视频只登记预览，不启动下载。
+    h.click(Role::Button, "详情/播放");
+    h.settle();
+    let cached = h.app.0.transfers.video.clone().expect("默认应打开预览");
+    assert!(h.app.0.transfers.jobs.is_empty());
+
+    // 开启后：失败走原有警告，不产生任务，也不改写已有预览缓存。
+    h.app.0.preferences.reading.system_video_player = true;
+    h.frame();
+    h.click(Role::Button, "详情/播放");
+    h.settle();
+    h.get(Role::Status, "离线演示附件没有远端地址");
+    assert!(h.app.0.transfers.jobs.is_empty());
+    let kept = h.app.0.transfers.video.as_ref().expect("旧缓存应原样保留");
+    assert_eq!(kept.remote_msg_id, cached.remote_msg_id);
+    assert_eq!(kept.file.name, cached.file.name);
+    assert_eq!(kept.opening, cached.opening);
+    // 没有旧缓存时也不会为系统播放器模式新建预览缓存。
+    h.app.0.transfers.video = None;
+    h.frame();
+    h.click(Role::Button, "详情/播放");
+    h.settle();
+    assert!(h.app.0.transfers.video.is_none());
+}
+
+#[test]
+fn system_player_preference_queues_the_existing_download_with_open_after() {
+    let mut chat = connected_chat();
+    let index = chat.selected;
+    chat.rooms[index].messages.push(video_message(900, ""));
+    chat.preferences.reading.system_video_player = true;
+    let mut h = Harness::with(Setup::new().size(720, 620), Timeline(chat));
+    h.frame();
+    h.click(Role::Button, "详情/播放");
+    // 已连接夹具持续请求重绘，不等待稳定，只需再走一帧让动作结算。
+    h.frame();
+    assert!(h.app.0.transfers.video.is_none(), "不再先弹预览");
+    let job = h.app.0.transfers.jobs.first().expect("应进入已有下载队列");
+    assert_eq!(job.file_name, "clip.mp4");
+    assert!(job.open_after, "下载完成后交给系统默认播放器打开");
 }

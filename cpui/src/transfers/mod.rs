@@ -19,7 +19,7 @@ use crate::ica::types::files::MessageFile;
 
 pub use queue::{on_event, start_download};
 pub use rules::{default_download_dir, ensure_rules_loaded, resolve_download_dir};
-pub use video::{open_path_externally, open_video};
+pub use video::{open_path_externally, play_video};
 pub use view::{open_manager, show};
 
 pub type Result<T> = std::result::Result<T, &'static str>;

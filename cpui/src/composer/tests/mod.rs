@@ -1,3 +1,5 @@
+mod drafts;
+
 use super::*;
 use cpui::{App, Bitmap, ClipboardImage};
 use cpui_test::{Harness, Role, Setup};
@@ -328,7 +330,7 @@ fn outgoing_spacing_fills_cjk_latin_gaps_and_leaves_addressing_untouched() {
 }
 
 #[test]
-fn local_sticker_picker_sorts_newest_first_only_when_enabled() {
+fn local_sticker_picker_sorts_by_modified_time_and_keeps_unknown_last() {
     let at = |seconds: u64| {
         let base = std::time::SystemTime::UNIX_EPOCH;
         Some(base + std::time::Duration::from_secs(seconds))
@@ -349,23 +351,74 @@ fn local_sticker_picker_sorts_newest_first_only_when_enabled() {
         sticker("常用/b.png", "常用", at(10)),
         sticker("常用/c.png", "常用", at(20)),
         sticker("常用/d.png", "常用", at(30)),
-        sticker("其他/e.png", "其他", at(40)),
+        sticker("常用/e.png", "常用", None),
+        sticker("其他/f.png", "其他", at(40)),
     ];
-    let names = |newest_first| {
-        hub.picker_items(newest_first)
+    let names = |sort| {
+        hub.picker_items(sort)
             .into_iter()
             .map(|item| item.name)
             .collect::<Vec<_>>()
     };
-    // 旧行为按路径排列；开启后按修改时间倒序，同一时间仍按路径稳定排列。
+    let sort = crate::preferences::StickerSort::default;
+    // 默认保持旧路径顺序；最新/最早按修改时间排序，同一时间按路径稳定排列，
+    // 读不到修改时间的条目始终落在末尾。
     assert_eq!(
-        names(false),
-        ["常用/a.png", "常用/b.png", "常用/c.png", "常用/d.png"]
+        names(sort()),
+        [
+            "常用/a.png",
+            "常用/b.png",
+            "常用/c.png",
+            "常用/d.png",
+            "常用/e.png"
+        ]
     );
     assert_eq!(
-        names(true),
-        ["常用/a.png", "常用/d.png", "常用/c.png", "常用/b.png"]
+        names(crate::preferences::StickerSort::Newest),
+        [
+            "常用/a.png",
+            "常用/d.png",
+            "常用/c.png",
+            "常用/b.png",
+            "常用/e.png"
+        ]
     );
+    assert_eq!(
+        names(crate::preferences::StickerSort::Oldest),
+        [
+            "常用/b.png",
+            "常用/c.png",
+            "常用/a.png",
+            "常用/d.png",
+            "常用/e.png"
+        ]
+    );
+}
+
+#[test]
+fn sticker_panel_layout_and_sort_follow_reading_and_bottom_panel_stays_usable() {
+    let mut h = editor();
+    h.app.chat.preferences.reading.sticker_sort = crate::preferences::StickerSort::Oldest;
+    h.app.chat.preferences.reading.sticker_panel = crate::preferences::StickerPanelLayout::Bottom;
+    h.frame();
+    h.shortcut(Shortcut::new('e').ctrl());
+    h.settle();
+    assert_eq!(
+        h.app.chat.favorites.stickers.sticker_sort,
+        crate::preferences::StickerSort::Oldest
+    );
+    assert_eq!(
+        h.app.chat.favorites.sticker_panel,
+        crate::preferences::StickerPanelLayout::Bottom
+    );
+    // 底部停靠面板照样显示页签与当前页内容，选中后插入草稿并关闭。
+    h.get(Role::Button, "QQ 表情");
+    h.click(Role::Button, "Emoji");
+    h.settle();
+    h.click(Role::Button, "😀");
+    h.settle();
+    assert_eq!(h.app.chat.room().draft.text, "😀");
+    assert!(h.find(Role::Button, "Emoji").is_none());
 }
 
 #[test]
@@ -515,4 +568,115 @@ fn only_the_sticker_library_and_copied_stickers_use_the_sticker_channel() {
         )
         .unwrap();
     assert!(!received.message_parts().images[0].sticker);
+}
+
+#[test]
+fn super_face_tab_inserts_real_marker_and_disappears_when_disabled() {
+    let mut h = editor();
+    h.shortcut(Shortcut::new('e').ctrl());
+    h.settle();
+    h.click(Role::Button, "超级表情");
+    h.settle();
+    let title = format!(
+        "{} · 超级表情",
+        crate::composer::faces::name(311).expect("311 是内置表情")
+    );
+    h.click(Role::Button, &title);
+    h.settle();
+    // 点击面板插入的是真实协议文本，并带上显式意图。
+    assert_eq!(h.app.chat.room().draft.text, "[QLottie: 1,311]");
+    assert!(h.app.chat.room().draft.message().super_face);
+    h.key(Key::Enter);
+    let sent = h.app.chat.room().messages.last().cloned().expect("已发送");
+    assert_eq!(sent.text, "[QLottie: 1,311]");
+    assert!(sent.super_face, "面板选中的超级表情带显式意图");
+    assert!(h.app.chat.room().draft.text.is_empty());
+    // 手打同形文本不带意图，按普通文字发送。
+    h.type_text("[QLottie: 1,311]");
+    assert_eq!(h.app.chat.room().draft.text, "[QLottie: 1,311]");
+    assert!(!h.app.chat.room().draft.message().super_face);
+    h.key(Key::Enter);
+    assert_eq!(h.app.chat.room().messages.len(), 2);
+    assert!(!h.app.chat.room().messages[1].super_face);
+    // 面板插入后又被改动：不再是那条标记，同样退回普通文字。
+    h.shortcut(Shortcut::new('e').ctrl());
+    h.settle();
+    h.click(Role::Button, "超级表情");
+    h.settle();
+    h.click(Role::Button, &title);
+    h.settle();
+    h.type_text("！");
+    assert!(!h.app.chat.room().draft.message().super_face);
+    // 关闭超级表情：面板不再出现入口，也不展示相关表情。
+    h.app.chat.room_mut().draft.text.clear();
+    h.app.chat.preferences.reading.disable_super_face = true;
+    h.shortcut(Shortcut::new('e').ctrl());
+    h.settle();
+    assert!(h.find(Role::Button, "超级表情").is_none());
+    assert!(h.find(Role::Button, &title).is_none());
+    h.get(Role::Button, "QQ 表情");
+}
+
+#[test]
+fn copy_and_restore_clear_stale_identity_and_edit_resend_keeps_the_marker() {
+    // 复制或恢复正文本身不凭文本形状升级；由真实来源显式标记后才按超级表情发送。
+    let mut copied = Draft::default();
+    assert_eq!(
+        copied
+            .copy_from("[QLottie: 1,311]".into(), &[], None, true)
+            .unwrap(),
+        0
+    );
+    assert!(!copied.message().super_face);
+    // 上一份草稿残留的意图在复制新内容后被清掉，不会套到新正文上。
+    let mut stale = Draft::default();
+    stale.insert_super_face(311, "[QLottie: 1,311]".into());
+    assert!(
+        stale
+            .copy_from("[QLottie: 1,311]".into(), &[], None, true)
+            .is_ok()
+    );
+    assert!(!stale.message().super_face);
+    assert!(stale.mark_super_face(), "来源确认是超级表情时可显式标记");
+    assert!(stale.message().super_face);
+    let mut sentence = Draft::default();
+    assert!(
+        sentence
+            .copy_from("看[QLottie: 1,311]".into(), &[], None, true)
+            .is_ok()
+    );
+    assert!(!sentence.message().super_face);
+    // 恢复正文（待核副本/重启）同样先清旧意图，再由真实来源决定是否重新标记。
+    let mut restored = Draft::default();
+    restored.insert_super_face(114, "[QLottie: 13,114,5]".into());
+    assert!(restored.restore_with_mentions("[QLottie: 13,114,5]".into(), vec![], vec![]));
+    assert!(!restored.message().super_face);
+    assert!(restored.mark_super_face());
+    assert!(restored.message().super_face);
+    // 编辑重发自己的超级表情：按原标记提交，不变成普通文字也不二次加空格。
+    let mut h = editor();
+    h.app.chat.preferences.reading.pangu_send = true;
+    h.app.chat.room_mut().messages.push(Message {
+        id: 9,
+        mine: true,
+        author: "我".into(),
+        text: "[QLottie: 13,114,5]".into(),
+        ..Default::default()
+    });
+    h.frame();
+    h.key(Key::Up);
+    assert_eq!(h.app.chat.room().draft.text, "[QLottie: 13,114,5]");
+    assert!(h.app.chat.room().draft.editing.is_some());
+    h.key(Key::Enter);
+    let edited = h
+        .app
+        .chat
+        .room()
+        .messages
+        .iter()
+        .find(|message| message.id == 9)
+        .unwrap();
+    assert_eq!(edited.text, "[QLottie: 13,114,5]");
+    assert!(h.app.chat.room().draft.editing.is_none());
+    assert!(h.app.chat.room().draft.text.is_empty());
 }

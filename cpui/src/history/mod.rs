@@ -1,6 +1,7 @@
 //! 消息按稳定键虚拟化，CPUI 负责当前列表的变高测量、前插锚定和贴底。
 
 mod actions;
+pub mod auto_fetch;
 mod body;
 mod card;
 mod content;
@@ -27,6 +28,8 @@ use crate::{
 #[derive(Default)]
 pub struct History {
     positions: HashMap<i64, Position>,
+    /// 启动/登录完成后自动补拉历史的进度。
+    pub auto: auto_fetch::State,
 }
 
 #[derive(Default)]
@@ -327,8 +330,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     };
     let room = &mut chat.rooms[room_index];
     let reading = chat.preferences.reading();
-    // 自动补历史只认已保存的偏好，避免独立窗口里未保存的勾选就发起网络请求。
-    let preload_older = chat.preferences.committed_reading().preload_older;
+    // 历史加载策略只认已保存的偏好，避免独立窗口里未保存的勾选就改变加载行为。
+    let loading_mode = chat.preferences.committed_reading().optimize_method;
     let colors = chat.preferences.colors(ui.theme());
     let mut load = false;
     let mut mark_read = false;
@@ -342,7 +345,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             if room.messages.is_empty() {
                 ui.column().fill().center().gap(10).children(|ui| {
                     ui.text(tr.history_empty).muted();
-                    if room.has_older {
+                    if room.has_older && loading_mode.manual_older() {
                         load = older(ui, room.loading);
                     }
                 });
@@ -404,10 +407,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                             // 按钮属于首条消息。前插后以等高分界替代，消息正文不会上跳。
                             if page_start {
                                 ui.row().w_fill().h(44).center().children(|ui| {
-                                    if index == 0 && room.has_older {
+                                    if index == 0 && room.has_older && loading_mode.manual_older() {
                                         load = older(ui, room.loading);
                                     } else {
-                                        let label = if index == 0 {
+                                        let label = if index == 0 && !room.has_older {
                                             tr.history_start
                                         } else {
                                             tr.history_earlier
@@ -444,6 +447,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     auto: auto_images,
                                     images: &mut chat.thumbnails,
                                     viewer: &mut chat.viewer,
+                                    system_viewer: chat
+                                        .preferences
+                                        .committed_reading()
+                                        .system_image_viewer,
                                 }),
                                 actions::Actions {
                                     preview: false,
@@ -462,7 +469,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 
             let jumping = pos.jump.is_some();
             mark_read = pos.after_layout(ui, &list, room);
-            if !jumping && !load && pos.preload(ui, &list, room, preload_older) {
+            if !jumping && !load && pos.preload(ui, &list, room, loading_mode.preload_older()) {
                 load = true;
             }
             chat.viewer.finish_list(ui, &list);
@@ -488,6 +495,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         requests.auto.dedup();
         media::auto_load(chat, room_index, &requests.auto);
     }
+    // 系统查看器待打开项：等真实原图（不是预览）到位后再交系统程序打开。
+    crate::viewer::service_system_open(ui, chat);
     if load {
         chat.load_older_at(room_index);
     }

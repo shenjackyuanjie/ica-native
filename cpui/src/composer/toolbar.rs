@@ -136,8 +136,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
                 });
         });
 
-    if open_voice {
-        crate::voice::open_recorder(chat, index);
+    if open_voice && let Err(error) = crate::voice::open_recorder(chat, index) {
+        ui.toast(error).warning();
     }
     if let Some(act) = game_action {
         match act {
@@ -167,8 +167,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
     let online_uid = (chat.bridge.is_some())
         .then(|| chat.account_uid(account))
         .flatten();
-    // 本地贴图排序跟随阅读设置（含未保存的预览），与历史列表的展示偏好一致。
-    chat.favorites.stickers.newest_stickers = chat.preferences.reading().newest_stickers;
+    // 本地贴图排序与面板布局跟随阅读设置（含未保存的预览），与历史列表的展示偏好一致。
+    let reading = chat.preferences.reading();
+    chat.favorites.stickers.sticker_sort = reading.sticker_sort;
+    chat.favorites.sticker_panel = reading.sticker_panel;
+    chat.favorites.super_face = !reading.disable_super_face;
     let (closed, pending_cmd) = faces::show(
         ui,
         face_key,

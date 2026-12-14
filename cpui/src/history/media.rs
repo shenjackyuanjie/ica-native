@@ -22,6 +22,8 @@ pub struct Photo<'a> {
     pub requests: &'a mut Requests,
     /// 关闭后保留原有点按加载，不主动补图。
     pub auto: bool,
+    /// 点击图片交给系统默认查看器，不开内置大图窗口。
+    pub system_viewer: bool,
 }
 
 impl Photo<'_> {
@@ -85,13 +87,24 @@ impl Photo<'_> {
                                     ui.set_cursor(CursorIcon::ZoomIn);
                                 }
                                 if photo.clicked() {
-                                    self.viewer.open(
-                                        ui,
-                                        self.origin,
-                                        message,
-                                        slot,
-                                        crate::viewer::room_pictures(self.messages),
-                                    );
+                                    if self.system_viewer {
+                                        // 只认真实原图字节；远程图仅有预览时登记来源键，稍后按原图加载。
+                                        crate::viewer::click_for_system_viewer(
+                                            ui,
+                                            self.viewer,
+                                            self.origin,
+                                            message,
+                                            slot,
+                                        );
+                                    } else {
+                                        self.viewer.open(
+                                            ui,
+                                            self.origin,
+                                            message,
+                                            slot,
+                                            crate::viewer::room_pictures(self.messages),
+                                        );
+                                    }
                                 }
                                 menu(ui, &photo, slot);
                             } else if tile.children(|ui| placeholder(ui, pic, w, slot, count)) {
