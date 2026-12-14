@@ -38,6 +38,7 @@
 
 ### Changed
 - 将协议客户端、命令、事件、类型、handler 与 WAV 编解码从根包 `src/ica` 迁出为 workspace 顶层库 crate `ica-core`：根包 egui 客户端与 CPUI 改为通过 Cargo 依赖复用并保留 `crate::ica` 别名；协议层自带 `StopGetter` 与 `BridgeConfig`，不再反向依赖根包配置，由宿主在连接入口显式转换桥配置，既有协议行为与测试随实现迁移。
+- 将 `ica_native.toml` 配置模型、默认值、校验与 `ConfigStore`（原子写、路径优先级、默认配置自动生成）从根包 `src/config` 迁出为 workspace 顶层库 crate `ica-config`，根包 egui 客户端保留 `crate::config` 别名，CPUI 改为直接依赖并复用 `ica_config::chat_groups`；Noticer 与 Agent 上下文的配置模型、安全硬上限及联动校验随配置迁移，但 Noticer 服务与 Agent 上下文运行时仍留在根包。既有配置字段、默认值、serde 别名（如聊天分组的 `includeAllPersonal`）、环境变量 `ICA_NATIVE_CONFIG` 与命令行 `--config` 行为保持兼容，原有配置测试随实现迁移。
 - 录音 WAV 编码抽到共享的 `ica::wav`，CPUI 与 egui 原版共用同一份带 Blackman 窗 sinc 低通的重采样：麦克风在 44.1/48 kHz 等采样率下，高于输出奈奎斯特 12 kHz 的成分先被滤掉，不再折回可听频段；24 kHz 直采保持逐样本不变，输出时长与通带音量不变，超幅值与非有限采样仍钳位/归零。
 - Bridge（Icalingua++ 仓库）收到已校验的 24 kHz 单声道 16 位 PCM WAV 时跳过 FFmpeg，直接把 PCM 交给 SILK 编码器；已是 SILK/AMR 的输入、其它采样率或格式仍走原路径，直通编码失败时自动回退到 FFmpeg 转码。
 - 修复 CPUI 录音面板跨窗口串号：一份全局录音在还有内容（录音中、待发送、发送中或留着 WAV）时不能被别的会话窗口重绑；录音面板只在录音所属会话的窗口打开和操作，原会话关闭即作废；发送按录音开始时的账号与本地会话 id 找回目标，经 `Chat::dispatch` 定向派发并核验登录身份，不再用当前窗口下标或回退到其它在线账号；关闭面板会清掉未发送的录音，发送中的请求仍绑定原会话直到回执到达。

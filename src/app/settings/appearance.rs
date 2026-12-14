@@ -8,10 +8,30 @@
 use crate::config::{ChatAppearanceSettings, appearance::MessageSendKey};
 use egui::{Grid, Ui};
 
-/// 在 `ChatAppearanceSettings` 上直接渲染外观选项，不经过中间状态。
-impl ChatAppearanceSettings {
+/// 为 `ica-config` 中的 `ChatAppearanceSettings` 提供 egui 编辑入口的扩展 trait。
+///
+/// 配置类型已迁出到独立 crate，跨 crate 不能直接写固有 `impl`，
+/// 界面渲染由根包通过该 trait 扩展，调用点需把 trait 引入作用域。
+pub trait ChatAppearanceSettingsUi {
     /// 展示 ica 也有的选项（发送快捷键、隐藏图片/视频、超级表情、分组红点等）。
-    pub fn show_ica_ui(&mut self, ui: &mut Ui) {
+    fn show_ica_ui(&mut self, ui: &mut Ui);
+
+    /// 展示 ica-native 特有的选项（话题按钮、纯文字模式、消息头像、自动拉取历史等）。
+    ///
+    /// 后三个参数不属于 `ChatAppearanceSettings`，而是 `ui_setting` 里的行为
+    /// 开关，由调用方（定制聊天界面 extra 窗口）持有并回写。
+    fn show_extra_ui(
+        &mut self,
+        ui: &mut Ui,
+        clear_on_select: &mut bool,
+        auto_fetch_history_on_select: &mut bool,
+        scroll_on_send: &mut bool,
+    );
+}
+
+impl ChatAppearanceSettingsUi for ChatAppearanceSettings {
+    /// 在 `ChatAppearanceSettings` 上直接渲染外观选项，不经过中间状态。
+    fn show_ica_ui(&mut self, ui: &mut Ui) {
         Grid::new("custom_chat_ica_grid")
             .num_columns(2)
             .striped(true)
@@ -99,11 +119,7 @@ impl ChatAppearanceSettings {
             });
     }
 
-    /// 展示 ica-native 特有的选项（话题按钮、纯文字模式、消息头像、自动拉取历史等）。
-    ///
-    /// 后三个参数不属于 `ChatAppearanceSettings`，而是 `ui_setting` 里的行为
-    /// 开关，由调用方（定制聊天界面 extra 窗口）持有并回写。
-    pub fn show_extra_ui(
+    fn show_extra_ui(
         &mut self,
         ui: &mut Ui,
         clear_on_select: &mut bool,

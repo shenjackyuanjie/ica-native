@@ -1,4 +1,5 @@
 use super::*;
+use crate::IcaBridge;
 
 fn bridge(name: &str) -> IcaBridge {
     IcaBridge {

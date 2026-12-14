@@ -2327,6 +2327,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ica-config"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "ica-core",
+ "serde",
+ "serde_json",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "ica-core"
 version = "0.1.0"
 dependencies = [
@@ -2357,6 +2370,7 @@ dependencies = [
  "cpui",
  "cpui-test",
  "hex",
+ "ica-config",
  "ica-core",
  "image",
  "linkify",
@@ -2390,6 +2404,7 @@ dependencies = [
  "egui_extras",
  "foldhash",
  "hex",
+ "ica-config",
  "ica-core",
  "image",
  "linkify",

@@ -24,6 +24,12 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine;
+pub use ica_config::noticer::{
+    HARD_MAX_BODY_SIZE, HARD_MAX_IDEMPOTENCY_ENTRIES, HARD_MAX_IDEMPOTENCY_TTL_SECONDS,
+    HARD_MAX_IMAGE_COUNT, HARD_MAX_IMAGE_SIZE, HARD_MAX_QUEUE_CAPACITY,
+    HARD_MAX_QUEUED_IMAGE_BYTES, HARD_MAX_RETRY_ATTEMPTS, HARD_MAX_RETRY_DELAY_SECONDS,
+    HARD_MAX_SEND_TIMEOUT_SECONDS, HARD_MAX_TOTAL_IMAGE_SIZE,
+};
 use serde_json::{Map, Value as JsonValue, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -35,28 +41,6 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 /// 对外声明的 API 版本，出现在 `/status` 与 `/config` 的 `server` 字段。
 pub const API_VERSION: &str = "0.4.2";
-/// 请求体大小硬上限（512MB）；配置值超过它会被 `NoticerConfig::validate` 拒绝。
-pub const HARD_MAX_BODY_SIZE: usize = 512 * 1024 * 1024;
-/// 单张图片大小硬上限（64MB）。
-pub const HARD_MAX_IMAGE_SIZE: usize = 64 * 1024 * 1024;
-/// 单次请求图片数量硬上限。
-pub const HARD_MAX_IMAGE_COUNT: usize = 32;
-/// 单次请求图片总大小硬上限（512MB）。
-pub const HARD_MAX_TOTAL_IMAGE_SIZE: usize = 512 * 1024 * 1024;
-/// 队列中待发送图片的字节总量硬上限（1GB）；超出后新请求直接返回 503。
-pub const HARD_MAX_QUEUED_IMAGE_BYTES: usize = 1024 * 1024 * 1024;
-/// 待发送队列容量硬上限（按任务个数计）。
-pub const HARD_MAX_QUEUE_CAPACITY: usize = 4096;
-/// 单次发送超时硬上限（秒）。
-pub const HARD_MAX_SEND_TIMEOUT_SECONDS: f64 = 300.0;
-/// 发送重试次数硬上限。
-pub const HARD_MAX_RETRY_ATTEMPTS: usize = 16;
-/// 重试间隔硬上限（秒）。
-pub const HARD_MAX_RETRY_DELAY_SECONDS: f64 = 30.0;
-/// 幂等记录存活时间硬上限（秒，24 小时）。
-pub const HARD_MAX_IDEMPOTENCY_TTL_SECONDS: u64 = 24 * 60 * 60;
-/// 幂等记录条数硬上限。
-pub const HARD_MAX_IDEMPOTENCY_ENTRIES: usize = 65536;
 /// `Idempotency-Key` 请求头的最大长度。
 pub const IDEMPOTENCY_KEY_MAX_LENGTH: usize = 128;
 /// 支持的图片 MIME 白名单；探测出的真实类型必须落在该集合内才允许发送。

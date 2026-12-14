@@ -5,10 +5,9 @@
 //! 本模块只维护数据与规则，界面编辑位于 `app::chat_groups`。
 
 #[cfg(test)]
-#[path = "tests/chat_groups.rs"]
 mod tests;
 
-use crate::ica::types::RoomId;
+use ica_core::types::RoomId;
 use serde::{Deserialize, Serialize};
 
 /// 全部分组的集合；顺序即界面展示顺序（可用 `move_group` 调整）。
