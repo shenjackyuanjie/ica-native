@@ -19,7 +19,6 @@ use cpui::{IconName, Response, Ui};
 
 use crate::{
     model::{Chat, Message, Room},
-    preferences::Density,
     viewer::Origin,
     windows,
 };
@@ -225,6 +224,74 @@ fn continues(previous: &Message, current: &Message) -> bool {
     day(previous.timestamp_ms).is_some_and(|date| Some(date) == day(current.timestamp_ms))
 }
 
+/// 只使用内置头像和示例文案。复用消息组、头像和正文的实际布局，不读当前聊天。
+pub fn preview(
+    ui: &mut Ui<'_>,
+    reading: crate::preferences::Reading,
+    colors: crate::shell::ChatColors,
+    images: bool,
+    include_reply: bool,
+) {
+    let tr = crate::i18n::text(ui);
+    let width = ui.available_width();
+    let mut selection = crate::message_ops::Selection::default();
+    for (i, text) in [
+        tr.preferences_sample_one,
+        tr.preferences_sample_two,
+        tr.preferences_sample_reply,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i == 2 && !include_reply {
+            break;
+        }
+        let mine = i == 2 || (!include_reply && reading.density.text_only());
+        let name = if mine { tr.rail_me } else { "Mia" };
+        let sender_id = if mine { 10001 } else { 10002 };
+        let message = Message {
+            id: i as u64 + 1,
+            sender_id,
+            mine,
+            author: name.into(),
+            avatar: name.chars().take(1).collect(),
+            color: if mine { 0x4760D9 } else { 0xD47C54 },
+            time: format!("10:0{i}"),
+            text: text.into(),
+            ..Default::default()
+        };
+        let joined = reading.merge && i == 1;
+        let avatar = if images && reading.show_avatar() && !joined {
+            crate::demo::avatar(sender_id, false)
+        } else {
+            None
+        };
+        card::show(
+            ui,
+            card::Options {
+                width,
+                reading: crate::preferences::Reading {
+                    extra_gap: if i == 0 { 0 } else { reading.extra_gap },
+                    ..reading
+                },
+                bubble_color: if mine { colors.sent } else { colors.received },
+                joined,
+                voice_stage: None,
+            },
+            avatar,
+            None,
+            actions::Actions {
+                message: &message,
+                selection: &mut selection,
+                group: false,
+                hide_images: true,
+                preview: true,
+                pending: None,
+            },
+        );
+    }
+}
+
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let tr = crate::i18n::text(ui);
     let Some(room_index) = windows::index(chat, ui.window()) else {
@@ -283,20 +350,17 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         // 未读分隔线是一个新组的开始，不与更早的发言合并。
                         && unread_anchor != Some(message.id)
                         && continues(&room.messages[index - 1], message);
-                    let avatar = if reading.density == Density::Comfortable
-                        && !joined
-                        && !message.system
-                        && !message.hidden
-                    {
-                        crate::media::avatars::for_room(
-                            chat.bridge.as_ref(),
-                            &chat.preferences,
-                            room,
-                            Some(message.sender_id),
-                        )
-                    } else {
-                        None
-                    };
+                    let avatar =
+                        if reading.show_avatar() && !joined && !message.system && !message.hidden {
+                            crate::media::avatars::for_room(
+                                chat.bridge.as_ref(),
+                                &chat.preferences,
+                                room,
+                                Some(message.sender_id),
+                            )
+                        } else {
+                            None
+                        };
                     ui.column()
                         .w_fill()
                         .when(
@@ -336,7 +400,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     voice_stage,
                                 },
                                 avatar,
-                                media::Photo {
+                                Some(media::Photo {
                                     messages: &room.messages,
                                     origin: Origin {
                                         account: room.account,
@@ -347,8 +411,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     auto: auto_images,
                                     images: &mut chat.thumbnails,
                                     viewer: &mut chat.viewer,
-                                },
+                                }),
                                 actions::Actions {
+                                    preview: false,
                                     message,
                                     selection: &mut room.selection,
                                     group: room.group,

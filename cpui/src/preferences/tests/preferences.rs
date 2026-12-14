@@ -90,12 +90,15 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     h.click(Role::RadioButton, "外观");
     h.click(Role::RadioButton, "深色");
     h.click(Role::RadioButton, "紧凑");
+    h.settle();
+    h.click(Role::Switch, "紧凑、纯文本和 QQ 2008 显示小头像");
     h.click(Role::RadioButton, "消息");
     h.click(Role::RadioButton, "Ctrl+Enter");
     h.click(Role::Button, "完成");
     let mut restarted = start(false);
     assert!(restarted.ctx.theme().is_dark());
     assert!(restarted.app.chat.preferences.reading().density.compact());
+    assert!(restarted.app.chat.preferences.reading().compact_avatars);
     assert!(restarted.app.chat.groups.count_messages);
     restarted.click(Role::MultilineTextInput, "消息输入框");
     restarted.type_text("试写");
@@ -212,6 +215,8 @@ fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_short
     let old_dark = h.ctx.theme().background;
     assert!(h.ctx.theme().font_size > 15.0);
     assert!(h.app.chat.preferences.reading().density == super::Density::Compact);
+    assert!(h.app.chat.preferences.reading().merge);
+    assert!(!h.app.chat.preferences.reading().compact_avatars);
     h.shortcut(Shortcut::command(','));
     h.click(Role::RadioButton, "外观");
     h.click(Role::Button, "深色配色");
@@ -275,6 +280,8 @@ fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_short
 #[test]
 fn grouped_plain_messages_keep_individual_actions_and_display_only_spacing() {
     let mut app = App::default();
+    // 这里只统计聊天组首，排除侧栏最后发言人叠图。
+    app.chat.preferences.reading.hide_speaker_avatar = true;
     let room = app.chat.room_mut();
     let at = chrono::Local::now()
         .date_naive()
@@ -288,6 +295,7 @@ fn grouped_plain_messages_keep_individual_actions_and_display_only_spacing() {
             id,
             sender_id: if id == 3 { 24 } else { 23 },
             author: "同名成员".into(),
+            avatar: "同".into(),
             timestamp_ms: at + id as i64 * 1_000,
             text: format!("第{id}条CPUI消息"),
             ..Default::default()
@@ -301,6 +309,8 @@ fn grouped_plain_messages_keep_individual_actions_and_display_only_spacing() {
     h.settle();
     h.click(Role::RadioButton, "外观");
     h.click(Role::RadioButton, "纯文本");
+    h.settle();
+    h.click(Role::Switch, "紧凑、纯文本和 QQ 2008 显示小头像");
     h.click(Role::RadioButton, "消息");
     h.click(Role::Switch, "高亮可点击的网页链接");
     h.click(Role::Switch, "中英文、数字间自动加空格");
@@ -308,6 +318,13 @@ fn grouped_plain_messages_keep_individual_actions_and_display_only_spacing() {
     h.settle();
     assert!(h.find(Role::Link, "https://example.org").is_none());
     h.get(Role::Label, "[图片 × 1]");
+    let avatars = |h: &Harness<App>| {
+        h.all(Role::Label)
+            .iter()
+            .filter(|e| e.name() == Some("同"))
+            .count()
+    };
+    assert_eq!(avatars(&h), 2);
     assert_eq!(
         h.all(Role::Label)
             .iter()
@@ -325,6 +342,7 @@ fn grouped_plain_messages_keep_individual_actions_and_display_only_spacing() {
     h.click(Role::Switch, "合并连续消息");
     h.click(Role::Button, "完成");
     h.settle();
+    assert_eq!(avatars(&h), 3);
     assert_eq!(
         h.all(Role::Label)
             .iter()
@@ -400,6 +418,7 @@ fn own_text_keeps_its_time_column_and_wraps_in_a_narrow_window() {
     for density in [super::Density::Plain, super::Density::Qq2008] {
         let mut app = App::default();
         app.chat.preferences.reading.density = density;
+        app.chat.preferences.reading.compact_avatars = true;
         let long = "很长的一段话".repeat(12);
         app.chat.room_mut().messages = [("短句", "12:01"), (long.as_str(), "12:02")]
             .into_iter()

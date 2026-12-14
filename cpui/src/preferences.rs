@@ -138,6 +138,7 @@ pub struct Reading {
     pub density: Density,
     pub avatar_shape: shell::AvatarShape,
     pub merge: bool,
+    pub compact_avatars: bool,
     pub extra_gap: u8,
     pub disable_links: bool,
     pub pangu_spacing: bool,
@@ -150,12 +151,19 @@ pub struct Reading {
     pub disable_gestures: bool,
 }
 
+impl Reading {
+    pub fn show_avatar(self) -> bool {
+        !self.density.compact() || self.compact_avatars
+    }
+}
+
 impl Default for Reading {
     fn default() -> Self {
         Self {
             density: Density::default(),
             avatar_shape: shell::AvatarShape::default(),
             merge: true,
+            compact_avatars: false,
             extra_gap: 0,
             disable_links: false,
             pangu_spacing: false,
