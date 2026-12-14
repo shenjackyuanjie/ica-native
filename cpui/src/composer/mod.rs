@@ -123,13 +123,14 @@ impl Draft {
             return Err("编辑区已有草稿，请先发送或清空后再复制");
         }
         let mut attachments = Attachments::default();
-        let bytes: Vec<Arc<[u8]>> = pictures
+        // 复制来的图沿用原图的表情属性，不再按尺寸猜。
+        let batch: Vec<(Arc<[u8]>, bool)> = pictures
             .iter()
-            .filter_map(|picture| picture.bytes.clone())
+            .filter_map(|picture| picture.bytes.clone().map(|bytes| (bytes, picture.sticker)))
             .collect();
-        let count = bytes.len();
-        if !bytes.is_empty() {
-            attachments.append(bytes.into_iter().map(Ok))?;
+        let count = batch.len();
+        if !batch.is_empty() {
+            attachments.append_copies(batch.into_iter())?;
         }
         if let Some(path) = file {
             attachments.load(&[path.to_path_buf()], false, false, auto_detect)?;
@@ -157,7 +158,13 @@ impl Draft {
                 .attachments
                 .images
                 .iter()
-                .map(|p| Picture::local(p.bytes.clone()))
+                .map(|p| {
+                    let mut picture = Picture::local(p.bytes.clone());
+                    // 发送语义只由来源决定：文件选择器的小 GIF 依然是普通图片，
+                    // 贴图库与复制来的表情图才带表情标记。
+                    picture.sticker = p.as_sticker;
+                    picture
+                })
                 .collect(),
             file: self.attachments.file.as_ref().map(|f| f.name.clone()),
             pending_file: self.attachments.file.clone(),

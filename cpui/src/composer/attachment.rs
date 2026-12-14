@@ -10,10 +10,16 @@ use cpui::{Bitmap, FileDialog, FileDialogOutcome, Ui};
 
 const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 
+/// 待入队的一张图：编码数据，以及发送时是否按表情走 QQ 的 as_sticker 通道。
+pub type Queued = Result<(Arc<[u8]>, bool), &'static str>;
+
 pub struct Pending {
     pub bytes: Arc<[u8]>,
     pub thumbnail: Bitmap,
     pub label: String,
+    /// 发送时是否走 QQ 的表情通道。只看来源，不看图片尺寸：文件选择器和小 GIF
+    /// 都是普通图片，贴图库与复制来的表情图才按表情发送。
+    pub as_sticker: bool,
 }
 
 impl Pending {
@@ -32,6 +38,7 @@ impl Pending {
             bytes,
             thumbnail,
             label,
+            as_sticker: false,
         })
     }
 }
@@ -51,6 +58,29 @@ impl Attachments {
         &mut self,
         batch: impl ExactSizeIterator<Item = Result<Arc<[u8]>, &'static str>>,
     ) -> Result<(), &'static str> {
+        self.append_marked(batch.map(|item| item.map(|bytes| (bytes, false))))
+    }
+
+    /// 贴图库的图：与普通图片共用同一套数量与容量限制，只是发送时走表情通道。
+    pub fn append_stickers(
+        &mut self,
+        batch: impl ExactSizeIterator<Item = Arc<[u8]>>,
+    ) -> Result<(), &'static str> {
+        self.append_marked(batch.map(|bytes| Ok((bytes, true))))
+    }
+
+    /// 复制已有消息：逐张沿用原图的表情属性（复制来的表情继续当表情发）。
+    pub fn append_copies(
+        &mut self,
+        batch: impl ExactSizeIterator<Item = (Arc<[u8]>, bool)>,
+    ) -> Result<(), &'static str> {
+        self.append_marked(batch.map(Ok))
+    }
+
+    fn append_marked(
+        &mut self,
+        batch: impl ExactSizeIterator<Item = Queued>,
+    ) -> Result<(), &'static str> {
         if self.file.is_some() {
             return Err("请先移除普通文件");
         }
@@ -60,7 +90,7 @@ impl Attachments {
         let mut size = self.images.iter().map(|p| p.bytes.len()).sum::<usize>();
         let mut pending = Vec::with_capacity(batch.len());
         for item in batch {
-            let bytes = item?;
+            let (bytes, as_sticker) = item?;
             if bytes.len() > MAX_IMAGE_BYTES {
                 return Err("单张图片不能超过 16 MiB");
             }
@@ -68,19 +98,28 @@ impl Attachments {
             if size > MAX_TOTAL_BYTES {
                 return Err("图片合计不能超过 32 MiB");
             }
-            pending.push(Pending::new(bytes)?);
+            let mut picture = Pending::new(bytes)?;
+            picture.as_sticker = as_sticker;
+            pending.push(picture);
         }
         self.images.extend(pending);
         Ok(())
     }
 
+    /// 发送失败后恢复草稿：沿用原图的表情属性，重试时仍按原通道发送。
     pub fn restore(&mut self, images: Vec<Picture>) -> bool {
-        self.append(
-            images
-                .into_iter()
-                .map(|p| p.bytes.filter(|_| p.remote.is_none()).ok_or("缺少原图")),
-        )
-        .is_ok()
+        let batch: Vec<Queued> = images
+            .into_iter()
+            .map(|picture| {
+                let as_sticker = picture.sticker;
+                picture
+                    .bytes
+                    .filter(|_| picture.remote.is_none())
+                    .map(|bytes| (bytes, as_sticker))
+                    .ok_or("缺少原图")
+            })
+            .collect();
+        self.append_marked(batch.into_iter()).is_ok()
     }
 
     pub fn load(

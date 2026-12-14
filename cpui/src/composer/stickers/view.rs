@@ -196,9 +196,10 @@ pub fn show_local_stickers(
     if let Some(path) = picked
         && let Ok(bytes) = fs::read(path)
     {
+        // 贴图库的图按表情通道发送。
         let res = draft
             .attachments
-            .append(std::iter::once(Ok(Arc::from(bytes))));
+            .append_stickers(std::iter::once(Arc::from(bytes)));
         attached = res.is_ok();
         draft.attached(ui, res);
     }
@@ -357,7 +358,8 @@ pub fn show_roaming_or_online(
         hub.fetch_remote(ui, &url);
     }
     if let Some(bytes) = attach_bytes {
-        let res = draft.attachments.append(std::iter::once(Ok(bytes)));
+        // 贴图库的图按表情通道发送。
+        let res = draft.attachments.append_stickers(std::iter::once(bytes));
         attached = res.is_ok();
         draft.attached(ui, res);
     }

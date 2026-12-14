@@ -448,3 +448,71 @@ fn copying_message_pictures_into_the_draft_reuses_the_attachment_limits() {
     assert_eq!(draft.text, "看这两张");
     assert_eq!(draft.message_parts().images.len(), 2);
 }
+
+/// 小尺寸 GIF 只有“像表情”，是不是表情要由来源决定。
+fn small_gif() -> Vec<u8> {
+    use image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = GifEncoder::new(&mut bytes);
+        for i in 0..2u8 {
+            let pixels = RgbaImage::from_pixel(300, 300, Rgba([i, 80, 120, 255]));
+            encoder
+                .encode_frame(Frame::from_parts(
+                    pixels,
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(100, 1),
+                ))
+                .unwrap();
+        }
+    }
+    bytes
+}
+
+#[test]
+fn only_the_sticker_library_and_copied_stickers_use_the_sticker_channel() {
+    let gif: Arc<[u8]> = Arc::from(small_gif());
+    assert!(
+        crate::media::visual::local_sticker(&gif),
+        "夹具必须命中表情启发式"
+    );
+    // 文件选择器：小 GIF 依旧是普通图片。
+    let mut picked = Draft::default();
+    picked
+        .attachments
+        .append(std::iter::once(Ok(gif.clone())))
+        .unwrap();
+    assert!(!picked.message_parts().images[0].sticker);
+    // 贴图库：同一张图走表情通道。
+    let mut library = Draft::default();
+    library
+        .attachments
+        .append_stickers(std::iter::once(gif.clone()))
+        .unwrap();
+    assert!(library.message_parts().images[0].sticker);
+    // 复制一条表情消息：继续当表情发。
+    let mut copied = Draft::default();
+    let sticker = Picture {
+        sticker: true,
+        ..Picture::local(gif.clone())
+    };
+    copied
+        .copy_from(String::new(), &[sticker], None, false)
+        .unwrap();
+    assert!(copied.message_parts().images[0].sticker);
+    // 复制一条普通图片消息：即便尺寸像表情，也不改发送通道。
+    let mut received = Draft::default();
+    received
+        .copy_from(
+            String::new(),
+            &[Picture {
+                sticker: false,
+                ..Picture::local(gif)
+            }],
+            None,
+            false,
+        )
+        .unwrap();
+    assert!(!received.message_parts().images[0].sticker);
+}
