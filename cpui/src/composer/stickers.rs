@@ -23,6 +23,8 @@ pub struct LocalSticker {
     pub name: String,
     pub full_path: PathBuf,
     pub sha256: String,
+    /// 导入或替换该文件的修改时间；加载时读一次，仅供倒序显示。
+    pub modified: Option<std::time::SystemTime>,
     pub thumb: Option<Bitmap>,
 }
 
@@ -43,6 +45,8 @@ pub struct StickerHub {
     pub dir: Option<PathBuf>,
     pub categories: Vec<String>,
     pub selected_category: String,
+    /// 本地贴图按修改时间倒序显示；由偏好每帧写入，选择器只读。
+    pub newest_stickers: bool,
     pub new_category: String,
     pub locals: Vec<LocalSticker>,
     pub importing: bool,
@@ -107,6 +111,11 @@ fn is_supported_image(path: &Path) -> bool {
         .is_some_and(|e| EXTENSIONS.iter().any(|ext| ext.eq_ignore_ascii_case(e)))
 }
 
+/// 修改时间只反映文件本身；读不到就用 None，排序时自然落到末尾。
+fn modified_at(entry: &fs::DirEntry) -> Option<std::time::SystemTime> {
+    entry.metadata().ok().and_then(|meta| meta.modified().ok())
+}
+
 fn make_thumb(bytes: &[u8]) -> Option<Bitmap> {
     let img = crate::viewer::decode(bytes)?;
     let thumb = img.thumbnail(48, 48).into_rgba8();
@@ -157,6 +166,7 @@ impl StickerHub {
                                 rel_path: format!("{name}/{sname}"),
                                 category: name.clone(),
                                 name: sname,
+                                modified: modified_at(&item),
                                 full_path: sp,
                                 sha256,
                                 thumb: make_thumb(&bytes),
@@ -174,6 +184,7 @@ impl StickerHub {
                     rel_path: name.clone(),
                     category: String::new(),
                     name,
+                    modified: modified_at(&entry),
                     full_path: path,
                     sha256,
                     thumb: make_thumb(&bytes),
@@ -183,6 +194,27 @@ impl StickerHub {
         cats.sort();
         self.categories = cats;
         self.locals.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    }
+
+    /// 选择器的可见列表：默认沿用按路径排好的旧顺序。
+    ///
+    /// 开启后按文件修改时间倒序，同一时间保持路径顺序（稳定排序），
+    /// 且只影响显示层，不改动 locals 本身与同步、移动所用的顺序。
+    pub fn picker_items(&self, newest_first: bool) -> Vec<LocalSticker> {
+        let mut items: Vec<LocalSticker> = self
+            .locals
+            .iter()
+            .filter(|sticker| sticker.category == self.selected_category)
+            .cloned()
+            .collect();
+        if newest_first {
+            items.sort_by(|a, b| {
+                b.modified
+                    .cmp(&a.modified)
+                    .then_with(|| a.rel_path.cmp(&b.rel_path))
+            });
+        }
+        items
     }
 
     pub fn create_category(&mut self, name: &str) -> Result<(), &'static str> {
@@ -770,12 +802,8 @@ pub fn show_local_stickers(
     }
 
     let sel_cat = hub.selected_category.clone();
-    let visible: Vec<LocalSticker> = hub
-        .locals
-        .iter()
-        .filter(|s| s.category == sel_cat)
-        .cloned()
-        .collect();
+    let newest_first = hub.newest_stickers;
+    let visible = hub.picker_items(newest_first);
 
     if visible.is_empty() {
         ui.text("当前分类暂无本地贴图，可点击「导入贴图」。")

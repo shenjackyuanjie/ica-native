@@ -244,6 +244,125 @@ fn online_status_is_sent_only_after_the_user_picks_one() {
     ));
 }
 
+#[test]
+fn room_priority_menu_sets_levels_offline_and_keeps_the_quick_mute() {
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "读书".into(),
+        remote_id: 1,
+        priority: 3,
+        ..Room::default()
+    }];
+    app.chat.selected = 0;
+    let mut h = Harness::with(Setup::new().size(920, 620), app);
+    h.click(Role::Button, "会话选项");
+    h.click(Role::MenuItem, "提醒级别");
+    h.click(Role::MenuItem, "5 级");
+    h.settle();
+    assert_eq!(h.app.chat.rooms[0].priority, 5);
+    assert!(!h.app.chat.rooms[0].muted);
+
+    h.click(Role::Button, "会话选项");
+    h.click(Role::MenuItem, "提醒级别");
+    h.click(Role::MenuItem, "1 级");
+    h.settle();
+    assert_eq!(h.app.chat.rooms[0].priority, 1);
+    assert!(h.app.chat.rooms[0].muted);
+
+    // 快捷免打扰仍在 1 级与 3 级之间切换，不覆盖刚选的级别含义。
+    h.click(Role::Button, "会话选项");
+    h.click(Role::MenuItem, "取消免打扰");
+    h.settle();
+    assert_eq!(h.app.chat.rooms[0].priority, 3);
+    assert!(!h.app.chat.rooms[0].muted);
+}
+
+#[test]
+fn priority_pick_sends_for_the_open_account_and_waits_for_the_bridge() {
+    let (bridge, mut commands) = crate::bridge::Bridge::simulated(2);
+    for (account, uin) in [(1usize, 1001i64), (2usize, 2002i64)] {
+        bridge.inject(crate::ica::BridgeEvent::from_protocol(
+            account.to_string(),
+            "onlineData",
+            serde_json::json!([{ "uin": uin, "online": true }]),
+        ));
+        bridge.inject(crate::ica::BridgeEvent::from_protocol(
+            account.to_string(),
+            "setAllRooms",
+            serde_json::json!([[{
+                "roomId": -88 - account as i64,
+                "roomName": format!("群 {account}"),
+                "index": 0,
+                "unreadCount": 0,
+                "priority": 3,
+                "utime": 1000 * account as i64,
+                "lastMessage": {}
+            }]]),
+        ));
+    }
+    let mut chat = Chat::new(Some(bridge));
+    for _ in 0..200 {
+        pump(&mut chat);
+        if chat.rooms.len() >= 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    chat.route_updates();
+    assert_eq!(chat.rooms.len(), 2);
+    let mut h = Harness::with(
+        Setup::new().size(930, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    let index = h
+        .app
+        .chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 1)
+        .expect("账号 1 的会话");
+    // 只换选中项，不触发历史拉取：本用例只关心菜单派发，不需要 Bridge 回消息。
+    h.app.chat.selected = index;
+    h.frame();
+    while commands[0].try_recv().is_ok() {}
+    while commands[1].try_recv().is_ok() {}
+
+    h.click(Role::Button, "会话选项");
+    h.click(Role::MenuItem, "提醒级别");
+    // 打开菜单和展开子菜单都不派发，只有点选具体级别才发送。
+    assert!(commands[0].try_recv().is_err());
+    h.click(Role::MenuItem, "4 级");
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SetRoomPriority {
+            room_id: -89,
+            priority: 4
+        })
+    ));
+    assert!(commands[1].try_recv().is_err());
+    // 回包之前不改本地，派发失败的会话保留原级别。
+    assert_eq!(h.app.chat.room().priority, 3);
+
+    // 失败提示只落在命令所属账号的会话上。
+    h.app.chat.status.clear();
+    let failed = |account: &str| {
+        crate::ica::BridgeEvent::from_protocol(
+            account,
+            "commandFailed",
+            serde_json::json!([{ "kind": "setRoomPriority", "roomId": -89 }]),
+        )
+    };
+    crate::shell::event(&mut h.app.chat, 2, &failed("2"));
+    assert!(h.app.chat.status.is_empty());
+    crate::shell::event(&mut h.app.chat, 1, &failed("1"));
+    assert!(h.app.chat.status.contains("修改通知级别"));
+    assert_eq!(h.app.chat.room().priority, 3);
+}
+
 fn pump(chat: &mut Chat) {
     chat.bridge.as_mut().unwrap().poll(
         &mut chat.rooms,

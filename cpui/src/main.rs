@@ -91,6 +91,7 @@ impl cpui::App for App {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        desktop::refresh(chat);
         chat.thumbnails.prune();
         if chat
             .bridge
@@ -107,9 +108,13 @@ impl cpui::App for App {
         }
     }
 
-    /// 关闭主窗口时按偏好留在托盘；真实 Bridge 不可用或偏好要求时照常退出。
+    /// 关闭主窗口时按偏好留在托盘；独立偏好窗口只回滚自己的草稿。
     fn close_requested(&mut self, window: Window) -> bool {
-        let quit_on_close = self.chat.preferences.reading().quit_on_close;
+        if window == preferences::window() {
+            self.chat.preferences.discard();
+            return true;
+        }
+        let quit_on_close = self.chat.preferences.committed_reading().quit_on_close;
         self.chat.desktop.close_requested(window, quit_on_close)
     }
 
@@ -129,6 +134,10 @@ impl cpui::App for App {
         }
         if let Some(&key) = self.chat.windows.searches.get(&ui.window()) {
             lookup::show_window(ui, &mut self.chat, key);
+            return;
+        }
+        if ui.window() == preferences::window() {
+            preferences::show_window(ui, &mut self.chat);
             return;
         }
         if ui.window() != Window::MAIN {

@@ -10,8 +10,12 @@ use chrono::{Local, Timelike};
 use cpui::{Appearance, Attention, IconName, Locale, Shortcut, TextScale, Theme, Ui, Window};
 use serde::{Deserialize, Serialize};
 
-use crate::{composer::SendKey, model::Chat, shell};
-pub use dialog::show;
+use crate::{
+    composer::SendKey,
+    model::{Chat, Room},
+    shell,
+};
+pub use dialog::{show, show_window, window};
 pub use storage::load;
 
 const DIALOG: &str = "preferences";
@@ -20,9 +24,8 @@ pub struct Preferences {
     pub hide_previews: bool,
     pub hide_images: bool,
     pub hide_avatars: bool,
-    reading: Reading,
+    pub reading: Reading,
     pub download_dir: String,
-    pub auto_detect_file_type: bool,
     lang: Language,
     apply_language: bool,
     display: Display,
@@ -42,7 +45,6 @@ impl Default for Preferences {
             hide_avatars: false,
             reading: Reading::default(),
             download_dir: String::new(),
-            auto_detect_file_type: true,
             lang: Language::Config,
             apply_language: true,
             display: Display::default(),
@@ -57,7 +59,8 @@ impl Default for Preferences {
 }
 
 // 明确列出可落盘字段，避免保存会话、Bridge 状态或头像内容。
-#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+// 下载目录是自由文本，不再派生 Copy：每帧只克隆这一个字段。
+#[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     #[serde(default)]
@@ -76,6 +79,9 @@ struct Settings {
     count_messages: bool,
     alerts: Alerts,
     quiet_nights: bool,
+    /// 只由文件夹选择器写入；空值跟随系统默认目录。
+    #[serde(default)]
+    download_dir: String,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +155,20 @@ pub struct Reading {
     pub original_images: bool,
     pub single_image: bool,
     pub disable_gestures: bool,
+    /// 通知优先级 1–5，越大越先提示与排序。
+    pub notify_level: u8,
+    /// 分组徽标不统计 @全体；界面用正向开关取反。
+    pub mute_all: bool,
+    pub sort_priority: bool,
+    pub clean_group_names: bool,
+    /// 手动发送时在中文与英数字之间补空格。
+    pub pangu_send: bool,
+    pub newest_stickers: bool,
+    pub preload_older: bool,
+    /// 任务栏与托盘显示未读总数。
+    pub show_unread_badge: bool,
+    /// 发送文件时不做类型识别；界面用正向开关取反。
+    pub disable_type_detection: bool,
 }
 
 impl Reading {
@@ -174,6 +194,15 @@ impl Default for Reading {
             original_images: false,
             single_image: false,
             disable_gestures: false,
+            notify_level: 3,
+            mute_all: false,
+            sort_priority: false,
+            clean_group_names: false,
+            pangu_send: false,
+            newest_stickers: false,
+            preload_older: false,
+            show_unread_badge: false,
+            disable_type_detection: false,
         }
     }
 }
@@ -212,6 +241,17 @@ impl Preferences {
         self.editor
             .as_ref()
             .map_or(self.reading, |e| e.draft.reading)
+    }
+
+    /// 已保存的阅读设置：预览草稿只影响显示，不能决定发送或落盘行为。
+    pub fn committed_reading(&self) -> Reading {
+        self.reading
+    }
+
+    /// 独立窗口被标题栏关闭：放弃草稿，下一帧恢复已保存的外观。
+    pub fn discard(&mut self) {
+        self.editor = None;
+        self.apply_display = true;
     }
 }
 
@@ -328,6 +368,14 @@ impl Display {
     }
 }
 
+/// 通知级别只有 1–5；旧文件或手工编辑越界时按最近的有效档位读回。
+const NOTIFY_MIN: u8 = 1;
+const NOTIFY_MAX: u8 = 5;
+
+fn normalize_notify_level(level: u8) -> u8 {
+    level.clamp(NOTIFY_MIN, NOTIFY_MAX)
+}
+
 impl Settings {
     fn current(chat: &Chat) -> Self {
         let p = &chat.preferences;
@@ -335,7 +383,10 @@ impl Settings {
             lang: p.lang,
             display: p.display,
             send_key: chat.send_key,
-            reading: p.reading,
+            reading: Reading {
+                notify_level: normalize_notify_level(p.reading.notify_level),
+                ..p.reading
+            },
             hide_previews: p.hide_previews,
             hide_images: p.hide_images,
             hide_avatars: p.hide_avatars,
@@ -344,16 +395,20 @@ impl Settings {
             count_messages: chat.groups.count_messages,
             alerts: p.alerts,
             quiet_nights: p.quiet_nights,
+            download_dir: p.download_dir.clone(),
         }
     }
 
-    fn apply(self, chat: &mut Chat) {
+    fn apply(&self, chat: &mut Chat) {
         let p = &mut chat.preferences;
         p.apply_language |= p.lang != self.lang;
         p.lang = self.lang;
         p.display = self.display;
         chat.send_key = self.send_key;
-        p.reading = self.reading;
+        p.reading = Reading {
+            notify_level: normalize_notify_level(self.reading.notify_level),
+            ..self.reading
+        };
         p.hide_previews = self.hide_previews;
         p.hide_images = self.hide_images;
         p.hide_avatars = self.hide_avatars;
@@ -368,23 +423,28 @@ impl Settings {
         chat.groups.count_messages = self.count_messages;
         p.alerts = self.alerts;
         p.quiet_nights = self.quiet_nights;
+        p.download_dir = self.download_dir.clone();
     }
 
-    fn allows_alert(self, group: bool, muted: bool, hour: u32) -> bool {
-        !muted
-            && (!self.quiet_nights || (8..22).contains(&hour))
-            && match self.alerts {
-                Alerts::Off => false,
-                Alerts::Direct => !group,
-                Alerts::All => true,
-            }
+    /// 通知与分组计数共用 Reading 上的通知级别：普通会话必须达到门槛。
+    /// Off/Direct/All、夜间与显式免打扰保持原语义，@ 不穿透免打扰。
+    fn allows_alert(&self, room: &Room, hour: u32) -> bool {
+        if room.muted || (self.quiet_nights && !(8..22).contains(&hour)) {
+            return false;
+        }
+        let reached = room.priority >= self.reading.notify_level;
+        match self.alerts {
+            Alerts::Off => false,
+            Alerts::Direct => !room.group && reached,
+            Alerts::All => reached,
+        }
     }
 }
 
 /// 仅实时来信触发，不从历史加载、未读计数或窗口重绘推断。
 pub fn incoming(chat: &mut Chat, index: usize) {
     if let Some(room) = chat.rooms.get(index)
-        && Settings::current(chat).allows_alert(room.group, room.muted, Local::now().hour())
+        && Settings::current(chat).allows_alert(room, Local::now().hour())
     {
         chat.preferences.pending = chat.preferences.pending.saturating_add(1);
     }
@@ -434,6 +494,6 @@ pub fn button(ui: &mut Ui<'_>) {
         .tooltip(tr.preferences_button_tooltip)
         .clicked()
     {
-        ui.open_dialog(DIALOG);
+        dialog::open(ui);
     }
 }

@@ -126,6 +126,8 @@ pub enum Action {
     UnreadPosition,
     Pin,
     Mute,
+    /// 会话提醒级别 1–5，与 Electron 的「优先级」同义。
+    Priority(u8),
     Read,
     Hide,
     Remove,
@@ -136,6 +138,7 @@ pub enum Action {
 
 pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<Action> {
     let mut result = None;
+    let mut picked_priority = None;
     let mut item = |ui: &mut Ui<'_>, label: &str, icon, action| {
         if ui.menu_item(label).icon(icon).clicked() {
             result = Some(action);
@@ -209,6 +212,20 @@ pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<
         },
         Action::Mute,
     );
+    // 1–5 级与 Electron 的「优先级」一致。这里只记下点选，菜单关闭后统一派发，
+    // 打开菜单或展开子菜单都不发送任何命令。
+    ui.submenu("提醒级别").icon(IconName::Bell).children(|ui| {
+        ui.menu_label("1–5 级，数字越大越优先");
+        for level in 1..=5u8 {
+            if ui
+                .menu_item(format!("{level} 级"))
+                .when(room.priority == level, |item| item.icon(IconName::Check))
+                .clicked()
+            {
+                picked_priority = Some(level);
+            }
+        }
+    });
     item(
         ui,
         if room.unread > 0 {
@@ -261,6 +278,9 @@ pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<
             .clicked()
     {
         result = Some(Action::Remove);
+    }
+    if let Some(level) = picked_priority {
+        result = Some(Action::Priority(level));
     }
     result
 }
@@ -346,6 +366,29 @@ fn execute(
                 let room = &mut chat.rooms[index];
                 room.muted = muted;
                 room.priority = priority;
+            }
+        }
+        Action::Priority(level) => {
+            if !(1..=5).contains(&level) {
+                return Err("提醒级别无效");
+            }
+            if room.priority == level {
+                return Ok(());
+            }
+            if connected {
+                // 与快捷免打扰一致：只提交命令，界面等 Bridge 回包后再改；
+                // 派发失败时保留原来的级别。
+                chat.dispatch(index, |room_id| IcaCommand::SetRoomPriority {
+                    room_id,
+                    priority: level,
+                })?;
+                ui.toast("已请求更新提醒级别");
+            } else {
+                let room = &mut chat.rooms[index];
+                room.priority = level;
+                // 与 Bridge 回包同一判定（bridge/events.rs 里 priority < 3 视为免打扰），
+                // 同步后图标不会跳变。
+                room.muted = level < 3;
             }
         }
         Action::Read if room.unread > 0 => mark_read(chat, index)?,

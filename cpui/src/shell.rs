@@ -16,7 +16,7 @@ mod tests;
 use cpui::{IconName, Key, Shortcut, Theme, Ui};
 pub use palette::{ChatColors, ica_theme, theme};
 
-use crate::groups::Filter;
+use crate::groups::{self, Filter};
 use crate::model::{Chat, Room};
 use crate::{directory, lookup, preferences, windows};
 
@@ -288,6 +288,7 @@ fn sidebar(ui: &mut Ui<'_>, chat: &mut Chat, focus_search: bool, mut reset: bool
 fn visible_rooms(chat: &Chat) -> Vec<usize> {
     let shell = &chat.shell;
     let account = chat.room().account;
+    let reading = chat.preferences.reading();
     if shell.show_hidden {
         let query = shell.query.trim().to_uppercase();
         return chat
@@ -298,16 +299,18 @@ fn visible_rooms(chat: &Chat) -> Vec<usize> {
                 r.account == account
                     && r.hidden
                     && (!shell.unread_only || r.unread > 0)
-                    && (query.is_empty()
-                        || r.name.to_uppercase().contains(&query)
-                        || r.remote_id.to_string().contains(&query))
+                    && groups::matches_query(r, &query, reading.clean_group_names)
             })
             .map(|(i, _)| i)
             .collect();
     }
-    let mut visible = chat
-        .groups
-        .visible(account, &chat.rooms, &shell.query, shell.unread_only);
+    let mut visible = chat.groups.visible(
+        account,
+        &chat.rooms,
+        &shell.query,
+        shell.unread_only,
+        reading,
+    );
     visible.retain(|&i| !chat.rooms[i].hidden);
     visible
 }
@@ -406,6 +409,7 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
     let latest = room.latest();
     let selected = index == chat.selected;
     let reading = chat.preferences.reading();
+    let name = groups::room_name(room, reading.clean_group_names);
     let compact = reading.density.compact();
     let hide_previews = chat.preferences.hide_previews;
     let t = ui.theme();
@@ -448,7 +452,7 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
                     .gap(if compact { 1 } else { 5 })
                     .children(|ui| {
                         ui.row().w_fill().gap(5).children(|ui| {
-                            ui.text(&room.name)
+                            ui.text(name.as_ref())
                                 .truncate()
                                 .text_size(15)
                                 .font_semibold()
@@ -477,9 +481,7 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
                             if draft {
                                 ui.text(tr.shell_draft).text_color(t.danger).text_sm();
                             }
-                            if room.unread > 0
-                                && (room.at_me || room.at_all && !chat.groups.mute_all)
-                            {
+                            if room.unread > 0 && (room.at_me || room.at_all && !reading.mute_all) {
                                 ui.text(if room.at_me {
                                     tr.shell_at_me
                                 } else {
@@ -527,7 +529,7 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
                         .link()
                         .absolute()
                         .inset(0)
-                        .aria_label(&room.name)
+                        .aria_label(name.as_ref())
                         .aria_description(format_args!("{} {}", room.unread, tr.unread_suffix))
                         .response()
                 },
@@ -582,9 +584,13 @@ fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
                 chat.focus_composer = false;
             }
             let room = chat.room();
+            let name = groups::room_name(room, chat.preferences.reading().clean_group_names);
             room_avatar(ui, chat, room, 38.0);
             ui.column().w_fill().gap(3).children(|ui| {
-                ui.text(&room.name).text_size(17).font_semibold().truncate();
+                ui.text(name.as_ref())
+                    .text_size(17)
+                    .font_semibold()
+                    .truncate();
                 if chat.bridge.is_some() {
                     ui.text(room_kind(room, tr)).text_sm().muted();
                 } else if !room.subtitle.is_empty() {

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use cpui::{IconName, Options, Ui, Window};
 
-use crate::{composer, history, lookup, message_ops, model::Chat, shell};
+use crate::{composer, groups, history, lookup, message_ops, model::Chat, shell};
 
 #[derive(Default)]
 pub struct Windows {
@@ -69,7 +69,8 @@ pub fn open_at(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let room = &chat.rooms[index];
     let room_id = room.id;
     let key = window(room_id);
-    let options = Options::new(&room.name)
+    let name = groups::room_name(room, chat.preferences.reading().clean_group_names);
+    let options = Options::new(name.as_ref())
         .size(760, 720)
         .min_size(380, 480)
         .locale(ui.locale());
@@ -117,10 +118,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             .bg(t.surface)
             .children(|ui| {
                 let room = &chat.rooms[index];
-                ui.set_title(&room.name);
+                let name = groups::room_name(room, chat.preferences.reading().clean_group_names);
+                ui.set_title(name.as_ref());
                 shell::room_avatar(ui, chat, room, 36.0);
                 ui.column().w_fill().gap(3).children(|ui| {
-                    ui.text(&room.name).font_semibold().truncate();
+                    ui.text(name.as_ref()).font_semibold().truncate();
                     ui.text(if room.group {
                         tr.room_group
                     } else {

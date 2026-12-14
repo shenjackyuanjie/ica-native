@@ -1,6 +1,9 @@
 //! 仅启动入口绑定存储；测试夹具和其他 Chat 实例默认只用内存。
 
 use super::{Chat, Settings};
+
+/// 偏好文件上限；下载目录等自由文本超长时宁可拒绝保存，也不写出读不回的文件。
+const MAX_BYTES: usize = 16_384;
 use cpui::Ui;
 use std::{
     env, fs,
@@ -51,8 +54,8 @@ pub fn bind(chat: &mut Chat, dir: Option<PathBuf>, connected: bool) {
         .and_then(read)
     {
         Ok(settings) => {
-            if let Some(settings) = settings {
-                settings.apply(chat);
+            if let Some(loaded) = &settings {
+                loaded.apply(chat);
                 chat.preferences.apply_display = true;
             }
             store.path = path;
@@ -82,10 +85,10 @@ fn read(path: &Path) -> Result<Option<Settings>, &'static str> {
     };
     // 设置只有几个固定选项，异常的大文件不应拖垮启动或保存。
     let mut bytes = Vec::new();
-    file.take(16_385)
+    file.take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| FAILED)?;
-    if bytes.len() > 16_384 {
+    if bytes.len() > MAX_BYTES {
         return Err(INVALID);
     }
     serde_json::from_slice(&bytes)
@@ -102,18 +105,19 @@ impl Store {
 
     pub fn save(&mut self, ui: &mut Ui<'_>, current: Settings) {
         // 保存失败后只在下一次编辑或再次点完成时重试，不随每帧重复写盘。
-        self.observed = current;
         if let Some(path) = &self.path {
-            if self.previous == Some(current) {
+            self.observed = current;
+            if self.previous.as_ref() == Some(&self.observed) {
                 return;
             }
-            match replace(path, self.previous, current) {
-                Ok(()) => self.previous = Some(current),
+            match replace(path, self.previous.as_ref(), &self.observed) {
+                Ok(()) => self.previous = Some(self.observed.clone()),
                 Err(error) => {
                     ui.toast(error).warning();
                 }
             }
         } else if self.warning.is_some() {
+            self.observed = current;
             ui.toast("偏好仅本次运行生效").warning();
         }
     }
@@ -121,11 +125,14 @@ impl Store {
 
 fn replace(
     path: &Path,
-    previous: Option<Settings>,
-    settings: Settings,
+    previous: Option<&Settings>,
+    settings: &Settings,
 ) -> Result<(), &'static str> {
     const FAILED: &str = "偏好保存失败，仅本次生效，请检查权限后重试";
     let bytes = serde_json::to_vec_pretty(&settings).map_err(|_| FAILED)?;
+    if bytes.len() > MAX_BYTES {
+        return Err("下载目录路径过长，偏好未能保存");
+    }
     fs::create_dir_all(path.parent().ok_or(FAILED)?).map_err(|_| FAILED)?;
     // 先完成同目录临时文件；其他实例修改或文件损坏时不覆盖旧内容。
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
@@ -133,7 +140,7 @@ fn replace(
     let written = file.write_all(&bytes).and_then(|_| file.sync_all());
     drop(file);
     let result = written.map_err(|_| FAILED).and_then(|_| {
-        if read(path)? != previous {
+        if read(path)?.as_ref() != previous {
             return Err("偏好文件已在外部修改，请重启后再保存");
         }
         fs::rename(&tmp, path).map_err(|_| FAILED)

@@ -14,7 +14,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -27,6 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_REFRESH: u32 = WM_APP + 2;
+const WM_TIP: u32 = WM_APP + 3;
 const ID_OPEN: usize = 1;
 const ID_QUIT: usize = 2;
 const TIP: &str = "Icalingua";
@@ -45,6 +47,8 @@ struct Shared {
     quit: AtomicBool,
     hicon: AtomicIsize,
     taskbar: AtomicU32,
+    /// 提示里要显示的未读数；`None` 用品牌名，不带任何人名或消息内容。
+    tip: Mutex<Option<u32>>,
     labels: Mutex<(&'static str, &'static str)>,
     waker: Waker,
 }
@@ -70,6 +74,7 @@ impl Tray {
             quit: AtomicBool::new(false),
             hicon: AtomicIsize::new(0),
             taskbar: AtomicU32::new(0),
+            tip: Mutex::new(None),
             labels: Mutex::new(labels),
             waker,
         });
@@ -117,6 +122,24 @@ impl Tray {
         }
     }
 
+    /// 托盘提示里的未读数字；`None` 恢复品牌名。只在数字变化时通知托盘线程，
+    /// 主窗口隐藏时也照常生效。
+    pub fn set_tip(&self, unread: Option<u32>) {
+        let changed = {
+            let mut tip = self
+                .shared
+                .tip
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let changed = *tip != unread;
+            *tip = unread;
+            changed
+        };
+        if changed {
+            self.post(WM_TIP);
+        }
+    }
+
     pub fn take_reopen(&self) -> bool {
         self.shared.reopen.swap(false, Ordering::Relaxed)
     }
@@ -157,7 +180,7 @@ fn run(
         let _ = ready.send(false);
         return;
     };
-    let added = unsafe { send_icon(hwnd, hicon, NIM_ADD) };
+    let added = unsafe { send_icon(hwnd, hicon, &tip_text(shared), NIM_ADD) };
     shared.icon.store(added, Ordering::Relaxed);
     // 注册失败或调用方已经放弃：不进消息循环，收窗口时删掉图标。
     let waiting = ready.send(added).is_ok();
@@ -237,6 +260,10 @@ unsafe extern "system" fn wndproc(
             unsafe { refresh(shared, hwnd, false) };
             return 0;
         }
+        if message == WM_TIP {
+            unsafe { retip(shared) };
+            return 0;
+        }
         // Explorer 重启后旧图标没了：这里不认 icon 状态，直接重加。
         let taskbar = shared.taskbar.load(Ordering::Relaxed);
         if taskbar != 0 && message == taskbar {
@@ -258,7 +285,7 @@ unsafe extern "system" fn wndproc(
 /// 收掉入口：删图标、清句柄，并唤醒应用让它把主窗口显示回来。
 fn destroy(shared: &Shared, hwnd: HWND) {
     if shared.icon.swap(false, Ordering::Relaxed) {
-        unsafe { send_icon(hwnd, std::ptr::null_mut(), NIM_DELETE) };
+        unsafe { send_icon(hwnd, std::ptr::null_mut(), "", NIM_DELETE) };
     }
     shared.hwnd.store(0, Ordering::Relaxed);
     shared.hicon.store(0, Ordering::Relaxed);
@@ -318,14 +345,39 @@ unsafe fn refresh(shared: &Shared, hwnd: HWND, force: bool) {
         return;
     }
     let hicon = shared.hicon.load(Ordering::Relaxed) as HICON;
-    let added = want && unsafe { send_icon(hwnd, hicon, NIM_ADD) };
+    // Explorer 重启后图标重建，提示文字在这里一并带上当前未读数。
+    let tip = tip_text(shared);
+    let added = want && unsafe { send_icon(hwnd, hicon, &tip, NIM_ADD) };
     if !added && current {
-        unsafe { send_icon(hwnd, std::ptr::null_mut(), NIM_DELETE) };
+        unsafe { send_icon(hwnd, std::ptr::null_mut(), "", NIM_DELETE) };
     }
     shared.icon.store(added, Ordering::Relaxed);
     if want && !added {
         // 图标没上去就没有入口：立刻唤醒应用，隐藏时它会把自己显示回来。
         shared.waker.wake();
+    }
+}
+
+/// 只换提示文字，图标和菜单不动；图标不在托盘里就等下次加图标时带上。
+unsafe fn retip(shared: &Shared) {
+    let hwnd = shared.hwnd.load(Ordering::Relaxed) as HWND;
+    if hwnd.is_null() || !shared.icon.load(Ordering::Relaxed) {
+        return;
+    }
+    let hicon = shared.hicon.load(Ordering::Relaxed) as HICON;
+    let tip = tip_text(shared);
+    unsafe { send_icon(hwnd, hicon, &tip, NIM_MODIFY) };
+}
+
+/// 提示文字：有未读时只给数字，不带联系人名或消息内容。
+fn tip_text(shared: &Shared) -> String {
+    let unread = *shared
+        .tip
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    match unread {
+        Some(count) => count.to_string(),
+        None => TIP.to_string(),
     }
 }
 
@@ -342,7 +394,7 @@ fn act(shared: &Shared, act: Act) {
     shared.waker.wake();
 }
 
-unsafe fn send_icon(hwnd: HWND, hicon: HICON, message: u32) -> bool {
+unsafe fn send_icon(hwnd: HWND, hicon: HICON, tip: &str, message: u32) -> bool {
     let mut data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
@@ -352,7 +404,7 @@ unsafe fn send_icon(hwnd: HWND, hicon: HICON, message: u32) -> bool {
         hIcon: hicon,
         ..Default::default()
     };
-    let tip = wide(TIP);
+    let tip = wide(tip);
     let length = tip.len().min(data.szTip.len());
     data.szTip[..length].copy_from_slice(&tip[..length]);
     unsafe { Shell_NotifyIconW(message, &data) != 0 }
