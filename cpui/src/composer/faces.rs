@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use super::{Draft, attachment::Pending, stickers::StickerHub};
+use crate::composer::{Draft, attachment::Pending, stickers::StickerHub};
 use crate::{face_data, ica::IcaCommand, model::MAX_TOTAL_BYTES};
 use cpui::{Bitmap, Response, Ui};
 

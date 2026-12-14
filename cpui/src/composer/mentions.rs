@@ -1,5 +1,5 @@
 //! 只有显式选择的成员才能生成协议提及；手打同名字符串不会补回已删除的身份。
-use super::{Draft, Mention};
+use crate::composer::{Draft, Mention};
 use crate::{directory, model::Chat, windows};
 use cpui::{Key, Response, Ui};
 use std::ops::Range;
