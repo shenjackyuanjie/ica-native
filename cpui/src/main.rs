@@ -61,6 +61,8 @@ impl cpui::App for App {
             return;
         }
         let chat = &mut self.chat;
+        // 签到靠它把定时任务叫醒：主窗隐藏后没有重绘，只剩这条唤醒路径。
+        chat.auto_sign.waker = Some(app.waker());
         chat.viewer.update(app);
         chat.windows.retain(app.windows());
         chat.forward.retain(app.windows());

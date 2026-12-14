@@ -1,7 +1,8 @@
 //! 全群自动签到的设置与进度窗口：模式、活跃窗口、间隔范围、进度与待签清单。
 
 use crate::auto_sign::{
-    AutoSignMode, HOT_DEFAULT_HOURS, HOT_WEEK_HOURS, MAX_DELAY_SECONDS, MIN_DELAY_SECONDS, start,
+    AutoSignMode, HOT_DEFAULT_HOURS, HOT_MAX_HOURS, HOT_WEEK_HOURS, MAX_DELAY_SECONDS,
+    MIN_DELAY_SECONDS, start,
 };
 use crate::model::Chat;
 use cpui::Ui;
@@ -45,8 +46,13 @@ fn settings(ui: &mut Ui<'_>, chat: &mut Chat) {
         .text_sm()
         .muted();
     if running {
+        // 任务绑在启动时的账号上，切到别的账号重开时必须说清这是谁的任务。
+        let owner = chat.bridge.as_ref().map_or_else(
+            || format!("#{}", chat.auto_sign.account),
+            |bridge| bridge.account_label(chat.auto_sign.account),
+        );
         ui.text(format!(
-            "选群模式：{}（运行中不可更改）",
+            "任务账号：{owner} · 选群模式：{}（运行中不可更改）",
             chat.auto_sign.mode.label()
         ))
         .text_sm()
@@ -63,7 +69,7 @@ fn settings(ui: &mut Ui<'_>, chat: &mut Chat) {
     }
     ui.row().w_fill().gap(8).items_center().children(|ui| {
         ui.text("活跃窗口").text_sm().muted();
-        ui.slider(&mut chat.auto_sign.hot_hours, 1..=HOT_WEEK_HOURS)
+        ui.slider(&mut chat.auto_sign.hot_hours, 1..=HOT_MAX_HOURS)
             .disabled(running)
             .w_fill();
         ui.text(format!("{} 小时", chat.auto_sign.hot_hours))
@@ -184,16 +190,20 @@ fn queue(ui: &mut Ui<'_>, chat: &mut Chat) {
         return;
     }
     ui.separator();
-    ui.text(format!("待签群（{} 个）", sign.rooms.len()))
-        .text_sm()
-        .muted();
+    ui.text(format!(
+        "待签群（{} 个） · ✔ 已处理，含发送失败",
+        sign.rooms.len()
+    ))
+    .text_sm()
+    .muted();
     let done = sign.done();
     let next = sign.next_index();
     ui.scroll().fill().gap(2).children(|ui| {
         for (index, room) in sign.rooms.iter().enumerate() {
+            // ✔ 是「已处理」，失败的群同样算处理过；箭头只在运行中指向下一个。
             let marker = if index < done {
                 "✔"
-            } else if index == next {
+            } else if sign.running && index == next {
                 "→"
             } else {
                 "·"
