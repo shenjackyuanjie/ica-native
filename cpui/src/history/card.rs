@@ -3,7 +3,7 @@ mod transcript;
 use chrono::{Datelike, Local};
 use cpui::{Bitmap, Color, CursorIcon, IconName, Ui};
 
-use super::{
+use crate::history::{
     actions::{Action, Actions},
     body, content,
     media::Photo,

@@ -1,8 +1,10 @@
 //! 通讯录与群成员导出：CSV 转义与落盘（B17/E14）。
 
-use std::path::Path;
+use serde_json::{Value, json};
 
-use super::*;
+use crate::directory::Member;
+
+use std::path::Path;
 
 pub fn escape_csv(field: &str) -> String {
     let safe = if field.starts_with(['=', '+', '-', '@', '\t', '\r']) {

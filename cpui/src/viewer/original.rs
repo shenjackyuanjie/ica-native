@@ -1,6 +1,6 @@
 //! 打开预览才升级原图；左右翻页只浏览缓存，避免扫过相册触发整批下载。
 
-use super::Opened;
+use crate::viewer::Opened;
 use crate::{
     media::{Quality, Request, Stamp},
     model::{Chat, Picture},

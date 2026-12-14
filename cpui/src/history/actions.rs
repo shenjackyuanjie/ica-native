@@ -1,6 +1,6 @@
 //! 卡片只记录操作；列表结束后再按触发窗口与消息处理，避免编辑错会话。
 
-use super::{content, media};
+use crate::history::{content, media};
 use crate::{
     composer, directory, lookup, message_ops,
     model::{Chat, Message},

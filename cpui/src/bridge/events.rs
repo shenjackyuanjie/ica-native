@@ -1,6 +1,6 @@
 //! 所有视图状态只在 UI 线程变更。先按独立连接定位账号，再在账号内定位协议会话。
 
-use super::{Bridge, Conversation, Session, Update, messages};
+use crate::bridge::{Bridge, Conversation, Session, Update, messages};
 use crate::ica::{
     BridgeEvent, BridgeEventKind as Event,
     types::{

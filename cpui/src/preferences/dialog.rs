@@ -1,4 +1,6 @@
-use super::{Alerts, Chat, DIALOG, Density, Display, Font, Language, SendKey, Settings, Zoom};
+use crate::preferences::{
+    Alerts, Chat, DIALOG, Density, Display, Font, Language, SendKey, Settings, Zoom,
+};
 use crate::shell::AvatarShape;
 use cpui::{FileDialog, IconName, Key, Options, Shortcut, Ui, Window};
 

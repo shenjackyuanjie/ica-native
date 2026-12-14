@@ -6,7 +6,7 @@
 #[path = "tests/outbox.rs"]
 mod tests;
 
-use super::{Bridge, Outcome, messages, target};
+use crate::bridge::{Bridge, Outcome, messages, target};
 use crate::ica::types::message::{Mention, Message as WireMessage};
 use crate::model::{Message, Picture, Room};
 use cpui::Ui;

@@ -1,11 +1,15 @@
 //! 群扩展的 Bridge 回执：群文件、群精华、群荣誉以及资料与管理动作。
 
+use crate::directory::{Key, group_gin};
+use crate::model::Chat;
+
 use serde_json::Value;
 
-use super::essence::{fetch_essence, parse_essence_item};
-use super::files::{extract_download_error, extract_first_string, fetch_files, parse_file_list};
-use super::honor::parse_honor_rows;
-use super::*;
+use crate::directory::essence::{fetch_essence, parse_essence_item};
+use crate::directory::files::{
+    extract_download_error, extract_first_string, fetch_files, parse_file_list,
+};
+use crate::directory::honor::parse_honor_rows;
 
 pub fn on_event(chat: &mut Chat, account: usize, name: &str, data: &Value) {
     match name {

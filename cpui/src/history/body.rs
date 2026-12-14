@@ -1,6 +1,6 @@
 //! 普通正文保留原生选择和复制。富文本处理链接及 @，图片表情用同一行的可换行容器。
 
-use super::content::{self, Part};
+use crate::history::content::{self, Part};
 use crate::{composer::faces, model::Message, preferences::Reading};
 use cpui::{Response, Ui};
 

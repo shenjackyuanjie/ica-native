@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{State, card};
+use crate::forward::{State, card};
 use crate::{
     bridge,
     ica::types::message::Message as Wire,

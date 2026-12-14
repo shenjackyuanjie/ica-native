@@ -4,8 +4,8 @@
 #[path = "tests/nt.rs"]
 mod tests;
 
-use super::{Loaded, Quality};
 use crate::ica::{BridgeHandle, IcaCommand};
+use crate::media::{Loaded, Quality};
 use crate::model::MAX_IMAGE_BYTES;
 use reqwest::{Client, StatusCode, Url, redirect};
 use std::{
