@@ -7,25 +7,37 @@ use crate::composer::stickers::{
     LocalSticker, StickerHub, is_supported_image, stickers_dir, valid_segment,
 };
 use crate::model::MAX_IMAGE_BYTES;
+use crate::preferences::StickerSort;
 
 impl StickerHub {
     /// 选择器的可见列表：默认沿用按路径排好的旧顺序。
     ///
-    /// 开启后按文件修改时间倒序，同一时间保持路径顺序（稳定排序），
-    /// 且只影响显示层，不改动 locals 本身与同步、移动所用的顺序。
-    pub fn picker_items(&self, newest_first: bool) -> Vec<LocalSticker> {
+    /// 最新/最早添加按文件修改时间排序，同一时间保持路径顺序（稳定排序），读不到修改时间的
+    /// 条目始终排在末尾；只影响显示层，不改动 locals 本身与同步、移动所用的顺序。
+    pub fn picker_items(&self, sort: StickerSort) -> Vec<LocalSticker> {
         let mut items: Vec<LocalSticker> = self
             .locals
             .iter()
             .filter(|sticker| sticker.category == self.selected_category)
             .cloned()
             .collect();
-        if newest_first {
-            items.sort_by(|a, b| {
+        match sort {
+            StickerSort::Default => {}
+            StickerSort::Newest => items.sort_by(|a, b| {
                 b.modified
                     .cmp(&a.modified)
                     .then_with(|| a.rel_path.cmp(&b.rel_path))
-            });
+            }),
+            StickerSort::Oldest => items.sort_by(|a, b| {
+                // 读不到修改时间的条目无论哪种时间排序都落到末尾。
+                let time = match (a.modified, b.modified) {
+                    (Some(x), Some(y)) => x.cmp(&y),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                };
+                time.then_with(|| a.rel_path.cmp(&b.rel_path))
+            }),
         }
         items
     }

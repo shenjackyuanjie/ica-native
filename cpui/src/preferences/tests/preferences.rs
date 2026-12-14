@@ -1,4 +1,4 @@
-use super::{Alerts, SendKey, Settings, storage};
+use super::{Alerts, SendKey, Settings, StickerPanelLayout, StickerSort, storage};
 use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
 use std::{fs, path::PathBuf};
@@ -339,6 +339,67 @@ fn notify_level_gates_alerts_without_overriding_muting() {
     assert!(raised.allows_alert(&important, 12));
     // @ 只给分组计数例外，不影响提醒，也不穿透优先级门槛。
     assert!(!raised.allows_alert(&mentioned, 12));
+}
+
+/// 会话级通知模式进入提醒门槛：按 Bridge 真实下发（仅提及/屏蔽映射 priority=1、muted=true）验证。
+/// 屏蔽永不提醒；仅提及认 @我 与未被静音统计的 @全体，派生出的 muted 不挡提醒；普通会话显式静音仍压住。
+#[test]
+fn room_notify_modes_gate_alerts_like_the_room_list() {
+    let prefs = Settings {
+        alerts: Alerts::All,
+        ..Settings::default()
+    };
+    let group = |notify_mode, priority, at_me, at_all, muted| Room {
+        group: true,
+        notify_mode,
+        priority,
+        at_me,
+        at_all,
+        muted,
+        ..Room::default()
+    };
+    // 与 Icalingua Bridge notifyModeToPriority 一致：mode2/3 都是 priority=1、muted=true。
+    let blocked = group(3, 1, true, false, true);
+    let assistant = group(2, 1, false, false, true);
+    let mention = group(2, 1, true, false, true);
+    let all = group(2, 1, false, true, true);
+    assert!(!prefs.allows_alert(&blocked, 12));
+    assert!(!prefs.allows_alert(&assistant, 12));
+    assert!(
+        prefs.allows_alert(&mention, 12),
+        "仅提及的 muted 是协议派生值，@我 仍要提醒"
+    );
+    assert!(
+        prefs.allows_alert(&all, 12),
+        "仅提及的 @全体 在未禁用 @全体 统计时同样提醒"
+    );
+    let disable_at_all = Settings {
+        reading: super::Reading {
+            mute_all: true,
+            ..super::Reading::default()
+        },
+        alerts: Alerts::All,
+        ..Settings::default()
+    };
+    assert!(!disable_at_all.allows_alert(&all, 12));
+    assert!(
+        disable_at_all.allows_alert(&mention, 12),
+        "禁用 @全体 后 @我 仍提醒"
+    );
+    let direct = Settings {
+        alerts: Alerts::Direct,
+        ..Settings::default()
+    };
+    assert!(!direct.allows_alert(&mention, 12));
+    let quiet = Settings {
+        alerts: Alerts::All,
+        quiet_nights: true,
+        ..Settings::default()
+    };
+    assert!(!quiet.allows_alert(&mention, 23));
+    // 用户明确免打扰的普通会话：即使 @我 也不提醒。
+    let explicit_mute = group(1, 1, true, false, true);
+    assert!(!prefs.allows_alert(&explicit_mute, 12));
 }
 
 #[test]
@@ -818,6 +879,96 @@ fn select_marks_read_only_when_the_preference_is_on_and_still_advances_the_water
 }
 
 #[test]
+fn legacy_preload_older_flag_migrates_into_the_three_history_loading_modes() {
+    use super::{OptimizeMethod, Reading};
+    let read = |value: serde_json::Value| serde_json::from_value::<Reading>(value).unwrap();
+    // 缺省是原版默认的稳定分页；旧布尔 true 曾表示滚动自动补页，迁到 scroll。
+    assert_eq!(
+        read(serde_json::json!({})).optimize_method,
+        OptimizeMethod::InfiniteLoading
+    );
+    assert_eq!(
+        read(serde_json::json!({"preload_older": true})).optimize_method,
+        OptimizeMethod::Scroll
+    );
+    assert_eq!(
+        read(serde_json::json!({"preload_older": false})).optimize_method,
+        OptimizeMethod::InfiniteLoading
+    );
+    // 新格式沿用原版 optimizeMethod 的三个字符串值；未知值退回分页加载。
+    for (name, expected) in [
+        ("infinite-loading", OptimizeMethod::InfiniteLoading),
+        ("scroll", OptimizeMethod::Scroll),
+        ("none", OptimizeMethod::None),
+        ("future-mode", OptimizeMethod::InfiniteLoading),
+    ] {
+        assert_eq!(
+            read(serde_json::json!({"optimize_method": name})).optimize_method,
+            expected
+        );
+    }
+    let saved = serde_json::to_value(Reading {
+        optimize_method: OptimizeMethod::Scroll,
+        ..Reading::default()
+    })
+    .unwrap();
+    assert_eq!(saved["optimize_method"], "scroll");
+    assert!(saved.get("preload_older").is_none());
+}
+
+#[test]
+fn history_loading_mode_and_startup_fetch_toggles_persist_from_the_dialog() {
+    let dir = isolated_dir("history-loading");
+    let start = || {
+        let mut app = App::default();
+        app.chat.rooms = vec![Room {
+            id: 1,
+            name: "演示".into(),
+            ..Room::default()
+        }];
+        storage::bind(&mut app.chat, Some(dir.clone()), false);
+        Harness::with(Setup::new().size(920, 680), app)
+    };
+    let mut h = start();
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    h.click(Role::RadioButton, "消息");
+    h.settle();
+    // 页面内容较长，先把新控件滚进视口再点选。
+    let mut clicked = false;
+    for _ in 0..20 {
+        let radio = h
+            .find(Role::RadioButton, "滚动预加载（实验性）")
+            .is_some_and(|item| (40.0..600.0).contains(&item.rect().y));
+        let silent = h
+            .find(Role::Switch, "静默获取历史消息")
+            .is_some_and(|item| (40.0..640.0).contains(&item.rect().y));
+        if radio && silent {
+            clicked = true;
+            break;
+        }
+        h.scroll_at((460.0, 420.0), 0.0, 300.0);
+    }
+    assert!(clicked, "消息页应出现历史加载方式与新开关");
+    h.click(Role::RadioButton, "滚动预加载（实验性）");
+    h.click(Role::Switch, "启动时自动获取历史消息");
+    h.click(Role::Switch, "静默获取历史消息");
+    h.click(Role::Button, "完成");
+
+    let restarted = start();
+    let reading = restarted.app.chat.preferences.reading();
+    assert_eq!(reading.optimize_method, super::OptimizeMethod::Scroll);
+    assert!(reading.fetch_history_on_start);
+    assert!(reading.silent_fetch_history);
+    assert!(
+        reading.fetch_history_on_open,
+        "切换会话自动拉取默认保持开启"
+    );
+    let _ = fs::remove_file(dir.join("demo.json"));
+    let _ = fs::remove_dir(dir);
+}
+
+#[test]
 fn high_contrast_uses_its_own_palette_and_still_follows_dark_mode() {
     let standard = super::Display::default();
     let contrast = super::Display {
@@ -832,4 +983,94 @@ fn high_contrast_uses_its_own_palette_and_still_follows_dark_mode() {
     assert!(!light.is_dark());
     assert!(dark.is_dark());
     assert_ne!(light.background, dark.background);
+}
+
+#[test]
+fn legacy_newest_stickers_flag_migrates_to_sticker_sort_and_new_media_preferences_load() {
+    let dir = isolated_dir("sticker-sort");
+    let path = dir.join("demo.json");
+    let load = |reading: &str| {
+        let legacy = format!(
+            r#"{{"display":{{"dark":null,"zoom":"Normal","font":"System","reduce_motion":false}},
+            "send_key":"Enter","reading":{reading},"hide_previews":false,"hide_images":false,
+            "hide_rail":false,"hide_badges":false,"alerts":"Off","quiet_nights":false}}"#
+        );
+        fs::write(&path, legacy).unwrap();
+        let mut chat = Chat::default();
+        storage::bind(&mut chat, Some(dir.clone()), false);
+        chat.preferences.reading
+    };
+    // 旧布尔开关：true 迁到最新添加在前；false 保持旧的默认路径顺序。
+    let newest = load(r#"{"newest_stickers":true}"#);
+    assert_eq!(newest.sticker_sort, StickerSort::Newest);
+    assert_eq!(newest.sticker_panel, StickerPanelLayout::Dialog);
+    assert!(!newest.system_video_player);
+    assert_eq!(
+        load(r#"{"newest_stickers":false}"#).sticker_sort,
+        StickerSort::Default
+    );
+    // 新枚举按字符串读入；无法识别的排序值退回默认，不影响其余新偏好。
+    let current =
+        load(r#"{"sticker_sort":"oldest","sticker_panel":"bottom","system_video_player":true}"#);
+    assert_eq!(current.sticker_sort, StickerSort::Oldest);
+    assert_eq!(current.sticker_panel, StickerPanelLayout::Bottom);
+    assert!(current.system_video_player);
+    assert_eq!(
+        load(r#"{"sticker_sort":"random"}"#).sticker_sort,
+        StickerSort::Default
+    );
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn sticker_panel_sort_and_system_video_player_preferences_apply_and_persist() {
+    let dir = isolated_dir("media-prefs");
+    let start = || {
+        let mut app = App::default();
+        storage::bind(&mut app.chat, Some(dir.clone()), false);
+        Harness::with(Setup::new().size(920, 1400), app)
+    };
+    let open = |h: &mut Harness<App>| {
+        h.shortcut(Shortcut::command(','));
+        h.settle();
+        let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
+        let both = [Window::MAIN, pop];
+        h.ctx.set_windows(Window::MAIN, &both);
+        h.settle();
+        h.ctx.set_windows(pop, &both);
+        h.settle();
+        h.click(Role::RadioButton, "消息");
+        h.settle();
+    };
+    let mut h = start();
+    open(&mut h);
+    h.click(Role::RadioButton, "最新添加在前");
+    h.click(Role::RadioButton, "底部停靠");
+    h.click(Role::Switch, "视频直接在系统播放器打开");
+    // 草稿预览不改变已保存的行为型偏好，完成之后才落盘。
+    assert_eq!(
+        h.app.chat.preferences.committed_reading().sticker_sort,
+        StickerSort::Default
+    );
+    assert!(
+        !h.app
+            .chat
+            .preferences
+            .committed_reading()
+            .system_video_player
+    );
+    h.click(Role::Button, "完成");
+    let saved = h.app.chat.preferences.committed_reading();
+    assert_eq!(saved.sticker_sort, StickerSort::Newest);
+    assert_eq!(saved.sticker_panel, StickerPanelLayout::Bottom);
+    assert!(saved.system_video_player);
+
+    let restarted = start();
+    let loaded = restarted.app.chat.preferences.committed_reading();
+    assert_eq!(loaded.sticker_sort, StickerSort::Newest);
+    assert_eq!(loaded.sticker_panel, StickerPanelLayout::Bottom);
+    assert!(loaded.system_video_player);
+    fs::remove_file(dir.join("demo.json")).unwrap();
+    fs::remove_dir(dir).unwrap();
 }

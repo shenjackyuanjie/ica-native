@@ -265,3 +265,128 @@ fn locating_from_the_viewer_returns_to_the_message_room_and_rejects_stale_origin
     h.app.0.rooms.clear();
     assert!(super::locate_target(&h.app.0.rooms, origin).is_none());
 }
+
+#[test]
+fn system_viewer_copy_is_a_standalone_file_named_by_content() {
+    let bytes = include_bytes!("../../demo/city.png");
+    let first = super::stage_for_system_viewer(bytes).expect("能写出临时副本");
+    let second = super::stage_for_system_viewer(bytes).expect("同一内容复用同一副本");
+    assert_eq!(first, second);
+    assert_eq!(first.extension().and_then(|e| e.to_str()), Some("png"));
+    assert_eq!(std::fs::read(&first).unwrap(), bytes.as_slice());
+    // 不同内容不会互相覆盖。
+    let other = image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]));
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    other
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+    let third = super::stage_for_system_viewer(encoded.get_ref()).expect("第二张也能写出");
+    assert_ne!(first, third);
+    assert_eq!(std::fs::read(&first).unwrap(), bytes.as_slice());
+}
+/// 系统查看器只认真实原图：远程图只有预览时先走原图加载，绝不把预览直接交出去。
+#[test]
+fn system_viewer_requests_the_original_instead_of_opening_the_preview() {
+    let (bridge, _commands) = crate::bridge::Bridge::simulated(1);
+    let mut chat = Chat::new(Some(bridge));
+    chat.preferences.reading.system_image_viewer = true;
+    // 先让模拟 Bridge 确认身份并下发一个会话：原图加载器只服务已就绪账号的会话。
+    {
+        let bridge = chat.bridge.as_ref().unwrap();
+        bridge.inject(crate::ica::BridgeEvent::from_protocol(
+            "1".to_owned(),
+            "onlineData",
+            serde_json::json!([{"uin": 1, "online": true}]),
+        ));
+        bridge.inject(crate::ica::BridgeEvent::from_protocol(
+            "1".to_owned(),
+            "setAllRooms",
+            serde_json::json!([[{
+                "roomId": -7,
+                "roomName": "演示",
+                "index": 0,
+                "unreadCount": 0,
+                "priority": 3,
+                "utime": 1,
+                "lastMessage": {}
+            }]]),
+        ));
+    }
+    let bridge = chat.bridge.as_mut().unwrap();
+    bridge.poll(
+        &mut chat.rooms,
+        &mut chat.selected,
+        &mut chat.status,
+        &mut chat.groups,
+    );
+    assert_eq!(chat.rooms.len(), 1, "模拟 Bridge 已下发演示会话");
+    chat.selected = 0;
+    chat.rooms[0].messages = vec![Message {
+        id: 1,
+        images: vec![Picture {
+            preview: Some(std::sync::Arc::from(LAKE)),
+            remote: crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=1"),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }];
+    let mut h = Harness::with(Setup::new().size(420, 320), Preview(chat));
+    h.frame();
+    let clicked = h.click(Role::Image, "消息图片");
+    assert!(
+        !clicked
+            .open_windows
+            .iter()
+            .any(|(window, _)| *window == super::window()),
+        "系统查看器模式不弹内置大图窗口"
+    );
+    let chat = &h.app.0;
+    let labels: Vec<String> = h
+        .all(Role::Label)
+        .into_iter()
+        .filter_map(|label| label.name().map(str::to_owned))
+        .collect();
+    assert!(
+        chat.viewer.system_open.is_some(),
+        "登记待打开的原图来源键 labels={labels:?} rooms={} status={}",
+        chat.rooms.len(),
+        chat.status
+    );
+    let pic = &chat.rooms[0].messages[0].images[0];
+    assert!(pic.loading, "按来源键走现有原图加载");
+    assert!(
+        pic.bytes.is_none() && pic.preview.is_some(),
+        "原图尚未到位时手里只有预览，没有被当作原图打开"
+    );
+}
+#[test]
+fn system_viewer_replaces_a_damaged_copy_atomically_without_leaving_temp_files() {
+    let bytes = &include_bytes!("../../demo/summit.png")[..];
+    let path = super::stage_for_system_viewer(bytes).expect("先写出完好副本");
+    // 模拟上次写到一半的残缺文件：同路径只剩前半截。
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+    let again = super::stage_for_system_viewer(bytes).expect("能修复残缺副本");
+    assert_eq!(again, path);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        bytes,
+        "正式副本恢复为完整原图"
+    );
+    let dir = path.parent().unwrap();
+    let digest = path.file_stem().unwrap().to_string_lossy().to_string();
+    let prefix = format!(".{digest}.");
+    let leftovers = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            // 只看本测试图片哈希对应的临时文件，扩展名按不区分大小写比较。
+            name.starts_with(&prefix)
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
+        })
+        .count();
+    assert_eq!(leftovers, 0, "成功落位后不留临时文件");
+}

@@ -341,6 +341,7 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             let account = chat.rooms[index].account;
             let saved = downloaded(chat, account, &msg);
             let auto_detect = !chat.preferences.committed_reading().disable_type_detection;
+            let super_face_enabled = !chat.preferences.reading().disable_super_face;
             let quote = msg
                 .quote_id
                 .as_deref()
@@ -378,8 +379,15 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
                 .warning();
                 return;
             }
+            // 只有来源消息确实是超级表情（面板插入后发出的，或对方发来且未被关闭渲染的整串标记）
+            // 才在复制成功后保留超级表情身份；手打的同形文字复制回去仍是普通文本。
+            let source_text = content::readable(&msg.text);
+            let source_face = msg.super_face
+                || (!msg.mine
+                    && super_face_enabled
+                    && crate::superface::parse(&source_text).is_some());
             let count = match room.draft.copy_from(
-                content::readable(&msg.text).into_owned(),
+                source_text.into_owned(),
                 pictures,
                 file.as_deref(),
                 auto_detect,
@@ -390,6 +398,9 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
                     return;
                 }
             };
+            if source_face {
+                room.draft.mark_super_face();
+            }
             room.reply = quote;
             *windows::focus(chat, ui.window()) = true;
             let mut notes = Vec::new();
@@ -513,7 +524,7 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         }
         Action::OpenVideo(slot) => {
             if let Some(dl) = msg.downloads.get(slot).cloned() {
-                transfers::open_video(chat, index, msg.id, dl);
+                transfers::play_video(ui, chat, index, msg.id, dl);
             }
         }
         Action::SetEssence(enable) => {

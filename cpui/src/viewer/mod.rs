@@ -7,19 +7,32 @@ mod state;
 #[path = "tests/viewer.rs"]
 mod tests;
 
-use std::io::Cursor;
+use std::io::{Cursor, Write as _};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cpui::{IconName, Ui, Window};
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
 use crate::media::Remote;
-use crate::model::{MAX_IMAGE_BYTES, Message, Picture, Room};
+use crate::model::{Chat, MAX_IMAGE_BYTES, Message, Picture, Room};
 
 pub use original::show;
 pub use state::Viewer;
 
+/// 系统查看器待打开的原图来源键：账号、会话、消息与槽位。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SystemOriginal {
+    pub account: usize,
+    pub room: i64,
+    pub message: u64,
+    pub slot: usize,
+}
+
 /// 底部工具条高度；舞台按此行高扣减可视区。
 pub const BAR: f32 = 56.0;
+
+/// 系统查看器临时副本的唯一序号，避免同进程并发写同名临时文件。
+static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub fn window() -> Window {
     Window::named("viewer")
@@ -103,6 +116,194 @@ pub fn locate_target(rooms: &[Room], origin: Origin) -> Option<(usize, u64)> {
         .iter()
         .any(|message| message.id == origin.message && !message.system && !message.hidden);
     message.then_some((index, origin.message))
+}
+
+/// 系统默认查看器：把图片副本按内容哈希写到临时目录再交给系统打开。
+///
+/// 只读取传入字节，不触碰查看器缓存或已接收图片的状态；失败由调用方提示。
+pub fn stage_for_system_viewer(bytes: &[u8]) -> Result<std::path::PathBuf, &'static str> {
+    if bytes.is_empty() {
+        return Err("原图为空，无法交给系统查看器");
+    }
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("原图超过大小上限，无法交给系统查看器");
+    }
+    let format = image::guess_format(bytes).map_err(|_| "无法识别图片格式")?;
+    let ext = match format {
+        image::ImageFormat::Png => "png",
+        image::ImageFormat::Jpeg => "jpg",
+        image::ImageFormat::Gif => "gif",
+        image::ImageFormat::WebP => "webp",
+        _ => "img",
+    };
+    let digest = {
+        use sha2::Digest as _;
+        hex::encode(sha2::Sha256::digest(bytes))
+    };
+    let dir = std::env::temp_dir().join("ica-cpui-images");
+    std::fs::create_dir_all(&dir).map_err(|_| "无法创建临时图片目录")?;
+    let path = dir.join(format!("{digest}.{ext}"));
+    // 内容寻址：已有副本与本次字节逐字节一致才复用，残缺或被改动的旧文件不当作命中。
+    if std::fs::read(&path).is_ok_and(|existing| existing == bytes) {
+        return Ok(path);
+    }
+    // 先写到同目录的唯一临时名并落稳，再原子重命名；任一步失败都清掉临时文件，
+    // 不留下半截的正式副本，也不覆盖仍然完好的已有文件。
+    let sequence = STAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temp = dir.join(format!(
+        ".{digest}.{ext}.{}.{sequence}.tmp",
+        std::process::id()
+    ));
+    let staged = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create_new(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    if staged.is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("无法写入临时图片");
+    }
+    // 写好临时文件后再确认一次：期间若已有完好副本出现，直接复用它。
+    if std::fs::read(&path).is_ok_and(|existing| existing == bytes) {
+        let _ = std::fs::remove_file(&temp);
+        return Ok(path);
+    }
+    // Windows 的 rename 不覆盖既有文件：只有确认正式路径上不是完好副本时才先移除它。
+    if path.exists() && std::fs::remove_file(&path).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("无法写入临时图片");
+    }
+    if std::fs::rename(&temp, &path).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("无法写入临时图片");
+    }
+    Ok(path)
+}
+
+/// 用系统默认程序打开图片副本。
+pub fn open_in_system_viewer(bytes: &[u8]) -> Result<(), &'static str> {
+    let path = stage_for_system_viewer(bytes)?;
+    let app = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(app)
+        .arg(&path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "无法启动系统图片查看器")
+}
+
+/// 点击聊天图片且偏好为系统查看器时的入口。
+///
+/// 本地图片的 bytes 就是原图；远程图片只有 bytes（原图）已加载才直接打开。
+/// 只有 preview 时绝不把预览当原图，只记下来源键，由 service_system_open 走原图加载。
+pub fn click_for_system_viewer(
+    ui: &mut Ui<'_>,
+    viewer: &mut Viewer,
+    origin: Origin,
+    message: &Message,
+    slot: usize,
+) {
+    let Some(pic) = message.images.get(slot) else {
+        return;
+    };
+    if let Some(bytes) = pic.bytes.as_deref() {
+        viewer.system_open = None;
+        report_system_open(ui, open_in_system_viewer(bytes));
+        return;
+    }
+    if pic.remote.is_none() {
+        viewer.system_open = None;
+        ui.toast("原图尚未就绪，无法用系统查看器打开").warning();
+        return;
+    }
+    viewer.system_open = Some(SystemOriginal {
+        account: origin.account,
+        room: origin.room,
+        message: message.id,
+        slot,
+    });
+}
+
+fn report_system_open(ui: &mut Ui<'_>, result: Result<(), &'static str>) {
+    if let Err(error) = result {
+        ui.toast(error).warning();
+    }
+}
+
+/// 每帧推进系统查看器的待打开项：等原图字节到位后落盘并交系统默认程序，
+/// 期间复用按会话账号鉴权的原图加载器；失败只提示并清除待办，不改图片缓存。
+pub fn service_system_open(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let Some(target) = chat.viewer.system_open else {
+        return;
+    };
+    let Some(room_index) = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == target.account && room.id == target.room)
+    else {
+        chat.viewer.system_open = None;
+        ui.toast("原会话已关闭，已取消用系统查看器打开").warning();
+        return;
+    };
+    let (original, loading, error, local) = {
+        let picture = chat.rooms[room_index]
+            .messages
+            .iter()
+            .find(|message| message.id == target.message && !message.system && !message.hidden)
+            .and_then(|message| message.images.get(target.slot));
+        let Some(pic) = picture else {
+            chat.viewer.system_open = None;
+            ui.toast("图片已失效，已取消用系统查看器打开").warning();
+            return;
+        };
+        (
+            pic.bytes.clone(),
+            pic.loading,
+            pic.error,
+            pic.remote.is_none(),
+        )
+    };
+    if let Some(bytes) = original {
+        chat.viewer.system_open = None;
+        report_system_open(ui, open_in_system_viewer(&bytes));
+        return;
+    }
+    if local {
+        chat.viewer.system_open = None;
+        ui.toast("原图尚未就绪，无法用系统查看器打开").warning();
+        return;
+    }
+    if loading {
+        ui.request_repaint_after(std::time::Duration::from_millis(120));
+        return;
+    }
+    if let Some(error) = error {
+        chat.viewer.system_open = None;
+        ui.toast(format!("原图加载失败：{error}")).warning();
+        return;
+    }
+    let outcome = match chat.bridge.as_mut() {
+        Some(bridge) => bridge.load_picture(
+            &mut chat.rooms[room_index],
+            crate::media::Request {
+                message: target.message,
+                index: target.slot,
+                quality: crate::media::Quality::Original,
+            },
+        ),
+        None => Err("当前不在线，无法加载原图"),
+    };
+    if let Err(error) = outcome {
+        chat.viewer.system_open = None;
+        ui.toast(format!("无法加载原图：{error}")).warning();
+        return;
+    }
+    ui.request_repaint_after(std::time::Duration::from_millis(120));
 }
 
 pub fn button(ui: &mut Ui<'_>, name: &str, icon: IconName) -> bool {

@@ -2,7 +2,7 @@
 
 pub mod config;
 mod events;
-mod messages;
+pub mod messages;
 pub mod outbox;
 #[cfg(test)]
 mod tests;
@@ -53,6 +53,8 @@ impl EventRecord {
 
 pub struct Bridge {
     pub lang: Option<String>,
+    /// 同步自已保存偏好的「切换会话时自动获取历史」；默认开启以兼容旧行为。
+    pub fetch_history_on_open: bool,
     pub group_options: config::GroupOptions,
     pub avatars: crate::media::avatars::Avatars,
     pub updates: Vec<Update>,
@@ -166,6 +168,7 @@ impl Bridge {
         });
         Ok(Self {
             lang: None,
+            fetch_history_on_open: true,
             group_options: config::GroupOptions::default(),
             avatars: crate::media::avatars::Avatars::default(),
             updates: Vec::new(),
@@ -522,6 +525,14 @@ impl Bridge {
 
     pub fn send(&mut self, room: &Room, message: &Message) -> Outcome {
         self.submit(room, message, false)
+    }
+
+    /// 借 Bridge 运行时安排一次延时唤醒，让后台任务到点也能推进应用 update。
+    pub fn wake_after(&self, delay: Duration, waker: cpui::Waker) {
+        self.runtime.spawn(async move {
+            tokio::time::sleep(delay).await;
+            waker.wake();
+        });
     }
 }
 

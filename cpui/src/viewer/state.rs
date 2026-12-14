@@ -30,6 +30,8 @@ pub struct Viewer {
     pub request_original: bool,
     // 定位要改动会话与历史锚点，只在这里记意图，交给持有 Chat 的调用方执行。
     pub locate: bool,
+    // 系统查看器待打开的原图来源键；远程图只有预览时不立即打开，等原图字节到位。
+    pub system_open: Option<crate::viewer::SystemOriginal>,
 }
 
 impl Viewer {

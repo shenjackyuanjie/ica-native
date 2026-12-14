@@ -98,7 +98,7 @@ pub fn connection_error(kind: &Event) -> &'static str {
         Event::SocketDisconnected(_) | Event::SocketConnectFailed(_) => "连接中断，等待重新连接",
         Event::SocketReconnectExhausted(_) => "重连已达上限，请检查服务并重新启动",
         Event::SetOffline(_) => "当前账号离线，等待重新登录",
-        Event::RequestSetup(_) => "服务端尚未配置，请完成设置后重新启动",
+        Event::RequestSetup(_) => "Bridge 尚未登录 QQ，请在 Bridge 或原版客户端完成登录后稍候",
         _ => "连接不可用，请检查服务及配置",
     }
 }

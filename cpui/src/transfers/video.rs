@@ -9,6 +9,16 @@ use crate::ica::{IcaCommand, types::files::MessageFile};
 use crate::model::Chat;
 use crate::transfers::{VIDEO_DIALOG, VideoPreview, queue::start_download};
 
+/// 点击聊天视频：默认先打开预览；保存的偏好要求直接用系统播放器时，走现有下载队列并
+/// 在成功后交给系统默认程序打开。失败按下载队列原有提示，不写入或改动视频预览缓存。
+pub fn play_video(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, msg_id: u64, file: MessageFile) {
+    if chat.preferences.committed_reading().system_video_player {
+        start_download(ui, chat, index, &file, None, true);
+        return;
+    }
+    open_video(chat, index, msg_id, file);
+}
+
 pub fn open_video(chat: &mut Chat, index: usize, msg_id: u64, file: MessageFile) {
     let Some(room) = chat.rooms.get(index) else {
         return;

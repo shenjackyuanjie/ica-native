@@ -169,6 +169,106 @@ impl ImageQuality {
     }
 }
 
+/// 消息列表加载策略，取值沿用原版 `optimizeMethod`：
+/// `infinite-loading` 分页手动加载（默认），`scroll` 滚动预加载，`none` 关闭。
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum OptimizeMethod {
+    #[default]
+    #[serde(rename = "infinite-loading")]
+    InfiniteLoading,
+    #[serde(rename = "scroll")]
+    Scroll,
+    #[serde(rename = "none")]
+    None,
+}
+
+impl OptimizeMethod {
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "scroll" => Self::Scroll,
+            "none" => Self::None,
+            _ => Self::InfiniteLoading,
+        }
+    }
+
+    /// 是否保留顶部「加载更早消息」按钮的分页入口。
+    pub fn manual_older(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    /// 是否在上滚接近顶部时自动补一页。
+    pub fn preload_older(self) -> bool {
+        matches!(self, Self::Scroll)
+    }
+}
+
+/// 旧配置里的 `preload_older` 是布尔开关：true 迁到滚动预加载，false 迁到分页加载。
+/// 新配置按原版三个字符串取值读入；无法识别的值退回默认分页模式。
+fn read_optimize_method<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<OptimizeMethod, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum LegacyOrCurrent {
+        Flag(bool),
+        Name(String),
+    }
+    Ok(match LegacyOrCurrent::deserialize(de)? {
+        LegacyOrCurrent::Flag(true) => OptimizeMethod::Scroll,
+        LegacyOrCurrent::Flag(false) => OptimizeMethod::InfiniteLoading,
+        LegacyOrCurrent::Name(name) => OptimizeMethod::from_name(&name),
+    })
+}
+
+/// 本地贴图选择器的排序方式。默认保持原有路径顺序；旧配置的
+/// `newest_stickers` 布尔开关由自定义反序列化迁移，true 表示最新添加在前。
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum StickerSort {
+    #[default]
+    #[serde(rename = "default")]
+    Default,
+    #[serde(rename = "newest")]
+    Newest,
+    #[serde(rename = "oldest")]
+    Oldest,
+}
+
+impl StickerSort {
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "newest" => Self::Newest,
+            "oldest" => Self::Oldest,
+            _ => Self::Default,
+        }
+    }
+}
+
+/// 旧配置里的 `newest_stickers` 是布尔开关：true 迁到最新添加在前，false 保持默认路径顺序。
+fn read_sticker_sort<'de, D: serde::Deserializer<'de>>(de: D) -> Result<StickerSort, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum LegacyOrCurrent {
+        Flag(bool),
+        Name(String),
+    }
+    Ok(match LegacyOrCurrent::deserialize(de)? {
+        LegacyOrCurrent::Flag(true) => StickerSort::Newest,
+        LegacyOrCurrent::Flag(false) => StickerSort::Default,
+        LegacyOrCurrent::Name(name) => StickerSort::from_name(&name),
+    })
+}
+
+/// 表情面板的呈现布局：默认居中对话框；底部停靠为贴住窗口下缘的横向面板，
+/// 对应原版「底部固定表情面板」的映射。
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum StickerPanelLayout {
+    #[default]
+    #[serde(rename = "dialog")]
+    Dialog,
+    #[serde(rename = "bottom")]
+    Bottom,
+}
+
 /// 发送侧在 GUI 之外构造命令，拿不到 Chat；用这个镜像跟随已保存的档位。
 static IMAGE_QUALITY: AtomicU8 = AtomicU8::new(0);
 
@@ -201,8 +301,14 @@ pub struct Reading {
     pub clean_group_names: bool,
     /// 手动发送时在中文与英数字之间补空格。
     pub pangu_send: bool,
-    pub newest_stickers: bool,
-    pub preload_older: bool,
+    /// 本地贴图排序；旧配置的 `newest_stickers` 布尔值由自定义反序列化迁移。
+    #[serde(alias = "newest_stickers", deserialize_with = "read_sticker_sort")]
+    pub sticker_sort: StickerSort,
+    /// 表情面板布局：默认居中对话框，或停靠在窗口底部。
+    pub sticker_panel: StickerPanelLayout,
+    /// 历史分页/预加载策略；旧配置的 `preload_older` 布尔值由自定义反序列化迁移。
+    #[serde(alias = "preload_older", deserialize_with = "read_optimize_method")]
+    pub optimize_method: OptimizeMethod,
     /// 任务栏与托盘显示未读总数。
     pub show_unread_badge: bool,
     /// 发送文件时不做类型识别；界面用正向开关取反。
@@ -213,6 +319,18 @@ pub struct Reading {
     pub select_marks_read: bool,
     /// 发送图片的压图档位，默认原样发送。
     pub image_quality: ImageQuality,
+    /// 关闭超级表情：不解析也不渲染，按普通表情显示。默认开启超级表情。
+    pub disable_super_face: bool,
+    /// 切换会话时向 Bridge 拉取最近历史；默认保持一直自动拉取。
+    pub fetch_history_on_open: bool,
+    /// 登录完成后为最近一周有消息的会话自动拉取历史，默认关闭。
+    pub fetch_history_on_start: bool,
+    /// 静默拉取历史：不显示自动拉取的进度与结果提示，也不产生消息提醒。
+    pub silent_fetch_history: bool,
+    /// 点击聊天图片时交给系统默认查看器打开，不弹内置大图窗口。
+    pub system_image_viewer: bool,
+    /// 点击聊天视频时直接下载并交给系统默认播放器打开，不先弹视频预览。
+    pub system_video_player: bool,
 }
 
 impl Reading {
@@ -243,13 +361,20 @@ impl Default for Reading {
             sort_priority: false,
             clean_group_names: false,
             pangu_send: false,
-            newest_stickers: false,
-            preload_older: false,
+            sticker_sort: StickerSort::Default,
+            sticker_panel: StickerPanelLayout::Dialog,
+            optimize_method: OptimizeMethod::InfiniteLoading,
             show_unread_badge: false,
             disable_type_detection: false,
             hide_videos: false,
             select_marks_read: false,
             image_quality: ImageQuality::Original,
+            disable_super_face: false,
+            fetch_history_on_open: true,
+            fetch_history_on_start: false,
+            silent_fetch_history: false,
+            system_image_viewer: false,
+            system_video_player: false,
         }
     }
 }
@@ -329,12 +454,56 @@ pub struct Display {
     high_contrast: bool,
 }
 
+/// 对齐原版 Options 的八档缩放。旧文件里的 Small/Normal/Large 仍可按别名读入。
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum Zoom {
-    Small,
+pub enum Zoom {
+    #[serde(rename = "80")]
+    P80,
+    #[serde(rename = "90", alias = "Small")]
+    P90,
     #[default]
-    Normal,
-    Large,
+    #[serde(rename = "100", alias = "Normal")]
+    P100,
+    #[serde(rename = "110", alias = "Large")]
+    P110,
+    #[serde(rename = "125")]
+    P125,
+    #[serde(rename = "150")]
+    P150,
+    #[serde(rename = "175")]
+    P175,
+    #[serde(rename = "200")]
+    P200,
+}
+
+impl Zoom {
+    pub const ALL: [Self; 8] = [
+        Self::P80,
+        Self::P90,
+        Self::P100,
+        Self::P110,
+        Self::P125,
+        Self::P150,
+        Self::P175,
+        Self::P200,
+    ];
+
+    pub fn percent(self) -> u16 {
+        match self {
+            Self::P80 => 80,
+            Self::P90 => 90,
+            Self::P100 => 100,
+            Self::P110 => 110,
+            Self::P125 => 125,
+            Self::P150 => 150,
+            Self::P175 => 175,
+            Self::P200 => 200,
+        }
+    }
+
+    pub fn factor(self) -> f32 {
+        f32::from(self.percent()) / 100.0
+    }
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -420,11 +589,7 @@ impl Display {
                 TextScale::Fixed(f32::from(px.clamp(Font::MIN, Font::MAX)) / theme(false).font_size)
             }
         });
-        ui.set_zoom(match self.zoom {
-            Zoom::Small => 0.9,
-            Zoom::Normal => 1.0,
-            Zoom::Large => 1.1,
-        });
+        ui.set_zoom(self.zoom.factor());
     }
 }
 
@@ -472,8 +637,9 @@ impl Settings {
         p.hide_previews = self.hide_previews;
         p.hide_images = self.hide_images;
         p.hide_avatars = self.hide_avatars;
-        if let Some(bridge) = &chat.bridge {
+        if let Some(bridge) = &mut chat.bridge {
             bridge.avatars.set_enabled(!self.hide_avatars);
+            bridge.fetch_history_on_open = self.reading.fetch_history_on_open;
         }
         if !self.hide_rail {
             chat.groups.disable_chat_group = false;
@@ -490,8 +656,20 @@ impl Settings {
 
     /// 通知与分组计数共用 Reading 上的通知级别：普通会话必须达到门槛。
     /// Off/Direct/All、夜间与显式免打扰保持原语义，@ 不穿透免打扰。
+    /// 会话级通知模式与列表/群助手同一套谓词：屏蔽（3）永不提醒；仅提及（2）只在
+    /// 「全部」范围下认 @我 与未被静音统计的 @全体，普通消息不按普通未读弹提醒。
     fn allows_alert(&self, room: &Room, hour: u32) -> bool {
-        if room.muted || (self.quiet_nights && !(8..22).contains(&hour)) {
+        use crate::shell::assistant;
+        if assistant::blocked(room) || (self.quiet_nights && !(8..22).contains(&hour)) {
+            return false;
+        }
+        // 仅提及的群在 Bridge 里按优先级 1 落库，muted 必为真；先按通知模式判定，
+        // 「全部」范围下只认 @我 或未被静音统计的 @全体，不能被派生的免打扰标记提前挡掉。
+        if assistant::is_assistant(room) {
+            return matches!(self.alerts, Alerts::All)
+                && (room.at_me || (room.at_all && !self.reading.mute_all));
+        }
+        if room.muted {
             return false;
         }
         let reached = room.priority >= self.reading.notify_level;
@@ -503,11 +681,16 @@ impl Settings {
     }
 }
 
+/// 实时来信与系统通知共用同一道提醒门槛。
+pub fn alerts(chat: &Chat, index: usize, hour: u32) -> bool {
+    chat.rooms
+        .get(index)
+        .is_some_and(|room| Settings::current(chat).allows_alert(room, hour))
+}
+
 /// 仅实时来信触发，不从历史加载、未读计数或窗口重绘推断。
 pub fn incoming(chat: &mut Chat, index: usize) {
-    if let Some(room) = chat.rooms.get(index)
-        && Settings::current(chat).allows_alert(room, Local::now().hour())
-    {
+    if alerts(chat, index, Local::now().hour()) {
         chat.preferences.pending = chat.preferences.pending.saturating_add(1);
     }
 }
