@@ -95,6 +95,8 @@ impl cpui::App for App {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        // 签到按账号推进：放在这里与哪个窗口在绘制无关，隐藏全部窗口时随帧一起暂停。
+        crate::auto_sign::tick(chat);
         desktop::refresh(chat);
         chat.thumbnails.prune();
         if chat
@@ -132,6 +134,10 @@ impl cpui::App for App {
         }
         preferences::sync(ui, &mut self.chat);
         desktop::show(ui, &mut self.chat);
+        // 推进在 `update` 里做；这里只保证运行中的任务有帧可跑。
+        if self.chat.auto_sign.running {
+            ui.request_repaint_after(crate::auto_sign::REPAINT);
+        }
         if ui.window() == viewer::window() {
             viewer::show(ui, &mut self.chat);
             return;
