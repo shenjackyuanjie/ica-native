@@ -330,7 +330,7 @@ pub enum IcaCommand {
         /// 是否需要等待 ACK 并把结果回传 GUI。
         expect_ack: bool,
     },
-    /// 从当前 Bridge 查询收藏或闪传；只交付给发起操作的窗口，不进入诊断事件历史。
+    /// 向当前 Bridge 发起收藏（查询、新增、删除）或闪传（查询）请求；回执只交付给发起操作的窗口，不进入诊断事件历史。
     QueryResource {
         /// `favoritesRequest` 或 `flashTransferRequest`。
         event: &'static str,

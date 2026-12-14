@@ -1,7 +1,7 @@
-//! QQ 收藏与闪传的只读浏览。
+//! QQ 收藏与闪传的浏览，以及收藏的新增与删除。
 //!
-//! 查询只发给发起它的账号：换账号或关闭窗口时丢弃回执接收端，迟到的回包不会填进
-//! 新账号的列表。收藏正文与闪传目录只按纯文本显示，不执行 HTML、不打开外链、不下载。
+//! 查询与写操作都只发给发起它的账号：换账号或关闭窗口时丢弃回执接收端，迟到的回包不会填进
+//! 新账号的列表。收藏正文只按纯文本显示，不执行 HTML、不打开外链；闪传下载按用户选的目录落盘。
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -164,6 +164,110 @@ impl Favorite {
     }
 }
 
+/// 新建收藏可用的三种类型，与协议 `FavoriteInput.type` 一一对应。
+///
+/// 图片、语音、视频、文件与位置收藏由 QQ 客户端生成，`addFavorite` 只接受这三种。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DraftKind {
+    #[default]
+    Text,
+    Link,
+    Rich,
+}
+
+impl DraftKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Text => "文本",
+            Self::Link => "链接",
+            Self::Rich => "HTML 笔记",
+        }
+    }
+
+    /// 协议里的类型名。
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Link => "link",
+            Self::Rich => "rich",
+        }
+    }
+}
+
+/// 标题与摘要的字数上限，与 Electron 编辑器的输入限制一致。
+pub const TITLE_MAX: usize = 200;
+pub const BRIEF_MAX: usize = 500;
+/// 链接长度上限：挡住明显异常的输入，真正的合法性交给 URL 解析。
+const URL_MAX: usize = 2048;
+
+/// 新建收藏的表单草稿；按类型只提交对应字段，提交前做与 Electron 相同的校验。
+/// 草稿可比较：提交时留快照，回执只作用于仍是该快照的草稿。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FavoriteDraft {
+    pub kind: DraftKind,
+    pub title: String,
+    pub url: String,
+    pub text: String,
+    pub html: String,
+    pub brief: String,
+}
+
+impl FavoriteDraft {
+    /// 生成 `favoritesRequest {action:"add"}` 的完整请求体；校验不过给出可读原因。
+    pub fn request(&self) -> Result<Value, &'static str> {
+        let mut favorite = Map::new();
+        favorite.insert("type".into(), json!(self.kind.wire()));
+        favorite.insert("custom_group_id".into(), json!(0));
+        match self.kind {
+            DraftKind::Text => {
+                if self.text.trim().is_empty() {
+                    return Err("请输入正文");
+                }
+                favorite.insert("text".into(), json!(self.text));
+            }
+            DraftKind::Link => {
+                let url = self.url.trim();
+                if !web_url(url) {
+                    return Err("请输入有效的 HTTP 或 HTTPS 链接");
+                }
+                favorite.insert("url".into(), json!(url));
+            }
+            DraftKind::Rich => {
+                if self.html.trim().is_empty() {
+                    return Err("请输入 HTML 正文");
+                }
+                favorite.insert("html".into(), json!(self.html));
+            }
+        }
+        if self.kind != DraftKind::Text {
+            let title = self.title.trim();
+            let brief = self.brief.trim();
+            if title.chars().count() > TITLE_MAX {
+                return Err("标题过长，请控制在 200 字以内");
+            }
+            if brief.chars().count() > BRIEF_MAX {
+                return Err("摘要过长，请控制在 500 字以内");
+            }
+            favorite.insert("title".into(), json!(title));
+            favorite.insert("brief".into(), json!(brief));
+        }
+        Ok(json!({"action": "add", "favorite": Value::Object(favorite)}))
+    }
+}
+
+/// 与 Electron 的 `safeFavoriteUrl` 同一口径：只接受带主机名的 HTTP/HTTPS 链接，拒绝内嵌账号密码。
+fn web_url(value: &str) -> bool {
+    if value.is_empty() || value.len() > URL_MAX {
+        return false;
+    }
+    reqwest::Url::parse(value).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
+}
+
 #[derive(Default, Deserialize)]
 pub struct FavoritePage {
     /// 空收藏夹有时省略重复字段；按空页处理。
@@ -173,11 +277,14 @@ pub struct FavoritePage {
     pub result: Option<u32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Detail {
     pub collection: Favorite,
     #[serde(default)]
     pub content: Value,
+    /// HTML 笔记的源码正文；原样保存，不在客户端渲染。
+    #[serde(default)]
+    pub html: Option<String>,
 }
 
 impl Detail {
@@ -187,6 +294,14 @@ impl Detail {
             .pointer("/text_content/data")
             .and_then(Value::as_str)
             .filter(|text| !text.trim().is_empty())
+    }
+
+    /// HTML 笔记的源码；只作为纯文本展示与复制，不解析标签、不执行脚本。
+    pub fn html_source(&self) -> Option<&str> {
+        self.html
+            .as_deref()
+            .map(str::trim)
+            .filter(|html| !html.is_empty())
     }
 }
 
@@ -336,6 +451,36 @@ pub struct Pending {
     rx: oneshot::Receiver<Result<Value, String>>,
 }
 
+/// 在途的收藏写操作（新增或删除）。与读查询一样绑定发起时的账号：换号、断线即作废。
+pub struct MutationPending {
+    pub owner: Owner,
+    pub kind: MutationKind,
+    pub rx: oneshot::Receiver<Result<Value, String>>,
+}
+
+/// 写操作的类型；新增带着提交时的草稿快照，删除带着乐观摘除的快照。
+#[derive(Clone, Debug)]
+pub enum MutationKind {
+    /// `snapshot` 是提交那一刻的草稿：成功回执只在草稿仍是它时才收起表单。
+    Add { snapshot: FavoriteDraft },
+    Delete {
+        cid: String,
+        /// 装箱：快照含整条收藏与详情两份 JSON，避免枚举每个值都占那么大。
+        removed: Option<Box<RemovedFavorite>>,
+    },
+}
+
+/// 删除时从列表与详情里摘下的内容，用于失败回滚。
+#[derive(Clone, Debug)]
+pub struct RemovedFavorite {
+    /// 在原列表里的位置，回滚时按原位置放回。
+    pub index: usize,
+    pub item: Favorite,
+    pub detail: Option<Detail>,
+    /// 被删条目原本是否处于选中态；有值则回滚时一并恢复选中与详情。
+    pub selected: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Browser {
     owner: Option<Owner>,
@@ -359,6 +504,18 @@ pub struct Browser {
     pub downloads: Vec<FlashDownload>,
     /// 保存目录对话框的稳定键。
     pub next_download: u64,
+    /// 在途的收藏写操作；同一时刻只允许一个。
+    pub mutation: Option<MutationPending>,
+    /// 新建收藏表单：是否展开、草稿与校验提示。
+    pub composing: bool,
+    pub draft: FavoriteDraft,
+    pub form_error: Option<String>,
+    /// 删除确认是否展开（针对当前选中的条目）。
+    pub confirm_delete: bool,
+    /// 首页刷新完成后要选中的收藏编号（新建成功后）。
+    pending_select: Option<String>,
+    /// 下一次首页刷新时要恢复的状态提示（写操作的结果）。
+    pending_notice: Option<String>,
     pub error: Option<String>,
     pub note: Option<String>,
 }
@@ -380,6 +537,113 @@ impl Browser {
 
     pub fn pending(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// 是否有收藏写操作在途；在途期间禁用会改列表的操作。
+    pub fn mutating(&self) -> bool {
+        self.mutation.is_some()
+    }
+
+    /// 发起新增：记下账号与回执槽，Bridge 返回新收藏编号后再刷新列表。
+    pub fn begin_add(
+        &mut self,
+        owner: Owner,
+        rx: oneshot::Receiver<Result<Value, String>>,
+    ) -> Result<(), &'static str> {
+        if self.pending.is_some() || self.mutation.is_some() {
+            return Err("正在处理上一个请求，请稍候");
+        }
+        self.error = None;
+        self.form_error = None;
+        let snapshot = self.draft.clone();
+        self.mutation = Some(MutationPending {
+            owner,
+            kind: MutationKind::Add { snapshot },
+            rx,
+        });
+        Ok(())
+    }
+
+    /// 发起删除：先乐观摘下列表、详情与选中态；失败时按快照回滚。
+    pub fn begin_delete(
+        &mut self,
+        owner: Owner,
+        cid: &str,
+        rx: oneshot::Receiver<Result<Value, String>>,
+    ) -> Result<(), &'static str> {
+        if self.pending.is_some() || self.mutation.is_some() {
+            return Err("正在处理上一个请求，请稍候");
+        }
+        let Some(index) = self.favorites.iter().position(|item| item.cid == cid) else {
+            return Err("该收藏已不在列表中，请刷新后重试");
+        };
+        let item = self.favorites.remove(index);
+        let was_selected = self.selected.as_deref() == Some(cid);
+        let removed = RemovedFavorite {
+            index,
+            item,
+            detail: if was_selected {
+                self.detail.take()
+            } else {
+                None
+            },
+            selected: if was_selected {
+                self.selected.take()
+            } else {
+                None
+            },
+        };
+        self.confirm_delete = false;
+        self.error = None;
+        self.mutation = Some(MutationPending {
+            owner,
+            kind: MutationKind::Delete {
+                cid: cid.to_owned(),
+                removed: Some(Box::new(removed)),
+            },
+            rx,
+        });
+        Ok(())
+    }
+
+    /// 写操作没能提交（离线、命令通道关闭等）：删除回滚、保留草稿，并给出原因。
+    pub fn reject_mutation(&mut self, error: &str) {
+        let Some(pending) = self.mutation.take() else {
+            return;
+        };
+        match pending.kind {
+            MutationKind::Add { .. } => self.form_error = Some(error.to_owned()),
+            MutationKind::Delete { removed, .. } => {
+                if let Some(removed) = removed {
+                    self.restore(*removed);
+                }
+                self.error = Some(error.to_owned());
+            }
+        }
+    }
+
+    /// 打开新建表单：从空草稿开始。
+    pub fn open_composer(&mut self) {
+        self.composing = true;
+        self.form_error = None;
+        self.draft = FavoriteDraft::default();
+    }
+
+    /// 放弃草稿并收起表单；不改在途写操作，其回执会因草稿快照不一致而不动新内容。
+    pub fn discard_draft(&mut self) {
+        self.composing = false;
+        self.form_error = None;
+        self.draft = FavoriteDraft::default();
+    }
+
+    /// 把乐观摘除的条目按原位置放回，并恢复它原本的选中与详情。
+    fn restore(&mut self, removed: RemovedFavorite) {
+        let index = removed.index.min(self.favorites.len());
+        self.favorites.insert(index, removed.item);
+        if let Some(selected) = removed.selected {
+            self.selected = Some(selected);
+            self.detail = removed.detail;
+        }
     }
 
     /// 已加载条目里命中当前关键词与类型筛选的部分；不改变分页游标。
@@ -446,11 +710,21 @@ impl Browser {
 
     pub fn fail(&mut self, error: &'static str) {
         self.pending = None;
+        // 写操作后的刷新没能发出：紧跟着的创建/删除提示也不再适用。
+        self.pending_notice = None;
+        self.pending_select = None;
         self.error = Some(error.to_owned());
     }
 
-    /// 每帧轮询一次；返回后续查询表示需要继续发送（闪传先 resolve 再列目录）。
+    /// 每帧轮询一次；返回后续查询表示需要继续发送（闪传先 resolve 再列目录，写操作完成后刷新首页）。
     pub fn poll(&mut self) -> Option<Query> {
+        if let Some(next) = self.poll_read() {
+            return Some(next);
+        }
+        self.poll_mutation()
+    }
+
+    fn poll_read(&mut self) -> Option<Query> {
         let mut pending = self.pending.take()?;
         let result = match pending.rx.try_recv() {
             Ok(result) => result,
@@ -478,12 +752,99 @@ impl Browser {
         }
     }
 
+    /// 处理在途写操作的回执：成功就发首页刷新查询，失败则回滚删除或保留草稿并说明原因。
+    fn poll_mutation(&mut self) -> Option<Query> {
+        let mut pending = self.mutation.take()?;
+        let result = match pending.rx.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => {
+                self.mutation = Some(pending);
+                return None;
+            }
+            Err(TryRecvError::Closed) => Err("命令通道已关闭，收藏操作未完成".to_owned()),
+        };
+        // 登录代际已变：旧账号的写回执不能落到新账号的列表上。
+        if self.owner != Some(pending.owner) {
+            self.error = Some("账号已变更，收藏操作结果已丢弃，请重新读取列表".to_owned());
+            return None;
+        }
+        match pending.kind {
+            MutationKind::Add { snapshot } => match result {
+                Ok(value) => {
+                    self.error = None;
+                    self.form_error = None;
+                    // 回执只作用于提交时的草稿：期间用户改过文字或取消后重写了新草稿，就保留他们的内容。
+                    if self.draft == snapshot {
+                        self.composing = false;
+                        self.draft = FavoriteDraft::default();
+                    }
+                    self.pending_select = created_cid(&value);
+                    self.pending_notice = Some("已创建收藏".to_owned());
+                    Some(Query::Favorites(0))
+                }
+                Err(error) => {
+                    if self.composing && self.draft == snapshot {
+                        // 草稿仍是提交出去的那份：就在表单里显示原因，方便直接改完重试。
+                        self.form_error = Some(error);
+                    } else {
+                        // 表单已收起或草稿已改：原因不能藏在看不到的表单里，改在列表上方提示。
+                        self.form_error = None;
+                        self.error = Some(format!("上一份收藏草稿提交失败：{error}"));
+                    }
+                    None
+                }
+            },
+            MutationKind::Delete { cid, removed } => {
+                let receipt = match result {
+                    Ok(value) => delete_receipt(&value, &cid),
+                    Err(error) => {
+                        DeleteReceipt::Refused(format!("{error}，已恢复列表，可刷新核对"))
+                    }
+                };
+                match receipt {
+                    DeleteReceipt::Confirmed => {
+                        self.error = None;
+                        self.note = None;
+                        self.pending_notice = Some("已删除收藏".to_owned());
+                        Some(Query::Favorites(0))
+                    }
+                    DeleteReceipt::Refused(error) => {
+                        if let Some(removed) = removed {
+                            self.restore(*removed);
+                        }
+                        self.error = Some(error);
+                        None
+                    }
+                    DeleteReceipt::Unconfirmed => {
+                        // 回执没给出可核对的结果：先恢复列表不误删，再刷新首页以服务端为准。
+                        if let Some(removed) = removed {
+                            self.restore(*removed);
+                        }
+                        self.error = None;
+                        self.pending_notice =
+                            Some("Bridge 未给出明确的删除结果，已恢复列表并刷新核对".to_owned());
+                        Some(Query::Favorites(0))
+                    }
+                }
+            }
+        }
+    }
+
     fn accept(&mut self, query: Query, value: Value) -> Result<Option<Query>, &'static str> {
         match query {
             Query::Favorites(offset) => {
                 let page = serde_json::from_value::<FavoritePage>(value)
                     .map_err(|_| "收藏列表格式无效")?;
                 self.apply_page(offset, page);
+                // 新建成功后刷新到首页，新条目在列表里就自动选中并读详情。
+                if offset == 0
+                    && let Some(cid) = self.pending_select.take()
+                {
+                    if self.favorites.iter().any(|item| item.cid == cid) {
+                        return Ok(Some(Query::Detail(cid)));
+                    }
+                    self.note = Some("已创建收藏；它不在第一页，可点“加载更多”查找".to_owned());
+                }
             }
             Query::Detail(cid) => {
                 let detail =
@@ -491,6 +852,7 @@ impl Browser {
                 if detail.collection.cid != cid || !detail.collection.visible() {
                     return Err("该收藏已不可用，请刷新列表");
                 }
+                self.confirm_delete = false;
                 self.selected = Some(cid);
                 self.detail = Some(detail);
             }
@@ -531,8 +893,10 @@ impl Browser {
             self.favorites.clear();
             self.detail = None;
             self.selected = None;
+            self.confirm_delete = false;
             self.last_page_ids.clear();
-            self.note = None;
+            // 写操作后的首页刷新带着结果提示回来；普通刷新时这里是空的，仍会清掉旧提示。
+            self.note = self.pending_notice.take();
         }
         let len = page.collection_list.len();
         let ids: Vec<String> = page
@@ -565,5 +929,57 @@ impl Browser {
         if self.owner.is_some_and(|owner| owner.account == account) {
             *self = Self::default();
         }
+    }
+}
+
+/// 新增回包的收藏编号：可能是字符串、数字，或包在 `collection` 里；取不到就只刷新列表不选中。
+fn created_cid(value: &Value) -> Option<String> {
+    let cid = value
+        .get("cid")
+        .or_else(|| value.pointer("/collection/cid"))?;
+    match cid {
+        Value::String(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+/// 删除回执的三种结论。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeleteReceipt {
+    /// `results` 里该 cid 的 `result == 0`，服务端明确删除成功。
+    Confirmed,
+    /// 服务端或通道明确报告失败，附带可读原因。
+    Refused(String),
+    /// 网关说 ok 但给不出可核对的结果（缺 data、缺 results 或没有该 cid）：不能当成已删除。
+    Unconfirmed,
+}
+
+/// 解析删除回执：只有逐条结果里该 cid 的 `result == 0` 才算确认；
+/// 缺 `data`/`results` 或找不到该 cid 一律视为未确认，由调用方恢复列表并刷新核对。
+pub fn delete_receipt(value: &Value, cid: &str) -> DeleteReceipt {
+    let Some(results) = value.get("results").and_then(Value::as_array) else {
+        return DeleteReceipt::Unconfirmed;
+    };
+    let Some(entry) = results
+        .iter()
+        .find(|entry| entry.get("id").is_some_and(|id| id_matches(id, cid)))
+    else {
+        return DeleteReceipt::Unconfirmed;
+    };
+    match entry.get("result").and_then(Value::as_i64) {
+        Some(0) => DeleteReceipt::Confirmed,
+        Some(code) => {
+            DeleteReceipt::Refused(format!("收藏删除未成功（结果码 {code}），已恢复列表"))
+        }
+        None => DeleteReceipt::Unconfirmed,
+    }
+}
+
+fn id_matches(id: &Value, cid: &str) -> bool {
+    match id {
+        Value::String(text) => text == cid,
+        Value::Number(number) => number.to_string() == cid,
+        _ => false,
     }
 }

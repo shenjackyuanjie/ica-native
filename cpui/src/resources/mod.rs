@@ -16,7 +16,7 @@ use crate::model::Chat;
 use crate::resources::browse::{Browser, FlashTarget, Owner, Query};
 use crate::resources::requests::Requests;
 use cpui::{AppControl, FileDialog, FileDialogOutcome, Ui};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
@@ -57,6 +57,10 @@ pub enum Action {
         files: Vec<Value>,
         prefix: String,
     },
+    /// 提交新建收藏表单。
+    FavoriteAdd,
+    /// 用户已确认，删除当前选中的收藏。
+    FavoriteDelete,
 }
 
 /// 等用户选目录的一次闪传下载。
@@ -287,7 +291,7 @@ fn poll(ui: &mut Ui<'_>, chat: &mut Chat, actions: &mut Vec<Action>) {
     let browser = &mut chat.resources.browse;
     if let Some(next) = browser.poll() {
         actions.push(Action::Query(next));
-    } else if browser.pending() {
+    } else if browser.pending() || browser.mutating() {
         ui.request_repaint_after(Duration::from_millis(120));
     }
 }
@@ -329,7 +333,99 @@ fn run(ui: &mut Ui<'_>, chat: &mut Chat, action: Action) {
         }
         Action::Query(query) => send_query(ui, chat, query),
         Action::Flash { files, prefix } => begin_flash(ui, chat, files, prefix),
+        Action::FavoriteAdd => {
+            if submit_favorite_add(chat) {
+                ui.request_repaint_after(Duration::from_millis(120));
+            }
+        }
+        Action::FavoriteDelete => {
+            if submit_favorite_delete(chat) {
+                ui.request_repaint_after(Duration::from_millis(120));
+            }
+        }
     }
+}
+
+/// 提交新建收藏：本地校验 → 记下发起账号与回执槽 → 发 `favoritesRequest add`。
+/// 返回是否已派发；表单错误留在 `form_error` 里由编辑器就地显示，草稿不清空。
+fn submit_favorite_add(chat: &mut Chat) -> bool {
+    if chat.bridge.is_none() {
+        chat.resources.browse.form_error = Some("离线演示不连接 Bridge，无法创建收藏".into());
+        return false;
+    }
+    let request = match chat.resources.browse.draft.request() {
+        Ok(request) => request,
+        Err(error) => {
+            chat.resources.browse.form_error = Some(error.to_owned());
+            return false;
+        }
+    };
+    let Some(owner) = current_owner(chat) else {
+        chat.resources.browse.form_error = Some("请先打开一个已连接的账号".into());
+        return false;
+    };
+    let (result_tx, rx) = oneshot::channel();
+    if let Err(error) = chat.resources.browse.begin_add(owner, rx) {
+        chat.resources.browse.form_error = Some(error.to_owned());
+        return false;
+    }
+    if chat
+        .dispatch_account(
+            owner.account,
+            IcaCommand::QueryResource {
+                event: "favoritesRequest",
+                request,
+                result_tx,
+            },
+        )
+        .is_err()
+    {
+        chat.resources
+            .browse
+            .reject_mutation("命令通道已关闭，收藏未提交");
+        return false;
+    }
+    true
+}
+
+/// 删除当前选中的收藏：先乐观摘除，回执失败时按快照回滚（见 `Browser::poll_mutation`）。
+fn submit_favorite_delete(chat: &mut Chat) -> bool {
+    if chat.bridge.is_none() {
+        chat.resources.browse.error = Some("离线演示不连接 Bridge，无法删除收藏".into());
+        return false;
+    }
+    let Some(cid) = chat.resources.browse.selected.clone() else {
+        chat.resources.browse.error = Some("请先选择一条收藏".into());
+        return false;
+    };
+    let Some(owner) = current_owner(chat) else {
+        chat.resources.browse.error = Some("请先打开一个已连接的账号".into());
+        return false;
+    };
+    let (result_tx, rx) = oneshot::channel();
+    if let Err(error) = chat.resources.browse.begin_delete(owner, &cid, rx) {
+        chat.resources.browse.error = Some(error.to_owned());
+        return false;
+    }
+    // 与 Electron 一致：批量删除按数组发送，回执里逐条给出结果码。
+    let request = json!({"action": "delete", "cid": [cid]});
+    if chat
+        .dispatch_account(
+            owner.account,
+            IcaCommand::QueryResource {
+                event: "favoritesRequest",
+                request,
+                result_tx,
+            },
+        )
+        .is_err()
+    {
+        chat.resources
+            .browse
+            .reject_mutation("命令通道已关闭，收藏未提交删除");
+        return false;
+    }
+    true
 }
 
 /// 闪传下载第一步：确认在线、拿到文件集 ID，再弹保存目录。
