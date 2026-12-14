@@ -4,6 +4,8 @@ mod about;
 mod chat;
 mod display;
 mod general;
+#[cfg(test)]
+mod tests;
 
 use crate::preferences::{Chat, DIALOG, Density, DisplayUi, Font, FontUi, Settings, SettingsExt};
 use cpui::{IconName, Key, Options, Shortcut, Ui, Window};
@@ -52,15 +54,21 @@ pub struct Editor {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
     Keep,
+    Apply,
     Save,
     Cancel,
 }
 
-/// 保存草稿到当前模式，并结束编辑。
-pub fn commit(ui: &mut Ui<'_>, chat: &mut Chat, settings: Settings) {
+/// 把草稿应用到运行态并写入当前模式的配置，不结束编辑。
+fn apply(ui: &mut Ui<'_>, chat: &mut Chat, settings: Settings) {
     settings.apply(chat);
     settings.display.apply(ui);
     chat.preferences.store.save(ui, settings);
+}
+
+/// 保存草稿到当前模式，并结束编辑。
+pub fn commit(ui: &mut Ui<'_>, chat: &mut Chat, settings: Settings) {
+    apply(ui, chat, settings);
     chat.preferences.editor = None;
 }
 
@@ -73,6 +81,12 @@ pub fn rollback(ui: &mut Ui<'_>, chat: &mut Chat) {
 /// 落定页面选择；返回是否已结束编辑。
 fn settle(ui: &mut Ui<'_>, chat: &mut Chat, choice: Choice) -> bool {
     match choice {
+        Choice::Apply => {
+            if let Some(settings) = chat.preferences.editor.as_ref().map(|e| e.draft.clone()) {
+                apply(ui, chat, settings);
+            }
+            false
+        }
         Choice::Save => {
             if let Some(settings) = chat.preferences.editor.as_ref().map(|e| e.draft.clone()) {
                 commit(ui, chat, settings);
@@ -261,6 +275,9 @@ impl Editor {
                 if ui.button(tr.preferences_cancel).ghost().clicked() {
                     return Choice::Cancel;
                 }
+                if ui.button(tr.preferences_apply).clicked() {
+                    return Choice::Apply;
+                }
                 if ui.button(tr.preferences_done).primary().clicked() {
                     return Choice::Save;
                 }
@@ -307,6 +324,17 @@ impl Editor {
     }
 
     fn toggle(ui: &mut Ui<'_>, on: &mut bool, label: &str, hint: Option<&str>) {
+        Self::toggle_with(ui, on, label, hint, |_| {});
+    }
+
+    /// 一行开关：标签与说明在左，开关在右；可在开关左侧附带下拉框、数字框等控件。
+    fn toggle_with(
+        ui: &mut Ui<'_>,
+        on: &mut bool,
+        label: &str,
+        hint: Option<&str>,
+        controls: impl FnOnce(&mut Ui<'_>),
+    ) {
         let ((), row) = ui
             .row()
             .w_fill()
@@ -319,6 +347,7 @@ impl Editor {
                         ui.text(hint).text_sm().muted();
                     }
                 });
+                controls(ui);
                 ui.switch(on, "").aria_label(label);
             });
         if row.hovered() {

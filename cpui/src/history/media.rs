@@ -1,5 +1,9 @@
 //! 列表只为进入视口的图片请求和解码；限制解码尺寸和常驻缩略图的数量。
 
+#[cfg(test)]
+#[path = "tests/media.rs"]
+mod tests;
+
 use crate::media::{Quality, Request, Thumbnails};
 use cpui::{Bitmap, ClipboardImage, CursorIcon, IconName, Response, Ui};
 use image::DynamicImage;
@@ -55,9 +59,9 @@ impl Photo<'_> {
                             let image = pic.display_bytes().and_then(|b| {
                                 self.viewer.frame(ui, b).or_else(|| self.images.get(b))
                             });
-                            // 远程图片与占位尺寸相同。自动加载、点按、失败和重试都不改变行高。
+                            // 占位阶段保持固定槽位，避免加载抖动；单图一旦有可显示的 bitmap，
+                            // 无论本地、远程预览还是原图，都按真实宽高比收进宽度与 240 高上限。
                             let (w, h) = if count == 1
-                                && pic.remote.is_none()
                                 && let Some(img) = &image
                             {
                                 fitted(img, cell, 240.0)

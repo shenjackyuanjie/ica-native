@@ -77,3 +77,8 @@ wgpu = { version = "30.0", default-features = false, features = ["gles", "vulkan
 
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "30.0", default-features = false, features = ["metal"] }
+
+# 使用仓库内 vendored 的 cpui 0.3.0，补充焦点输入框光标闪烁补丁；
+# cpui-test 等传递依赖也解析到同一份 path crate。
+[patch.crates-io]
+cpui = { path = "vendor/cpui" }

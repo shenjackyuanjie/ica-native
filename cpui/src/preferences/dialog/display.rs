@@ -106,21 +106,21 @@ impl Editor {
         Self::theme(ui, d);
         let narrow = ui.available_width() < 24.0 * ui.theme().font_size;
         let mut px = Font::pixels(ui);
-        ui.row().w_fill().items_center().gap(8).children(|ui| {
-            ui.text(tr.preferences_reading).font_semibold();
-            ui.spacer();
-            let mut system = d.font == Font::System;
-            if ui.switch(&mut system, tr.preferences_system).changed() {
-                d.font = if system {
-                    Font::System
-                } else {
-                    Font::Pixels(px)
-                };
-            }
+        ui.text(tr.preferences_reading).font_semibold();
+        let mut system = d.font == Font::System;
+        let was_system = system;
+        Self::toggle_with(ui, &mut system, tr.preferences_system, None, |ui| {
             if !narrow {
                 Self::font_input(ui, &mut d.font, px);
             }
         });
+        if system != was_system {
+            d.font = if system {
+                Font::System
+            } else {
+                Font::Pixels(px)
+            };
+        }
         if narrow {
             Self::font_input(ui, &mut d.font, px);
         }
