@@ -15,6 +15,14 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        let mut fixture = Self::deferred();
+        for account in [1, 2] {
+            fixture.connect_with(account, sample_rooms());
+        }
+        fixture
+    }
+
+    fn deferred() -> Self {
         let (tx, wake) = signal::channel();
         let mut bridge = Bridge::new(Arc::new(move || {
             let _ = tx.send(());
@@ -52,28 +60,21 @@ impl Fixture {
             .unwrap()
             .label
             .clone_from(&second_config.label);
-        let mut fixture = Self {
+        Self {
             chat: Chat::new(Some(bridge)),
             wake,
             first,
             second,
-        };
-        for account in [1, 2] {
-            fixture.emit(
-                account,
-                "onlineData",
-                json!([{"uin":account,"online":true}]),
-            );
-            fixture.emit(
-                account,
-                "setAllRooms",
-                json!([[{
-                    "roomId":-7,"roomName":"示例群","index":0,"unreadCount":0,
-                    "priority":1,"utime":1,"lastMessage":{}
-                }]]),
-            );
         }
-        fixture
+    }
+
+    fn connect_with(&mut self, account: usize, rooms: Value) {
+        self.emit(
+            account,
+            "onlineData",
+            json!([{"uin":account,"online":true}]),
+        );
+        self.emit(account, "setAllRooms", json!([rooms]));
     }
 
     fn emit(&mut self, account: usize, name: &str, data: Value) -> bool {
@@ -93,6 +94,64 @@ impl Fixture {
             &mut chat.groups,
         )
     }
+}
+
+fn sample_rooms() -> Value {
+    json!([{
+        "roomId":-7,"roomName":"示例群","index":0,"unreadCount":0,
+        "priority":1,"utime":1,"lastMessage":{}
+    }])
+}
+
+#[test]
+fn startup_opens_first_configured_account_even_if_later_account_connects_first() {
+    let mut fixture = Fixture::deferred();
+    fixture.connect_with(2, sample_rooms());
+    assert_eq!(fixture.chat.rooms[fixture.chat.selected].account, 2);
+    fixture.connect_with(1, sample_rooms());
+    let selected = &fixture.chat.rooms[fixture.chat.selected];
+    assert_eq!(
+        selected.account, 1,
+        "首选账号后到也应切回第一个配置的 Bridge"
+    );
+    assert_eq!(selected.remote_id, -7);
+}
+
+#[test]
+fn startup_override_yields_to_user_selection_before_first_account_arrives() {
+    let mut fixture = Fixture::deferred();
+    fixture.connect_with(
+        2,
+        json!([
+            {"roomId":-7,"roomName":"示例群","index":0,"unreadCount":0,"priority":1,"utime":1,"lastMessage":{}},
+            {"roomId":-8,"roomName":"另一个群","index":1,"unreadCount":0,"priority":1,"utime":2,"lastMessage":{}}
+        ]),
+    );
+    let auto = fixture.chat.selected;
+    assert_eq!(
+        (
+            fixture.chat.rooms[auto].account,
+            fixture.chat.rooms[auto].remote_id
+        ),
+        (2, -8),
+        "账号 2 先到时应临时选中它排序后的首个会话"
+    );
+    let other = fixture
+        .chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 2 && room.remote_id == -7)
+        .expect("账号 2 的另一个房间应存在");
+    // 模拟用户 A→B→A 来回点击：显式选择入口必须结束启动待定，不能靠房间 ID 猜测。
+    fixture.chat.select(other);
+    fixture.chat.select(auto);
+    fixture.connect_with(1, sample_rooms());
+    let selected = &fixture.chat.rooms[fixture.chat.selected];
+    assert_eq!(
+        (selected.account, selected.remote_id),
+        (2, -8),
+        "用户已主动切换后，迟到的首选账号不应抢占选择"
+    );
 }
 
 #[test]

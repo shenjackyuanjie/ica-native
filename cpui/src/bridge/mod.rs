@@ -71,6 +71,8 @@ pub struct Bridge {
     next_room: i64,
     next_message: u64,
     next_request: u64,
+    /// 首选账号尚未加载时自动选中的临时房间；用户手动切走后清空，避免后续抢占选择。
+    startup_selection: Option<i64>,
     media_changed: bool,
     loader: Loader,
     pub refresh_windows: bool,
@@ -197,6 +199,7 @@ impl Bridge {
             next_room: 0,
             next_message: 0,
             next_request: 0,
+            startup_selection: None,
             media_changed: false,
             loader: Loader::default(),
             refresh_windows: false,
@@ -346,6 +349,11 @@ impl Bridge {
     /// Noticer 当前运行状态；用于界面状态行与测试观察。
     pub fn noticer_status(&self) -> crate::bridge::noticer::NoticerStatus {
         self.noticer.status()
+    }
+
+    /// 用户主动切换或整理会话后，启动阶段不再用首选账号覆盖当前选择。
+    pub fn end_startup_selection(&mut self) {
+        self.startup_selection = None;
     }
 
     /// 测试专用：在模拟 Bridge 的 runtime 上按给定配置启动进程内 Noticer。

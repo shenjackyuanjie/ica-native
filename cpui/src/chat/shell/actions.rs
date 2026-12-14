@@ -703,6 +703,7 @@ pub fn confirm_remove(ui: &mut Ui<'_>, chat: &mut Chat) {
         return;
     }
     let active = chat.room().id;
+    chat.end_startup_selection();
     chat.rooms.remove(index);
     if active == key.1 {
         chat.selected = chat

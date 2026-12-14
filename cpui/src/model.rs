@@ -358,6 +358,7 @@ impl Chat {
         if index >= self.rooms.len() {
             return;
         }
+        self.end_startup_selection();
         let changed = self.selected != index;
         if changed {
             // 切走前先把原会话未落盘的草稿写完，切到新会话再读回它的落盘草稿。
@@ -378,6 +379,13 @@ impl Chat {
         // 选中即已读：边界已在上面记录，这里只把本地与远端未读推进到当前消息。
         if self.preferences.committed_reading().select_marks_read {
             let _ = crate::chat::shell::mark_read(self, index);
+        }
+    }
+
+    /// 用户主动操作会话列表后，不再让启动首选账号在后台覆盖当前选择。
+    pub fn end_startup_selection(&mut self) {
+        if let Some(bridge) = &mut self.bridge {
+            bridge.end_startup_selection();
         }
     }
 

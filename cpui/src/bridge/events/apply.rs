@@ -376,27 +376,68 @@ impl Bridge {
         selected_account: Option<usize>,
         status: &mut String,
     ) {
+        // 启动默认落在配置顺序中的第一个启用 Bridge（最小编号账号），
+        // 而不是先回话的那个连接；用户主动切走后由入口显式结束启动待定状态。
+        let preferred_account = self.sessions.keys().copied().min().unwrap_or(0);
+        let initial_pending =
+            selected_id.is_none() || selected_id == Some(0) || self.startup_selection.is_some();
         if rooms.len() > 1 {
             rooms.retain(|r| r.account != 0);
         }
         if rooms.is_empty() {
             rooms.push(Room::default());
         }
-        *selected = rooms
-            .iter()
-            .position(|r| Some(r.id) == selected_id)
-            .or_else(|| {
-                rooms
+        let startup_choose = initial_pending && preferred_account != 0;
+        if startup_choose {
+            let preferred_room = rooms
+                .iter()
+                .position(|r| r.account == preferred_account && !r.hidden)
+                .or_else(|| rooms.iter().position(|r| r.account == preferred_account));
+            if let Some(index) = preferred_room {
+                *selected = index;
+                self.startup_selection = None;
+            } else if let Some(index) = self
+                .startup_selection
+                .and_then(|auto_id| rooms.iter().position(|r| r.id == auto_id && !r.hidden))
+            {
+                // 临时账号的同一自动选中会话保持稳定，不因无关刷新跳到别的房间。
+                *selected = index;
+            } else if let Some(account) = rooms
+                .iter()
+                .filter(|r| r.account != 0)
+                .map(|r| r.account)
+                .min()
+            {
+                // 首选账号还在连接时先展示最小可用账号，等首选账号房间到达再切回。
+                *selected = rooms
                     .iter()
-                    .position(|r| Some(r.account) == selected_account && !r.hidden)
-            })
-            .or_else(|| {
-                rooms
-                    .iter()
-                    .position(|r| Some(r.account) == selected_account)
-            })
-            .unwrap_or(0);
-        if selected_account.is_some_and(|a| a != 0 && a != rooms[*selected].account) {
+                    .position(|r| r.account == account && !r.hidden)
+                    .or_else(|| rooms.iter().position(|r| r.account == account))
+                    .unwrap_or(0);
+                self.startup_selection = Some(rooms[*selected].id);
+            } else {
+                *selected = 0;
+                self.startup_selection = None;
+            }
+        } else {
+            *selected = rooms
+                .iter()
+                .position(|r| Some(r.id) == selected_id)
+                .or_else(|| {
+                    rooms
+                        .iter()
+                        .position(|r| Some(r.account) == selected_account && !r.hidden)
+                })
+                .or_else(|| {
+                    rooms
+                        .iter()
+                        .position(|r| Some(r.account) == selected_account)
+                })
+                .unwrap_or(0);
+        }
+        if !startup_choose
+            && selected_account.is_some_and(|a| a != 0 && a != rooms[*selected].account)
+        {
             *status = "原会话已不在列表，已切换账号，请确认发送目标".into();
         }
         let current = &mut rooms[*selected];
