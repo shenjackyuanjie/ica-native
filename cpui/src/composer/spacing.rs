@@ -87,6 +87,7 @@ fn url_spans(text: &str) -> Vec<Range<usize>> {
 pub fn spaced<'a>(text: &'a str, mentions: &[Mention]) -> Cow<'a, str> {
     let mut keep = url_spans(text);
     keep.extend(face_spans(text));
+    keep.extend(crate::superface::spans(text));
     keep.extend(mention_spans(text, mentions));
     pangu_skipping(text, &keep)
 }

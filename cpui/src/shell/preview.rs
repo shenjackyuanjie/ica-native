@@ -23,9 +23,13 @@ pub fn time(message: Option<&Message>, activity: i64) -> Option<Cow<'_, str>> {
     Some(Cow::Owned(local.format("%H:%M").to_string()))
 }
 
-/// 解码标记并截断成单行。
+/// 解码标记并截断成单行；整条超级表情先换成 `[表情名]`，其余仍按正文规则解码 `<IcaAt>` 等标记。
 pub fn excerpt(text: &str) -> String {
-    readable(text)
+    let decoded = match crate::superface::summary(text) {
+        Cow::Owned(summary) => summary,
+        Cow::Borrowed(raw) => readable(raw).into_owned(),
+    };
+    decoded
         .trim_start()
         .chars()
         .take(PREVIEW_CHARS)
