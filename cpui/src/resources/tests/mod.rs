@@ -483,3 +483,449 @@ fn flash_enqueue_refuses_a_target_from_another_account() {
         Err("账号已变更，闪传下载已取消")
     );
 }
+fn favorite_page(items: &[(&str, u32, &str)]) -> browse::FavoritePage {
+    browse::FavoritePage {
+        collection_list: items
+            .iter()
+            .map(|(cid, kind, brief)| browse::Favorite {
+                cid: (*cid).into(),
+                status: Some(1),
+                kind: Some(*kind),
+                summary: json!({"text_summary": {"brief": brief}}),
+                ..Default::default()
+            })
+            .collect(),
+        total_count: Some(items.len()),
+        result: None,
+    }
+}
+
+fn favorite_detail(cid: &str, text: &str) -> browse::Detail {
+    serde_json::from_value(json!({
+        "collection": {"cid": cid, "status": 1, "type": 1},
+        "content": {"text_content": {"data": text}}
+    }))
+    .expect("详情形状有效")
+}
+
+#[test]
+fn favorite_draft_validates_and_builds_add_payloads() {
+    let mut text = browse::FavoriteDraft {
+        kind: browse::DraftKind::Text,
+        text: "   ".into(),
+        title: "文本收藏不带标题".into(),
+        ..Default::default()
+    };
+    assert_eq!(text.request(), Err("请输入正文"));
+    text.text = "旅行清单".into();
+    assert_eq!(
+        text.request().expect("文本收藏可提交"),
+        json!({"action": "add", "favorite": {"type": "text", "text": "旅行清单", "custom_group_id": 0}})
+    );
+
+    // 链接只接受 http/https 且不带内嵌账号密码，与 Electron 的 safeFavoriteUrl 同口径。
+    let mut link = browse::FavoriteDraft {
+        kind: browse::DraftKind::Link,
+        ..Default::default()
+    };
+    for bad in [
+        "",
+        "example.com/post",
+        "ftp://example.com/post",
+        "javascript:alert(1)",
+        "https://user:secret@example.com/post",
+    ] {
+        link.url = bad.into();
+        assert_eq!(
+            link.request(),
+            Err("请输入有效的 HTTP 或 HTTPS 链接"),
+            "{bad}"
+        );
+    }
+    link.url = "  https://example.com/post  ".into();
+    link.title = " 一篇文章 ".into();
+    link.brief = " 摘要 ".into();
+    assert_eq!(
+        link.request().expect("链接收藏可提交"),
+        json!({"action": "add", "favorite": {
+            "type": "link", "url": "https://example.com/post",
+            "title": "一篇文章", "brief": "摘要", "custom_group_id": 0
+        }})
+    );
+    link.title = "长".repeat(browse::TITLE_MAX + 1);
+    assert_eq!(link.request(), Err("标题过长，请控制在 200 字以内"));
+
+    // HTML 笔记：空正文拒绝，提交 html/title/brief。
+    let mut rich = browse::FavoriteDraft {
+        kind: browse::DraftKind::Rich,
+        title: "  笔记  ".into(),
+        html: "  \n\t ".into(),
+        ..Default::default()
+    };
+    assert_eq!(rich.request(), Err("请输入 HTML 正文"));
+    rich.html = "<p>笔记</p>".into();
+    rich.brief = "b".into();
+    assert_eq!(
+        rich.request().expect("HTML 笔记可提交"),
+        json!({"action": "add", "favorite": {
+            "type": "rich", "html": "<p>笔记</p>",
+            "title": "笔记", "brief": "b", "custom_group_id": 0
+        }})
+    );
+}
+
+#[test]
+fn favorite_delete_rolls_back_on_failed_receipt_and_refreshes_on_success() {
+    let owner = Owner {
+        account: 1,
+        uin: 101,
+    };
+    let mut browser = Browser::default();
+    browser.rebind(Some(owner));
+    browser.apply_page(
+        0,
+        favorite_page(&[("c1", 1, "一"), ("c2", 1, "二"), ("c3", 1, "三")]),
+    );
+    browser.selected = Some("c2".into());
+    browser.detail = Some(favorite_detail("c2", "二"));
+    let ids = |browser: &Browser| -> Vec<String> {
+        browser
+            .favorites
+            .iter()
+            .map(|item| item.cid.clone())
+            .collect()
+    };
+
+    // 失败回执：乐观摘除的内容按原位置放回，选中与详情一并恢复。
+    let (tx, rx) = oneshot::channel();
+    browser.begin_delete(owner, "c2", rx).expect("可发起删除");
+    assert_eq!(ids(&browser), ["c1", "c3"], "确认后先乐观移除");
+    assert!(browser.selected.is_none() && browser.detail.is_none());
+    assert!(browser.mutating());
+    tx.send(Err("当前协议库不支持收藏管理".into()))
+        .expect("回执通道存活");
+    assert!(browser.poll().is_none());
+    assert!(!browser.mutating());
+    assert_eq!(ids(&browser), ["c1", "c2", "c3"], "失败必须回滚到原位置");
+    assert_eq!(browser.selected.as_deref(), Some("c2"));
+    assert_eq!(browser.detail.as_ref().and_then(|d| d.text()), Some("二"));
+    assert!(
+        browser
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("不支持收藏管理"))
+    );
+
+    // 结果码非 0 也算失败。
+    let (tx, rx) = oneshot::channel();
+    browser.error = None;
+    browser.begin_delete(owner, "c2", rx).expect("可重试删除");
+    tx.send(Ok(json!({"results": [{"id": "c2", "result": -10001}]})))
+        .expect("回执通道存活");
+    assert!(browser.poll().is_none());
+    assert_eq!(ids(&browser), ["c1", "c2", "c3"]);
+    assert!(
+        browser
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("-10001"))
+    );
+
+    // 成功：保持已删状态并发出首页刷新，重新对齐游标。
+    let (tx, rx) = oneshot::channel();
+    browser.error = None;
+    browser.begin_delete(owner, "c2", rx).expect("可再次删除");
+    tx.send(Ok(json!({"results": [{"id": "c2", "result": 0}]})))
+        .expect("回执通道存活");
+    assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
+    assert_eq!(ids(&browser), ["c1", "c3"]);
+    assert!(browser.error.is_none());
+
+    // 读查询在途时不允许再开写操作，避免旧游标与乐观摘除互相覆盖。
+    let (_read_tx, read_rx) = oneshot::channel();
+    browser.begin(owner, Query::Favorites(0), read_rx);
+    assert_eq!(
+        browser.begin_delete(owner, "c1", oneshot::channel().1),
+        Err("正在处理上一个请求，请稍候")
+    );
+}
+
+#[test]
+fn favorite_add_dispatches_request_and_selects_created_item_after_refresh() {
+    let (mut chat, mut commands) = fixture();
+    let account = chat.rooms[chat.selected].account;
+    let owner = Owner {
+        account,
+        uin: chat.account_uid(account).expect("夹具账号已确认"),
+    };
+    let channel = &mut commands[account - 1];
+    chat.resources.browse.rebind(Some(owner));
+    chat.resources.browse.composing = true;
+    chat.resources.browse.draft.text = "新收藏正文".into();
+
+    assert!(submit_favorite_add(&mut chat));
+    let Ok(IcaCommand::QueryResource {
+        event,
+        request,
+        result_tx,
+    }) = channel.try_recv()
+    else {
+        panic!("应发出 favoritesRequest");
+    };
+    assert_eq!(event, "favoritesRequest");
+    assert_eq!(
+        request,
+        json!({"action": "add", "favorite": {"type": "text", "text": "新收藏正文", "custom_group_id": 0}})
+    );
+    assert!(chat.resources.browse.mutating());
+
+    // 失败回执：草稿保留、表单留在原地，错误就地显示。
+    result_tx
+        .send(Err("当前协议库不支持收藏管理".into()))
+        .expect("回执通道存活");
+    assert!(chat.resources.browse.poll().is_none());
+    assert!(!chat.resources.browse.mutating());
+    assert!(chat.resources.browse.composing);
+    assert_eq!(chat.resources.browse.draft.text, "新收藏正文");
+    assert!(
+        chat.resources
+            .browse
+            .form_error
+            .as_deref()
+            .is_some_and(|error| error.contains("不支持收藏管理"))
+    );
+
+    // 成功回执：关闭表单并刷新首页；新条目出现在首页后自动选中并读详情。
+    assert!(submit_favorite_add(&mut chat));
+    let Ok(IcaCommand::QueryResource { result_tx, .. }) = channel.try_recv() else {
+        panic!("重试应再次发出 favoritesRequest");
+    };
+    result_tx
+        .send(Ok(json!({"cid": "new-1"})))
+        .expect("回执通道存活");
+    assert!(matches!(
+        chat.resources.browse.poll(),
+        Some(Query::Favorites(0))
+    ));
+    assert!(!chat.resources.browse.composing);
+    assert!(chat.resources.browse.draft.text.is_empty());
+    let (page_tx, page_rx) = oneshot::channel();
+    chat.resources
+        .browse
+        .begin(owner, Query::Favorites(0), page_rx);
+    page_tx
+        .send(Ok(json!({"collection_list": [
+            {"cid": "new-1", "status": 1, "type": 1, "summary": {"text_summary": {"brief": "新收藏正文"}}},
+            {"cid": "old-1", "status": 1, "type": 1, "summary": {"text_summary": {"brief": "旧收藏"}}}
+        ], "total_count": 2})))
+        .expect("回包通道存活");
+    assert!(matches!(
+        chat.resources.browse.poll(),
+        Some(Query::Detail(cid)) if cid == "new-1"
+    ));
+    assert_eq!(chat.resources.browse.note.as_deref(), Some("已创建收藏"));
+
+    // 离线演示不允许创建，给出状态提示而不是静默。
+    let mut offline = Chat::new(None);
+    offline.resources.browse.composing = true;
+    offline.resources.browse.draft.text = "离线".into();
+    assert!(!submit_favorite_add(&mut offline));
+    assert!(!offline.resources.browse.mutating());
+    assert!(
+        offline
+            .resources
+            .browse
+            .form_error
+            .as_deref()
+            .is_some_and(|error| error.contains("离线"))
+    );
+}
+
+#[test]
+fn favorite_mutation_state_is_dropped_when_the_account_changes() {
+    let first = Owner {
+        account: 1,
+        uin: 101,
+    };
+    let second = Owner {
+        account: 2,
+        uin: 102,
+    };
+    let mut browser = Browser::default();
+    browser.rebind(Some(first));
+    browser.apply_page(0, favorite_page(&[("c1", 1, "一")]));
+    browser.selected = Some("c1".into());
+    let (tx, rx) = oneshot::channel();
+    browser.begin_delete(first, "c1", rx).expect("可发起删除");
+    assert!(browser.favorites.is_empty());
+
+    // 切到另一个账号：旧账号的乐观删除与回执槽一起丢弃，新账号从干净状态开始。
+    browser.rebind(Some(second));
+    assert!(browser.favorites.is_empty());
+    assert!(browser.selected.is_none() && browser.detail.is_none());
+    assert!(!browser.mutating());
+    assert!(browser.error.is_none() && browser.note.is_none());
+    assert!(browser.poll().is_none());
+    // 旧回执到达时接收端已经不在，不能污染新账号的列表。
+    assert!(
+        tx.send(Ok(json!({"results": [{"id": "c1", "result": 0}]})))
+            .is_err()
+    );
+    assert!(browser.poll().is_none());
+    assert!(browser.favorites.is_empty());
+    assert!(browser.note.is_none());
+}
+#[test]
+fn favorite_delete_without_receipt_data_restores_and_reconciles_by_refresh() {
+    let owner = Owner {
+        account: 1,
+        uin: 101,
+    };
+    let mut browser = Browser::default();
+    browser.rebind(Some(owner));
+
+    // 网关回 ok 却给不出可核对的结果：不能当作已删除，先恢复列表再刷新首页核对。
+    for receipt in [
+        Value::Null,
+        json!({"success": true}),
+        json!({"results": []}),
+    ] {
+        browser.apply_page(0, favorite_page(&[("c1", 1, "一"), ("c2", 1, "二")]));
+        browser.selected = Some("c2".into());
+        browser.detail = Some(favorite_detail("c2", "二"));
+        let (tx, rx) = oneshot::channel();
+        browser.error = None;
+        browser.begin_delete(owner, "c2", rx).expect("可发起删除");
+        tx.send(Ok(receipt.clone())).expect("回执通道存活");
+        let next = browser.poll();
+        assert!(
+            matches!(next, Some(Query::Favorites(0))),
+            "未确认时要刷新核对：{receipt}"
+        );
+        assert_eq!(
+            browser.favorites.len(),
+            2,
+            "未确认时先恢复，不误删：{receipt}"
+        );
+        assert_eq!(browser.selected.as_deref(), Some("c2"));
+        assert!(browser.error.is_none());
+
+        // 首页回包以服务端为准：服务端确实删掉了，列表随之收敛。
+        let (page_tx, page_rx) = oneshot::channel();
+        browser.begin(owner, Query::Favorites(0), page_rx);
+        page_tx
+            .send(Ok(json!({
+                "collection_list": [{"cid": "c1", "status": 1, "type": 1}],
+                "total_count": 1
+            })))
+            .expect("回包通道存活");
+        assert!(browser.poll().is_none());
+        assert_eq!(
+            browser
+                .favorites
+                .iter()
+                .map(|item| item.cid.as_str())
+                .collect::<Vec<_>>(),
+            ["c1"],
+            "刷新后以服务端为准：{receipt}"
+        );
+        assert!(
+            browser
+                .note
+                .as_deref()
+                .is_some_and(|note| note.contains("核对"))
+        );
+    }
+}
+
+#[test]
+fn favorite_add_reply_keeps_a_draft_edited_after_submit() {
+    let owner = Owner {
+        account: 1,
+        uin: 101,
+    };
+    let mut browser = Browser::default();
+    browser.rebind(Some(owner));
+    browser.open_composer();
+    browser.draft.text = "第一版".into();
+    let (tx, rx) = oneshot::channel();
+    browser.begin_add(owner, rx).expect("可发起新增");
+
+    // 提交后用户又改了文字：迟到的成功回执不能清掉新内容。
+    browser.draft.text = "第二版".into();
+    tx.send(Ok(json!({"cid": "new-1"}))).expect("回执通道存活");
+    assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
+    assert!(browser.composing, "草稿已变，表单保持打开");
+    assert_eq!(browser.draft.text, "第二版");
+    assert!(browser.form_error.is_none());
+
+    // 取消后重开并写了新草稿：同样不被在途回执覆盖。
+    browser.discard_draft();
+    browser.open_composer();
+    browser.draft.text = "提交中的一份".into();
+    let (tx, rx) = oneshot::channel();
+    browser.begin_add(owner, rx).expect("可再次发起新增");
+    browser.discard_draft();
+    browser.open_composer();
+    browser.draft.text = "重新写的".into();
+    tx.send(Ok(json!({"cid": "new-2"}))).expect("回执通道存活");
+    assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
+    assert!(browser.composing);
+    assert_eq!(browser.draft.text, "重新写的");
+
+    // 草稿仍是提交时的快照，成功后才收起表单并清空。
+    let (tx, rx) = oneshot::channel();
+    browser.begin_add(owner, rx).expect("可再次发起新增");
+    tx.send(Ok(json!({"cid": "new-3"}))).expect("回执通道存活");
+    assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
+    assert!(!browser.composing);
+    assert!(browser.draft.text.is_empty());
+}
+#[test]
+fn favorite_add_failure_stays_visible_after_the_form_is_dismissed_or_edited() {
+    let owner = Owner {
+        account: 1,
+        uin: 101,
+    };
+    let mut browser = Browser::default();
+    browser.rebind(Some(owner));
+    browser.open_composer();
+    browser.draft.text = "提交中的草稿".into();
+    let (tx, rx) = oneshot::channel();
+    browser.begin_add(owner, rx).expect("可发起新增");
+    // 表单被收起（例如窗口关闭或草稿被放弃）：失败原因仍要能在列表上方看到。
+    browser.discard_draft();
+    tx.send(Err("当前协议库不支持收藏管理".into()))
+        .expect("回执通道存活");
+    assert!(browser.poll().is_none());
+    assert!(!browser.composing);
+    assert!(
+        browser.form_error.is_none(),
+        "表单已收起，不能把原因写进看不见的表单"
+    );
+    assert!(
+        browser
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("不支持收藏管理"))
+    );
+
+    // 表单还开着但用户已经改了草稿：原因同样可见，且不动用户的新内容。
+    browser.open_composer();
+    browser.error = None;
+    browser.draft.text = "第一版".into();
+    let (tx, rx) = oneshot::channel();
+    browser.begin_add(owner, rx).expect("可再次发起新增");
+    browser.draft.text = "第二版".into();
+    tx.send(Err("ACK 等待超时".into())).expect("回执通道存活");
+    assert!(browser.poll().is_none());
+    assert!(browser.composing);
+    assert_eq!(browser.draft.text, "第二版");
+    assert!(browser.form_error.is_none());
+    assert!(
+        browser
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("ACK 等待超时"))
+    );
+}

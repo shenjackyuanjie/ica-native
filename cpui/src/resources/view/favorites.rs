@@ -1,6 +1,8 @@
-//! QQ 收藏 tab：检索、类型筛选、工具条、条目列表与只读正文。
+//! QQ 收藏 tab：检索、类型筛选、工具条、新建与删除、条目列表与只读正文。
 
-use crate::resources::browse::{Detail, FavoriteFilter, Owner, Query};
+use crate::resources::browse::{
+    BRIEF_MAX, DraftKind, FavoriteDraft, FavoriteFilter, Owner, Query, TITLE_MAX,
+};
 use crate::resources::{Action, Resources, owner_label};
 use cpui::Ui;
 
@@ -14,6 +16,9 @@ const FILTERS: [FavoriteFilter; 6] = [
     FavoriteFilter::File,
 ];
 
+/// 新建收藏可选的类型，与 Electron 编辑器一致。
+const DRAFT_KINDS: [DraftKind; 3] = [DraftKind::Text, DraftKind::Link, DraftKind::Rich];
+
 pub fn show(
     ui: &mut Ui<'_>,
     resources: &mut Resources,
@@ -24,8 +29,10 @@ pub fn show(
 ) {
     let theme = ui.theme();
     let busy = resources.browse.pending();
-    let ready = online && owner.is_some() && !busy;
-    toolbar(ui, resources, ready, busy, actions);
+    let working = resources.browse.mutating();
+    // 读查询或写操作在途时锁住会改列表的动作，避免旧游标与乐观摘除互相覆盖。
+    let ready = online && owner.is_some() && !busy && !working;
+    toolbar(ui, resources, ready, busy, working, actions);
     search(ui, resources);
     if let Some(label) = owner_label(owner, accounts) {
         ui.text(format!("查询账号：{label}")).text_sm().muted();
@@ -36,10 +43,11 @@ pub fn show(
     if let Some(note) = &resources.browse.note {
         ui.text(note).text_sm().muted();
     }
-    list(ui, resources, ready, actions);
-    if let Some(detail) = &resources.browse.detail {
-        detail_view(ui, detail);
+    if resources.browse.composing {
+        composer(ui, resources, ready, working, actions);
     }
+    list(ui, resources, ready, actions);
+    detail_view(ui, resources, ready, actions);
 }
 
 fn toolbar(
@@ -47,6 +55,7 @@ fn toolbar(
     resources: &mut Resources,
     ready: bool,
     busy: bool,
+    working: bool,
     actions: &mut Vec<Action>,
 ) {
     ui.row().w_fill().gap(8).items_center().children(|ui| {
@@ -71,6 +80,15 @@ fn toolbar(
                 resources.browse.next_offset,
             )));
         }
+        if ui
+            .button("新建收藏")
+            .primary()
+            .small()
+            .disabled(!ready || resources.browse.composing)
+            .clicked()
+        {
+            resources.browse.open_composer();
+        }
         if !resources.browse.favorites.is_empty() {
             ui.text(format!("已列出 {} 条", resources.browse.favorites.len()))
                 .text_sm()
@@ -79,6 +97,8 @@ fn toolbar(
         ui.spacer();
         if busy {
             ui.text("查询中…").text_sm().muted();
+        } else if working {
+            ui.text("正在提交…").text_sm().muted();
         }
     });
 }
@@ -110,6 +130,118 @@ fn search(ui: &mut Ui<'_>, resources: &mut Resources) {
         }
         ui.spacer();
     });
+}
+
+/// 新建收藏表单：字段随类型切换，校验失败或 Bridge 拒绝时保留草稿并就地显示原因。
+/// 提交期间整张表单冻结（输入、类型与取消都禁用），避免回执落地时覆盖用户刚写的内容。
+fn composer(
+    ui: &mut Ui<'_>,
+    resources: &mut Resources,
+    ready: bool,
+    working: bool,
+    actions: &mut Vec<Action>,
+) {
+    let theme = ui.theme();
+    ui.column()
+        .w_fill()
+        .p(8)
+        .gap(6)
+        .rounded(8)
+        .bg(theme.muted)
+        .children(|ui| {
+            ui.text("新建收藏").font_medium();
+            if working {
+                ui.text(format!(
+                    "类型：{}（正在提交）",
+                    resources.browse.draft.kind.label()
+                ))
+                .text_sm()
+                .muted();
+            } else {
+                let _ = ui
+                    .segmented(&mut resources.browse.draft.kind)
+                    .small()
+                    .aria_label("收藏类型")
+                    .children(|group| {
+                        for kind in DRAFT_KINDS {
+                            group.item(kind, kind.label());
+                        }
+                    });
+            }
+            let draft = &mut resources.browse.draft;
+            match draft.kind {
+                DraftKind::Text => {
+                    ui.textarea(&mut draft.text)
+                        .placeholder("记录想留住的内容…")
+                        .aria_label("收藏正文")
+                        .disabled(working)
+                        .h(96)
+                        .w_fill();
+                }
+                DraftKind::Link => {
+                    ui.text_input(&mut draft.url)
+                        .placeholder("https://")
+                        .aria_label("链接地址")
+                        .max_length(2048)
+                        .disabled(working)
+                        .w_fill();
+                    title_brief(ui, draft, working);
+                }
+                DraftKind::Rich => {
+                    ui.textarea(&mut draft.html)
+                        .placeholder("<p>笔记正文</p>")
+                        .aria_label("HTML 正文")
+                        .mono()
+                        .disabled(working)
+                        .h(96)
+                        .w_fill();
+                    title_brief(ui, draft, working);
+                }
+            }
+            if let Some(error) = &resources.browse.form_error {
+                ui.text(error).text_sm().text_color(theme.danger);
+            }
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.text("创建后自动刷新列表；HTML 只按源码保存，不在客户端渲染。")
+                    .text_sm()
+                    .muted()
+                    .truncate();
+                ui.spacer();
+                if ui
+                    .button("取消")
+                    .ghost()
+                    .small()
+                    .disabled(working)
+                    .clicked()
+                {
+                    resources.browse.discard_draft();
+                }
+                if ui
+                    .button("创建收藏")
+                    .primary()
+                    .small()
+                    .disabled(!ready)
+                    .clicked()
+                {
+                    actions.push(Action::FavoriteAdd);
+                }
+            });
+        });
+}
+
+fn title_brief(ui: &mut Ui<'_>, draft: &mut FavoriteDraft, working: bool) {
+    ui.text_input(&mut draft.title)
+        .placeholder("给这条收藏起个名字")
+        .aria_label("收藏标题")
+        .max_length(TITLE_MAX)
+        .disabled(working)
+        .w_fill();
+    ui.text_input(&mut draft.brief)
+        .placeholder("摘要（选填），方便在列表中查找")
+        .aria_label("收藏摘要")
+        .max_length(BRIEF_MAX)
+        .disabled(working)
+        .w_fill();
 }
 
 fn list(ui: &mut Ui<'_>, resources: &mut Resources, ready: bool, actions: &mut Vec<Action>) {
@@ -152,8 +284,12 @@ fn list(ui: &mut Ui<'_>, resources: &mut Resources, ready: bool, actions: &mut V
     });
 }
 
-fn detail_view(ui: &mut Ui<'_>, detail: &Detail) {
+/// 详情与删除确认。删除前必须在这里二次确认；确认后由 `Action::FavoriteDelete` 提交。
+fn detail_view(ui: &mut Ui<'_>, resources: &mut Resources, ready: bool, actions: &mut Vec<Action>) {
     let theme = ui.theme();
+    let Some(detail) = resources.browse.detail.as_ref() else {
+        return;
+    };
     ui.column()
         .w_fill()
         .p(8)
@@ -168,21 +304,60 @@ fn detail_view(ui: &mut Ui<'_>, detail: &Detail) {
             ))
             .font_medium()
             .truncate();
-            match detail.text() {
-                Some(text) => {
-                    ui.scroll().h(140).fill().children(|ui| {
-                        ui.text(text).text_sm().selectable();
-                    });
-                    if ui.button("复制正文").ghost().small().clicked() {
-                        ui.copy_text(text);
-                        ui.toast("已复制正文");
-                    }
+            if let Some(text) = detail.text() {
+                ui.scroll().h(140).fill().children(|ui| {
+                    ui.text(text).text_sm().selectable();
+                });
+                if ui.button("复制正文").ghost().small().clicked() {
+                    ui.copy_text(text);
+                    ui.toast("已复制正文");
                 }
-                None => {
-                    ui.text("此条目没有可显示的纯文本正文；不会打开外链或下载附件。")
-                        .text_sm()
-                        .muted();
+            } else if let Some(html) = detail.html_source() {
+                ui.text("HTML 笔记源码（仅按纯文本显示，不渲染也不执行其中的内容）")
+                    .text_sm()
+                    .muted();
+                ui.scroll().h(140).fill().children(|ui| {
+                    ui.text(html).text_sm().mono().selectable();
+                });
+                if ui.button("复制源码").ghost().small().clicked() {
+                    ui.copy_text(html);
+                    ui.toast("已复制源码");
                 }
+            } else {
+                ui.text("此条目没有可显示的纯文本正文；不会打开外链或下载附件。")
+                    .text_sm()
+                    .muted();
             }
         });
+    ui.row().w_fill().gap(8).items_center().children(|ui| {
+        if resources.browse.confirm_delete {
+            ui.text("确认删除这条收藏？删除后无法恢复。")
+                .text_sm()
+                .text_color(theme.danger);
+            ui.spacer();
+            if ui
+                .button("确认删除")
+                .danger()
+                .small()
+                .disabled(!ready)
+                .clicked()
+            {
+                actions.push(Action::FavoriteDelete);
+            }
+            if ui.button("取消").ghost().small().clicked() {
+                resources.browse.confirm_delete = false;
+            }
+        } else {
+            if ui
+                .button("删除这条收藏")
+                .outline()
+                .small()
+                .disabled(!ready)
+                .clicked()
+            {
+                resources.browse.confirm_delete = true;
+            }
+            ui.spacer();
+        }
+    });
 }

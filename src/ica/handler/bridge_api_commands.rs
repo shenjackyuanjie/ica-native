@@ -90,8 +90,9 @@ pub async fn socket_api_call(
     }
 }
 
-/// 交付资源界面的专用回执。保留发送顺序，后台等待，不把分享码、签名 URL 或
-/// 协议错误原文广播给诊断面板。接收端关闭后直接撤销等待。
+/// 交付资源界面的专用回执。保留发送顺序，后台等待；回执只交给发起窗口的接收端，
+/// 不广播给诊断面板。收藏写操作失败时把 Bridge 给出的简短错误带上，界面才能给出可读原因。
+/// 接收端关闭后直接撤销等待。
 pub async fn query_resource(
     ctx: CommandContext<'_>,
     event: &'static str,
@@ -116,11 +117,16 @@ pub async fn query_resource(
                     }
                     let mut response = values.remove(0);
                     match response.get("ok").and_then(JsonValue::as_bool) {
-                        Some(true) if response.get("data").is_some() => Ok(response["data"].take()),
-                        Some(false) => {
-                            Err("Bridge 拒绝了查询，请检查资源是否有效、账号是否支持此功能".into())
-                        }
-                        _ => Err("Bridge 返回了无效的资源回执".into()),
+                        // ok 为 true 即 Bridge 确认受理，但不保证带 data（删除的回执可能省略）。
+                        // 缺 data 时回传 Null，交调用方按自己的协议判断：读查询会报格式无效，
+                        // 删除则视为「未确认」，恢复列表并刷新核对，而不是当作已删除。
+                        Some(true) => Ok(response
+                            .get_mut("data")
+                            .map_or(JsonValue::Null, JsonValue::take)),
+                        Some(false) => Err(bridge_refusal(
+                            response.get("error").and_then(JsonValue::as_str),
+                        )),
+                        None => Err("Bridge 返回了无效的资源回执".into()),
                     }
                 });
                 let _ = result_tx.send(result);
@@ -132,12 +138,31 @@ pub async fn query_resource(
     }
 }
 
+/// Bridge 明确拒绝时的可读原因：优先用回执里的 `error`，去掉控制字符并截断，
+/// 避免把整段载荷带进界面；没有可读文案时退回通用提示。
+fn bridge_refusal(error: Option<&str>) -> String {
+    let cleaned: String = error
+        .unwrap_or_default()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(160)
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        "Bridge 拒绝了操作，请检查资源是否有效、账号是否支持此功能".into()
+    } else {
+        cleaned.to_owned()
+    }
+}
+
 /// 按本体的时限等待。超时不自动重发，通用工具也可调用有副作用的动作。
 fn resource_timeout(event: &str, action: Option<&str>) -> Duration {
     Duration::from_secs(match (event, action) {
         ("flashTransferRequest", _) => 120,
         ("favoritesRequest", Some("fileUrl")) => 35,
         ("favoritesRequest", _) => 20,
+        // 拉取 QQ 群消息掩码再刷新会话，和原版一样给足 30 秒以上。
+        ("syncNotificationSettings", _) => 35,
         _ => 15,
     })
 }
