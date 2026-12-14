@@ -1,5 +1,7 @@
 //! Windows 托盘驻留与会话窗口抖动。
 
+#[cfg(windows)]
+mod notice;
 #[cfg(all(test, windows))]
 mod tests;
 #[cfg(windows)]
@@ -10,6 +12,8 @@ use crate::model::{Chat, Room};
 use crate::preferences::Reading;
 use cpui::{AppControl, Ui, Window};
 
+#[cfg(windows)]
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -27,6 +31,27 @@ pub struct Desktop {
     /// 托盘里点中的会话界面键；`refresh` 接到后切过去。
     #[cfg(windows)]
     pending: Option<i64>,
+    /// 系统通知里点中的身份；`refresh` 核对账号与会话后切过去。
+    #[cfg(windows)]
+    pending_notice: Option<notice::Notice>,
+    /// 最近一帧界面拿到的文案表；系统通知的正文按它取词。
+    #[cfg(windows)]
+    text: Option<&'static crate::i18n::Text>,
+    /// 应用已上锁：不弹系统通知，托盘不保留也不刷新任何会话摘要。
+    #[cfg(windows)]
+    locked: bool,
+    /// 主窗最近一帧是否聚焦。
+    #[cfg(windows)]
+    focused: bool,
+    /// 主窗当前是否可见（含最小化）。
+    #[cfg(windows)]
+    shown: bool,
+    /// 主窗当前是否最小化。
+    #[cfg(windows)]
+    minimized: bool,
+    /// 每个会话已提醒过的最后一条消息，重放不二次弹窗。
+    #[cfg(windows)]
+    notified: HashMap<i64, u64>,
     /// 用户关闭了主窗口，等 `update` 把它藏进托盘。
     #[cfg(windows)]
     hide_on_close: bool,
@@ -52,6 +77,39 @@ impl Desktop {
         let _ = app;
     }
 
+    /// 同步锁屏状态：上锁立即清掉气泡与托盘里的会话摘要，解锁后下一次 `refresh` 按正常门槛重建。
+    pub fn set_locked(&mut self, locked: bool) {
+        #[cfg(windows)]
+        {
+            if self.locked == locked {
+                return;
+            }
+            self.locked = locked;
+            if locked {
+                // 锁定页画的不是聊天界面，聚焦标记先当后台处理。
+                self.focused = false;
+                self.clear_private();
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = locked;
+    }
+
+    /// 清空托盘气泡、菜单摘要与提示数字，并丢掉还没落地的托盘点选；锁定期间反复调用也安全。
+    #[cfg(windows)]
+    fn clear_private(&mut self) {
+        self.pending = None;
+        self.pending_notice = None;
+        self.unread = 0;
+        self.signature.clear();
+        self.snapshot = Snapshot::default();
+        if let Some(tray) = &self.tray {
+            tray.set_unread(&self.snapshot);
+            tray.set_tip(None);
+            tray.clear_notice();
+        }
+    }
+
     /// 关闭主窗口时按偏好留在托盘；其他窗口和 `quit_on_close` 照常关闭。
     pub fn close_requested(&mut self, window: Window, quit_on_close: bool) -> bool {
         #[cfg(windows)]
@@ -72,12 +130,14 @@ impl Desktop {
 
     /// 主窗每帧同步托盘：菜单文案、图标开关和唤醒器。
     #[cfg(windows)]
-    pub fn integrate(&mut self, ui: &mut Ui<'_>, live: bool, quit_on_close: bool) {
+    pub fn integrate(&mut self, ui: &mut Ui<'_>, live: bool) {
+        let tr = crate::i18n::text(ui);
+        self.text = Some(tr);
+        self.focused = ui.window_focused();
         // 单元测试跑模拟 Bridge，不注册真实的系统托盘。
         if cfg!(test) {
             return;
         }
-        let tr = crate::i18n::text(ui);
         let labels = tray::Labels {
             open: tr.tray_open,
             quit: tr.tray_quit,
@@ -86,8 +146,9 @@ impl Desktop {
             more: tr.unread_chats_suffix,
         };
         self.waker.get_or_insert_with(|| ui.waker());
-        // 只有真实 Bridge 已有可用房间才驻留；启动页和离线体验按 X 直接退出。
-        let want = live && !quit_on_close;
+        // 真实 Bridge 有可用房间就常驻图标：菜单、后台入口与系统通知都挂靠它。
+        // quit_on_close 只管点 X 是隐藏还是退出，不再摘图标。
+        let want = live;
         if let Some(tray) = &self.tray {
             if self.labels != labels {
                 tray.set_labels(labels);
@@ -116,16 +177,35 @@ impl Desktop {
         }
         let icon = self.tray.as_ref().is_some_and(tray::Tray::icon_visible);
         let hidden = !app.is_window_visible(Window::MAIN);
+        self.shown = !hidden;
+        self.minimized = app.is_window_minimized(Window::MAIN);
         match std::mem::take(&mut self.hide_on_close) && icon {
             true => app.hide_window(Window::MAIN),
             // 图标丢了就不许留在后台。
             false if hidden && !icon => app.show_window(Window::MAIN),
             false => {}
         }
+        if self.locked {
+            // 锁定期间不响应托盘里的会话与通知，也不把主窗叫到前台。
+            self.pending = None;
+            self.pending_notice = None;
+            if let Some(tray) = &self.tray {
+                let _ = tray.take_room();
+                let _ = tray.take_notice();
+            }
+            return;
+        }
+        // 藏在后台或最小化时才叫回主窗；已在前台的可见窗口不动它。
+        let recall = hidden || self.minimized;
         if let Some(id) = self.tray.as_ref().and_then(tray::Tray::take_room) {
             self.pending = Some(id);
-            // 已可见就不动它：只有藏在后台的窗口才需要叫回来。
-            if !app.is_window_visible(Window::MAIN) {
+            if recall {
+                app.focus_window(Window::MAIN);
+            }
+        }
+        if let Some(notice) = self.tray.as_ref().and_then(tray::Tray::take_notice) {
+            self.pending_notice = Some(notice);
+            if recall {
                 app.focus_window(Window::MAIN);
             }
         }
@@ -173,7 +253,21 @@ fn stays_in_tray(window: Window, quit_on_close: bool, icon: bool) -> bool {
     window == Window::MAIN && !quit_on_close && icon
 }
 
-pub fn on_event(_chat: &mut Chat, _uin: i64, _event: &BridgeEvent) {}
+/// 实时来信：按与前台提醒同一道门槛决定要不要弹系统通知，点通知再按身份恢复会话。
+pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
+    #[cfg(windows)]
+    {
+        use chrono::Timelike as _;
+        let hour = chrono::Local::now().hour();
+        if let Some(text) = notice::draft(chat, uin, event, hour)
+            && let Some(tray) = &chat.desktop.tray
+        {
+            tray.notify(&text.title, &text.body, text.notice);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (chat, uin, event);
+}
 
 /// 托盘菜单最多逐条列出的未读会话数。
 #[cfg(windows)]
@@ -204,8 +298,15 @@ pub struct Snapshot {
 pub fn refresh(chat: &mut Chat) {
     #[cfg(windows)]
     {
+        if chat.desktop.locked {
+            chat.desktop.clear_private();
+            return;
+        }
         if let Some(id) = chat.desktop.pending.take() {
             open_room(chat, id);
+        }
+        if let Some(notice) = chat.desktop.pending_notice.take() {
+            notice::open_notice(chat, notice);
         }
         let reading = chat.preferences.committed_reading();
         // 徽标关掉时连账号列表都不整理。
@@ -254,12 +355,15 @@ fn unread_total(
     }
     rooms
         .iter()
-        .filter(|room| {
-            accounts.contains(&room.account) && crate::groups::counts_unread(room, reading)
-        })
+        .filter(|room| accounts.contains(&room.account) && counts_unread(room, reading))
         .fold(0usize, |total, room| {
             total.saturating_add(if count_messages { room.unread } else { 1 })
         })
+}
+
+/// 会话是否计入托盘未读：与列表、群助手、导航栏共用同一套通知模式谓词。
+fn counts_unread(room: &Room, reading: Reading) -> bool {
+    crate::shell::assistant::counts_unread(room, reading)
 }
 
 /// 未读会话签名：按 `rooms` 原顺序记下编号与条数，用来判断快照要不要重算。
@@ -267,9 +371,7 @@ fn unread_total(
 fn signature(rooms: &[Room], accounts: &[usize], reading: Reading) -> Vec<(i64, usize)> {
     rooms
         .iter()
-        .filter(|room| {
-            accounts.contains(&room.account) && crate::groups::counts_unread(room, reading)
-        })
+        .filter(|room| accounts.contains(&room.account) && counts_unread(room, reading))
         .map(|room| (room.id, room.unread))
         .collect()
 }
@@ -279,9 +381,7 @@ fn signature(rooms: &[Room], accounts: &[usize], reading: Reading) -> Vec<(i64, 
 fn unread_snapshot(rooms: &[Room], accounts: &[usize], reading: Reading, total: usize) -> Snapshot {
     let mut unread: Vec<_> = rooms
         .iter()
-        .filter(|room| {
-            accounts.contains(&room.account) && crate::groups::counts_unread(room, reading)
-        })
+        .filter(|room| accounts.contains(&room.account) && counts_unread(room, reading))
         .collect();
     // 置顶在前且仍按时间；非置顶组在开关打开后按通知级别排序。
     unread.sort_by_key(|room| {
@@ -336,8 +436,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     #[cfg(windows)]
     if ui.window() == Window::MAIN {
         let live = chat.bridge.is_some() && chat.rooms.iter().any(|room| room.account != 0);
-        let quit_on_close = chat.preferences.committed_reading().quit_on_close;
-        chat.desktop.integrate(ui, live, quit_on_close);
+        chat.desktop.integrate(ui, live);
     }
     #[cfg(any(windows, target_os = "macos"))]
     if ui.window() == Window::MAIN {

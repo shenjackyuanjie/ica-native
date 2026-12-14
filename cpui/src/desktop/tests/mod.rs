@@ -1,3 +1,5 @@
+mod notice;
+
 use cpui::Window;
 
 use crate::desktop::{TRAY_ROOMS, open_room, stays_in_tray, unread_snapshot, unread_total};
@@ -164,4 +166,46 @@ fn tray_click_selects_the_room_and_ignores_a_removed_one() {
     open_room(&mut chat, 404);
     assert_eq!(chat.selected, 1);
     assert!(chat.shell.list_open);
+}
+
+/// 托盘未读与提示数字跟会话通知模式对齐：屏蔽的群不计入，仅提及的群只有提及时才计。
+#[test]
+fn tray_unread_follows_room_notify_modes() {
+    // 按真实 Bridge 下发：仅提及与屏蔽都映射 priority=1、muted=true（派生免打扰）。
+    let group = |id, unread, notify_mode, at_me, at_all| Room {
+        id,
+        account: 0,
+        unread,
+        priority: if notify_mode == 1 { 3 } else { 1 },
+        muted: notify_mode != 1,
+        at_me,
+        at_all,
+        group: true,
+        notify_mode,
+        ..Room::default()
+    };
+    let rooms = [
+        group(1, 4, 3, true, false),
+        group(2, 3, 2, false, false),
+        group(3, 2, 2, true, false),
+        group(4, 1, 1, false, false),
+        group(5, 2, 2, false, true),
+    ];
+    let accounts = [0];
+    let badges = badges();
+    assert_eq!(unread_total(&rooms, &accounts, badges, false), 3);
+    assert_eq!(unread_total(&rooms, &accounts, badges, true), 5);
+    let ids: Vec<_> = unread_snapshot(&rooms, &accounts, badges, 5)
+        .rooms
+        .iter()
+        .map(|room| room.id)
+        .collect();
+    assert_eq!(ids, [3, 4, 5]);
+    // 禁用 @全体 后，仅提及只保留 @我 的会话计数。
+    let quiet = Reading {
+        mute_all: true,
+        ..badges
+    };
+    assert_eq!(unread_total(&rooms, &accounts, quiet, false), 2);
+    assert_eq!(unread_total(&rooms, &accounts, quiet, true), 3);
 }

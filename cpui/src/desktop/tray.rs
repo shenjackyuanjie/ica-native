@@ -1,5 +1,8 @@
 //! Windows 系统托盘：Shell_NotifyIcon 图标、左键恢复主窗口、右键菜单打开或退出。
 
+#[cfg(all(test, windows))]
+mod tests;
+
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
@@ -7,6 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::desktop::Snapshot;
+use crate::desktop::notice::Notice;
 use cpui::{Bitmap, Waker};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -15,22 +19,25 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_RESPECT_QUIET_TIME, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
-    HICON, HMENU, ICONINFO, IDI_APPLICATION, LoadIconW, MENU_ITEM_FLAGS, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SM_CXSMICON, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL,
-    WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    AppendMenuW, CREATESTRUCTW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
+    DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
+    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HICON, HMENU, ICONINFO,
+    IDI_APPLICATION, LoadIconW, MENU_ITEM_FLAGS, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
+    SetForegroundWindow, SetWindowLongPtrW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCCREATE,
+    WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_REFRESH: u32 = WM_APP + 2;
 const WM_TIP: u32 = WM_APP + 3;
+const WM_NOTICE: u32 = WM_APP + 4;
+const WM_CLEAR: u32 = WM_APP + 5;
 const ID_OPEN: usize = 1;
 const ID_QUIT: usize = 2;
 /// 未读条目的命令号从这里开始，按菜单里的顺序递增。
@@ -53,8 +60,8 @@ pub struct Labels {
     pub more: &'static str,
 }
 
-/// 一个进程只有一个托盘，窗口过程靠它找回状态。
-static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
+/// 窗口类全进程只注册一次；托盘实例本身可以随 Chat 重建反复创建。
+static CLASS: OnceLock<()> = OnceLock::new();
 
 struct Shared {
     hwnd: AtomicIsize,
@@ -70,6 +77,12 @@ struct Shared {
     unread: Mutex<Snapshot>,
     /// 点中的会话界面键，等主线程取走。
     pick: Mutex<Option<i64>>,
+    /// 最新一条待展示的系统通知：标题、正文与点击身份。
+    balloon: Mutex<Option<(String, String, Notice)>>,
+    /// 正在气泡里展示的通知身份；点气泡时照它回传。
+    notice: Mutex<Option<Notice>>,
+    /// 用户点中的通知身份，等主线程取走。
+    picked: Mutex<Option<Notice>>,
     labels: Mutex<Labels>,
     waker: Waker,
 }
@@ -94,13 +107,12 @@ impl Tray {
             tip: Mutex::new(None),
             unread: Mutex::new(Snapshot::default()),
             pick: Mutex::new(None),
+            balloon: Mutex::new(None),
+            notice: Mutex::new(None),
+            picked: Mutex::new(None),
             labels: Mutex::new(labels),
             waker,
         });
-        let state = Arc::clone(&shared);
-        if SHARED.set(state).is_err() {
-            return None;
-        }
         let (ready, attempt) = mpsc::channel();
         let (finished, done) = mpsc::channel();
         let state = Arc::clone(&shared);
@@ -180,6 +192,54 @@ impl Tray {
             .take()
     }
 
+    /// 弹一条系统通知气泡；图标不在托盘里就没有可挂靠的通知入口，直接跳过。
+    pub fn notify(&self, title: &str, body: &str, notice: Notice) {
+        if !self.icon_visible() {
+            return;
+        }
+        let mut balloon = self
+            .shared
+            .balloon
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        *balloon = Some((title.to_owned(), body.to_owned(), notice));
+        drop(balloon);
+        self.post(WM_NOTICE);
+    }
+
+    /// 撤掉待弹与展示中的气泡，并丢弃还没取走的点击；上锁时用，没东西可撤就不打扰托盘线程。
+    pub fn clear_notice(&self) {
+        let mut balloon = self
+            .shared
+            .balloon
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut notice = self
+            .shared
+            .notice
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut picked = self
+            .shared
+            .picked
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let had = balloon.take().is_some() | notice.take().is_some() | picked.take().is_some();
+        drop((balloon, notice, picked));
+        if had {
+            self.post(WM_CLEAR);
+        }
+    }
+
+    /// 用户点中的通知身份；主线程取走后按它恢复会话。
+    pub fn take_notice(&self) -> Option<Notice> {
+        self.shared
+            .picked
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+    }
+
     pub fn take_reopen(&self) -> bool {
         self.shared.reopen.swap(false, Ordering::Relaxed)
     }
@@ -245,14 +305,17 @@ fn open(shared: &Arc<Shared>, icon: Option<Bitmap>) -> Option<(HWND, HICON, bool
     let name = wide("IcalinguaTray");
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(wndproc),
-            hInstance: instance,
-            lpszClassName: name.as_ptr(),
-            ..Default::default()
-        };
-        if RegisterClassW(&raw const class) == 0 {
-            return None;
+        if CLASS.get().is_none() {
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(wndproc),
+                hInstance: instance,
+                lpszClassName: name.as_ptr(),
+                ..Default::default()
+            };
+            if RegisterClassW(&raw const class) == 0 {
+                return None;
+            }
+            let _ = CLASS.set(());
         }
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -266,7 +329,8 @@ fn open(shared: &Arc<Shared>, icon: Option<Bitmap>) -> Option<(HWND, HICON, bool
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             instance,
-            std::ptr::null(),
+            // 共享状态随窗口走：窗口过程从 GWLP_USERDATA 取回，注销重登各用各的。
+            Arc::as_ptr(shared).cast(),
         );
         if hwnd.is_null() {
             return None;
@@ -291,7 +355,15 @@ unsafe extern "system" fn wndproc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if let Some(shared) = SHARED.get() {
+    if message == WM_NCCREATE {
+        let create = lparam as *const CREATESTRUCTW;
+        if !create.is_null() {
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, (*create).lpCreateParams as isize) };
+        }
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    }
+    let shared = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Shared;
+    if let Some(shared) = (!shared.is_null()).then(|| unsafe { &*shared }) {
         if message == WM_TRAY {
             unsafe { tray_event(shared, hwnd, lparam) };
             return 0;
@@ -304,6 +376,14 @@ unsafe extern "system" fn wndproc(
             unsafe { retip(shared) };
             return 0;
         }
+        if message == WM_NOTICE {
+            unsafe { balloon(shared) };
+            return 0;
+        }
+        if message == WM_CLEAR {
+            unsafe { dismiss_balloon(shared) };
+            return 0;
+        }
         // Explorer 重启后旧图标没了：这里不认 icon 状态，直接重加。
         let taskbar = shared.taskbar.load(Ordering::Relaxed);
         if taskbar != 0 && message == taskbar {
@@ -312,6 +392,8 @@ unsafe extern "system" fn wndproc(
         }
         if message == WM_DESTROY {
             destroy(shared, hwnd);
+            // 线程返回后共享状态随 Arc 释放，别把指针留在窗口上。
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
             return 0;
         }
     }
@@ -337,8 +419,79 @@ unsafe fn tray_event(shared: &Shared, hwnd: HWND, lparam: LPARAM) {
     match (lparam as u32) & 0xFFFF {
         WM_LBUTTONUP | WM_LBUTTONDBLCLK => act(shared, Act::Reopen),
         WM_RBUTTONUP => unsafe { menu(shared, hwnd) },
+        NIN_BALLOONUSERCLICK => notice_clicked(shared),
         _ => {}
     }
+}
+
+/// 用户点了通知气泡：把展示中的身份交给主线程，由它校验并切会话。
+fn notice_clicked(shared: &Shared) {
+    let notice = shared
+        .notice
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take();
+    let Some(notice) = notice else {
+        return;
+    };
+    *shared
+        .picked
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = Some(notice);
+    shared.waker.wake();
+}
+
+/// 在托盘线程里弹最新一条气泡；新通知替换旧气泡，点击只认最后弹出的身份。
+unsafe fn balloon(shared: &Shared) {
+    let hwnd = shared.hwnd.load(Ordering::Relaxed) as HWND;
+    if hwnd.is_null() || !shared.icon.load(Ordering::Relaxed) {
+        return;
+    }
+    // 取走而不是复制：同一槽位连发多条通知只弹最新的那条，重复投递的唤醒不再盖一次。
+    let Some((title, body, notice)) = shared
+        .balloon
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take()
+    else {
+        return;
+    };
+    *shared
+        .notice
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = Some(notice);
+    unsafe { send_balloon(hwnd, &title, &body) };
+}
+
+/// 收起当前气泡：传空标题与空正文给 NIM_MODIFY 即让系统撤下气泡。
+unsafe fn dismiss_balloon(shared: &Shared) {
+    let hwnd = shared.hwnd.load(Ordering::Relaxed) as HWND;
+    if hwnd.is_null() || !shared.icon.load(Ordering::Relaxed) {
+        return;
+    }
+    unsafe { send_balloon(hwnd, "", "") };
+}
+
+/// 用 NIM_MODIFY + NIF_INFO 弹系统通知；尊重系统专注助手，不另发声。
+unsafe fn send_balloon(hwnd: HWND, title: &str, body: &str) -> bool {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
+        ..Default::default()
+    };
+    copy_text(&mut data.szInfoTitle, title);
+    copy_text(&mut data.szInfo, body);
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const data) != 0 }
+}
+
+/// 把文本写进定长 UTF-16 缓冲，至少留出末尾的 NUL。
+fn copy_text(target: &mut [u16], text: &str) {
+    let source = wide(text);
+    let length = source.len().min(target.len() - 1);
+    target[..length].copy_from_slice(&source[..length]);
 }
 
 /// 右键菜单：未读会话直达、打开主窗口或退出。
