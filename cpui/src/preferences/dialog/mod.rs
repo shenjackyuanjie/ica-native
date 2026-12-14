@@ -1,5 +1,6 @@
 //! 偏好设置的模态与独立窗口：页面切换、草稿提交和实时外观预览。
 
+mod about;
 mod chat;
 mod display;
 mod general;
@@ -13,6 +14,7 @@ enum Page {
     General,
     Display,
     Chat,
+    About,
 }
 
 /// 偏好在独立窗口里的身份：同名窗口反复打开只会聚焦已开的那份。
@@ -204,6 +206,7 @@ impl Editor {
                         g.item(Page::General, tr.preferences_page_general);
                         g.item(Page::Display, tr.preferences_page_display);
                         g.item(Page::Chat, tr.messages);
+                        g.item(Page::About, tr.preferences_page_about);
                     });
                 // 进入独立窗口后由窗口自身承担编辑，不再重复提供入口。
                 if !popped
@@ -247,6 +250,7 @@ impl Editor {
                         self.display(ui);
                     }
                     Page::Chat => self.chat(ui),
+                    Page::About => self.about(ui),
                 });
             });
             ui.row().w_fill().gap(6).items_center().children(|ui| {
