@@ -71,6 +71,45 @@ impl Actions<'_> {
         ui.context_menu(target).children(|ui| self.menu(ui, slot));
     }
 
+    /// 发言人头像的右键：只给成员相关操作，绝不混入正文菜单。
+    pub fn member_menu(&mut self, ui: &mut Ui<'_>, target: &Response) {
+        if !self.member() {
+            return;
+        }
+        ui.context_menu(target).children(|ui| self.member_items(ui));
+    }
+
+    fn member_items(&mut self, ui: &mut Ui<'_>) {
+        let msg = self.message;
+        if ui.menu_item("成员资料").clicked() {
+            self.pending = Some(Action::Profile(msg.sender_id));
+        }
+        if !msg.mine {
+            if ui.menu_item("@ 发言人").clicked() {
+                self.pending = Some(Action::Mention);
+            }
+            if ui.menu_item("戳一戳").clicked() {
+                self.pending = Some(Action::Poke(msg.sender_id));
+            }
+        }
+        if ui.menu_item("TA 的发言记录").clicked() {
+            self.pending = Some(Action::SenderHistory(msg.sender_id, msg.author.clone()));
+        }
+        ui.menu_separator();
+        if ui.menu_item("复制昵称").clicked() {
+            ui.copy_text(&msg.author);
+            ui.toast("已复制昵称");
+        }
+        if ui.menu_item("复制 QQ 号").clicked() {
+            ui.copy_text(msg.sender_id.to_string());
+            ui.toast("已复制 QQ 号");
+        }
+        if ui.menu_item("复制头像地址").clicked() {
+            ui.copy_text(directory::extras::avatar_url(msg.sender_id, false));
+            ui.toast("已复制头像地址");
+        }
+    }
+
     fn menu(&mut self, ui: &mut Ui<'_>, slot: Option<usize>) {
         let msg = self.message;
         if ui.menu_item("回复").icon(IconName::Undo).clicked() {

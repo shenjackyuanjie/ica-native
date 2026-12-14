@@ -1,4 +1,4 @@
-//! 桌面 UI 只持有命令句柄和事件接收端；显式连接才创建运行时、读配置。
+//! 桌面 UI 只持有命令句柄和事件接收端；仅联网模式读取配置和创建运行时。
 
 pub mod config;
 mod events;
@@ -60,6 +60,8 @@ pub enum Update {
 }
 
 struct Session {
+    label: String,
+    connection: &'static str,
     handle: BridgeHandle,
     rotations: Option<mpsc::UnboundedReceiver<BridgeHandle>>,
     _stop: oneshot::Sender<()>,
@@ -94,7 +96,7 @@ impl Bridge {
         let mut bridge = Self::new(Arc::new(wake))?;
         bridge.lang = configs.lang;
         bridge.group_options = configs.custom_chat;
-        for config in configs.bridges {
+        for mut config in configs.bridges {
             let endpoint = Sha256::digest(config.url.as_bytes()).into();
             let account = config.name.parse().map_err(|_| "连接序号无效")?;
             let http_base = if let Some(rest) = config.url.strip_prefix("ws://") {
@@ -107,6 +109,7 @@ impl Bridge {
             let (stop, _) = bridge.register(account, Some(endpoint));
             let (handles, rotations) = mpsc::unbounded_channel();
             let session = bridge.sessions.get_mut(&account).expect("连接刚刚注册");
+            session.label = std::mem::take(&mut config.label);
             session.http_url = Some(http_base);
             session.rotations = Some(rotations);
             bridge.runtime.spawn(transport::supervise(
@@ -170,6 +173,8 @@ impl Bridge {
         self.sessions.insert(
             account,
             Session {
+                label: String::new(),
+                connection: "正在连接…",
                 handle: BridgeHandle::new(account.to_string(), tx),
                 rotations: None,
                 _stop: stop,
@@ -239,6 +244,23 @@ impl Bridge {
         self.sessions
             .get(&account)
             .filter(|s| s.ready && s.identity_confirmed)
+    }
+
+    pub fn account_label(&self, account: usize) -> String {
+        let Some(session) = self.sessions.get(&account) else {
+            return String::new();
+        };
+        match (session.label.as_str(), session.user) {
+            ("", Some(id)) => format!("QQ {id}"),
+            (name, Some(id)) if name != id.to_string() => format!("{name} · {id}"),
+            (name, _) => name.to_owned(),
+        }
+    }
+
+    pub fn connection(&self, account: usize) -> &'static str {
+        self.sessions
+            .get(&account)
+            .map_or("未连接", |s| s.connection)
     }
 
     pub fn account_uid(&self, account: usize) -> Option<i64> {

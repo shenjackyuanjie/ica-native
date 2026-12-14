@@ -39,6 +39,18 @@ impl Fixture {
         assert!(first_config.url.contains("first") && second_config.url.contains("second"));
         let (_, first) = bridge.register(first_config.name.parse().unwrap(), None);
         let (_, second) = bridge.register(second_config.name.parse().unwrap(), None);
+        bridge
+            .sessions
+            .get_mut(&1)
+            .unwrap()
+            .label
+            .clone_from(&first_config.label);
+        bridge
+            .sessions
+            .get_mut(&2)
+            .unwrap()
+            .label
+            .clone_from(&second_config.label);
         let mut fixture = Self {
             chat: Chat::new(Some(bridge)),
             wake,
@@ -165,6 +177,137 @@ fn sorting_a_snapshot_keeps_download_settings_with_their_own_group() {
 }
 
 #[test]
+fn room_list_summary_only_previews_rooms_without_validated_messages() {
+    let mut f = Fixture::new();
+    let listed = |room: i64, content: &str, utime: i64, sender: i64| {
+        json!([{
+            "roomId":room,"roomName":"示例群","index":0,"unreadCount":0,"priority":1,"utime":utime,
+            "lastMessage":{"content":content,"username":"甲","userId":sender,"timestamp":"21:05"}
+        }])
+    };
+    let latest = |f: &Fixture, account: usize, remote: i64| {
+        let room = f
+            .chat
+            .rooms
+            .iter()
+            .find(|r| r.account == account && r.remote_id == remote)
+            .unwrap();
+        room.latest().map(|message| {
+            (
+                message.text.clone(),
+                message.author.clone(),
+                message.time.clone(),
+                message.sender_id,
+                room.messages.len(),
+            )
+        })
+    };
+    f.emit(
+        1,
+        "updateRoom",
+        listed(-7, "昨晚的照片", 1_700_000_000_000, 1),
+    );
+    assert_eq!(
+        latest(&f, 1, -7),
+        Some(("昨晚的照片".into(), "甲".into(), "21:05".into(), 1, 0)),
+        "冷启动摘要不能凭空造出一条历史消息"
+    );
+    let summary_of = |f: &Fixture| {
+        f.chat
+            .rooms
+            .iter()
+            .find(|r| r.account == 1 && r.remote_id == -7)
+            .and_then(|room| room.snapshot.as_deref())
+            .map(|message| message.text.clone())
+    };
+    assert_eq!(summary_of(&f).as_deref(), Some("昨晚的照片"));
+    assert!(
+        f.chat
+            .rooms
+            .iter()
+            .all(|r| r.account != 2 || r.snapshot.is_none())
+    );
+
+    // 冷启动先拿到摘要、后拉到更旧的历史：旧历史不能把摘要顶掉。
+    let mut older = wire("旧历史", -5);
+    older["content"] = json!("旧历史");
+    f.emit(1, "setMessages", json!([{"roomId":-7,"messages":[older]}]));
+    assert_eq!(latest(&f, 1, -7).unwrap().0, "昨晚的照片");
+
+    // 新推送到达后摘要必须让位；随后重放的旧列表也不能把它盖回去。
+    let mut pushed = wire("新回复", 1);
+    pushed["content"] = json!("新回复");
+    f.emit(1, "addMessage", json!([{"roomId":-7,"message":pushed}]));
+    assert_eq!(latest(&f, 1, -7).unwrap().0, "新回复");
+    f.emit(
+        1,
+        "updateRoom",
+        listed(-7, "昨晚的照片", 1_700_000_000_000, 1),
+    );
+    f.emit(
+        1,
+        "setAllRooms",
+        listed(-7, "昨晚的照片", 1_700_000_000_000, 1),
+    );
+    assert_eq!(latest(&f, 1, -7).unwrap().0, "新回复");
+
+    // 撤回后即使再收到同一份旧摘要，也不能把原文复活。
+    f.emit(1, "deleteMessage", json!("新回复"));
+    assert_eq!(latest(&f, 1, -7).unwrap().0, "消息已撤回");
+    f.emit(1, "setAllRooms", listed(-7, "新回复", 1_700_000_000_000, 1));
+    assert_eq!(latest(&f, 1, -7).unwrap().0, "消息已撤回");
+
+    // 已知房间撤回的又不是已加载的消息：摘要立即作废，副标题回落占位，同一活跃时间不能盖回来。
+    let subtitle = |f: &Fixture, remote: i64| {
+        f.chat
+            .rooms
+            .iter()
+            .find(|r| r.account == 1 && r.remote_id == remote)
+            .unwrap()
+            .subtitle
+            .clone()
+    };
+    f.emit(
+        1,
+        "updateRoom",
+        listed(-9, "待撤回的摘要", 1_700_000_010_000, 2),
+    );
+    assert_eq!(latest(&f, 1, -9).unwrap().0, "待撤回的摘要");
+    f.emit(
+        1,
+        "deleteMessage",
+        json!({"roomId":-9, "messageId":"从未加载"}),
+    );
+    assert!(latest(&f, 1, -9).is_none());
+    assert_eq!(subtitle(&f, -9), "群聊");
+    f.emit(
+        1,
+        "updateRoom",
+        listed(-9, "待撤回的摘要", 1_700_000_010_000, 2),
+    );
+    assert!(latest(&f, 1, -9).is_none());
+    f.emit(
+        1,
+        "updateRoom",
+        listed(-9, "新的摘要", 1_700_000_020_000, 2),
+    );
+    assert_eq!(latest(&f, 1, -9).unwrap().0, "新的摘要");
+    // 旧桥可能只广播字符串 ID，且撤回到达时仅加载了更早的历史。
+    f.emit(
+        1,
+        "setMessages",
+        json!([{"roomId":-9,"messages":[wire("更早", 1)]}]),
+    );
+    f.emit(1, "deleteMessage", json!("无法定位的旧版消息"));
+    f.emit(
+        1,
+        "updateRoom",
+        listed(-9, "新的摘要", 1_700_000_020_000, 2),
+    );
+    assert_eq!(latest(&f, 1, -9).unwrap().0, "示例");
+}
+
+#[test]
 fn first_message_keeps_its_room_and_unread_across_out_of_order_updates() {
     let mut f = Fixture::new();
     f.chat.select(1);
@@ -260,7 +403,14 @@ fn same_room_and_message_ids_stay_separate_across_accounts_and_page_overlap() {
         matches!(f.second.try_recv(), Ok(IcaCommand::SendMessage(m)) if m.reply_to.as_ref().is_some_and(|r| r.msg_id == "共享"))
     );
     f.chat.room_mut().draft.text = "旧草稿".into();
+    let bridge = f.chat.bridge.as_ref().unwrap();
+    assert_eq!(bridge.account_label(1), "同名 · 1");
+    assert_eq!(bridge.account_label(2), "同名 · 2");
     f.emit(2, "socketDisconnected", Value::Null);
+    f.emit(1, "onlineData", json!([{"uin":1,"online":true}]));
+    let bridge = f.chat.bridge.as_ref().unwrap();
+    assert_eq!(bridge.connection(1), "在线");
+    assert!(bridge.connection(2).contains("中断"));
     f.emit(2, "authSucceed", Value::Null);
     let late = json!([{"roomId":-7, "message":wire("迟到", 5)}]);
     f.emit(2, "addMessage", late.clone());

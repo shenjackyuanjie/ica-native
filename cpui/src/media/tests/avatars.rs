@@ -24,7 +24,7 @@ fn a_large_group_list_only_requests_avatars_near_the_viewport() {
         .map(|i| {
             json!({
                 "roomId":-i, "roomName":"测试群", "index":0, "unreadCount":0,
-                "priority":1, "utime":i, "lastMessage":{}
+                "priority":1, "utime":i, "lastMessage":{"userId":10000+i,"username":"发言人","content":"最新消息"}
             })
         })
         .collect();
@@ -50,19 +50,32 @@ fn a_large_group_list_only_requests_avatars_near_the_viewport() {
         let state = app.chat.bridge.as_ref().unwrap().avatars.0.borrow();
         let c = state.as_ref().unwrap();
         assert!(c.pending.len() <= 3);
-        c.entries.len() + c.pending.len()
+        let speakers = c
+            .entries
+            .iter()
+            .map(|(key, _)| key.id)
+            .chain(c.pending.iter().map(|p| p.key.id))
+            .filter(|id| *id > 10000)
+            .count();
+        (c.entries.len() + c.pending.len(), speakers)
     };
     for _ in 0..24 {
         h.frame();
     }
-    let first = count(&h.app);
-    assert!((1..=24).contains(&first), "首屏不应预取整份群列表");
+    let (first, first_speakers) = count(&h.app);
+    assert!(
+        first_speakers > 0 && first <= 48,
+        "首屏仅申请可见群和末条发言人"
+    );
     h.scroll_at((202.0, 398.0), 0.0, 1400.0);
     for _ in 0..24 {
         h.frame();
     }
-    let next = count(&h.app);
-    assert!(next > first && next <= 48, "滚动后只应增加视口附近的头像");
+    let (next, speakers) = count(&h.app);
+    assert!(
+        speakers > first_speakers && next > first && next <= 96,
+        "滚动后只应增加附近的群和发言人头像"
+    );
 }
 
 #[test]

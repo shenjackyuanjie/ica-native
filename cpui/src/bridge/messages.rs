@@ -1,12 +1,15 @@
 //! 协议消息与视图消息之间的单向转换。保留原始字符串 ID 做分页、去重、引用。
 
 use crate::ica::IcaCommand;
-use crate::ica::types::message::{At, Message as WireMessage, ReplyMessage, SendMessage};
+use crate::ica::types::message::{
+    At, LastMessage, Message as WireMessage, ReplyMessage, SendMessage,
+};
 use crate::media::Remote;
 use crate::model::{
     MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture, Reaction, Room,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use chrono::{Local, TimeZone};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -81,6 +84,85 @@ impl Redactions {
 fn update_subtitle(room: &mut Room) {
     if let Some(last) = room.messages.last() {
         room.subtitle = last.text.chars().take(96).collect();
+    }
+}
+
+/// 摘要正文的宽松上限：只挡大段重复，给 <IcaAt qq=…>名字</IcaAt> 这类标记留足空间。
+const SUMMARY_CHARS: usize = 512;
+
+/// 旧版 OICQ 的私聊 / 群聊消息 ID（与 history::latest_history_message_id 同形）。
+/// 只用于缩小无 ID 列表摘要的失效范围，不改变正式消息撤回的账号范围。
+pub fn legacy_room(id: &str) -> Option<i64> {
+    if !matches!(id.len(), 24 | 28) {
+        return None;
+    }
+    let bytes = STANDARD.decode(id).ok()?;
+    let room = i64::from(u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?));
+    match bytes.len() {
+        17 if room > 0 => Some(room),
+        21 if room > 0 => Some(-room),
+        _ => None,
+    }
+}
+
+/// 截断时不留下半截标记，避免预览层把残缺的 <IcaAt> 当成正文显示。
+fn clip(text: &str) -> String {
+    if text.chars().nth(SUMMARY_CHARS).is_none() {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(SUMMARY_CHARS).collect();
+    match kept.rfind('<') {
+        Some(at) if !kept[at..].contains('>') => kept[..at].to_owned(),
+        _ => kept,
+    }
+}
+
+/// 列表摘要只服务冷启动预览：lastMessage 没有消息 ID，不能当成已校验历史写进 messages。
+pub fn summary(last: &LastMessage, utime: i64, mine: Option<i64>) -> Option<Box<Message>> {
+    let text = clip(last.content.as_deref().unwrap_or_default().trim());
+    if text.is_empty() {
+        return None;
+    }
+    let timestamp_ms = utime.max(0);
+    // 时间文本优先用协议给的展示时间；缺失时才按有效的活跃时间补一个本地时刻。
+    let time = match last.timestamp.as_deref().map(str::trim) {
+        Some(stamp) if !stamp.is_empty() => stamp.chars().take(5).collect(),
+        _ if timestamp_ms > 0 => Local
+            .timestamp_millis_opt(timestamp_ms)
+            .single()
+            .map(|at| at.format("%H:%M").to_string())
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    let sender_id = last.user_id.unwrap_or_default();
+    let author = last
+        .username
+        .as_deref()
+        .unwrap_or_default()
+        .chars()
+        .take(80)
+        .collect::<String>();
+    Some(Box::new(Message {
+        timestamp_ms,
+        sender_id,
+        avatar: author.chars().take(1).collect(),
+        mine: mine.is_some_and(|uid| uid != 0 && uid == sender_id),
+        author,
+        time,
+        text,
+        ..Default::default()
+    }))
+}
+
+/// 历史或推送追上摘要后就不再保留它，避免旧摘要长期驻留再把撤回前的原文带回来。
+fn prune_snapshot(room: &mut Room) {
+    let reached = room.snapshot.as_deref().is_some_and(|snapshot| {
+        room.messages
+            .last()
+            .is_some_and(|last| last.timestamp_ms >= snapshot.timestamp_ms)
+    });
+    if reached {
+        room.snapshot = None;
     }
 }
 
@@ -355,7 +437,11 @@ fn convert(
         reply_author: mine.then_some(wire.sender_name),
         mine,
         color: if mine { 0x4760D9 } else { 0x368677 },
-        time: wire.time_text.chars().take(5).collect(),
+        time: if wire.time_text.trim().is_empty() {
+            wire.time.with_timezone(&Local).format("%H:%M").to_string()
+        } else {
+            wire.time_text.chars().take(5).collect()
+        },
         text,
         forward,
         raw_msg,
@@ -443,6 +529,7 @@ pub fn merge(
     page.append(&mut room.messages);
     page.sort_by_key(|m| m.timestamp_ms);
     room.messages = page;
+    prune_snapshot(room);
     update_subtitle(room);
     room.lookup.invalidate();
 }
@@ -487,6 +574,7 @@ pub fn push(
         // 同一个稳定行键可能被更新成另一组图，必须清除其旧缩略图和原图。
         let removed_image = !room.messages[index].images.is_empty();
         room.messages[index] = updated;
+        prune_snapshot(room);
         revised(room, index);
         return removed_image;
     }
@@ -506,6 +594,7 @@ pub fn push(
     room.subtitle = msg.text.chars().take(96).collect();
     room.activity_ms = room.activity_ms.max(msg.timestamp_ms);
     room.messages.push(msg);
+    prune_snapshot(room);
     room.lookup.invalidate();
     false
 }

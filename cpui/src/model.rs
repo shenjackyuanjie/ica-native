@@ -18,7 +18,7 @@ pub const MAX_IMAGES: usize = 9;
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
-/// 内嵌或本地图片共享编码数据。远程图只有用户明确请求后才会填充 bytes。
+/// 内嵌或本地图片共享编码数据。远程图仅在原图加载完成后填充 bytes，预览另存。
 #[derive(Clone, Default)]
 pub struct Picture {
     pub sticker: bool,
@@ -114,6 +114,11 @@ pub struct Room {
     pub account: usize,
     pub name: String,
     pub subtitle: String,
+    /// 列表下发的 lastMessage 摘要。协议里没有消息 ID，只能给还没加载历史的会话做预览，
+    /// 绝不写进 messages，也不据此替用户发起补历史请求。
+    pub snapshot: Option<Box<Message>>,
+    /// 摘要被撤回或隐藏作废时的活跃时间；不晚于它的列表快照不允许再填回摘要。
+    pub snapshot_floor_ms: i64,
     pub avatar: String,
     pub color: u32,
     pub unread: usize,
@@ -138,6 +143,20 @@ pub struct Room {
     pub loading: bool,
     pub lookup: crate::lookup::Lookup,
     pub selection: crate::message_ops::Selection,
+}
+
+impl Room {
+    /// 会话列表要展示的最新一条：已校验消息优先，列表摘要只在它更新时补位，
+    /// 避免旧历史页或重放的列表快照盖住新推送。
+    pub fn latest(&self) -> Option<&Message> {
+        match (self.snapshot.as_deref(), self.messages.last()) {
+            (Some(snapshot), Some(last)) if last.timestamp_ms >= snapshot.timestamp_ms => {
+                Some(last)
+            }
+            (Some(snapshot), _) => Some(snapshot),
+            (None, last) => last,
+        }
+    }
 }
 
 pub struct Chat {
@@ -282,7 +301,13 @@ impl Chat {
         if index >= self.rooms.len() {
             return;
         }
+        let changed = self.selected != index;
         self.selected = index;
+        if changed {
+            // 只在进入会话时记录未读边界；不读取或修改未读计数。
+            // 先记录再清手动未读，避免把“标为未读”误当成真实未读边界。
+            self.history.begin_room(&self.rooms[index]);
+        }
         self.rooms[index].manual_unread = false;
         self.focus_composer = true;
         self.fetch(index, false);

@@ -165,27 +165,34 @@ impl Bridge {
         let data = payload.get(0).unwrap_or(payload);
         let mut refresh = false;
         let mut notice = |text: &str| *status = format!("账号 {account} · {text}");
+        // 连接状态属于单个账号，不能用最后一个事件覆盖其他窗口。
+        let mut connection = |session: &mut Session, text: &'static str| {
+            session.connection = text;
+            if selected_account.is_none_or(|a| a == 0) {
+                notice(text);
+            }
+        };
         match &event.kind {
             Event::Message(_) => match data.as_str() {
                 Some("authSucceed") => {
                     session.ready = true;
                     refresh = true;
-                    notice("认证成功");
+                    connection(session, "认证成功");
                 }
                 Some("authFailed") => {
                     session.disconnect(account, rooms);
-                    notice("认证失败，请检查 Bridge 配置");
+                    connection(session, "认证失败，请检查 Bridge 配置");
                 }
                 Some("authRequired") => {
                     session.disconnect(account, rooms);
-                    notice("等待认证");
+                    connection(session, "等待认证");
                 }
                 _ => {}
             },
             Event::AuthSucceed(_) | Event::SetOnline(_) => {
                 session.ready = true;
                 refresh = true;
-                notice("已连接");
+                connection(session, "已连接");
             }
             Event::OnlineData(_) => {
                 let identity = data.get("uin").and_then(Value::as_i64).filter(|&id| id > 0);
@@ -201,10 +208,10 @@ impl Bridge {
                 if let Some(online) = data.get("online").and_then(Value::as_bool) {
                     if online {
                         session.ready = true;
-                        notice("在线");
+                        connection(session, "在线");
                     } else {
                         session.disconnect(account, rooms);
-                        notice("离线");
+                        connection(session, "离线");
                     }
                     refresh = true;
                 }
@@ -214,7 +221,7 @@ impl Bridge {
                     session.rotate();
                 }
                 session.disconnect(account, rooms);
-                notice("连接中");
+                connection(session, "连接中");
             }
             Event::AuthFailed(_)
             | Event::RequestSetup(_)
@@ -224,25 +231,28 @@ impl Bridge {
             | Event::SocketReconnectExhausted(_)
             | Event::Fatal(_) => {
                 session.disconnect(account, rooms);
-                notice(match &event.kind {
-                    Event::AuthFailed(_) => "认证失败，请检查 Bridge 配置",
-                    Event::SocketDisconnected(_) | Event::SocketConnectFailed(_) => {
-                        "连接中断，等待重新连接"
-                    }
-                    Event::SocketReconnectExhausted(_) => "重连已达上限，请检查服务并重新启动",
-                    Event::SetOffline(_) => "当前账号离线，等待重新登录",
-                    Event::RequestSetup(_) => "服务端尚未配置，请完成设置后重新启动",
-                    _ => "连接不可用，请检查服务及配置",
-                });
+                connection(
+                    session,
+                    match &event.kind {
+                        Event::AuthFailed(_) => "认证失败，请检查 Bridge 配置",
+                        Event::SocketDisconnected(_) | Event::SocketConnectFailed(_) => {
+                            "连接中断，等待重新连接"
+                        }
+                        Event::SocketReconnectExhausted(_) => "重连已达上限，请检查服务并重新启动",
+                        Event::SetOffline(_) => "当前账号离线，等待重新登录",
+                        Event::RequestSetup(_) => "服务端尚未配置，请完成设置后重新启动",
+                        _ => "连接不可用，请检查服务及配置",
+                    },
+                );
             }
             Event::BridgeProtocolMismatch(_) => {
-                notice("协议版本不匹配，请核对客户端及 Bridge 版本")
+                connection(session, "协议版本不匹配，请核对客户端及 Bridge 版本")
             }
             Event::LoginVerify(_)
             | Event::LoginQrcode(_)
             | Event::LoginSmsCode(_)
-            | Event::LoginSlider(_) => notice("需在服务端完成登录验证"),
-            Event::LoginError(_) => notice("登录失败，请检查服务端"),
+            | Event::LoginSlider(_) => connection(session, "需在服务端完成登录验证"),
+            Event::LoginError(_) => connection(session, "登录失败，请检查服务端"),
             Event::SetAllChatGroups(_) => match Vec::<ChatGroup>::deserialize(data) {
                 Ok(list) => groups.apply_server(account, list),
                 Err(_) => notice("分组列表格式无效，已保留现有分组"),
@@ -291,7 +301,7 @@ impl Bridge {
                     };
                     room.group = wire.room_id < 0;
                     room.color = if room.group { 0x4760D9 } else { 0x368677 };
-                    // lastMessage 没有消息 ID，无法判断摘要是否已被撤回。只显示已校验的历史。
+                    // 摘要只放在 snapshot 里给会话列表用；副标题留占位，撤回时不会残留原文。
                     if room.messages.is_empty() {
                         room.subtitle = if room.group { "群聊" } else { "好友" }.into();
                     }
@@ -308,6 +318,12 @@ impl Bridge {
                         room.download_path = Some(dp.to_owned());
                     }
                     if wire.utime >= room.activity_ms {
+                        // 列表摘要只在会话还没有已校验消息时补位：已有历史或推送一律以 messages 为准，
+                        // 摘要被撤回/隐藏作废后，同一活跃时间的重放也不能把原文写回来。
+                        if room.messages.is_empty() && wire.utime > room.snapshot_floor_ms {
+                            room.snapshot =
+                                messages::summary(&wire.last_message, wire.utime, session.user);
+                        }
                         room.counted_through_ms = wire.utime;
                         room.activity_ms = wire.utime;
                         room.at_me = matches!(wire.at, At::Bool(true));
@@ -453,9 +469,27 @@ impl Bridge {
                     "消息已隐藏"
                 };
                 session.redactions.remember(scope, id, reason);
+                let snapshot_room = scope.or_else(|| messages::legacy_room(id)).or_else(|| {
+                    rooms
+                        .iter()
+                        .find(|r| {
+                            r.account == account && r.messages.iter().any(|m| m.remote_id == id)
+                        })
+                        .map(|r| r.remote_id)
+                });
                 for room in rooms.iter_mut().filter(|r| {
                     r.account == account && scope.is_none_or(|target| r.remote_id == target)
                 }) {
+                    // 字符串撤回没有房间号。不能定位时保守清除该账号未核实的摘要，
+                    // 同一活跃时间的列表重放也不能恢复已撤回的原文。
+                    if snapshot_room.is_none_or(|remote| remote == room.remote_id)
+                        && (room.snapshot.is_some()
+                            || (scope.is_some() && room.messages.is_empty()))
+                    {
+                        room.snapshot = None;
+                        room.snapshot_floor_ms = room.snapshot_floor_ms.max(room.activity_ms);
+                        room.subtitle = if room.group { "群聊" } else { "好友" }.into();
+                    }
                     self.media_changed |= session.redactions.apply(room.remote_id, room);
                 }
             }
@@ -581,6 +615,9 @@ impl Bridge {
                 *status = "原会话已不在列表，已切换账号，请确认发送目标".into();
             }
             let current = &mut rooms[*selected];
+            if selected_account.is_none_or(|a| a == 0) && current.account != 0 {
+                status.clear();
+            }
             if self
                 .sessions
                 .get(&current.account)

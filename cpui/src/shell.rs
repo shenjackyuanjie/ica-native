@@ -2,9 +2,10 @@
 
 mod actions;
 mod avatar;
-pub use avatar::{AvatarShape, contact_avatar, room_avatar};
+pub use avatar::{AvatarShape, contact_avatar, room_avatar, room_avatar_with_speaker};
 mod manage;
 mod palette;
+mod preview;
 mod rail;
 use actions::Action;
 pub use actions::{event, mark_read, options};
@@ -402,7 +403,10 @@ fn counter(ui: &mut Ui<'_>, count: usize, muted: bool) {
 fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Response {
     let tr = crate::i18n::text(ui);
     let room = &chat.rooms[index];
+    let latest = room.latest();
     let selected = index == chat.selected;
+    let reading = chat.preferences.reading();
+    let compact = reading.density.compact();
     let hide_previews = chat.preferences.hide_previews;
     let t = ui.theme();
     let accent = if selected { t.accent } else { t.foreground };
@@ -431,23 +435,17 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
                     .bg(t.accent);
             }
             ui.row().fill().px(11).gap(11).children(|ui| {
-                room_avatar(
+                room_avatar_with_speaker(
                     ui,
                     chat,
                     room,
-                    if chat.preferences.reading().density.compact() {
-                        34.
-                    } else {
-                        42.
-                    },
+                    latest,
+                    background,
+                    if compact { 34. } else { 42. },
                 );
                 ui.column()
                     .w_fill()
-                    .gap(if chat.preferences.reading().density.compact() {
-                        1
-                    } else {
-                        5
-                    })
+                    .gap(if compact { 1 } else { 5 })
                     .children(|ui| {
                         ui.row().w_fill().gap(5).children(|ui| {
                             ui.text(&room.name)
@@ -455,6 +453,7 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
                                 .text_size(15)
                                 .font_semibold()
                                 .text_color(accent);
+                            ui.spacer();
                             if room.pinned {
                                 ui.icon(IconName::Pin)
                                     .size(13)
@@ -465,9 +464,8 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
                                     .size(13)
                                     .text_color(t.muted_foreground);
                             }
-                            ui.spacer();
-                            if let Some(last) = room.messages.last() {
-                                ui.text(&last.time)
+                            if let Some(time) = preview::time(latest, room.activity_ms) {
+                                ui.text(time)
                                     .muted()
                                     .text_sm()
                                     .tabular_nums(true)
@@ -490,16 +488,28 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
                                 .text_sm()
                                 .text_color(t.danger);
                             }
-                            let summary = if hide_previews {
-                                room_kind(room, tr).to_owned()
+                            // 草稿和隐藏预览不带发言人；群聊正文前置发言人名，只给名字着色。
+                            let (speaker, summary) = if hide_previews {
+                                (None, room_kind(room, tr).to_owned())
                             } else if draft && room.draft.text.trim().is_empty() {
-                                tr.shell_attachment.to_owned()
+                                (None, tr.shell_attachment.to_owned())
                             } else if draft {
-                                excerpt(&room.draft.text)
+                                (None, preview::excerpt(&room.draft.text))
                             } else {
-                                preview(room, tr)
+                                (
+                                    preview::speaker(latest, room.group),
+                                    preview::summary(latest, &room.subtitle, tr),
+                                )
                             };
-                            ui.text(summary).truncate().muted().text_size(13).w_fill();
+                            ui.rich_text::<()>(|run| {
+                                if let Some(speaker) = &speaker {
+                                    run.text(speaker).text_color(t.accent);
+                                }
+                                run.text(&summary).muted();
+                            })
+                            .text_size(13)
+                            .truncate()
+                            .w_fill();
                             if room.unread > 0 {
                                 counter(ui, room.unread, room.muted);
                             }
@@ -525,41 +535,27 @@ fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Re
         })
 }
 
-fn excerpt(text: &str) -> String {
-    text.trim_start()
-        .chars()
-        .take(80)
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .collect()
-}
-
-fn preview(room: &Room, tr: &crate::i18n::Text) -> String {
-    let Some(last) = room.messages.last() else {
-        return excerpt(&room.subtitle);
-    };
-    let mut s = if room.group && !last.system && !last.author.is_empty() {
-        format!("{}：", excerpt(&last.author))
-    } else {
-        String::new()
-    };
-    if last.images.len() > 1 {
-        s.push_str(&format!("[{} {}] ", last.images.len(), tr.images_suffix));
-    } else if !last.images.is_empty() {
-        s.push_str(tr.image);
-        s.push(' ');
-    }
-    if let Some(file) = &last.file {
-        s.push_str(&format!("{} {} ", tr.file, excerpt(file)));
-    }
-    s.push_str(&excerpt(&last.text));
-    s
-}
-
 fn room_kind(room: &Room, tr: &crate::i18n::Text) -> &'static str {
     if room.group {
         tr.room_group
     } else {
         tr.room_private
+    }
+}
+
+pub fn status_line(ui: &mut Ui<'_>, chat: &Chat, index: usize) {
+    if let Some(bridge) = &chat.bridge {
+        let account = chat.rooms[index].account;
+        let identity = bridge.account_label(account);
+        let state = bridge.connection(account);
+        let label = format!("[{account}] {identity} · {state}");
+        ui.text(&label).text_sm().truncate().tooltip(&label);
+    }
+    if !chat.status.is_empty() {
+        ui.text(&chat.status)
+            .text_sm()
+            .truncate()
+            .tooltip(&chat.status);
     }
 }
 
@@ -626,10 +622,7 @@ fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
             .muted()
             .children(|ui| {
                 ui.icon(IconName::Info).size(14);
-                ui.text(&chat.status)
-                    .text_sm()
-                    .truncate()
-                    .tooltip(&chat.status);
+                status_line(ui, chat, chat.selected);
             });
     }
 }

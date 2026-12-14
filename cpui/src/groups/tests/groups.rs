@@ -59,9 +59,13 @@ fn custom_filter_and_badge_share_membership_but_not_notification_threshold() {
     assert_eq!(groups.visible(1, &rooms, "", false), [2, 0, 3]);
     assert_eq!(groups.visible(1, &rooms, " art ", false), [0]);
     assert_eq!(groups.visible(1, &rooms, "-8", false), [0]);
+    assert_eq!(groups.unread(1, &rooms, custom), 3);
+    groups.count_messages = true;
     assert_eq!(groups.unread(1, &rooms, custom), 10);
     groups.mute_all = true;
     assert_eq!(groups.unread(1, &rooms, custom), 7);
+    groups.count_messages = false;
+    assert_eq!(groups.unread(1, &rooms, custom), 2);
     assert_eq!(groups.visible(1, &rooms, "art", true), [0]);
     groups.hide_chat_group_sidebar = true;
     assert_eq!(groups.visible(1, &rooms, "art", true), [0, 4]);
