@@ -166,7 +166,7 @@ fn handle_file_dialogs(ui: &mut Ui<'_>, chat: &mut Chat) {
                     && let Some(book) = chat.directory.contacts.get(&account)
                 {
                     let rows = &book.part(group).rows;
-                    match extras::export_contacts_to(path, rows, group) {
+                    match export::export_contacts_to(path, rows, group) {
                         Ok(()) => {
                             ui.toast("已导出通讯录").success();
                         }
@@ -191,7 +191,7 @@ fn handle_file_dialogs(ui: &mut Ui<'_>, chat: &mut Chat) {
                     && let Some(index) = key.index(chat)
                 {
                     let list = members(chat, index);
-                    match extras::export_members_to(path, list) {
+                    match export::export_members_to(path, list) {
                         Ok(()) => {
                             ui.toast("已导出群成员列表").success();
                         }
@@ -213,7 +213,7 @@ fn handle_file_dialogs(ui: &mut Ui<'_>, chat: &mut Chat) {
             Some(FileDialogOutcome::Chosen(paths)) => {
                 chat.directory.extras.pending_save_avatar = None;
                 if let Some(path) = paths.first() {
-                    let url = extras::avatar_url(remote, is_group);
+                    let url = avatar_url(remote, is_group);
                     let dest = path.clone();
                     let waker = ui.waker();
                     std::thread::spawn(move || {
@@ -282,13 +282,13 @@ impl Panel {
                 self.error = board::fetch(chat, key).err().map(String::from);
             }
             GroupTab::Files if !chat.directory.extras.files.contains_key(&key) => {
-                extras::fetch_files(chat, key)
+                files::fetch_files(chat, key)
             }
             GroupTab::Essence if !chat.directory.extras.essence.contains_key(&key) => {
-                extras::fetch_essence(chat, key, 0)
+                essence::fetch_essence(chat, key, 0)
             }
             GroupTab::Honor if !chat.directory.extras.honor.contains_key(&key) => {
-                extras::fetch_honor(chat, key)
+                honor::fetch_honor(chat, key)
             }
             _ => {}
         }
@@ -398,15 +398,15 @@ impl Panel {
                 return false;
             }
             GroupTab::Files => {
-                extras::show_files_tab(ui, chat, key);
+                files::show_files_tab(ui, chat, key);
                 return false;
             }
             GroupTab::Essence => {
-                extras::show_essence_tab(ui, chat, key);
+                essence::show_essence_tab(ui, chat, key);
                 return false;
             }
             GroupTab::Honor => {
-                extras::show_honor_tab(ui, chat, key);
+                honor::show_honor_tab(ui, chat, key);
                 return false;
             }
             GroupTab::Members => {}
@@ -431,7 +431,7 @@ impl Panel {
                 ui.copy_text(&room_name);
             }
             if ui.button("复制头像").small().ghost().clicked() {
-                ui.copy_text(extras::avatar_url(key.remote, true));
+                ui.copy_text(avatar_url(key.remote, true));
             }
             if ui.button("存头像").small().ghost().clicked() {
                 chat.directory.extras.pending_save_avatar =
@@ -816,7 +816,7 @@ impl Panel {
                     ui.copy_text(key.remote.to_string());
                 }
                 if ui.button("复制头像地址").small().clicked() {
-                    ui.copy_text(extras::avatar_url(key.remote, false));
+                    ui.copy_text(avatar_url(key.remote, false));
                 }
                 if ui.button("保存头像").small().clicked() {
                     chat.directory.extras.pending_save_avatar =

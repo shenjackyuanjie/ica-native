@@ -276,7 +276,7 @@ fn copies(ui: &mut Ui<'_>, m: &Member) {
             ui.copy_text(m.name());
         }
         if ui.button("复制头像地址").small().ghost().clicked() {
-            ui.copy_text(super::extras::avatar_url(m.id, false));
+            ui.copy_text(super::avatar_url(m.id, false));
         }
     });
 }
