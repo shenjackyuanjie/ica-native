@@ -47,12 +47,37 @@ pub struct TransferJob {
     pub status: JobStatus,
     pub error: Option<String>,
     pub open_after: bool,
-    rx: Option<mpsc::Receiver<std::result::Result<String, &'static str>>>,
+    pub rx: Option<mpsc::Receiver<std::result::Result<String, &'static str>>>,
 }
 
+/// 地址解析的排队目标。回包里只有群号，私聊回包连文件 ID 都没有，
+/// 所以群可以按群并行，私聊只能按账号串行。
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ResolveTarget {
+    Group(i64),
+    Private,
+}
+
+/// 一次等下载地址的请求。回包不带文件 ID，只能靠“同一队列里 FIFO”对应回任务。
 #[derive(Clone)]
 pub struct PendingResolve {
     pub job_id: u64,
+    /// 会话定位键：派发时按它找回本账号的房间，不拼 UIN 走全局派发。
+    pub key: crate::directory::Key,
+    pub fid: String,
+    pub group: bool,
+}
+
+impl PendingResolve {
+    /// 同一账号同一目标串行排队，避免回包错配到别人的任务。
+    pub fn lane(&self) -> (usize, ResolveTarget) {
+        let target = if self.group {
+            ResolveTarget::Group(self.key.remote.abs())
+        } else {
+            ResolveTarget::Private
+        };
+        (self.key.account, target)
+    }
 }
 
 #[derive(Clone)]
@@ -77,7 +102,8 @@ pub struct Transfers {
     opening: bool,
     next_id: u64,
     pub jobs: Vec<TransferJob>,
-    pub resolving: HashMap<String, PendingResolve>,
+    /// 每个 (账号, 目标) 一条队列，队首是已经派发、正在等回包的那一条。
+    pub resolving: HashMap<(usize, ResolveTarget), Vec<PendingResolve>>,
     pub video: Option<VideoPreview>,
     pub rules: HashMap<(usize, i64), RoomDownloadRule>,
     pub pending_save_as: Option<(usize, i64, MessageFile)>,
@@ -122,7 +148,8 @@ impl Transfers {
     }
 
     pub fn reset(&mut self, account: usize, _removed: bool) {
-        self.resolving.clear();
+        // 只丢弃本账号的等待队列，别的账号正在解析的请求不受影响。
+        self.resolving.retain(|(owner, _), _| *owner != account);
         for job in &mut self.jobs {
             if job.account == account && job.status == JobStatus::ResolvingUrl {
                 job.status = JobStatus::Failed;

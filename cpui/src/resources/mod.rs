@@ -1,7 +1,7 @@
 //! QQ 验证请求、收藏与闪传。
 //!
 //! 三个视图共用一扇窗口：验证请求按账号分组，处理只发给该请求所属账号；
-//! 收藏与闪传是只读查询，绑定当前账号，正文按纯文本显示，不打开外链、不下载。
+//! 收藏是只读查询、正文只按纯文本显示；闪传下载按用户选的目录复用文件传输队列落盘。
 //! 所有下发的动作都在窗口闭包结束后执行，渲染期间不改动对话状态。
 
 pub mod browse;
@@ -11,11 +11,11 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-use crate::ica::{BridgeEvent, IcaCommand};
+use crate::ica::{BridgeEvent, IcaCommand, types::files::MessageFile};
 use crate::model::Chat;
-use crate::resources::browse::{Browser, Owner, Query};
+use crate::resources::browse::{Browser, FlashTarget, Owner, Query};
 use crate::resources::requests::Requests;
-use cpui::{AppControl, Ui};
+use cpui::{AppControl, FileDialog, FileDialogOutcome, Ui};
 use serde_json::Value;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -52,6 +52,25 @@ pub enum Action {
         accept: bool,
     },
     Query(Query),
+    /// 闪传下载：先选保存目录，拿到下载地址后再逐个入队。
+    Flash {
+        files: Vec<Value>,
+        prefix: String,
+    },
+}
+
+/// 等用户选目录的一次闪传下载。
+///
+/// 发起时就固化发起账号：`owner.account` 是派发命令用的账号序号，`owner.uin` 是登录代际，
+/// 之后选目录、申请地址、入队都以它为准，不能改读「当前选中的账号」。
+pub struct FlashPending {
+    pub owner: Owner,
+    /// 文件对话框的稳定键。
+    pub key: u64,
+    pub id: String,
+    /// 列表回包里的原始条目，目录由 Bridge 递归展开。
+    pub files: Vec<Value>,
+    pub prefix: String,
 }
 
 #[derive(Default)]
@@ -62,14 +81,27 @@ pub struct Resources {
     open: bool,
     opening: bool,
     pub asking: Option<Asking>,
+    pub pending_flash: Option<FlashPending>,
 }
 
 impl Resources {
     pub fn update(&mut self, _app: &mut AppControl<'_>) {}
 
     pub fn reset(&mut self, account: usize, _removed: bool) {
+        // 先按 pending 自己记的账号作废，再清 browse：browse.reset 会把 owner 抹掉，
+        // 之后就没法判断这个 pending 属于谁，旧文件集会被带回新账号。
+        let dropped = self
+            .pending_flash
+            .as_ref()
+            .is_some_and(|pending| pending.owner.account == account);
+        if dropped {
+            self.pending_flash = None;
+        }
         self.requests.reset(account);
         self.browse.reset(account);
+        if dropped {
+            self.browse.note = Some("账号已断开，闪传下载已取消".to_owned());
+        }
         if self
             .asking
             .as_ref()
@@ -141,10 +173,112 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     for action in actions {
         run(ui, chat, action);
     }
+    // 选好保存目录后申请下载地址；地址回来再入队，两步都在窗口打开时完成。
+    flash_folder(ui, chat);
+    enqueue_flash(ui, chat);
     if !opening && !ui.is_dialog_open(DIALOG) {
         chat.resources.open = false;
         chat.resources.asking = None;
+        chat.resources.pending_flash = None;
         chat.resources.browse.rebind(None);
+    }
+}
+
+/// 读「选择保存目录」的结果：选中就申请下载地址，取消则给出提示。
+fn flash_folder(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let Some(key) = chat
+        .resources
+        .pending_flash
+        .as_ref()
+        .map(|pending| pending.key)
+    else {
+        return;
+    };
+    match ui.file_dialog_outcome(("flash-download", key)) {
+        Some(FileDialogOutcome::Chosen(paths)) => {
+            let folder = paths.first().cloned();
+            let Some(pending) = chat.resources.pending_flash.take() else {
+                return;
+            };
+            let Some(folder) = folder else {
+                chat.resources.browse.fail("没有选择保存目录");
+                return;
+            };
+            // 选目录期间可能已经切号：仍按发起时的账号派发，不一致就作废。
+            if current_owner(chat) != Some(pending.owner) {
+                chat.resources.browse.note = Some("账号已变更，闪传下载已取消".to_owned());
+                return;
+            }
+            chat.resources.browse.target = Some(FlashTarget {
+                owner: pending.owner,
+                folder,
+            });
+            send_query_as(
+                ui,
+                chat,
+                pending.owner,
+                Query::FlashUrls {
+                    id: pending.id,
+                    files: pending.files,
+                    prefix: pending.prefix,
+                },
+            );
+        }
+        Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
+            chat.resources.pending_flash = None;
+            chat.resources.browse.note = Some("已取消下载".to_owned());
+        }
+        Some(_) | None => {}
+    }
+}
+
+/// 入队前的账号校验：目标账号必须仍是当前账号且仍在线，避免旧文件集落到新账号。
+fn flash_guard(chat: &Chat, target: &FlashTarget) -> Result<(), &'static str> {
+    if current_owner(chat) != Some(target.owner) {
+        return Err("账号已变更，闪传下载已取消");
+    }
+    if chat.account_uid(target.owner.account).is_none() {
+        return Err("账号已离线，闪传下载已取消");
+    }
+    Ok(())
+}
+
+/// 把拿到的下载地址逐个交给文件传输队列，并汇报入队数量。
+fn enqueue_flash(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let downloads = chat.resources.browse.take_downloads();
+    if downloads.is_empty() {
+        return;
+    }
+    let Some(target) = chat.resources.browse.target.clone() else {
+        chat.resources.browse.fail("请先选择保存目录");
+        return;
+    };
+    // 回包到入队之间还可能切号或掉线：复核不通过就整批放弃。
+    if let Err(reason) = flash_guard(chat, &target) {
+        chat.resources.browse.note = Some(reason.to_owned());
+        return;
+    }
+    let folder = target.folder;
+    let index = chat.selected;
+    let before = chat.transfers.jobs.len();
+    for download in &downloads {
+        let file = MessageFile {
+            file_type: "file".into(),
+            url: download.url.clone(),
+            size: download.bytes(),
+            name: Some(download.file_name()),
+            fid: None,
+        };
+        crate::transfers::start_download(ui, chat, index, &file, Some(folder.clone()), false);
+    }
+    let queued = chat.transfers.jobs.len().saturating_sub(before);
+    let failed = downloads.len().saturating_sub(queued);
+    if failed == 0 {
+        ui.toast(format!("已加入下载队列：{queued} 个文件"))
+            .success();
+    } else {
+        ui.toast(format!("已入队 {queued} 个，{failed} 个未能入队"))
+            .warning();
     }
 }
 
@@ -194,8 +328,45 @@ fn run(ui: &mut Ui<'_>, chat: &mut Chat, action: Action) {
             }
         }
         Action::Query(query) => send_query(ui, chat, query),
+        Action::Flash { files, prefix } => begin_flash(ui, chat, files, prefix),
     }
 }
+
+/// 闪传下载第一步：确认在线、拿到文件集 ID，再弹保存目录。
+fn begin_flash(ui: &mut Ui<'_>, chat: &mut Chat, files: Vec<Value>, prefix: String) {
+    if chat.bridge.is_none() {
+        chat.resources
+            .browse
+            .fail("离线演示不连接 Bridge，无法下载");
+        return;
+    }
+    let Some(id) = chat.resources.browse.fileset.clone() else {
+        chat.resources.browse.fail("请先打开闪传目录");
+        return;
+    };
+    if files.is_empty() {
+        chat.resources.browse.fail("没有可下载的文件");
+        return;
+    }
+    // 发起时固化账号：之后选目录、申请地址、入队都以它为准。
+    let Some(owner) = current_owner(chat) else {
+        chat.resources.browse.fail("请先打开一个已连接的账号");
+        return;
+    };
+    let key = chat.resources.browse.next_download_key();
+    chat.resources.pending_flash = Some(FlashPending {
+        owner,
+        key,
+        id,
+        files,
+        prefix,
+    });
+    ui.show_file_dialog(
+        ("flash-download", key),
+        FileDialog::open_folder().title("选择闪传保存目录"),
+    );
+}
+
 /// 只读刷新：逐个已连接账号发 `getSystemMsg`。
 fn refresh(ui: &mut Ui<'_>, chat: &mut Chat) {
     if chat.bridge.is_none() {
@@ -250,14 +421,19 @@ fn submit(chat: &mut Chat, account: usize, flag: &str, accept: bool) -> Result<(
 }
 
 fn send_query(ui: &mut Ui<'_>, chat: &mut Chat, query: Query) {
-    if chat.bridge.is_none() {
-        chat.resources.browse.fail("离线演示不连接 Bridge");
-        return;
-    }
     let Some(owner) = current_owner(chat) else {
         chat.resources.browse.fail("请先打开一个已连接的账号");
         return;
     };
+    send_query_as(ui, chat, owner, query);
+}
+
+/// 按指定账号派发一次只读查询；`owner` 由调用方固化，不随选中账号漂移。
+fn send_query_as(ui: &mut Ui<'_>, chat: &mut Chat, owner: Owner, query: Query) {
+    if chat.bridge.is_none() {
+        chat.resources.browse.fail("离线演示不连接 Bridge");
+        return;
+    }
     let (event, request) = query.request();
     let (result_tx, rx) = oneshot::channel();
     if chat

@@ -363,6 +363,108 @@ fn priority_pick_sends_for_the_open_account_and_waits_for_the_bridge() {
     assert_eq!(h.app.chat.room().priority, 3);
 }
 
+#[test]
+fn ignored_list_comes_from_the_bridge_and_bad_replies_keep_the_local_one() {
+    let (bridge, mut commands) = crate::bridge::Bridge::simulated(1);
+    bridge.inject(crate::ica::BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        serde_json::json!([{ "uin": 1001, "online": true }]),
+    ));
+    bridge.inject(crate::ica::BridgeEvent::from_protocol(
+        "1",
+        "setAllRooms",
+        serde_json::json!([[{
+            "roomId": -7,
+            "roomName": "示例群",
+            "index": 0,
+            "unreadCount": 0,
+            "priority": 3,
+            "utime": 100,
+            "lastMessage": {}
+        }]]),
+    ));
+    let mut chat = Chat::new(Some(bridge));
+    for _ in 0..200 {
+        pump(&mut chat);
+        if chat.rooms.iter().any(|room| room.remote_id == -7) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    chat.route_updates();
+    assert!(chat.rooms.iter().any(|room| room.remote_id == -7));
+    let mut h = Harness::with(
+        Setup::new().size(930, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    while commands[0].try_recv().is_ok() {}
+    h.click(Role::Button, "会话管理");
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SocketApiCall { event, expect_ack: true, .. }) if event == "getIgnoredChats"
+    ));
+
+    // 回包把权威名单填进来，随后的菜单直接列出可以恢复的会话。
+    h.app
+        .chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "socketApiResponse",
+            serde_json::json!({
+                "event": "getIgnoredChats",
+                "ack": [{ "id": -7, "name": "示例群" }, { "id": -8, "name": "别的群" }]
+            }),
+        ));
+    pump(&mut h.app.chat);
+    h.app.chat.route_updates();
+    let ignored = h.app.chat.shell.navigation.ignored.clone();
+    assert_eq!(ignored.len(), 2);
+    assert!(
+        ignored
+            .iter()
+            .any(|entry| entry.account == 1 && entry.remote == -8 && entry.name == "别的群")
+    );
+    // 菜单一直开着，回包到达后直接列出可以恢复的会话。
+    h.frame();
+    assert!(h.find(Role::MenuItem, "恢复 别的群").is_some());
+    assert!(commands[0].try_recv().is_err(), "同账号只要过一次名单");
+
+    // 畸形回包与失败回执都不崩：保留已有名单，只留一次可读提示。
+    h.app
+        .chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "socketApiResponse",
+            serde_json::json!({ "event": "getIgnoredChats", "ack": "boom" }),
+        ));
+    pump(&mut h.app.chat);
+    h.app.chat.route_updates();
+    assert_eq!(h.app.chat.shell.navigation.ignored.len(), 2);
+    assert!(h.app.chat.status.contains("无法解析"));
+
+    h.app.chat.status.clear();
+    h.app.chat.bridge.as_mut().unwrap().inject(
+        crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "commandFailed",
+            serde_json::json!({ "kind": "socketApiCall", "event": "getIgnoredChats", "message": "超时" }),
+        ),
+    );
+    pump(&mut h.app.chat);
+    h.app.chat.route_updates();
+    assert_eq!(h.app.chat.shell.navigation.ignored.len(), 2);
+    assert!(h.app.chat.status.contains("同步失败"));
+}
 fn pump(chat: &mut Chat) {
     chat.bridge.as_mut().unwrap().poll(
         &mut chat.rooms,
@@ -370,4 +472,427 @@ fn pump(chat: &mut Chat) {
         &mut chat.status,
         &mut chat.groups,
     );
+}
+
+#[test]
+fn notify_mode_writes_four_levels_and_a_list_without_the_field_keeps_the_local_one() {
+    // 离线：四档直接落到本地优先级与免打扰，顺序与菜单一致。
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "读书".into(),
+        remote_id: -7,
+        group: true,
+        priority: 3,
+        notify_mode: 1,
+        ..Room::default()
+    }];
+    app.chat.selected = 0;
+    let mut h = Harness::with(Setup::new().size(920, 620), app);
+    for (label, mode, priority, muted) in [
+        ("免打扰", 4, 1, true),
+        ("仅提及", 2, 1, true),
+        ("屏蔽", 3, 1, true),
+        ("全部提醒", 1, 3, false),
+    ] {
+        h.click(Role::Button, "会话选项");
+        h.click(Role::MenuItem, "消息通知");
+        h.click(Role::MenuItem, label);
+        h.settle();
+        let room = &h.app.chat.rooms[0];
+        assert_eq!(
+            (room.notify_mode, room.priority, room.muted),
+            (mode, priority, muted),
+            "{label}"
+        );
+    }
+
+    // 连接态：下发里没有 notifyMode 时不覆盖本机选择，带了就跟随 Bridge。
+    let (bridge, _commands) = crate::bridge::Bridge::simulated(1);
+    bridge.inject(crate::ica::BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        serde_json::json!([{ "uin": 1001, "online": true }]),
+    ));
+    bridge.inject(crate::ica::BridgeEvent::from_protocol(
+        "1",
+        "setAllRooms",
+        serde_json::json!([[{
+            "roomId": -7,
+            "roomName": "示例群",
+            "index": 0,
+            "unreadCount": 0,
+            "priority": 3,
+            "utime": 100,
+            "lastMessage": {}
+        }]]),
+    ));
+    let mut chat = Chat::new(Some(bridge));
+    for _ in 0..200 {
+        pump(&mut chat);
+        if chat.rooms.iter().any(|room| room.remote_id == -7) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    chat.route_updates();
+    let index = chat
+        .rooms
+        .iter()
+        .position(|room| room.remote_id == -7)
+        .expect("示例群");
+    chat.rooms[index].notify_mode = 3;
+    let mut without_mode = serde_json::json!({
+        "roomId": -7,
+        "roomName": "示例群",
+        "index": 0,
+        "unreadCount": 0,
+        "utime": 100,
+        "lastMessage": {},
+        "priority": 3,
+    });
+    chat.bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "updateRoom",
+            serde_json::json!([without_mode]),
+        ));
+    pump(&mut chat);
+    chat.route_updates();
+    assert_eq!(chat.rooms[index].notify_mode, 3, "缺少字段时保留本机选择");
+    without_mode["notifyMode"] = serde_json::json!(1);
+    chat.bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "updateRoom",
+            serde_json::json!([without_mode]),
+        ));
+    pump(&mut chat);
+    chat.route_updates();
+    assert_eq!(
+        chat.rooms[index].notify_mode, 1,
+        "下发带了 notifyMode 就跟随"
+    );
+}
+
+#[test]
+fn ignoring_a_chat_hides_it_clears_unread_and_can_be_restored_from_management() {
+    let mut app = App::default();
+    app.chat.rooms = vec![
+        Room {
+            id: 1,
+            name: "同事".into(),
+            remote_id: 11,
+            unread: 2,
+            ..Room::default()
+        },
+        Room {
+            id: 2,
+            name: "家人".into(),
+            remote_id: 12,
+            ..Room::default()
+        },
+    ];
+    app.chat.selected = 0;
+    let mut h = Harness::with(Setup::new().size(920, 620), app);
+    h.click(Role::Button, "会话选项");
+    h.click(Role::MenuItem, "忽略该会话");
+    h.settle();
+    assert!(h.find(Role::Button, "同事").is_none(), "忽略后从列表消失");
+    assert_eq!(h.app.chat.rooms[0].unread, 0, "忽略后不计未读");
+    assert_eq!(h.app.chat.shell.navigation.ignored.len(), 1);
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "恢复 同事");
+    h.settle();
+    assert!(h.find(Role::Button, "同事").is_some(), "可从会话管理恢复");
+    assert!(h.app.chat.shell.navigation.ignored.is_empty());
+}
+
+#[test]
+fn timed_batch_clean_hides_only_rooms_older_than_the_chosen_range() {
+    let now = chrono::Utc::now().timestamp_millis();
+    let day = 86_400_000;
+    let room = |id, name: &str, days: i64, pinned: bool| Room {
+        id,
+        name: name.into(),
+        remote_id: id,
+        activity_ms: now - days * day,
+        pinned,
+        ..Room::default()
+    };
+    let mut app = App::default();
+    app.chat.rooms = vec![
+        room(1, "刚聊过", 1, false),
+        room(2, "一周前", 8, false),
+        room(3, "一月前", 40, false),
+        room(4, "置顶老会话", 40, true),
+    ];
+    app.chat.selected = 0;
+    let mut h = Harness::with(Setup::new().size(920, 620), app);
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "清理 30 天无新消息的会话");
+    h.settle();
+    assert!(
+        h.find(Role::Button, "确认").is_some(),
+        "按时间清理仍要二次确认"
+    );
+    h.click(Role::Button, "确认");
+    h.settle();
+    let hidden: Vec<bool> = h.app.chat.rooms.iter().map(|r| r.hidden).collect();
+    assert_eq!(
+        hidden,
+        [false, false, true, false],
+        "只清理超过 30 天的非置顶会话"
+    );
+
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "恢复所有隐藏会话");
+    h.settle();
+    h.click(Role::Button, "确认");
+    h.settle();
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "清理 7 天无新消息的会话");
+    h.settle();
+    h.click(Role::Button, "确认");
+    h.settle();
+    let hidden: Vec<bool> = h.app.chat.rooms.iter().map(|r| r.hidden).collect();
+    assert_eq!(
+        hidden,
+        [false, true, true, false],
+        "7 天范围内 6 天前的会话保留"
+    );
+}
+
+#[test]
+fn quick_shortcuts_restore_by_account_and_protocol_room_id_not_by_index() {
+    // 从另一个会话起步：快捷键必须把选中切到存储里那对（账号, 协议房间号），
+    // 只认列表下标或账号序号的实现都过不了。
+    let mut app = App::default();
+    app.chat.rooms = vec![
+        Room {
+            id: 1,
+            name: "甲".into(),
+            remote_id: -11,
+            ..Room::default()
+        },
+        Room {
+            id: 2,
+            name: "乙".into(),
+            remote_id: -12,
+            ..Room::default()
+        },
+    ];
+    app.chat.selected = 0;
+    let key = crate::shell::manage::OFFLINE_KEY.to_owned();
+    app.chat.shell.navigation.load_shortcuts(vec![(key, -12)]);
+    let mut h = Harness::with(Setup::new().size(920, 620), app);
+    assert_eq!(
+        (h.app.chat.room().account, h.app.chat.room().remote_id),
+        (0, -11)
+    );
+    h.shortcut(Shortcut::new('1').alt());
+    h.settle();
+    let room = h.app.chat.room();
+    assert_eq!((room.account, room.remote_id), (0, -12));
+    // 菜单跟随当前列表：恢复来的快捷会话可以直接移出，移出后又能重新加入。
+    h.click(Role::Button, "会话选项");
+    h.click(Role::MenuItem, "移出快捷会话");
+    h.settle();
+    h.click(Role::Button, "会话选项");
+    assert!(h.find(Role::MenuItem, "加入快捷会话").is_some());
+}
+
+#[test]
+fn shortcuts_stored_under_another_account_key_never_open_a_same_numbered_room() {
+    // 两个账号都有群 -7；旧快捷项属于账号 1，账号 2 还另有一个 -8。
+    // 从账号 2 的 -8 起步按 Alt+1，选中的（账号, 房间号）必须一点不动。
+    let (bridge, _commands) = crate::bridge::Bridge::simulated(2);
+    let listed = |account: usize, rooms: &[i64]| {
+        let rows: Vec<serde_json::Value> = rooms
+            .iter()
+            .map(|&room_id| {
+                serde_json::json!({
+                    "roomId": room_id,
+                    "roomName": format!("群 {account} · {room_id}"),
+                    "index": 0,
+                    "unreadCount": 0,
+                    "priority": 3,
+                    "utime": 100,
+                    "lastMessage": {}
+                })
+            })
+            .collect();
+        crate::ica::BridgeEvent::from_protocol(
+            account.to_string(),
+            "setAllRooms",
+            serde_json::Value::Array(vec![serde_json::Value::Array(rows)]),
+        )
+    };
+    for (account, uin, rooms) in [(1usize, 1001i64, &[-7i64][..]), (2, 2002, &[-7, -8][..])] {
+        bridge.inject(crate::ica::BridgeEvent::from_protocol(
+            account.to_string(),
+            "onlineData",
+            serde_json::json!([{ "uin": uin, "online": true }]),
+        ));
+        bridge.inject(listed(account, rooms));
+    }
+    let mut chat = Chat::new(Some(bridge));
+    for _ in 0..200 {
+        pump(&mut chat);
+        if chat.rooms.len() >= 3 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    chat.route_updates();
+    let start = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 2 && room.remote_id == -8)
+        .expect("账号 2 的群 -8");
+    chat.selected = start;
+    // 旧快捷项属于账号 1（登录号 1001）。
+    chat.shell
+        .navigation
+        .load_shortcuts(vec![("uin-1001".to_owned(), -7)]);
+    let mut h = Harness::with(
+        Setup::new().size(930, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.shortcut(Shortcut::new('1').alt());
+    // 连接态下界面每帧都要求重绘，按时间推进而不是等静止。
+    h.advance(std::time::Duration::from_millis(300));
+    let room = h.app.chat.room();
+    assert_eq!(
+        (room.account, room.remote_id),
+        (2, -8),
+        "快捷项不能跨账号键命中，也不能落到同号的别的账号会话上"
+    );
+}
+
+#[test]
+fn failed_settings_without_a_room_id_do_not_stay_optimistic() {
+    let (bridge, mut commands) = crate::bridge::Bridge::simulated(1);
+    bridge.inject(crate::ica::BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        serde_json::json!([{ "uin": 1001, "online": true }]),
+    ));
+    bridge.inject(crate::ica::BridgeEvent::from_protocol(
+        "1",
+        "setAllRooms",
+        serde_json::json!([[{
+            "roomId": -7,
+            "roomName": "示例群",
+            "index": 0,
+            "unreadCount": 0,
+            "priority": 3,
+            "utime": 100,
+            "lastMessage": {}
+        }]]),
+    ));
+    let mut chat = Chat::new(Some(bridge));
+    for _ in 0..200 {
+        pump(&mut chat);
+        if chat.rooms.iter().any(|room| room.remote_id == -7) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    chat.route_updates();
+    let index = chat
+        .rooms
+        .iter()
+        .position(|room| room.remote_id == -7)
+        .expect("示例群");
+    let mut h = Harness::with(
+        Setup::new().size(930, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.app.chat.selected = index;
+    h.frame();
+    while commands[0].try_recv().is_ok() {}
+
+    // 标为未读先乐观置位；失败回包没有 roomId 也要能找回这次操作并退回。
+    h.click(Role::Button, "会话选项");
+    h.click(Role::MenuItem, "标为未读");
+    // 连接态下界面每帧都要求重绘，按时间推进而不是等静止。
+    h.advance(std::time::Duration::from_millis(300));
+    assert_eq!(h.app.chat.rooms[index].unread, 1);
+    assert!(h.app.chat.rooms[index].manual_unread);
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SocketApiCall { event, .. }) if event == "updateRoom"
+    ));
+    h.app
+        .chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "commandFailed",
+            serde_json::json!({
+                "kind": "socketApiCall",
+                "event": "updateRoom",
+                "message": "连接超时"
+            }),
+        ));
+    pump(&mut h.app.chat);
+    h.app.chat.route_updates();
+    h.frame();
+    assert_eq!(h.app.chat.rooms[index].unread, 0, "失败后退回回执前的未读");
+    assert!(!h.app.chat.rooms[index].manual_unread);
+    assert!(h.app.chat.status.contains("未读状态未能同步"));
+    assert!(!h.app.chat.status.contains("连接超时"), "不回显服务端原文");
+
+    // 通知设置失败：本地本来没有乐观写入，失败后仍保留原设置并提示。
+    h.app.chat.status.clear();
+    h.click(Role::Button, "会话选项");
+    h.click(Role::MenuItem, "消息通知");
+    h.click(Role::MenuItem, "免打扰");
+    h.advance(std::time::Duration::from_millis(300));
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SocketApiCall { event, .. }) if event == "setRoomNotifyMode"
+    ));
+    let before = (
+        h.app.chat.rooms[index].notify_mode,
+        h.app.chat.rooms[index].priority,
+        h.app.chat.rooms[index].muted,
+    );
+    h.app
+        .chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "commandFailed",
+            serde_json::json!({
+                "kind": "socketApiCall",
+                "event": "setRoomNotifyMode",
+                "message": "连接超时"
+            }),
+        ));
+    pump(&mut h.app.chat);
+    h.app.chat.route_updates();
+    h.frame();
+    let after = (
+        h.app.chat.rooms[index].notify_mode,
+        h.app.chat.rooms[index].priority,
+        h.app.chat.rooms[index].muted,
+    );
+    assert_eq!(after, before);
+    assert!(h.app.chat.status.contains("通知设置未能提交"));
 }

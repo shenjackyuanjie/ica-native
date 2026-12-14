@@ -1,8 +1,18 @@
-//! QQ 收藏 tab：工具条、条目列表与只读正文。
+//! QQ 收藏 tab：检索、类型筛选、工具条、条目列表与只读正文。
 
-use crate::resources::browse::{Detail, Owner, Query};
+use crate::resources::browse::{Detail, FavoriteFilter, Owner, Query};
 use crate::resources::{Action, Resources, owner_label};
 use cpui::Ui;
+
+/// 类型筛选的展示顺序。
+const FILTERS: [FavoriteFilter; 6] = [
+    FavoriteFilter::All,
+    FavoriteFilter::Text,
+    FavoriteFilter::Image,
+    FavoriteFilter::Audio,
+    FavoriteFilter::Video,
+    FavoriteFilter::File,
+];
 
 pub fn show(
     ui: &mut Ui<'_>,
@@ -16,13 +26,14 @@ pub fn show(
     let busy = resources.browse.pending();
     let ready = online && owner.is_some() && !busy;
     toolbar(ui, resources, ready, busy, actions);
+    search(ui, resources);
     if let Some(label) = owner_label(owner, accounts) {
         ui.text(format!("查询账号：{label}")).text_sm().muted();
     }
     if let Some(error) = &resources.browse.error {
         ui.text(error).text_sm().text_color(theme.danger);
     }
-    if let Some(note) = resources.browse.note {
+    if let Some(note) = &resources.browse.note {
         ui.text(note).text_sm().muted();
     }
     list(ui, resources, ready, actions);
@@ -72,15 +83,55 @@ fn toolbar(
     });
 }
 
+/// 关键词与类型筛选只作用于已加载条目，不触发新请求、也不影响分页游标。
+fn search(ui: &mut Ui<'_>, resources: &mut Resources) {
+    ui.row().w_fill().gap(8).items_center().children(|ui| {
+        ui.text_input(&mut resources.browse.query)
+            .placeholder("搜索标题、摘要或发送者")
+            .aria_label("搜索收藏")
+            .max_length(120)
+            .w_fill();
+        ui.text(format!("命中 {}", resources.browse.visible_count()))
+            .text_sm()
+            .muted();
+    });
+    ui.row().w_fill().gap(6).items_center().children(|ui| {
+        for filter in FILTERS {
+            let active = resources.browse.filter == filter;
+            let button = ui.button(filter.label()).small();
+            let button = if active {
+                button.primary()
+            } else {
+                button.ghost()
+            };
+            if button.clicked() {
+                resources.browse.filter = filter;
+            }
+        }
+        ui.spacer();
+    });
+}
+
 fn list(ui: &mut Ui<'_>, resources: &mut Resources, ready: bool, actions: &mut Vec<Action>) {
+    let total = resources.browse.favorites.len();
+    let matched = resources.browse.visible_count();
     ui.scroll().fill().gap(4).children(|ui| {
-        if resources.browse.favorites.is_empty() {
+        if total == 0 {
             ui.text("没有可显示的收藏；点上方按钮获取列表。")
                 .text_sm()
                 .muted();
             return;
         }
-        for item in &resources.browse.favorites {
+        if matched == 0 {
+            let hint = if resources.browse.filtering() {
+                format!("没有匹配的收藏（已加载 {total} 条）；换个关键词或类型试试。")
+            } else {
+                format!("没有可显示的收藏（已加载 {total} 条）。")
+            };
+            ui.text(hint).text_sm().muted();
+            return;
+        }
+        for item in resources.browse.visible() {
             let star = if item.star_mark == Some(true) {
                 "★ "
             } else {

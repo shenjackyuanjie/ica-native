@@ -95,6 +95,12 @@ impl Editor {
         );
         Self::toggle(
             ui,
+            &mut s.reading.select_marks_read,
+            tr.preferences_select_marks_read,
+            None,
+        );
+        Self::toggle(
+            ui,
             &mut s.reading.sort_priority,
             tr.preferences_sort_priority,
             None,

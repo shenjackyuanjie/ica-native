@@ -284,6 +284,8 @@ impl Panel {
             }
             self.friend_actions(ui, chat, key, &friend_name);
             save_remark = self.friend_remark(ui);
+            ui.text("文件").font_semibold().text_sm();
+            crate::directory::panel::files::show_private_files(ui, chat, index);
             jump_group = common_groups(ui, chat, key);
         });
 

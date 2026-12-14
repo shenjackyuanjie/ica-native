@@ -16,6 +16,7 @@ use crate::model::Picture;
 use crate::model::{Message, Room};
 use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     collections::{HashMap, VecDeque},
     path::Path,
     sync::Arc,
@@ -31,6 +32,24 @@ pub use messages::picture;
 type Wake = Arc<dyn Fn() + Send + Sync>;
 type Outcome = Result<(), &'static str>;
 const MAX_RAW_EVENTS: usize = 512;
+const MAX_EVENT_LOG: usize = 80;
+
+/// 状态窗口展示的一条收发事件；摘要已在记录时脱敏并截断。
+#[derive(Clone)]
+pub struct EventRecord {
+    pub at: String,
+    pub incoming: bool,
+    pub account: usize,
+    pub generation: u64,
+    pub event: String,
+    pub summary: String,
+}
+
+impl EventRecord {
+    pub fn visible_to(&self, account: usize, generation: u64) -> bool {
+        self.account == account && self.generation == generation
+    }
+}
 
 pub struct Bridge {
     pub lang: Option<String>,
@@ -50,6 +69,7 @@ pub struct Bridge {
     media_changed: bool,
     loader: Loader,
     pub refresh_windows: bool,
+    event_log: RefCell<VecDeque<EventRecord>>,
     runtime: Runtime,
 }
 
@@ -70,6 +90,9 @@ struct Session {
     waiting: Vec<BridgeEvent>,
     user: Option<i64>,
     http_url: Option<String>,
+    version: Option<String>,
+    protocol: Option<String>,
+    generation: u64,
     // 仅真实连接持有，确认身份后消费一次；内存测试永不接触用户目录。
     group_endpoint: Option<[u8; 32]>,
     // 撤回通知可能早于历史页到达。只保留各账号的屏蔽键，不留原文。
@@ -159,6 +182,7 @@ impl Bridge {
             media_changed: false,
             loader: Loader::default(),
             refresh_windows: false,
+            event_log: RefCell::new(VecDeque::new()),
             runtime,
         })
     }
@@ -183,6 +207,9 @@ impl Bridge {
                 waiting: Vec::new(),
                 user: None,
                 http_url: None,
+                version: None,
+                protocol: None,
+                generation: 0,
                 group_endpoint,
                 redactions: Default::default(),
                 rooms: HashMap::new(),
@@ -218,6 +245,8 @@ impl Bridge {
             let Ok(event) = self.incoming.try_recv() else {
                 break;
             };
+            let account = event.bridge_key.parse::<usize>().unwrap_or_default();
+            self.record_event(account, true, event.name(), event.payload());
             self.apply(event, rooms, selected, status, groups);
         }
         if !self.incoming.is_empty() {
@@ -269,6 +298,72 @@ impl Bridge {
 
     pub fn http_url(&self, account: usize) -> Option<&str> {
         self.session(account)?.http_url.as_deref()
+    }
+
+    /// 状态窗口需要的连接地址；不要求已通过身份门禁。
+    pub fn address(&self, account: usize) -> Option<&str> {
+        self.sessions.get(&account)?.http_url.as_deref()
+    }
+
+    pub fn bridge_version(&self, account: usize) -> Option<&str> {
+        self.sessions.get(&account)?.version.as_deref()
+    }
+
+    pub fn protocol_version(&self, account: usize) -> Option<&str> {
+        self.sessions.get(&account)?.protocol.as_deref()
+    }
+
+    pub fn generation(&self, account: usize) -> u64 {
+        self.sessions
+            .get(&account)
+            .map_or(0, |session| session.generation)
+    }
+
+    /// 记录一条收发事件；摘要脱敏后只保留最近 MAX_EVENT_LOG 条。
+    pub fn record_event(
+        &self,
+        account: usize,
+        incoming: bool,
+        event: &str,
+        payload: &serde_json::Value,
+    ) {
+        let record = EventRecord {
+            at: chrono::Local::now().format("%H:%M:%S").to_string(),
+            incoming,
+            account,
+            generation: self.generation(account),
+            event: event.to_owned(),
+            summary: if matches!(event, "setAllRooms" | "setMessages" | "appendOlderMessages") {
+                format!("{event} · {} 条", crate::socket::payload_count(payload))
+            } else {
+                crate::socket::summarize_event(event, payload)
+            },
+        };
+        let mut log = self.event_log.borrow_mut();
+        if log.len() >= MAX_EVENT_LOG {
+            log.pop_front();
+        }
+        log.push_back(record);
+    }
+
+    /// 高级 Socket API 面板发出请求前调用；普通业务命令不进入这里。
+    pub fn record_outgoing_event(&self, account: usize, event: &str, payload: &serde_json::Value) {
+        self.record_event(account, false, event, payload);
+    }
+
+    /// 状态窗口只取当前账号当前连接代际；旧账号/重连前记录保留但不可见。
+    pub fn recent_events(&self, account: usize) -> Vec<EventRecord> {
+        let generation = self.generation(account);
+        self.events_for(account, generation)
+    }
+
+    pub fn events_for(&self, account: usize, generation: u64) -> Vec<EventRecord> {
+        self.event_log
+            .borrow()
+            .iter()
+            .filter(|record| record.visible_to(account, generation))
+            .cloned()
+            .collect()
     }
 
     pub fn accounts(&self) -> Vec<usize> {

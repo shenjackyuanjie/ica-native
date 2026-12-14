@@ -4,7 +4,16 @@ use cpui::{IconName, Ui, Window};
 
 use crate::ica::IcaCommand;
 use crate::model::{Chat, Room};
+use crate::shell::manage::Pending;
 use crate::{directory, gallery, lookup, transfers, windows};
+
+/// 消息通知四档。Bridge 的 RoomNotifyMode 只有 1 提醒 / 2 群助手 / 3 屏蔽 / 4 接收不提醒，
+/// 这里按日常说法映射：全部提醒=1、仅提及=2（群里只进群助手）、免打扰=4、屏蔽=3。
+pub const NOTIFY_MODES: [(u8, &str); 4] =
+    [(1, "全部提醒"), (2, "仅提及"), (4, "免打扰"), (3, "屏蔽")];
+
+/// 私聊协议只区分提醒与不提醒，其余两档由 Bridge 归并为不提醒。
+pub const PRIVATE_NOTIFY_MODES: [(u8, &str); 2] = [(1, "全部提醒"), (4, "免打扰")];
 
 fn group_tools(tr: &crate::i18n::Text) -> [(&'static str, IconName, Action); 4] {
     use directory::GroupTab;
@@ -37,6 +46,12 @@ fn inline_tools(ui: &Ui<'_>) -> bool {
     }
 }
 
+/// 列表右键菜单里的快捷状态：按当前连接的账号键判断，不认列表下标。
+pub fn is_quick(chat: &Chat, room: &Room) -> bool {
+    let key = crate::shell::manage::room_key(&chat.groups, chat, room.account);
+    chat.shell.navigation.quick(&key, room.remote_id)
+}
+
 pub fn options(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let tr = crate::i18n::text(ui);
     if chat.rooms[index].group && inline_tools(ui) {
@@ -64,16 +79,14 @@ pub fn options(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
             .tooltip("会话选项")
             .response()
     });
+    let key = crate::shell::manage::room_key(&chat.groups, chat, chat.rooms[index].account);
+    let quick = chat
+        .shell
+        .navigation
+        .quick(&key, chat.rooms[index].remote_id);
     let action = ui
         .dropdown_menu(&trigger)
-        .children(|ui| {
-            menu(
-                ui,
-                &chat.rooms[index],
-                false,
-                chat.shell.navigation.quick(&chat.rooms[index]),
-            )
-        })
+        .children(|ui| menu(ui, &chat.rooms[index], false, quick))
         .flatten();
     if let Some(action) = action {
         apply(ui, chat, index, action);
@@ -112,6 +125,55 @@ pub fn mark_read(chat: &mut Chat, index: usize) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// 忽略会话：Bridge 会把它移出会话列表并停止投递，本机同步隐藏、清掉未读。
+/// 忽略名单只记在本次运行里，恢复入口在「会话管理」菜单。
+pub fn ignore(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) -> Result<(), &'static str> {
+    let room = chat.rooms.get(index).ok_or("会话已失效")?;
+    let account = room.account;
+    let remote = room.remote_id;
+    let name = room.name.clone();
+    if chat.bridge.is_some() {
+        chat.dispatch(index, |room_id| IcaCommand::IgnoreChat {
+            room_id,
+            room_name: name.clone(),
+        })?;
+        ui.toast("已请求忽略该会话，等待 Bridge 移出列表");
+    } else {
+        ui.toast("离线演示：已在本机隐藏该会话");
+    }
+    chat.shell.navigation.ignore(account, remote, name);
+    let room = &mut chat.rooms[index];
+    room.hidden = true;
+    room.manual_unread = false;
+    room.unread = 0;
+    Ok(())
+}
+
+/// 恢复被忽略的会话：让 Bridge 停止忽略，本机同步取消隐藏；会话若已被移出列表，
+/// 等下一次消息或列表下发再出现。
+pub fn unignore(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    account: usize,
+    remote: i64,
+) -> Result<(), &'static str> {
+    if chat.bridge.is_some() {
+        chat.dispatch_account(account, IcaCommand::RemoveIgnoredChat(remote))?;
+        ui.toast("已请求恢复该会话");
+    } else {
+        ui.toast("已恢复该会话");
+    }
+    chat.shell.navigation.unignore(account, remote);
+    if let Some(index) = chat
+        .rooms
+        .iter()
+        .position(|r| r.account == account && r.remote_id == remote)
+    {
+        chat.rooms[index].hidden = false;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub enum Action {
     Open,
@@ -128,6 +190,10 @@ pub enum Action {
     Mute,
     /// 会话提醒级别 1–5，与 Electron 的「优先级」同义。
     Priority(u8),
+    /// 消息通知模式，写进 Bridge 的 notifyMode。
+    NotifyMode(u8),
+    /// 忽略会话：Bridge 移出列表并停止投递。
+    Ignore,
     Read,
     Hide,
     Remove,
@@ -139,6 +205,7 @@ pub enum Action {
 pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<Action> {
     let mut result = None;
     let mut picked_priority = None;
+    let mut picked_mode = None;
     let mut item = |ui: &mut Ui<'_>, label: &str, icon, action| {
         if ui.menu_item(label).icon(icon).clicked() {
             result = Some(action);
@@ -212,6 +279,23 @@ pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<
         },
         Action::Mute,
     );
+    // 与 Electron 的「消息通知」一致：群聊四档，私聊协议只分两档。
+    ui.submenu("消息通知").icon(IconName::Bell).children(|ui| {
+        let modes = if room.group {
+            NOTIFY_MODES.as_slice()
+        } else {
+            PRIVATE_NOTIFY_MODES.as_slice()
+        };
+        for (mode, label) in modes {
+            if ui
+                .menu_item(*label)
+                .when(room.notify_mode == *mode, |item| item.icon(IconName::Check))
+                .clicked()
+            {
+                picked_mode = Some(*mode);
+            }
+        }
+    });
     // 1–5 级与 Electron 的「优先级」一致。这里只记下点选，菜单关闭后统一派发，
     // 打开菜单或展开子菜单都不发送任何命令。
     ui.submenu("提醒级别").icon(IconName::Bell).children(|ui| {
@@ -250,6 +334,7 @@ pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<
         },
         Action::Hide,
     );
+    item(ui, "忽略该会话", IconName::Ban, Action::Ignore);
     if ui.window() == Window::MAIN {
         item(
             ui,
@@ -281,6 +366,9 @@ pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<
     }
     if let Some(level) = picked_priority {
         result = Some(Action::Priority(level));
+    }
+    if let Some(mode) = picked_mode {
+        result = Some(Action::NotifyMode(mode));
     }
     result
 }
@@ -321,7 +409,12 @@ fn execute(
         }
         Action::Tools => lookup::open_tools(ui, chat, index, lookup::Tab::Room),
         Action::Transfers => transfers::open_manager(chat),
-        Action::Quick => chat.shell.navigation.toggle(ui, &chat.rooms[index]),
+        Action::Quick => {
+            let key = crate::shell::manage::room_key(&chat.groups, chat, room.account);
+            chat.shell
+                .navigation
+                .toggle(ui, &chat.groups, &key, room.remote_id);
+        }
         Action::Detached => {
             chat.fetch(index, false);
             windows::open_at(ui, chat, index);
@@ -393,9 +486,61 @@ fn execute(
         }
         Action::Read if room.unread > 0 => mark_read(chat, index)?,
         Action::Read => {
+            // 会话级未读：与 clearRoomUnread 对称地走 updateRoom，重连后列表下发不会
+            // 把这次标记冲掉。先派发再乐观写入，失败回执能把本地退回回执前的状态。
+            let previous = (room.unread, room.manual_unread);
+            let account = room.account;
+            let remote = room.remote_id;
+            if connected {
+                chat.dispatch(index, |room_id| IcaCommand::SocketApiCall {
+                    event: "updateRoom".into(),
+                    args: vec![
+                        serde_json::json!(room_id),
+                        serde_json::json!({"unreadCount": 1, "at": false, "atMessageId": null}),
+                    ],
+                    expect_ack: false,
+                })?;
+            }
             chat.rooms[index].manual_unread = true;
-            chat.rooms[index].unread = 1;
+            chat.rooms[index].unread = previous.0.max(1);
+            if connected {
+                chat.shell.navigation.await_reply(Pending::Unread {
+                    account,
+                    remote,
+                    previous,
+                });
+            }
         }
+
+        Action::NotifyMode(mode) => {
+            if !(1..=4).contains(&mode) {
+                return Err("通知模式无效");
+            }
+            if room.notify_mode == mode {
+                return Ok(());
+            }
+            if connected {
+                // 与提醒级别一致：只提交命令，界面等 Bridge 回包再改。
+                chat.dispatch(index, |room_id| IcaCommand::SocketApiCall {
+                    event: "setRoomNotifyMode".into(),
+                    args: vec![serde_json::json!(room_id), serde_json::json!(mode)],
+                    expect_ack: false,
+                })?;
+                chat.shell.navigation.await_reply(Pending::Notify {
+                    account: room.account,
+                    remote: room.remote_id,
+                    previous: (room.notify_mode, room.priority, room.muted),
+                });
+                ui.toast("已请求更新消息通知模式");
+            } else {
+                // 离线演示没有回包：本机按同一映射落到优先级与免打扰。
+                let room = &mut chat.rooms[index];
+                room.notify_mode = mode;
+                room.priority = if mode == 1 { 3 } else { 1 };
+                room.muted = mode != 1;
+            }
+        }
+        Action::Ignore => ignore(ui, chat, index)?,
         Action::Hide => {
             let hide = !room.hidden;
             chat.rooms[index].hidden = hide;
@@ -502,12 +647,115 @@ pub fn confirm_remove(ui: &mut Ui<'_>, chat: &mut Chat) {
     ui.request_repaint();
 }
 
-/// 只消费本账号、当前仍存在的会话命令，不向界面转发服务端原始错误信息。
-pub fn event(chat: &mut Chat, account: usize, event: &crate::ica::BridgeEvent) {
-    let crate::ica::BridgeEventKind::CommandFailed(payload) = &event.kind else {
+/// 解析 getIgnoredChats 的回执。ACK 可能是名单本身，也可能再包一层数组；
+/// 单条记录用 {id, name} 或缺省的 {roomId, roomName}，坏行跳过而不是整体失败。
+pub fn ignored_chats(data: &serde_json::Value) -> Option<Vec<(i64, String)>> {
+    let ack = data.get("ack")?.as_array()?;
+    let rows = match ack.as_slice() {
+        [only] if only.is_array() => only.as_array()?,
+        _ => ack,
+    };
+    let mut list = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = match row {
+            serde_json::Value::Number(number) => number.as_i64(),
+            other => other
+                .get("id")
+                .or_else(|| other.get("roomId"))
+                .and_then(|id| id.as_i64().or_else(|| id.as_str()?.trim().parse().ok())),
+        };
+        let Some(id) = id else {
+            continue;
+        };
+        let name = row
+            .get("name")
+            .or_else(|| row.get("roomName"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| id.to_string(), str::to_owned);
+        list.push((id, name));
+    }
+    Some(list)
+}
+
+/// 回包换成权威名单；形状不认识时保留内存列表并留一次可读提示。
+fn apply_ignored_chats(chat: &mut Chat, account: usize, payload: &serde_json::Value) {
+    let data = payload.get(0).unwrap_or(payload);
+    let Some(event) = data["event"].as_str() else {
         return;
     };
+    // 设置类请求发出去了就不再回滚；真正的失败走带 kind=commandFailed 的分支。
+    if matches!(event, "setRoomNotifyMode" | "updateRoom") {
+        chat.shell.navigation.take_reply(account, event);
+        return;
+    }
+    if event != "getIgnoredChats" {
+        return;
+    }
+    if let Some(rows) = ignored_chats(data) {
+        chat.shell.navigation.apply_ignored(account, rows);
+    } else {
+        chat.shell.navigation.finish_ignored(account);
+        chat.status = format!("账号 {account} · 忽略名单回包无法解析，已保留本地列表");
+    }
+}
+
+/// 设置类请求提交失败：没有 roomId 时按账号 + 事件名找回待确认操作并退回快照，
+/// 找不到具体操作也至少给这条账号一次可读提示；不回显服务端原始 message。
+fn report_failed_setting(chat: &mut Chat, account: usize, event: &str) {
+    let hint = match chat.shell.navigation.take_reply(account, event) {
+        Some(Pending::Unread {
+            remote, previous, ..
+        }) => {
+            if let Some(room) = room_of(chat, account, remote) {
+                room.unread = previous.0;
+                room.manual_unread = previous.1;
+            }
+            "未读状态未能同步，已恢复原状"
+        }
+        Some(Pending::Notify {
+            remote, previous, ..
+        }) => {
+            if let Some(room) = room_of(chat, account, remote) {
+                (room.notify_mode, room.priority, room.muted) = previous;
+            }
+            "通知设置未能提交，已保留原设置"
+        }
+        None => "通知设置未能提交，请稍后重试",
+    };
+    chat.status = format!("账号 {account} · {hint}");
+}
+fn room_of(chat: &mut Chat, account: usize, remote: i64) -> Option<&mut Room> {
+    chat.rooms
+        .iter_mut()
+        .find(|room| room.account == account && room.remote_id == remote)
+}
+
+/// 只消费本账号、当前仍存在的会话命令，不向界面转发服务端原始错误信息。
+pub fn event(chat: &mut Chat, account: usize, event: &crate::ica::BridgeEvent) {
+    let payload = match &event.kind {
+        crate::ica::BridgeEventKind::SocketApiResponse(payload) => {
+            apply_ignored_chats(chat, account, payload);
+            return;
+        }
+        crate::ica::BridgeEventKind::CommandFailed(payload) => payload,
+        _ => return,
+    };
     let data = payload.get(0).unwrap_or(payload);
+    // socketApiCall 的失败回包没有 roomId：先按事件名收尾，再按账号找回待确认的操作。
+    if data["kind"].as_str() == Some("socketApiCall")
+        && let Some(event) = data["event"].as_str()
+    {
+        match event {
+            "getIgnoredChats" => {
+                chat.shell.navigation.finish_ignored(account);
+                chat.status = format!("账号 {account} · 忽略名单同步失败，已保留本地列表");
+            }
+            _ => report_failed_setting(chat, account, event),
+        }
+        return;
+    }
     let Some(remote) = data["roomId"].as_i64() else {
         return;
     };
@@ -523,6 +771,8 @@ pub fn event(chat: &mut Chat, account: usize, event: &crate::ica::BridgeEvent) {
         Some("setRoomPriority") => "修改通知级别",
         Some("clearRoomUnread") => "同步已读状态",
         Some("removeChat") => "移除会话",
+        Some("ignoreChat") => "忽略会话",
+        Some("removeIgnoredChat") => "恢复忽略的会话",
         _ => return,
     };
     chat.status = format!(

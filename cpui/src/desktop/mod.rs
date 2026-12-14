@@ -1,7 +1,6 @@
 //! Windows 托盘驻留与会话窗口抖动。
 
 #[cfg(all(test, windows))]
-#[path = "tests/tray.rs"]
 mod tests;
 #[cfg(windows)]
 mod tray;
@@ -19,6 +18,15 @@ pub struct Desktop {
     /// 本帧未读总数；界面徽标和托盘提示共用这一次统计。
     #[cfg(any(windows, target_os = "macos"))]
     unread: usize,
+    /// 托盘菜单要列出的未读会话；主线程算好，托盘线程只读。
+    #[cfg(windows)]
+    snapshot: Snapshot,
+    /// 上一次统计的未读会话编号与条数，没变就不重算快照。
+    #[cfg(windows)]
+    signature: Vec<(i64, usize)>,
+    /// 托盘里点中的会话界面键；`refresh` 接到后切过去。
+    #[cfg(windows)]
+    pending: Option<i64>,
     /// 用户关闭了主窗口，等 `update` 把它藏进托盘。
     #[cfg(windows)]
     hide_on_close: bool,
@@ -33,7 +41,7 @@ pub struct Desktop {
     failed: bool,
     /// 托盘菜单文案，跟随界面语言。
     #[cfg(windows)]
-    labels: (&'static str, &'static str),
+    labels: tray::Labels,
 }
 
 impl Desktop {
@@ -70,7 +78,13 @@ impl Desktop {
             return;
         }
         let tr = crate::i18n::text(ui);
-        let labels = (tr.tray_open, tr.tray_quit);
+        let labels = tray::Labels {
+            open: tr.tray_open,
+            quit: tr.tray_quit,
+            unread: tr.tray_unread,
+            empty: tr.tray_no_unread,
+            more: tr.unread_chats_suffix,
+        };
         self.waker.get_or_insert_with(|| ui.waker());
         // 只有真实 Bridge 已有可用房间才驻留；启动页和离线体验按 X 直接退出。
         let want = live && !quit_on_close;
@@ -82,7 +96,11 @@ impl Desktop {
         } else if want && !self.failed {
             // 注册失败就没有后台入口：关闭主窗口时正常退出。
             match tray::Tray::start(ui.waker(), labels, crate::startup::icon()) {
-                Some(tray) => self.tray = Some(tray),
+                Some(tray) => {
+                    // 建好就带上当前未读，别等下一次变化才有数字。
+                    tray.set_unread(&self.snapshot);
+                    self.tray = Some(tray);
+                }
                 None => self.failed = true,
             }
         }
@@ -103,6 +121,13 @@ impl Desktop {
             // 图标丢了就不许留在后台。
             false if hidden && !icon => app.show_window(Window::MAIN),
             false => {}
+        }
+        if let Some(id) = self.tray.as_ref().and_then(tray::Tray::take_room) {
+            self.pending = Some(id);
+            // 已可见就不动它：只有藏在后台的窗口才需要叫回来。
+            if !app.is_window_visible(Window::MAIN) {
+                app.focus_window(Window::MAIN);
+            }
         }
         if self.tray.as_ref().is_some_and(tray::Tray::take_reopen) {
             app.focus_window(Window::MAIN);
@@ -150,43 +175,83 @@ fn stays_in_tray(window: Window, quit_on_close: bool, icon: bool) -> bool {
 
 pub fn on_event(_chat: &mut Chat, _uin: i64, _event: &BridgeEvent) {}
 
-/// 每帧统计一次未读总数：这条路不依赖任何窗口的界面帧，主窗隐藏时照常更新。
+/// 托盘菜单最多逐条列出的未读会话数。
+#[cfg(windows)]
+pub const TRAY_ROOMS: usize = 9;
+
+/// 托盘菜单里的一条未读会话：名字和编号都由主线程算好，托盘线程不碰 `Chat`。
+#[cfg(windows)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct Unread {
+    /// 会话界面键；点击后按它找回当前下标。
+    pub id: i64,
+    /// 菜单里显示的名字，已按偏好清理群名。
+    pub name: String,
+    /// 该会话的未读消息数。
+    pub unread: usize,
+}
+
+/// 托盘未读快照：标题用总数，逐条最多 `TRAY_ROOMS` 条，其余只计数。
+#[cfg(windows)]
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub total: usize,
+    pub rooms: Vec<Unread>,
+    pub more: usize,
+}
+
+/// 未读统计：徽标总数与托盘菜单共用一次扫描，没变化就不重建快照。
 pub fn refresh(chat: &mut Chat) {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(windows)]
     {
-        let unread = unread(chat);
-        chat.desktop.unread = unread;
-        #[cfg(windows)]
-        chat.desktop.tray_tip(unread);
+        if let Some(id) = chat.desktop.pending.take() {
+            open_room(chat, id);
+        }
+        let reading = chat.preferences.committed_reading();
+        // 徽标关掉时连账号列表都不整理。
+        let accounts = if reading.show_unread_badge {
+            chat.accounts()
+        } else {
+            Vec::new()
+        };
+        let total = unread_total(&chat.rooms, &accounts, reading, chat.groups.count_messages);
+        let signature = signature(&chat.rooms, &accounts, reading);
+        if total == chat.desktop.unread && signature == chat.desktop.signature {
+            return;
+        }
+        chat.desktop.unread = total;
+        chat.desktop.snapshot = unread_snapshot(&chat.rooms, &accounts, reading, total);
+        chat.desktop.signature = signature;
+        chat.desktop.tray_tip(total);
+        if let Some(tray) = &chat.desktop.tray {
+            tray.set_unread(&chat.desktop.snapshot);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let reading = chat.preferences.committed_reading();
+        let accounts = if reading.show_unread_badge {
+            chat.accounts()
+        } else {
+            Vec::new()
+        };
+        chat.desktop.unread =
+            unread_total(&chat.rooms, &accounts, reading, chat.groups.count_messages);
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = chat;
 }
 
-/// 已连接账号里达到通知门槛的未读总数。
-#[cfg(any(windows, target_os = "macos"))]
-fn unread(chat: &Chat) -> usize {
-    unread_total(
-        &chat.rooms,
-        || chat.accounts(),
-        chat.preferences.committed_reading(),
-        chat.groups.count_messages,
-    )
-}
-
 /// 会话是否计入未读沿用分组徽标的门槛规则；单位跟随分组设置，不重算群归属。
-/// 徽标关掉时连账号列表都不整理，离线千群每帧只剩一次布尔判断。
-#[cfg(any(windows, target_os = "macos"))]
 fn unread_total(
     rooms: &[Room],
-    accounts: impl FnOnce() -> Vec<usize>,
+    accounts: &[usize],
     reading: Reading,
     count_messages: bool,
 ) -> usize {
     if !reading.show_unread_badge {
         return 0;
     }
-    let accounts = accounts();
     rooms
         .iter()
         .filter(|room| {
@@ -195,6 +260,63 @@ fn unread_total(
         .fold(0usize, |total, room| {
             total.saturating_add(if count_messages { room.unread } else { 1 })
         })
+}
+
+/// 未读会话签名：按 `rooms` 原顺序记下编号与条数，用来判断快照要不要重算。
+#[cfg(windows)]
+fn signature(rooms: &[Room], accounts: &[usize], reading: Reading) -> Vec<(i64, usize)> {
+    rooms
+        .iter()
+        .filter(|room| {
+            accounts.contains(&room.account) && crate::groups::counts_unread(room, reading)
+        })
+        .map(|room| (room.id, room.unread))
+        .collect()
+}
+
+/// 未读会话快照：排序与会话列表一致，超出上限的只留计数。
+#[cfg(windows)]
+fn unread_snapshot(rooms: &[Room], accounts: &[usize], reading: Reading, total: usize) -> Snapshot {
+    let mut unread: Vec<_> = rooms
+        .iter()
+        .filter(|room| {
+            accounts.contains(&room.account) && crate::groups::counts_unread(room, reading)
+        })
+        .collect();
+    // 置顶在前且仍按时间；非置顶组在开关打开后按通知级别排序。
+    unread.sort_by_key(|room| {
+        let priority = if reading.sort_priority && !room.pinned {
+            room.priority
+        } else {
+            0
+        };
+        (
+            !room.pinned,
+            std::cmp::Reverse(priority),
+            std::cmp::Reverse(room.activity_ms),
+        )
+    });
+    let more = unread.len().saturating_sub(TRAY_ROOMS);
+    let rooms = unread
+        .into_iter()
+        .take(TRAY_ROOMS)
+        .map(|room| Unread {
+            id: room.id,
+            name: crate::groups::room_name(room, reading.clean_group_names).into_owned(),
+            unread: room.unread,
+        })
+        .collect();
+    Snapshot { total, rooms, more }
+}
+
+/// 托盘点选会话：按界面键找回当前下标并退出窄屏列表；会话已不在就静默忽略。
+#[cfg(windows)]
+pub fn open_room(chat: &mut Chat, id: i64) {
+    let Some(index) = chat.rooms.iter().position(|room| room.id == id) else {
+        return;
+    };
+    chat.shell.list_open = false;
+    chat.select(index);
 }
 
 /// 任务栏与 Dock 徽标跟着未读总数走；`0` 表示偏好关闭或已清空。

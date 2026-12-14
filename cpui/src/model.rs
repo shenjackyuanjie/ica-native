@@ -319,6 +319,10 @@ impl Chat {
         self.rooms[index].manual_unread = false;
         self.focus_composer = true;
         self.fetch(index, false);
+        // 选中即已读：边界已在上面记录，这里只把本地与远端未读推进到当前消息。
+        if self.preferences.committed_reading().select_marks_read {
+            let _ = crate::shell::mark_read(self, index);
+        }
     }
 
     pub fn dispatch(

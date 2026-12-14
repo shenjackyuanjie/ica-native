@@ -4,7 +4,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use cpui::{Bitmap, FileDialog, FileDialogOutcome, IconName, Shortcut, Ui};
 
-use crate::{App, model::Chat, preferences};
+use crate::{App, config_editor::ConfigEditor, model::Chat, preferences};
 
 const PICKER: &str = "bridge-config";
 
@@ -32,8 +32,10 @@ pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
     };
     Ok(App {
         chat: Chat::connecting(),
+        config_editor: ConfigEditor::default(),
         connect: Some(start),
         feed: Default::default(),
+        socket: Default::default(),
     })
 }
 
@@ -68,10 +70,10 @@ fn header(ui: &mut Ui<'_>) {
     });
 }
 
-fn connection(ui: &mut Ui<'_>, state: &mut Startup) -> bool {
+fn connection(ui: &mut Ui<'_>, state: &mut Startup, editor: &mut ConfigEditor) -> bool {
     let (path, error) = match &*state {
         Startup::Welcome => {
-            ui.text("选择已有的 TOML 配置，连接其中启用的账号。配置文件只读，不会被修改。")
+            ui.text("选择已有的 TOML 配置，连接其中启用的账号。确认前可编辑当前选中的文件。")
                 .muted();
             return ui
                 .button("选择配置文件")
@@ -93,6 +95,16 @@ fn connection(ui: &mut Ui<'_>, state: &mut Startup) -> bool {
         ui.column().w_fill().children(|ui| {
             ui.text(path.file_name().unwrap_or_default().to_string_lossy())
                 .truncate();
+            if ui
+                .button("编辑配置")
+                .small()
+                .ghost()
+                .icon(IconName::Edit)
+                .tooltip("只编辑当前选中的 TOML，保存前会校验语法")
+                .clicked()
+            {
+                editor.open(path.clone());
+            }
         });
         ui.button("重新选择").small().outline().clicked()
     });
@@ -197,7 +209,7 @@ pub fn show(ui: &mut Ui<'_>, app: &mut App) {
                             header(ui);
                             ui.spacer();
                             ui.text("连接 Bridge").font_semibold().text_size(24);
-                            choose |= connection(ui, state);
+                            choose |= connection(ui, state, &mut app.config_editor);
                             ui.spacer();
                             ui.row().w_fill().h(1).bg(theme.border);
                             ui.row().items_center().w_fill().children(|ui| {
@@ -224,4 +236,5 @@ pub fn show(ui: &mut Ui<'_>, app: &mut App) {
         *app = demo();
         ui.request_repaint();
     }
+    app.config_editor.show(ui);
 }

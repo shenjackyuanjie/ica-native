@@ -1,7 +1,7 @@
 //! 消息页：发送键、提醒、图片与下载目录。
 
 use crate::preferences::dialog::Editor;
-use crate::preferences::{Alerts, SendKey};
+use crate::preferences::{Alerts, ImageQuality, SendKey};
 use cpui::{FileDialog, Ui};
 
 /// 下载目录只用窗口选择器写入，结果按固定 key 取回。
@@ -110,6 +110,22 @@ impl Editor {
             tr.preferences_preload_older,
             None,
         );
+        Self::toggle(
+            ui,
+            &mut s.reading.hide_videos,
+            tr.preferences_hide_videos,
+            None,
+        );
+        ui.text(tr.preferences_image_quality).font_medium();
+        ui.segmented(&mut s.reading.image_quality)
+            .w_fill()
+            .aria_label(tr.preferences_image_quality)
+            .children(|g| {
+                g.item(ImageQuality::Original, tr.preferences_image_original);
+                g.item(ImageQuality::High, tr.preferences_image_high);
+                g.item(ImageQuality::Standard, tr.preferences_image_standard);
+            });
+        ui.text(tr.preferences_image_quality_hint).muted().text_sm();
         let border = ui.theme().border;
         ui.row().w_fill().h(1).bg(border);
         ui.text(tr.preferences_download_dir).font_semibold();

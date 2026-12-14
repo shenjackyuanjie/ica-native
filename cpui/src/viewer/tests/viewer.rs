@@ -17,6 +17,10 @@ impl App for Preview {
             self.0
                 .viewer
                 .show(ui, &self.0.rooms, self.0.preferences.reading());
+            // 与真实窗口一致：查看器绘制完成后统一落地「在聊天中定位」。
+            if std::mem::take(&mut self.0.viewer.locate) {
+                super::original::locate(ui, &mut self.0);
+            }
         }
     }
 }
@@ -215,4 +219,49 @@ fn paging_stays_with_loaded_photos_in_the_original_room_and_prunes_hidden_messag
     h.frame();
     assert!(h.find(Role::Button, "上一张").is_none());
     assert!(h.app.0.viewer.opened.is_some());
+}
+
+#[test]
+fn the_viewer_copies_only_remote_source_links() {
+    let mut h = gallery();
+    h.click(Role::Image, "消息图片");
+    h.settle();
+    // 内嵌图片没有源地址：拒绝复制，不伪造链接。
+    assert!(h.click(Role::Button, "复制图片链接").clipboard.is_none());
+    let url = "https://gchat.qpic.cn/download?fileid=demo";
+    h.app.0.room_mut().messages[0].images[0].remote = crate::media::Remote::parse(url);
+    h.frame();
+    assert_eq!(
+        h.click(Role::Button, "复制图片链接").clipboard.as_deref(),
+        Some(url)
+    );
+}
+
+#[test]
+fn locating_from_the_viewer_returns_to_the_message_room_and_rejects_stale_origins() {
+    let mut h = gallery();
+    // 另一个会话排在前面，跳转必须按账号与会话键找回图片所属会话。
+    h.app.0.rooms.insert(
+        0,
+        Room {
+            account: 1,
+            id: 9,
+            ..Default::default()
+        },
+    );
+    h.app.0.select(1);
+    h.frame();
+    h.click(Role::Image, "消息图片");
+    h.settle();
+    let origin = h.app.0.viewer.opened.as_ref().unwrap().origin;
+    assert_eq!(super::locate_target(&h.app.0.rooms, origin), Some((1, 1)));
+    h.app.0.select(0);
+    h.frame();
+    h.click(Role::Button, "在聊天中定位");
+    assert_eq!(h.app.0.selected, 1);
+    // 消息被隐藏或会话已关闭时不再定位，也不改动当前会话。
+    h.app.0.room_mut().messages[0].hidden = true;
+    assert!(super::locate_target(&h.app.0.rooms, origin).is_none());
+    h.app.0.rooms.clear();
+    assert!(super::locate_target(&h.app.0.rooms, origin).is_none());
 }

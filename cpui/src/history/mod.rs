@@ -348,6 +348,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 });
                 return;
             }
+            // 话题入口只读当前会话的已加载消息，无话题时不占位。
+            crate::topic::entry(ui, room);
             let history = &mut chat.history;
             let active_voice = chat.voice.playback.as_ref().and_then(|pb| match pb.target {
                 crate::voice::PlayTarget::Message(acc, rid, mid)
@@ -466,6 +468,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             chat.viewer.finish_list(ui, &list);
         });
     });
+    // 话题面板只读：点“查看”后按本地行键定位根消息。
+    if let Some(id) = crate::topic::show(ui, room) {
+        chat.history.jump_to_message(room.id, id);
+        ui.request_repaint();
+    }
     if mark_read && let Err(error) = crate::shell::mark_read(chat, room_index) {
         chat.status = error.into();
     }

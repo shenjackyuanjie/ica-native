@@ -1,6 +1,7 @@
 use cpui::{App, Ui};
 use cpui_test::{Harness, Role, Setup};
 
+use crate::ica::types::files::MessageFile;
 use crate::model::{Chat, Message, Picture, Room};
 
 struct Timeline(Chat);
@@ -556,4 +557,71 @@ fn preloading_older_yields_to_programmatic_jumps_and_seeks() {
     h.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
     h.settle();
     assert_eq!(count(&h), start);
+}
+
+#[test]
+fn copying_a_message_never_overwrites_a_draft_in_edit_mode() {
+    let mut chat = Chat::connecting();
+    let mut target = message(2);
+    target.text = "要复制的消息".into();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![message(1), target],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(520, 480), Timeline(chat));
+    // 正在编辑重发：草稿里是原消息正文，复制不能把它换成新内容。
+    crate::message_ops::begin_edit_room(h.app.0.room_mut(), 1);
+    h.frame();
+    let editing = h.app.0.room().draft.text.clone();
+    assert!(h.app.0.room().draft.editing.is_some());
+    h.secondary_click(Role::Label, "要复制的消息");
+    h.click(Role::MenuItem, "复制到编辑区");
+    let draft = &h.app.0.room().draft;
+    assert_eq!(draft.text, editing);
+    assert!(draft.editing.is_some());
+}
+
+#[test]
+fn an_undownloaded_file_message_leaves_the_editor_alone() {
+    let mut chat = Chat::connecting();
+    let mut file_message = message(2);
+    file_message.text.clear();
+    file_message.downloads = vec![MessageFile {
+        file_type: "file".into(),
+        url: "https://c2cpicdw.qpic.cn/download/report".into(),
+        size: Some(1024),
+        name: Some("报告.pdf".into()),
+        fid: None,
+    }];
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![file_message],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(520, 480), Timeline(chat));
+    h.frame();
+    h.secondary_click(Role::Label, "报告.pdf");
+    h.click(Role::MenuItem, "复制到编辑区");
+    // 文件没落盘：不进编辑区，也不动正文、引用与附件。
+    let room = h.app.0.room();
+    assert!(room.draft.text.is_empty());
+    assert!(room.reply.is_none());
+    assert!(room.draft.message_parts().pending_file.is_none());
+}
+
+#[test]
+fn only_the_same_account_and_download_url_count_as_a_local_copy() {
+    // 另一个账号的同名下载、以及同 URL 却没有会话内附件的任务，都不能当成本地副本。
+    let url = "https://c2cpicdw.qpic.cn/download/report";
+    assert!(super::actions::same_download(1, 1, Some(url), url));
+    assert!(!super::actions::same_download(1, 2, Some(url), url));
+    assert!(!super::actions::same_download(1, 1, None, url));
+    assert!(!super::actions::same_download(1, 1, Some(url), ""));
+    assert!(!super::actions::same_download(
+        1,
+        1,
+        Some("https://c2cpicdw.qpic.cn/download/other"),
+        url
+    ));
 }
