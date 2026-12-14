@@ -1,6 +1,5 @@
 //! 复用原版表情编号与名称。只缓存当前用过的首帧缩略图，不把收藏写入真实配置。
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use crate::composer::{Draft, attachment::Pending, stickers, stickers::StickerHub, toolbar};
@@ -16,7 +15,7 @@ pub fn name(id: u16) -> Option<&'static str> {
     face_data::get_face_name(id)
 }
 
-/// 仓库自带 assets/face/NNN.apng 的原始字节：按编号懒读、只保留看过的那几张。
+/// 内置 `assets/face/NNN.apng` 的原始字节：按编号懒读、只保留看过的那几张。
 /// 资源是动画 PNG 或静态 PNG；超过单张图片上限的异常文件不加载。
 pub fn asset(id: u16) -> Option<Arc<[u8]>> {
     static CACHE: OnceLock<Cache<Arc<[u8]>>> = OnceLock::new();
@@ -31,9 +30,7 @@ pub fn asset(id: u16) -> Option<Arc<[u8]>> {
     cache
         .get(&id)?
         .get_or_init(|| {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../assets/face")
-                .join(format!("{id:03}.apng"));
+            let path = face_data::face_path(id)?;
             let bytes = std::fs::read(path).ok()?;
             (bytes.len() <= MAX_IMAGE_BYTES).then(|| Arc::from(bytes))
         })
@@ -41,7 +38,7 @@ pub fn asset(id: u16) -> Option<Arc<[u8]>> {
 }
 
 pub fn bitmap(id: u16) -> Option<Bitmap> {
-    // 子包不在原版清单目录。按需读入仓库自带的 APNG，最多保留一套 36px 静态缩略图。
+    // 按需读入内置 APNG，最多保留一套 36px 静态缩略图。
     static CACHE: OnceLock<Cache<Bitmap>> = OnceLock::new();
     if !face_data::has_face(id) {
         return None;

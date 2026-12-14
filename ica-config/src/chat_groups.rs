@@ -1,8 +1,8 @@
 //! 聊天分组：会话的分组容器与分组内房间的增删改查。
 //!
-//! 分组数据由 bridge 下发并在本地同步回 bridge，因此虽然位于 `config` 下，
+//! 分组数据由 bridge 下发同步，因此虽然位于 `config` 库中，
 //! 却不写入配置文件（`IcaCfg::chat_groups` 标了 `#[serde(skip)]`）。
-//! 本模块只维护数据与规则，界面编辑位于 `app::chat_groups`。
+//! 本模块只维护数据与规则；CPUI 的分组编辑与本地覆盖位于 `cpui/src/groups`。
 
 #[cfg(test)]
 mod tests;

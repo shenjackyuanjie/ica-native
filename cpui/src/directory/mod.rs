@@ -7,8 +7,7 @@ pub mod export;
 pub mod files;
 pub mod honor;
 mod manage;
-#[path = "../../../src/app/state/member.rs"]
-mod original;
+mod member;
 mod panel;
 #[cfg(test)]
 mod tests;
@@ -17,7 +16,7 @@ use crate::{
     model::{Chat, Room},
 };
 pub use essence::set_essence;
-use original::GroupMember;
+pub use member::GroupMember;
 pub use panel::{GroupTab, details, open, open_tab, profile, show};
 use serde_json::{Value, json};
 use std::{

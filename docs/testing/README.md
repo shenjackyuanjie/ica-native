@@ -1,30 +1,44 @@
 # 测试指南
 
-ica-native 的自动化测试统一通过 `cargo test` 执行，包括业务规则、协议兼容、错误处理和无窗口 GUI 回归。回归是测试目的，不是另一套执行机制；项目没有运行时自测开关，也不会为测试启动真实客户端或连接真实 Bridge。
+ica-native 的自动化测试统一通过 `cargo test` 执行，包括业务规则、协议兼容、错误处理、配置/路径迁移与无窗口 CPUI 回归。回归是测试目的，不是另一套执行机制；项目没有运行时自测开关，也不会为测试启动真实客户端或连接真实 Bridge。
 
-## CPUI 离线测试
+## 工作区与默认入口
 
-在仓库根目录运行 `cargo test` 默认只测原版 `ica-native`。依赖已缓存时，以下命令分别离线测试 CPUI 和整个工作区：
+workspace 默认成员是 `cpui/`，包名 `ica-native`（当前版本 0.3.0）。在仓库根目录运行 `cargo test` 默认测试 CPUI；依赖已缓存时可离线测试各包或整个工作区：
 
 ```powershell
-cargo test --offline --release --locked -p ica-cpui
-cargo test --offline --release --locked --workspace
+# 默认运行 CPUI（package ica-native）
+cargo test --offline --locked
+
+# 单独测试三个 crate
+cargo test --offline --locked -p ica-native
+cargo test --offline --locked -p ica-config
+cargo test --offline --locked -p ica-core
+
+# 整个工作区
+cargo test --offline --locked --workspace
 ```
 
-多账号切换、同号会话隔离及服务器分组更新用模拟数据验证。`cargo test --locked --offline -p ica-cpui a_large_group_list` 用千群离屏列表检查首屏及滚动只申请视口附近的群和发言人头像。无参数会尝试连接日常配置。检查恢复页应使用 `--config` 指向临时空 TOML，检查错误、重试、重选与离线入口。离线聊天复查请给应用传 `--offline`（仅给 Cargo 传 `--offline` 并不会阻止客户端联网）。以下 PowerShell 示例用同一独立目录启动两次，避免读写日常分组：
+生产代码位于 `cpui/src/`、`ica-core/src/`、`ica-config/src/`；CPUI 的内置资源位于 `cpui/assets/`。
+
+## CPUI 离线测试与人工复查
+
+多账号切换、同号会话隔离及服务器分组更新用模拟数据验证。`cargo test --offline --locked -p ica-native a_large_group_list` 用千群离屏列表检查首屏及滚动只申请视口附近的群和发言人头像。无参数启动会尝试连接日常配置；检查恢复页应使用 `--config` 指向临时空 TOML，检查错误、重试、重选与离线入口。离线聊天复查请给应用传 `--offline`（仅给 Cargo 传 `--offline` 并不会阻止客户端联网）。以下 PowerShell 示例用同一独立数据根启动两次，避免读写日常数据与分组：
 
 ```powershell
-$previousGroups = $env:ICA_CPUI_GROUPS_DIR
+$previousData = $env:ICA_NATIVE_DATA_DIR
 try {
-    $env:ICA_CPUI_GROUPS_DIR = Join-Path (Get-Location) ("target/demo-groups-" + [guid]::NewGuid())
+    $env:ICA_NATIVE_DATA_DIR = Join-Path (Get-Location) ("target/demo-data-" + [guid]::NewGuid())
     foreach ($run in 1..2) {
-        cargo run --offline --release --locked -p ica-cpui -- --offline
+        cargo run --offline --release --locked -- --offline
         if ($LASTEXITCODE -ne 0) { throw "第 $run 次启动失败" }
     }
 } finally {
-    $env:ICA_CPUI_GROUPS_DIR = $previousGroups
+    $env:ICA_NATIVE_DATA_DIR = $previousData
 }
 ```
+
+`ICA_NATIVE_DATA_DIR` 是总根显式覆盖，设置后不会自动导入真实旧目录；只覆盖某个旧模块时仍兼容 `ICA_CPUI_GROUPS_DIR`、`ICA_CPUI_LOCK_DIR`、`ICA_CPUI_DRAFTS_DIR`、`ICA_CPUI_PREFERENCES_DIR`、`ICA_CPUI_DATA_DIR`、`ICA_CPUI_STICKERS_DIR`（已弃用，新测试优先使用总根变量或注入目录）。迁移与路径的自动化用例通过 `ica_config::paths::MapEnv` 与临时目录注入，不读取真实用户目录。
 
 - 首次启动后，用底部 「编辑」 新建分组，勾选部分会话并保存。点新组，检查会话范围和未读徽标；切换浅深主题、缩短窗口并滚动，确认头像和 「编辑」 固定。关闭主窗口。
 - 再次启动后，确认分组及成员仍在。用偏好设置隐藏再显示分组栏，然后点 「编辑」 →「恢复默认分组」→「确认恢复」，检查回到内置演示分组。
@@ -57,66 +71,38 @@ try {
 
 「消息」中关闭同会话切图，确认左右键和横滑不再翻页。恢复后同一次横滑的惯性事件不应连翻。预览升级失败时仍能查看、重试，原图返回后才提供保存和复制。
 
-内存复查：`cargo test --locked --offline -p ica-cpui media::thumbnails` 检查大图优先淘汰冷项、热图复用及源失效释放。长相册应只为视口附近的行解码；聊天和相册共享静态缩略图的 16 MiB 预算，GIF 帧另计。测量时区分缓存像素、进程私有提交和峰值工作集，关闭图窗不等于清空会话缓存。
+内存复查：`cargo test --offline --locked -p ica-native media::thumbnails` 检查大图优先淘汰冷项、热图复用及源失效释放。长相册应只为视口附近的行解码；聊天和相册共享静态缩略图的 16 MiB 预算，GIF 帧另计。测量时区分缓存像素、进程私有提交和峰值工作集，关闭图窗不等于清空会话缓存。
 
-Windows 托盘需另用已授权的测试配置复查。建立会话后关闭主窗，确认进程和连接仍在，后台不清未读；点托盘恢复、右键退出，确认进程和图标一同消失。关闭驻留偏好后，主窗关闭应直接退出。离线体验不注册系统托盘。
+Windows 托盘需另用已授权的测试配置复查。建立会话后关闭主窗，确认进程和连接仍在，后台不清未读；点托盘恢复、右键退出，确认进程和图标一同消失。关闭驻留偏好后，主窗关闭应直接退出。离线体验不注册系统托盘。任意窗口按 `Ctrl+Q` 应保存草稿并彻底退出。
 
 远图默认可见时加载，关闭自动加载后需点击，隐藏图片或只读文字布局不应主动请求。加载、失败和重试用离线夹具模拟，无需真实图片链接或账号。检查单图失败不影响其他图片或正文位置，NT 地址疑似过期时只刷新原图一次。经典图片应保留合法查询参数的原始编码，拒绝额外路径段、未知或重复参数，加载失败不请求刷新。
 
-下文以原版 `ica-native` 为例。
+## 测试组织
 
-## 窗口拖拽缩放诊断
+- 生产文件只声明测试模块，测试实现放在所属业务模块的 `tests/` 下；文件级 `mod`、`use`、`pub use` 与 `#[cfg(test)]` 声明统一放在文件开头。
+- 根模块使用 `tests/mod.rs`（如 `cpui/src/tests/mod.rs`、`ica-config/src/paths/tests/mod.rs`）；叶子模块通常在源文件顶部用 `#[path = "tests/模块名.rs"] mod tests;` 引入同目录下 `tests/` 的对应文件，保持子模块边界与私有项访问，不为搬测试扩大生产代码可见性。禁止用 `#[path]` 指向已删除的旧根 `src/`。
+- 测试实现必须放在各 crate 的源码目录中（`cpui/src/`、`ica-core/src/`、`ica-config/src/`），不是顶层 Cargo 集成测试目录；CPUI 是二进制 crate，由 `cpui/src/main.rs` 的测试目标统一编译，不需要新增 `lib.rs`。
+- 常用业务夹具放在各自测试模块内或同测试目录的辅助模块中，例如 `cpui/src/composer/tests/` 共享场景数据；测试用临时目录、注入的 `MapEnv` 或显式路径，不读写真实用户数据目录。路径与迁移用例应覆盖优先级、源不变、目标冲突与失败重试等业务合同。
 
-出现窗口放大后右侧或底部黑屏时，可启用只记录几何数据的本地日志。该开关默认关闭，不改变重绘调度，不记录账号、聊天或输入内容；不要用它代替真实窗口复现。
-
-在仓库根目录执行（正常退出旧客户端后再启动新构建）：
-
-```powershell
-cargo build --release --locked
-$env:ICA_NATIVE_WINDOW_LOG = "$env:TEMP\ica-native-window-geometry.log"
-.\target\release\ica-native.exe
-# 复现结束后取消开关；日志保留在上述路径。
-Remove-Item Env:ICA_NATIVE_WINDOW_LOG
-```
-
-先停留正常尺寸，再拖动边缘放大／缩小；出现问题时等两秒并移动鼠标，补充记录松开拖拽后的状态。另试一次最大化／还原。如果涉及跨显示器拖动，请说明两侧缩放比例。回传日志并说明黑屏是仅拖动期间出现还是松开后仍存在。
-
-日志中的 `native_pixels` 为客户区物理像素；其除以 `pixels_per_point` 后应与 `viewport_rect` 大小相符。`root_rect`、`root_clip` 与 `used_rect` 用来定位布局或裁剪是否停在旧尺寸；`input_inner_rect` 含桌面坐标，比较大小即可。每次启动追加一个进程分隔头，`frame` 是布局调用序号（可能含 egui 的多轮布局），不是 GPU 提交帧数。日志没有 GPU framebuffer 尺寸，不能仅凭这些数值认定渲染后端已正常。
-
-无窗口布局回归只验证应用面板跟随输入尺寸，不能覆盖原生窗口事件、GPU surface 或 Windows 合成器：
-
-```powershell
-cargo test --locked root_panels_follow_viewport_growth_and_shrink_without_unpainted_edges
-```
-
-## 文件组织
-
-- 生产文件只声明测试模块，测试实现放在所属业务目录的 `tests/` 下。文件级 `mod`、`use` 和 `pub use` 都放在文件开头，测试声明与条件编译属性也不例外。
-- 根模块使用 `tests/mod.rs`；叶子模块通过 `#[path]` 引入同目录 `tests/` 下的对应文件，保持原有子模块边界和私有项访问，不为了搬测试而扩大生产代码可见性。
-- `src/app/test_support.rs` 提供应用级夹具，其他用例不依赖具体测试模块中的通用构造器。场景专属消息、假纹理、输入帧和断言辅助函数留在各自测试文件。
-- 当前为二进制 crate，这些测试由 `src/main.rs` 的测试目标统一编译；业务目录下的 `tests/` 不是 Cargo 顶层集成测试目录，不需要新增 `lib.rs`。
-
-例如，`src/app/chat/message_card.rs` 在文件开头声明：
+例如，`cpui/src/groups/storage.rs` 开头声明：
 
 ```rust
 #[cfg(test)]
-#[path = "tests/message_card.rs"]
+#[path = "tests/storage.rs"]
 mod tests;
 ```
 
-对应文件为 `src/app/chat/tests/message_card.rs`，测试名仍位于 `app::chat::message_card::tests::` 下。定向执行应使用实际模块路径，不通过添加无关的函数名前缀来凑筛选条件。
-
-输入框作为一个完整功能放在 `src/app/chat/composer/`：`input.rs` 负责键盘事件，`reply.rs` 负责回复预览和导航，`draft.rs` 负责编辑恢复，`mentions.rs` 与 `drop.rs` 负责提及和拖放。对应回归位于 `composer/tests/`，共用消息数据位于其中的 `support.rs`，不再依赖一个混合职责的 `composer_helpers` 模块。
+对应文件为 `cpui/src/groups/tests/storage.rs`，测试名位于 `groups::storage::tests::` 下。定向执行应使用实际模块路径，不通过添加无关的函数名前缀来凑筛选条件。
 
 ## 执行要求
 
 | 类别 | 执行方式与边界 |
 | --- | --- |
-| 常规自动化测试 | 默认 `cargo test`；不需要真实账号、Bridge、麦克风或 GPU 窗口。HTTP 用例只使用随机回环端口，磁盘和贴纸用例需要可写临时目录。 |
-| 系统字体环境测试 | 默认忽略；需要本机安装中文字体和具备相应轮廓的 emoji 字体，字体方案变更时显式运行。 |
+| 常规自动化测试 | 默认 `cargo test`；不需要真实账号、Bridge、麦克风或 GPU 窗口。测试使用临时目录、注入的路径环境和模拟 Bridge 事件。 |
 | 人工复查 | 在桌面上检查真实显示与操作手感，不计入自动化测试通过数，也不替代自动化断言。 |
+| 真实协议/系统功能 | 托盘、系统通知、IME、真实 Bridge/图片服务与系统图片/视频查看器需要另用获授权的测试配置人工验证，不写入自动化测试依赖。 |
 
-应用级夹具使用内存配置、假 Bridge 命令通道和不加载贴纸的存储，构造时关闭真实连接及 Noticer、Agent 上下文监听。测试 GUI 权限状态可单独启用；端到端 HTTP 用例需要自行显式启动服务并选择随机回环端口。
+CPUI 测试夹具使用内存模拟 Bridge/事件与独立临时目录；需要锁定记录的用例通过 `Lock::bind` 注入目录，路径迁移用例通过 `MapEnv` 与临时旧/新根注入；旧的 egui/Noticer/Agent 运行时测试已随功能移除。
 
 ## 全量测试
 
@@ -130,9 +116,9 @@ New-Item -ItemType Directory -Force -Path $testTemp | Out-Null
 try {
     $env:TEMP = (Resolve-Path -LiteralPath $testTemp).Path
     $env:TMP = $env:TEMP
-    cargo test --release --locked -- --test-threads=1
+    cargo test --offline --release --locked --workspace -- --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw '串行全量测试失败' }
-    cargo test --release --locked
+    cargo test --offline --release --locked --workspace
     if ($LASTEXITCODE -ne 0) { throw '默认并行全量测试失败' }
 } finally {
     $env:TEMP = $previousTemp
@@ -140,45 +126,41 @@ try {
 }
 ```
 
-其他平台可直接执行相同的 Cargo 命令，并确保系统临时目录可写。
+其他平台可直接执行相同的 Cargo 命令，并确保系统临时目录可写。默认不带 `--workspace` 的 `cargo test --offline --release --locked` 只运行默认成员 `ica-native`（CPUI）。
 
 ## 定向测试
 
 ```powershell
-# 枚举当前实际注册的测试
-cargo test --release --locked -- --list
+# 枚举 CPUI 当前实际注册的测试
+cargo test --offline --locked -p ica-native -- --list
 
-# 所有聊天测试，包括消息卡片、输入、操作与无窗口场景
-cargo test --release --locked app::chat::
+# 配置模型、旧字段映射与废弃段行为
+cargo test --offline --locked -p ica-config cpui::tests::
 
-# 输入框的键盘、回复、草稿恢复和提及规则
-cargo test --release --locked app::chat::composer::
+# 统一数据根、旧模块覆盖与下载目录优先级
+cargo test --offline --locked -p ica-config paths::tests::
 
-# 滚动、图片预览、通知栏和图片加载器分别执行
-cargo test --release --locked app::chat::tests::scroll:: -- --test-threads=1
-# 首次加载占位与无障碍标记、就绪过渡、格式回落与错误槽
-cargo test --release --locked app::chat::tests::image_preview:: -- --test-threads=1
-cargo test --release --locked app::chat::tests::notices:: -- --test-threads=1
-# GIF 连续显示、纹理与像素缓存联动
-cargo test --release --locked image_loader::texture::tests:: -- --test-threads=1
-cargo test --release --locked image_loader::gif::tests:: -- --test-threads=1
+# 一次性数据迁移：源不变、冲突、重试、锁/数据库与贴图候选
+cargo test --offline --locked -p ica-config migration::tests::
 
-# 完整图片加载器测试
-cargo test --release --locked image_loader:: -- --test-threads=1
+# CPUI 锁记录迁移、历史库 sidecar 与下载优先级回归
+cargo test --offline --locked -p ica-native lock::tests::migrated
+cargo test --offline --locked -p ica-native storage::tests::migrated
+cargo test --offline --locked -p ica-native transfers::tests::download_folder_preference
 
-# 关系网模型与布局
-cargo test --release --locked app::relation_network::
+# 缩略图、相册与媒体
+cargo test --offline --locked -p ica-native media::thumbnails
 
-# 字体方案变更时，在具备所需字体的桌面环境显式执行
-cargo test --release --locked app::tests::system_fonts_render_chinese_and_thinking_face -- --ignored --exact
+# 协议核心
+cargo test --offline --locked -p ica-core
 ```
 
 ## 格式检查和构建
 
 ```powershell
-cargo fmt --all --check
-cargo clippy --release --all-targets --locked -- -D warnings
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --offline --locked -- -D warnings
 cargo build --release --locked
 ```
 
-执行结果记录在对应改动的交付说明或提交正文中，不在长期指南中维护容易过期的“本次通过数”。滚动与图片加载的具体覆盖范围、重复验证及人工复查见 [专项说明](scroll-and-images.md)。
+构建默认产物为 `target/release/ica-native.exe`（Windows）或 `target/release/ica-native`。执行结果记录在对应改动的交付说明或提交正文中，不在长期指南中维护容易过期的“本次通过数”。

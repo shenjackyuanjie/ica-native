@@ -201,7 +201,7 @@ pub fn target(label: &str) -> Option<reqwest::Url> {
     .then_some(url)
 }
 
-// 与 src/app/chat/mod.rs 使用相同的一层解码，不把消息里的实体重新解释成标记。
+// 只解码一层，不把消息里的实体重新解释成标记。
 /// 解码 ICA 新版 `<IcaAt>` 中使用的 XML 文本实体；只解码一层，避免把用户原文二次解释。
 fn decode_xml_entities(value: &str) -> Cow<'_, str> {
     if !value.contains('&') {

@@ -3,7 +3,7 @@ use cpui::{Ui, Window};
 
 use serde_json::json;
 
-use crate::directory::{Key, Member, Roster, original::GroupMember, roster};
+use crate::directory::{GroupMember, Key, Member, Roster, roster};
 use crate::ica::IcaCommand;
 use crate::model::Chat;
 

@@ -12,9 +12,6 @@ mod config_editor;
 mod demo;
 mod desktop;
 mod directory;
-// 复用主 crate 源码：CPUI 只用其中一部分，告警按主 crate 的配置检查。
-#[allow(dead_code, clippy::pedantic)]
-#[path = "../../src/face_data.rs"]
 mod face_data;
 mod forward;
 mod gallery;

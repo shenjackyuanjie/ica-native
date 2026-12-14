@@ -37,7 +37,7 @@ impl Editor {
         let tr = crate::i18n::text(ui);
         ui.text(tr.about_version).text_sm().muted();
         ui.row().w_fill().gap(6).items_center().children(|ui| {
-            ui.text(format!("ica-cpui {}", env!("CARGO_PKG_VERSION")))
+            ui.text(format!("ica-native {}", env!("CARGO_PKG_VERSION")))
                 .font_semibold();
             ui.spacer();
             if ui

@@ -1,10 +1,9 @@
 //! 应用配置：持久化到 `ica_native.toml` 的 `IcaCfg` 及各分段设置。
 //!
 //! 本 crate 只定义「配置长什么样、默认值是什么、怎么校验」；文件的读取、写入与
-//! 路径解析在 [`store`] 子模块（`ConfigStore`），界面编辑位于宿主的设置界面。
+//! 路径解析由 [`paths`] 统一提供，[`store`] 负责文件读取、写入与原子替换；界面编辑位于宿主。
 //! 因为允许同时连接多个 bridge，顶层用 `bridges` 列表，其余按功能分段。
 
-pub mod agent_context;
 pub mod appearance;
 pub mod chat_groups;
 pub mod cpui;
@@ -13,13 +12,12 @@ pub mod noticer;
 pub mod paths;
 mod store;
 
-pub use agent_context::{AgentContextConfig, Target};
 pub use appearance::ChatAppearanceSettings;
 pub use chat_groups::ChatGroups;
 pub use cpui::CpuiConfig;
 pub use noticer::{NoticerConfig, NoticerRoom};
 use serde::{Deserialize, Serialize};
-use std::{fmt::Display, path::PathBuf};
+use std::fmt::Display;
 pub use store::{ConfigPaths, ConfigStore};
 /// tokio 运行时工作线程数默认值。
 fn tokio_rt_work_thread_default() -> u32 {
@@ -63,10 +61,10 @@ pub struct IcaCfg {
     /// 定制聊天界面选项
     #[serde(default)]
     pub custom_chat: ChatAppearanceSettings,
-    /// 收藏表情目录。未设置时优先共享 Icalingua++ 的 stickers 目录。
+    /// 旧 egui 收藏表情目录；仅作贴图一次性迁移候选，保留字段但运行时不再覆盖统一贴图根。
     #[serde(default)]
     pub sticker_path: Option<String>,
-    /// 缓存路径（可选）。如果未设置，程序会使用默认缓存位置（例如临时目录或内置路径）。
+    /// 旧 egui 图片磁盘缓存路径；保留字段兼容，CPUI 不使用。
     #[serde(default)]
     pub cache_path: Option<String>,
     /// 图片缓存最大内存（字节）
@@ -79,12 +77,9 @@ pub struct IcaCfg {
     /// tokio 运行线程数
     #[serde(default = "tokio_rt_work_thread_default")]
     pub tokio_rt_work_thread: u32,
-    /// 内建 Noticer HTTP webhook 服务。
+    /// Noticer 配置模型与校验；CPUI 暂不启动 Noticer 服务，配置原样保留。
     #[serde(default)]
     pub noticer: NoticerConfig,
-    /// 本机 Agent 聊天上下文读取服务，与 Noticer 的发送权限隔离。
-    #[serde(default)]
-    pub agent_context: crate::agent_context::AgentContextConfig,
     /// CPUI 专属偏好；两段都未保存时序列化省略整个 `[cpui]` 段。
     #[serde(default, skip_serializing_if = "CpuiConfig::is_empty")]
     pub cpui: CpuiConfig,
@@ -114,7 +109,6 @@ impl Default for IcaCfg {
             disk_image_cache_max_bytes: disk_image_cache_max_bytes_default(),
             tokio_rt_work_thread: tokio_rt_work_thread_default(),
             noticer: NoticerConfig::default(),
-            agent_context: crate::agent_context::AgentContextConfig::default(),
             cpui: CpuiConfig::default(),
         }
     }
@@ -126,10 +120,10 @@ fn ica_bridge_enable_default() -> bool {
 }
 
 impl IcaCfg {
-    /// 校验全部启用中 bridge 的私钥，并联动校验 Noticer 与 Agent 上下文配置。
+    /// 校验全部启用中 bridge 的私钥，并联动校验保留的 Noticer 配置。
     ///
-    /// 私钥必须是 32 字节的十六进制字符串；启用 Agent 上下文时还要求其 Token
-    /// 与 Noticer 的发送 / 直发 Token 均不重复（读取权限与发送权限隔离）。
+    /// 私钥必须是 32 字节的十六进制字符串；Noticer 配置继续按既有规则校验，
+    /// 便于后续 CPUI 接入；当前 CPUI 不启动 Noticer HTTP 服务。
     pub fn validate_private_keys(&self) -> anyhow::Result<()> {
         for (idx, bridge) in self.bridges.iter().enumerate() {
             if !bridge.enable {
@@ -166,74 +160,7 @@ impl IcaCfg {
             }
         }
         self.noticer.validate(&self.bridges)?;
-        self.agent_context.validate()?;
-        if self.agent_context.enabled {
-            anyhow::ensure!(
-                self.agent_context.auth_token != self.noticer.auth_token
-                    && self.agent_context.auth_token != self.noticer.direct_token,
-                "Agent 读取 Token 不能与 Noticer 发送 Token 复用"
-            );
-        }
         Ok(())
-    }
-
-    /// 获取缓存路径
-    pub fn get_cache_path(&self) -> PathBuf {
-        // 如果配置中指定了路径，优先使用
-        if let Some(ref path) = self.cache_path {
-            return PathBuf::from(path);
-        }
-
-        // 根据平台选择默认缓存路径
-        #[cfg(windows)]
-        {
-            std::env::temp_dir().join("ica_native")
-        }
-
-        #[cfg(target_os = "linux")]
-        {
-            // Linux: 检查 XDG_CACHE_HOME，否则使用 ~/.cache
-            if let Ok(cache_home) = std::env::var("XDG_CACHE_HOME") {
-                PathBuf::from(cache_home).join("ica_native")
-            } else if let Ok(home) = std::env::var("HOME") {
-                PathBuf::from(home).join(".cache").join("ica_native")
-            } else {
-                PathBuf::from("/tmp").join("ica_native")
-            }
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            // macOS: 使用 ~/Library/Caches
-            if let Ok(home) = std::env::var("HOME") {
-                PathBuf::from(home)
-                    .join("Library")
-                    .join("Caches")
-                    .join("ica_native")
-            } else {
-                PathBuf::from("/tmp").join("ica_native")
-            }
-        }
-
-        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-        {
-            // 其他未知平台，使用当前目录
-            PathBuf::from("./ica_native")
-        }
-    }
-
-    /// 获取图片缓存路径
-    ///
-    /// 返回图片缓存应该使用的目录路径
-    ///
-    /// 优先级：
-    /// 1. 配置中的 `image_cache_path`（如果有）
-    /// 2. 平台特定的默认缓存目录
-    ///    - Windows: 用户临时目录
-    ///    - Linux/macOS: 系统默认缓存目录
-    /// 3. 回退到 `./ica_native_image_cache`
-    pub fn get_image_cache_path(&self) -> PathBuf {
-        self.get_cache_path().join("image_cache")
     }
 }
 
@@ -564,233 +491,3 @@ pub const DEFAULT_CFG_PATH: &str = "ica_native.toml";
 
 /// 指定配置文件路径的环境变量名；优先级低于命令行 `--config`。
 pub const CFG_ENV_VAR: &str = "ICA_NATIVE_CONFIG";
-
-// 旧版的 CLI、环境变量和默认路径解析曾放在这里，现在统一由 ConfigStore 管理。
-/* The former global configuration API intentionally remains unavailable.
-pub fn init_cfg() {
-    // 处理 cli 参数
-    {
-        let args = std::env::args().collect::<Vec<_>>();
-        let mut path = None;
-        for i in 0..args.len() {
-            if args[i] == "--config" && i + 1 < args.len() {
-                path = Some(args[i + 1].clone());
-                break;
-            }
-        }
-        if let Some(p) = path {
-            let path = Path::new(&p);
-            // 检查是否存在 & 是否是文件
-            if !path.exists() {
-                panic!("命令行指定的配置文件不存在, 给一个存在的行不行");
-            } else if !path.is_file() {
-                panic!("命令行指定的配置文件不是文件, 给一个文件行不行");
-            } else if path
-                .metadata()
-                .map(|m| m.permissions().readonly())
-                .unwrap_or(false)
-            {
-                // 只读文件警告
-                eprintln!(
-                    "警告: 命令行指定的配置文件({})是一个只读文件, 请确保你知道自己在干什么",
-                    path.display()
-                );
-            }
-            // 读取
-            let content = std::fs::read_to_string(path)
-                .map_err(|e| format!("配置文件读取失败 {e}"))
-                .unwrap();
-            let cfg: IcaCfg = toml::from_str(&content)
-                .map_err(|e| format!("配置文件解析为 toml 失败 {e}"))
-                .unwrap();
-            cfg.validate_private_keys();
-            CONFIG_PATH.get_or_init(|| p);
-            CONFIG.get_or_init(|| RwLock::new(cfg));
-            return;
-        }
-    }
-    // 尝试一下环境变量
-    {
-        if let Some(p) = std::env::var(CFG_ENV_VAR)
-            .ok()
-            .filter(|p| !p.trim().is_empty())
-        {
-            let path = Path::new(&p);
-            // 检查是否存在 & 是否是文件
-            if !path.exists() {
-                eprintln!("警告: 环境变量({CFG_ENV_VAR})指定的配置文件不存在, 将写入默认配置");
-                let default_cfg = IcaCfg::default();
-                let content = toml::to_string_pretty(&default_cfg).unwrap();
-                std::fs::write(path, content)
-                    .map_err(|e| format!("默认配置文件写入失败 {e} {path:?}"))
-                    .unwrap();
-                CONFIG_PATH.get_or_init(|| p);
-                CONFIG.get_or_init(|| RwLock::new(default_cfg));
-                return;
-            } else if !path.is_file() {
-                eprintln!("警告: 环境变量({CFG_ENV_VAR})指定的配置文件不是文件, 给一个文件行不行");
-            } else if path
-                .metadata()
-                .map(|m| m.permissions().readonly())
-                .unwrap_or(false)
-            {
-                // 只读文件警告
-                eprintln!(
-                    "警告: 环境变量({CFG_ENV_VAR})指定的配置文件({})是一个只读文件, 请确保你知道自己在干什么",
-                    path.display()
-                );
-                // 读取
-                let content = std::fs::read_to_string(path)
-                    .inspect_err(|e| eprintln!("配置文件读取失败 {e}"));
-
-                if let Ok(content) = content {
-                    let cfg: IcaCfg = toml::from_str(&content)
-                        .map_err(|e| format!("配置文件解析为 toml 失败 {e} {path:?}"))
-                        .unwrap();
-                    cfg.validate_private_keys();
-                    CONFIG_PATH.get_or_init(|| p);
-                    CONFIG.get_or_init(|| RwLock::new(cfg));
-                    return;
-                }
-            }
-        }
-    }
-    // 默认路径
-    let path = Path::new(DEFAULT_CFG_PATH);
-    if !path.exists() {
-        eprintln!("警告: 默认配置文件不存在, 将写入默认配置");
-        let default_cfg = IcaCfg::default();
-        let content = toml::to_string_pretty(&default_cfg).unwrap();
-        std::fs::write(path, content)
-            .map_err(|e| format!("默认配置文件写入失败 {e} {path:?}"))
-            .unwrap();
-        CONFIG_PATH.get_or_init(|| DEFAULT_CFG_PATH.to_string());
-        CONFIG.get_or_init(|| RwLock::new(default_cfg));
-        return;
-    } else if !path.is_file() {
-        panic!("默认配置文件路径 {} 不是文件", path.display());
-    } else if path
-        .metadata()
-        .map(|m| m.permissions().readonly())
-        .unwrap_or(false)
-    {
-        // 只读文件警告
-        eprintln!(
-            "警告: 默认配置文件{}是一个只读文件, 请确保你知道自己在干什么",
-            path.display()
-        );
-    }
-
-    // 读取
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| format!("配置文件读取失败 {e}"))
-        .unwrap();
-    let cfg: IcaCfg = toml::from_str(&content)
-        .map_err(|e| format!("配置文件解析为 toml 失败 {e}"))
-        .unwrap();
-    cfg.validate_private_keys();
-    CONFIG_PATH.get_or_init(|| DEFAULT_CFG_PATH.to_string());
-    CONFIG.get_or_init(|| RwLock::new(cfg));
-}
-
-/// 关闭时 写入 cfg
-pub fn write_back_cfg() -> anyhow::Result<()> {
-    let cfg = CONFIG
-        .get()
-        .ok_or_else(|| anyhow::anyhow!("配置未初始化"))?
-        .read()
-        .map_err(|_| anyhow::anyhow!("配置读锁被污染"))?;
-    let content = toml::to_string_pretty(&*cfg)?;
-    let path = Path::new(
-        CONFIG_PATH
-            .get()
-            .ok_or_else(|| anyhow::anyhow!("配置路径未初始化"))?,
-    );
-    std::fs::write(path, content)?;
-    Ok(())
-}
-
-/// 使用闭包更新配置
-///
-/// # Example
-/// ```text
-/// update_cfg(|cfg| {
-///     cfg.ui_setting.some_field = new_value;
-/// });
-/// ```
-pub fn update_cfg<F>(updater: F)
-where
-    F: FnOnce(&mut IcaCfg),
-{
-    let config_lock = CONFIG.get().expect("配置未初始化");
-
-    let mut cfg = config_lock.write().expect("配置写锁被污染");
-
-    updater(&mut cfg);
-}
-
-/// 更新并保存配置
-///
-/// 这个函数会在更新配置后立即将其写入文件
-pub fn update_and_save_cfg<F>(updater: F)
-where
-    F: FnOnce(&mut IcaCfg),
-{
-    update_cfg(updater);
-    write_back_cfg().expect("配置写入失败");
-}
-
-/// 重新加载配置文件
-///
-/// 从磁盘重新读取配置文件并更新内存中的配置
-pub fn reload_cfg() -> anyhow::Result<()> {
-    let path = CONFIG_PATH.get().expect("配置路径未初始化");
-
-    let content = std::fs::read_to_string(path)?;
-    let new_cfg: IcaCfg = toml::from_str(&content)?;
-    new_cfg.validate_private_keys();
-
-    let config_lock = CONFIG.get().expect("配置未初始化");
-
-    let mut cfg = config_lock.write().expect("配置写锁被污染");
-
-    *cfg = new_cfg;
-
-    Ok(())
-}
-
-/// 获取当前配置的快照
-///
-/// 这个函数会返回当前配置的一个完整克隆，适用于需要获取配置快照
-/// 或者需要在不持有锁的情况下处理配置的场景
-///
-/// # Example
-/// ```text
-/// let cfg_snapshot = get_cfg_snapshot();
-/// // 现在可以随意使用 cfg_snapshot，不会阻塞其他线程
-/// ```
-pub fn get_cfg_snapshot() -> IcaCfg {
-    let config_lock = CONFIG.get().expect("配置未初始化");
-
-    let cfg = config_lock.read().expect("配置读锁被污染");
-
-    cfg.clone()
-}
-
-/// 获取图片缓存路径
-///
-/// 这是一个便捷函数，直接从全局配置中获取图片缓存路径
-///
-/// # Example
-/// ```text
-/// let cache_path = get_image_cache_path();
-/// println!("图片缓存路径: {:?}", cache_path);
-/// ```
-pub fn get_image_cache_path() -> PathBuf {
-    let config_lock = CONFIG.get().expect("配置未初始化");
-
-    let cfg = config_lock.read().expect("配置读锁被污染");
-
-    cfg.get_image_cache_path()
-}
-*/

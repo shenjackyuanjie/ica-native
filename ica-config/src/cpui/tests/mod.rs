@@ -48,7 +48,6 @@ fn legacy_config() -> IcaCfg {
     cfg.image_cache_max_bytes = 7;
     cfg.tokio_rt_work_thread = 9;
     cfg.noticer.default_bridge = "主账号".into();
-    cfg.agent_context.port = 10099;
     cfg
 }
 
@@ -113,7 +112,6 @@ fn legacy_fields_map_to_cpui_defaults_and_sync_back_only_known_fields() {
     assert_eq!(cfg.tokio_rt_work_thread, 9);
     assert_eq!(cfg.screen.as_ref().map(|screen| screen.width), Some(1280.0));
     assert_eq!(cfg.noticer.default_bridge, "主账号");
-    assert_eq!(cfg.agent_context.port, 10099);
     assert_eq!(cfg.lang.as_deref(), Some("ja-JP"));
 }
 
