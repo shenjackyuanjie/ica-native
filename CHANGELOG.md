@@ -40,6 +40,7 @@
 - CPUI 会话列表新增「群助手」折叠分组：只有 `notifyMode=2` 的群聊进入群助手，默认折叠、展开后列出；群助手里普通未读不显示计数也不计入导航栏未读，只有 @我 或未被静音的 @全体 会浮出提醒，屏蔽会话不计数。展开状态按账号键保存到本机 `assistant.json`，损坏时退回默认折叠；忽略会话后从群助手消失，恢复后回到原分组。
 
 ### Changed
+- CPUI 使用仓库内 `vendor/cpui` 的光标闪烁补丁，并向 DEEIX-AI/cpui 提交上游 issue #474 与 PR #475；fork、补丁范围、同步与撤销 vendor 步骤留档在 `docs/cpui-fork.md`。上游合并前需由 `@shenjackyuanjie` 本人签署 CLA，PR 尚未合并，crates.io 版本仍未包含该修复。
 - 清理阶段：根 `Cargo.toml` 虚拟 workspace 化（默认成员 `cpui`），CPUI 包名改为 `ica-native`、版本升至 0.3.0，默认 `cargo run`/`cargo test` 与产物 `target/<profile>/ica-native(.exe)` 均指向 CPUI；旧 `ica-cpui` 包名与二进制退役。`Cargo.lock` 经 cargo 重新解析，移除 eframe、egui、egui-system-fonts、egui_extras、wgpu、axum 等旧根依赖；`[patch.crates-io]` 仍让 `cpui` 0.3.0 唯一解析到 `vendor/cpui`，`cpui-test` 测试支持包通过它使用同一份 vendored 类型。账号指纹与锁定口令的派生域种子保持不变。
 - `face_data` 收归 `cpui/src/face_data` 自有并去除跨目录 `#[path]`，成员模型移至 `cpui/src/directory/member.rs`；内置表情资源迁至 `cpui/assets/face`、图标迁至 `cpui/assets/png`。运行时表情资源优先读取可执行文件旁 `assets/face`，开发态回退 `cpui/assets/face`。`ica_config::ConfigPaths::data_dir` 指向统一 `ica-native` 数据根。
 - 旧 egui-only 顶层配置（`screen.renderer`/`wgpu_backend`/`vsync`、无对应映射的 `ui_setting`/`custom_chat` 项、`cache_path`、图片缓存上限、`tokio_rt_work_thread`、`sticker_path`）保留解析与回写但不再生效；`sticker_path` 仅作为首次贴图迁移候选，运行时贴图根固定为 `<data-root>/stickers`。
