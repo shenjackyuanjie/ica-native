@@ -233,11 +233,13 @@ pub fn jump_remote(chat: &mut Chat, index: usize, remote_id: String) {
 }
 
 pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
+    crate::history::auto_fetch::on_event(chat, uin, event);
     archive::on_event(chat, uin, event);
     roam::on_event(chat, uin, event);
 }
 
 pub fn on_reset(chat: &mut Chat, account: usize, _removed: bool) {
+    crate::history::auto_fetch::on_reset(chat, account);
     for room in chat.rooms.iter_mut().filter(|r| r.account == account) {
         room.lookup.seek = None;
         if room.lookup.archive.loading() {

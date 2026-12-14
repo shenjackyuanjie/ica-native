@@ -213,7 +213,8 @@ impl Archive {
 
 /// C04：发起当前会话关键词/日期检索（或加载下一页）。
 pub fn request_room(chat: &mut Chat, index: usize, more: bool) {
-    let demo = chat.bridge.is_none();
+    let demo = chat.is_demo();
+    let read_only = chat.is_read_only();
     let Some(room) = chat.rooms.get_mut(index) else {
         return;
     };
@@ -253,6 +254,10 @@ pub fn request_room(chat: &mut Chat, index: usize, more: bool) {
 
     if !more {
         collect_local_room(room);
+    }
+    // 只读历史只搜已加载的真实消息：不补演示历史，也不向不存在的连接派发服务端检索。
+    if read_only {
+        return;
     }
     let keyword = room
         .lookup

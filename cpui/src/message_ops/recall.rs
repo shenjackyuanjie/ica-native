@@ -65,7 +65,11 @@ pub fn recall_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
     else {
         return;
     };
-    if chat.bridge.is_none() {
+    if chat.is_read_only() {
+        ui.toast("只读历史库不能撤回消息").warning();
+        return;
+    }
+    if chat.is_demo() {
         if let Some(m) = chat.rooms[index]
             .messages
             .iter_mut()
@@ -157,7 +161,11 @@ pub fn request_recall_one(chat: &mut Chat, index: usize, message_id: u64) {
 }
 
 pub fn execute_delete_ids(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, local_ids: &[u64]) {
-    if chat.bridge.is_none() {
+    if chat.is_read_only() {
+        ui.toast("只读历史库不能删除消息").warning();
+        return;
+    }
+    if chat.is_demo() {
         let id_set: HashSet<u64> = local_ids.iter().copied().collect();
         chat.rooms[index]
             .messages
@@ -167,7 +175,7 @@ pub fn execute_delete_ids(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, local_
         return;
     }
     let remote_room = chat.rooms[index].remote_id;
-    let account_uid = chat.account_uid(chat.rooms[index].account);
+    let account = chat.rooms[index].account;
     let remote_ids: Vec<String> = chat.rooms[index]
         .messages
         .iter()
@@ -178,23 +186,30 @@ pub fn execute_delete_ids(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, local_
         ui.toast("所选消息缺少远端 ID，无法删除").warning();
         return;
     }
-    if chat.send_command(
-        account_uid,
-        IcaCommand::SocketApiCall {
-            event: "removeMessages".into(),
-            args: vec![json!({ "roomId": remote_room, "messageIds": remote_ids })],
-            expect_ack: true,
-        },
-    ) {
-        chat.rooms[index]
-            .selection
-            .extra
-            .pending_deletes
-            .insert(remote_room, remote_ids);
-        ui.toast("已提交删除消息请求");
-    } else {
-        ui.toast("删除消息请求发送失败").warning();
+    // 回包不带 roomId：同一账号同时只允许一批删除在途，回执才能对上绑定的房间与请求。
+    if chat
+        .rooms
+        .iter()
+        .any(|room| room.account == account && !room.selection.extra.pending_deletes.is_empty())
+    {
+        ui.toast("上一批删除还在确认中，请稍候再试").warning();
+        return;
     }
+    let ids = remote_ids.clone();
+    if let Err(error) = chat.dispatch(index, move |room_id| IcaCommand::SocketApiCall {
+        event: "removeMessages".into(),
+        args: vec![json!({ "roomId": room_id, "messageIds": ids })],
+        expect_ack: true,
+    }) {
+        ui.toast(format!("删除消息请求发送失败：{error}")).warning();
+        return;
+    }
+    chat.rooms[index]
+        .selection
+        .extra
+        .pending_deletes
+        .insert(remote_room, remote_ids);
+    ui.toast("已提交删除消息请求");
 }
 
 pub fn set_hidden(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64, hide: bool) {
@@ -206,7 +221,11 @@ pub fn set_hidden(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
     else {
         return;
     };
-    if chat.bridge.is_none() {
+    if chat.is_read_only() {
+        ui.toast("只读历史库不能隐藏或恢复消息").warning();
+        return;
+    }
+    if chat.is_demo() {
         if let Some(m) = chat.rooms[index]
             .messages
             .iter_mut()

@@ -47,7 +47,11 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         return;
     }
 
-    if chat.bridge.is_none() {
+    if chat.is_read_only() {
+        ui.toast("只读历史库不能编辑消息").warning();
+        return;
+    }
+    if chat.is_demo() {
         if let Some(msg) = chat.rooms[index]
             .messages
             .iter_mut()

@@ -69,7 +69,7 @@ impl RoamState {
 
 /// C02：主动拉取当前会话漫游历史。
 pub fn start_single(chat: &mut Chat, index: usize) {
-    let demo = chat.bridge.is_none();
+    let demo = chat.is_demo();
     let Some(room) = chat.rooms.get_mut(index) else {
         return;
     };
@@ -186,7 +186,7 @@ impl BatchState {
 
 /// 按活跃时间倒序列出可批量拉取的近期会话下标。
 pub fn recent_room_indices(chat: &Chat, host_account: usize) -> Vec<usize> {
-    let demo = chat.bridge.is_none();
+    let demo = chat.is_demo();
     let mut list: Vec<(usize, i64)> = chat
         .rooms
         .iter()
@@ -286,7 +286,7 @@ pub fn stop_batch(chat: &mut Chat, index: usize) {
 
 /// 推进批量拉取队列（演示模式每次推进一步，在线模式等待事件回流推进）。
 pub fn dispatch_next_batch(chat: &mut Chat, host_index: usize) {
-    let demo = chat.bridge.is_none();
+    let demo = chat.is_demo();
     loop {
         let Some(next) = chat.rooms[host_index].lookup.batch.queue.pop_front() else {
             let b = &mut chat.rooms[host_index].lookup.batch;
@@ -393,7 +393,7 @@ pub fn tick(chat: &mut Chat, index: usize) -> Option<Duration> {
         }
     }
     if chat.rooms[index].lookup.batch.running {
-        if chat.bridge.is_none() {
+        if chat.is_demo() {
             dispatch_next_batch(chat, index);
             if chat.rooms[index].lookup.batch.running {
                 return Some(Duration::from_millis(16));

@@ -69,15 +69,8 @@ pub fn event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     if event.name() == "commandFailed" && data["kind"].as_str() == Some("socketApiCall") {
         let api_event = data["event"].as_str().unwrap_or_default();
         if api_event == "removeMessages" {
-            for idx in 0..chat.rooms.len() {
-                if account_matches(chat, chat.rooms[idx].account, uin, event) {
-                    let remote_id = chat.rooms[idx].remote_id;
-                    chat.rooms[idx]
-                        .selection
-                        .extra
-                        .pending_deletes
-                        .remove(&remote_id);
-                }
+            if let Some(account) = response_account(chat, uin, event) {
+                let _ = take_pending_deletes(chat, account);
             }
             chat.status = "删除消息请求失败，请检查连接后重试".into();
         } else if api_event == "setMessageReaction" {
@@ -225,42 +218,92 @@ pub fn event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     chat.status = format!("账号 {room_account} · {room_name} · {status}");
 }
 
+/// 回包属于哪个账号：优先事件自带的连接序号（bridge_key），缺失时按 UIN 反查。
+fn response_account(chat: &Chat, uin: i64, event: &BridgeEvent) -> Option<usize> {
+    if let Ok(account) = event.bridge_key.parse::<usize>() {
+        return Some(account);
+    }
+    chat.rooms
+        .iter()
+        .find(|room| chat.account_uid(room.account) == Some(uin))
+        .map(|room| room.account)
+}
+
+/// 取走某账号唯一在途的批量删除请求。回包不带 roomId，因此派发端按账号单飞，
+/// 这里按账号取回绑定的请求上下文；若真出现第二份残留（旧状态/异常），只清掉，不当成成功。
+fn take_pending_deletes(chat: &mut Chat, account: usize) -> Option<(usize, Vec<String>)> {
+    let mut found: Option<(usize, Vec<String>)> = None;
+    for idx in 0..chat.rooms.len() {
+        if chat.rooms[idx].account != account {
+            continue;
+        }
+        let remote = chat.rooms[idx].remote_id;
+        let ids = chat.rooms[idx]
+            .selection
+            .extra
+            .pending_deletes
+            .remove(&remote);
+        chat.rooms[idx].selection.extra.pending_deletes.clear();
+        if let Some(ids) = ids
+            && found.is_none()
+        {
+            found = Some((idx, ids));
+        }
+    }
+    found
+}
+
+fn removed_id(value: &Value) -> Option<String> {
+    match value {
+        Value::String(id) if !id.is_empty() => Some(id.clone()),
+        Value::Number(id) => Some(id.to_string()),
+        _ => None,
+    }
+}
+
+/// Bridge 的 removeMessages 回执是 `{ ok, removedIds?, error? }`：
+/// 只有显式 `ok: true` 才算成功，只按 `removedIds` 里确认删掉的 ID 动本地记录与镜像。
+/// 没有在途请求时到达的回包（迟到/重复）不匹配任何房间，直接忽略。
 fn handle_remove_response(chat: &mut Chat, uin: i64, event: &BridgeEvent, data: &Value) {
     let ack = data["ack"].as_array().and_then(|arr| arr.first());
-    let ok = ack
-        .and_then(|v| v.get("ok"))
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let err = ack
+    let ok = ack.and_then(|v| v.get("ok")).and_then(Value::as_bool) == Some(true);
+    let error = ack
         .and_then(|v| v.get("error"))
         .and_then(Value::as_str)
         .map(str::to_owned);
-
-    let mut next_status = None;
-    for idx in 0..chat.rooms.len() {
-        if account_matches(chat, chat.rooms[idx].account, uin, event) {
-            let remote_id = chat.rooms[idx].remote_id;
-            if let Some(ids) = chat.rooms[idx]
-                .selection
-                .extra
-                .pending_deletes
-                .remove(&remote_id)
-            {
-                if ok {
-                    chat.rooms[idx]
-                        .messages
-                        .retain(|m| !ids.contains(&m.remote_id));
-                    chat.rooms[idx].lookup.invalidate();
-                    next_status = Some(format!("已删除 {} 条消息", ids.len()));
-                } else if let Some(err) = &err {
-                    next_status = Some(format!("删除消息失败：{err}"));
-                }
-            }
-        }
+    let confirmed: Vec<String> = ack
+        .and_then(|v| v.get("removedIds"))
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |ids| ids.iter().filter_map(removed_id).collect());
+    let Some(account) = response_account(chat, uin, event) else {
+        return;
+    };
+    let Some((idx, requested)) = take_pending_deletes(chat, account) else {
+        return;
+    };
+    if !ok {
+        let reason = error.unwrap_or_else(|| "Bridge 未确认删除（回执缺少 ok）".into());
+        chat.status = format!("删除消息失败：{reason}");
+        return;
     }
-    if let Some(s) = next_status {
-        chat.status = s;
+    // 只认本次请求里的 ID：回执多报或错配到别批请求的 ID 一律不落地。
+    let confirmed: Vec<String> = confirmed
+        .into_iter()
+        .filter(|id| requested.contains(id))
+        .collect();
+    if confirmed.is_empty() {
+        chat.status = "删除回执没有确认任何消息，本地记录保持不变".into();
+        return;
     }
+    let before = chat.rooms[idx].messages.len();
+    chat.rooms[idx]
+        .messages
+        .retain(|m| !confirmed.contains(&m.remote_id));
+    let removed = before - chat.rooms[idx].messages.len();
+    chat.rooms[idx].lookup.invalidate();
+    // 本地历史镜像只移除 ACK.removedIds 确认的 ID；跨端广播 removeMessages 由 storage 镜像另行处理。
+    crate::storage::on_removed(chat, uin, &confirmed);
+    chat.status = format!("已删除 {removed} 条消息");
 }
 
 fn handle_reaction_response(chat: &mut Chat, data: &Value) {

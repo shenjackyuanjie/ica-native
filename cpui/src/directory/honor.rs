@@ -21,7 +21,7 @@ pub fn fetch_honor(chat: &mut Chat, key: Key) {
     let Some(index) = key.index(chat) else {
         return;
     };
-    if chat.bridge.is_none() {
+    if chat.is_demo() {
         let st = chat.directory.extras.honor.entry(key).or_default();
         st.loaded = true;
         st.loading = false;

@@ -15,6 +15,10 @@ pub fn toggle_reaction(
     emoji_id: &str,
     kind: u8,
 ) {
+    if chat.is_read_only() {
+        ui.toast("只读历史库不能发送表情回应").warning();
+        return;
+    }
     let Some(pos) = chat.rooms[index]
         .messages
         .iter()
@@ -101,7 +105,7 @@ pub fn send_rps(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, choice: u8) {
         } else {
             ui.toast("猜拳发送失败").warning();
         }
-    } else {
+    } else if chat.is_demo() {
         let label = match choice {
             1 => "布",
             2 => "剪刀",
@@ -134,7 +138,7 @@ pub fn send_dice(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, value: u8) {
         } else {
             ui.toast("骰子发送失败").warning();
         }
-    } else {
+    } else if chat.is_demo() {
         chat.send_at(
             index,
             Message {
@@ -143,6 +147,8 @@ pub fn send_dice(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, value: u8) {
                 ..Default::default()
             },
         );
+    } else {
+        ui.toast("只读历史库不能发送消息").warning();
     }
 }
 
@@ -162,7 +168,7 @@ pub fn send_shake(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         } else {
             ui.toast("窗口抖动发送失败").warning();
         }
-    } else {
+    } else if chat.is_demo() {
         chat.send_at(
             index,
             Message {
@@ -173,6 +179,8 @@ pub fn send_shake(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         );
         chat.desktop.trigger_shake();
         ui.toast("窗口抖动");
+    } else {
+        ui.toast("只读历史库不能发送窗口抖动").warning();
     }
 }
 
@@ -180,7 +188,11 @@ pub fn send_poke(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, target_id: i64,
     if target_id <= 1 {
         return;
     }
-    if chat.bridge.is_none() {
+    if chat.is_read_only() {
+        ui.toast("只读历史库不能戳一戳").warning();
+        return;
+    }
+    if chat.is_demo() {
         ui.toast(format!("已戳一戳 {name}（演示）"));
         return;
     }

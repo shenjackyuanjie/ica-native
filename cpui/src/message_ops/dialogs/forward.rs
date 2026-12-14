@@ -19,7 +19,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         ui.open_dialog(FORWARD_DIALOG);
     }
     let account = chat.rooms[index].account;
-    let demo = chat.bridge.is_none();
+    let demo = chat.is_demo();
     let rooms_list: Vec<(i64, String, bool)> = chat
         .rooms
         .iter()
@@ -102,6 +102,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
 }
 
 fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardDialog) {
+    // 只读历史库没有发送通道：整条转发（逐条/合并）都直接拒绝，不走演示的本地假发送。
+    if chat.is_read_only() {
+        ui.toast("只读历史库不能转发消息").warning();
+        return;
+    }
     let source_remote = chat.rooms[source_index].remote_id;
     let source_group = chat.rooms[source_index].group;
     let messages: Vec<Message> = chat.rooms[source_index]

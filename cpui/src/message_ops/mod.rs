@@ -137,7 +137,9 @@ pub fn tick(chat: &mut Chat) {
             .delayed
             .retain(|d| d.deadline > now);
         for (local_id, remote_id) in due {
-            if chat.bridge.is_none() {
+            if chat.is_read_only() {
+                // 只读历史库没有远端撤回通道：只是本地演示的延迟动作，直接忽略。
+            } else if chat.is_demo() {
                 if let Some(m) = chat.rooms[index]
                     .messages
                     .iter_mut()

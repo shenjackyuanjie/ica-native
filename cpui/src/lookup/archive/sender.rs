@@ -186,7 +186,9 @@ fn resolve_sender_id(chat: &Chat, host_account: usize, form: &SenderForm) -> (Op
 
 /// C06：发起按发送者检索（当前会话或跨群）及分页加载。
 pub fn request_sender(chat: &mut Chat, index: usize, more: bool) {
-    let demo = chat.bridge.is_none();
+    let demo = chat.is_demo();
+    // 只读历史只搜本地已加载的真实消息，不补演示历史，也不向不存在的连接派发检索。
+    let local_only = demo || chat.is_read_only();
     let Some(host_account) = chat.rooms.get(index).map(|r| r.account) else {
         return;
     };
@@ -274,7 +276,7 @@ pub fn request_sender(chat: &mut Chat, index: usize, more: bool) {
     }
     state.results.sort_by_key(|h| std::cmp::Reverse(h.time));
     state.query = Some(query);
-    if demo || sender_id.is_none() {
+    if local_only || sender_id.is_none() {
         state.total_rooms = room_indices.len();
         state.searched_rooms = room_indices.len();
         chat.rooms[index].lookup.sender = state;

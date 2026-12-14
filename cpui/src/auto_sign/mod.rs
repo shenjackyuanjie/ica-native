@@ -284,9 +284,14 @@ pub fn select(
 
 /// 开始一次签到任务。离线演示与未确认身份的账号直接拒绝并留下状态文案。
 pub fn start(chat: &mut Chat) -> Result<(), &'static str> {
-    if chat.bridge.is_none() {
-        chat.auto_sign.message = "离线演示不连接 Bridge，无法开始签到".into();
-        return Err("离线演示不连接 Bridge，无法开始签到");
+    if !chat.is_live() {
+        let reason = if chat.is_read_only() {
+            "只读历史库不能签到"
+        } else {
+            "离线演示不连接 Bridge，无法开始签到"
+        };
+        chat.auto_sign.message = reason.into();
+        return Err(reason);
     }
     let Some(account) = chat.rooms.get(chat.selected).map(|room| room.account) else {
         chat.auto_sign.message = "当前没有可签到的会话".into();
