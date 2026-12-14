@@ -1,10 +1,18 @@
 //! 会话导航与账户内批量操作。保留稳定键，不保留可漂移的列表下标。
 
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
 use crate::groups::Groups;
 use crate::ica::IcaCommand;
 use crate::model::{Chat, Room};
 use crate::shell::{Action, actions};
 use cpui::{IconName, Key, Shortcut, Ui};
+
+/// Bridge 的 removeChat 没有逐条 ACK：超时仍未在会话快照里确认就恢复显示。
+pub const REMOVAL_TIMEOUT: Duration = Duration::from_secs(15);
+/// 同步通知设置允许 Bridge 拉取 QQ 群掩码后再回执；等待超出这个窗口就回滚。
+pub const SYNC_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// 被忽略的会话。协议房间号与账号一起保存，恢复时只按这两项匹配。
 #[derive(Clone, PartialEq, Eq)]
@@ -35,7 +43,7 @@ impl Age {
 
     pub fn label(self) -> String {
         match self {
-            Self::Any => "未置顶的已读会话".into(),
+            Self::Any => "所有未置顶会话".into(),
             Self::Days(days) => format!("{days} 天无新消息"),
         }
     }
@@ -117,7 +125,42 @@ pub struct Navigation {
     pub ignored_pending: Vec<usize>,
     /// 已发出、等回执的会话设置；只保留最近的若干条，断线后不会无限增长。
     pub pending: Vec<Pending>,
+    /// 已发出 removeChat、尚未在 Bridge 会话快照里确认移除的会话。
+    pub removals: Vec<Removal>,
+    /// 正在等待 Bridge 回执的 QQ 通知设置同步。
+    pub syncing: Vec<Sync>,
+    /// 通知配置的用户修改版本：账号 + 协议房间号为键，同步回滚只覆盖版本未变的会话。
+    pub config_versions: HashMap<(usize, i64), u64>,
+    pub config_seq: u64,
     batch: Option<Batch>,
+}
+
+/// 乐观清理的会话：只从可见列表里摘掉，不改 Room 本身。
+/// 失败、超时或连接换代后撤掉记录即可原样恢复。
+pub struct Removal {
+    pub account: usize,
+    pub local: i64,
+    pub remote: i64,
+    pub name: String,
+    pub generation: u64,
+    pub started: Instant,
+}
+
+/// 同步前的会话通知设置快照，失败时按账号与协议房间号回滚。
+pub struct Sync {
+    pub account: usize,
+    pub generation: u64,
+    pub started: Instant,
+    pub rooms: Vec<SyncRoom>,
+}
+
+pub struct SyncRoom {
+    pub remote: i64,
+    pub notify_mode: u8,
+    pub priority: u8,
+    pub muted: bool,
+    /// 同步开始前该会话的通知配置版本。
+    pub version: u64,
 }
 
 impl Navigation {
@@ -250,6 +293,182 @@ impl Navigation {
         self.ignored
             .retain(|entry| entry.account != account || entry.remote != remote);
     }
+
+    /// 该会话是否正在等待 Bridge 确认移除；只认账号、本地行键与协议房间号都相同的一项。
+    pub fn removing(&self, room: &Room) -> bool {
+        self.removals.iter().any(|entry| {
+            entry.account == room.account
+                && entry.local == room.id
+                && entry.remote == room.remote_id
+        })
+    }
+
+    /// 当前账号是否已有一次同步在等回执；同账号不重复发送。
+    pub fn is_syncing(&self, account: usize) -> bool {
+        self.syncing.iter().any(|entry| entry.account == account)
+    }
+
+    /// 取走同账号、同连接代际的同步等待；迟到、旧代际或别的账号的回执不会命中。
+    pub fn take_sync(&mut self, account: usize, generation: u64) -> Option<Sync> {
+        let index = self
+            .syncing
+            .iter()
+            .position(|entry| entry.account == account && entry.generation == generation)?;
+        Some(self.syncing.remove(index))
+    }
+
+    /// 用户改了某会话的通知配置：记一个新的变更版本，进行中的同步回滚不再覆盖它。
+    pub fn bump_config(&mut self, account: usize, remote: i64) {
+        self.config_seq = self.config_seq.wrapping_add(1);
+        self.config_versions
+            .insert((account, remote), self.config_seq);
+    }
+
+    pub fn config_version(&self, account: usize, remote: i64) -> u64 {
+        self.config_versions
+            .get(&(account, remote))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// 取走同账号、同协议房间、同连接代际的移除等待。
+    pub fn take_removal(
+        &mut self,
+        account: usize,
+        remote: i64,
+        generation: u64,
+    ) -> Option<Removal> {
+        let index = self.removals.iter().position(|entry| {
+            entry.account == account && entry.remote == remote && entry.generation == generation
+        })?;
+        Some(self.removals.remove(index))
+    }
+}
+
+/// 把一次同步失败涉及的会话通知设置退回到同步前的快照。
+/// 只动同账号同房间，并且只回滚同步开始后没有用户改过通知配置的会话；
+/// 返回 `true` 表示有并发修改被保留，调用方据此提示而不谎称已恢复原设置。
+pub fn restore_sync(
+    rooms: &mut [Room],
+    sync: &Sync,
+    versions: &HashMap<(usize, i64), u64>,
+) -> bool {
+    let mut kept = false;
+    for snapshot in &sync.rooms {
+        let current = versions
+            .get(&(sync.account, snapshot.remote))
+            .copied()
+            .unwrap_or(0);
+        let Some(room) = rooms
+            .iter_mut()
+            .find(|room| room.account == sync.account && room.remote_id == snapshot.remote)
+        else {
+            continue;
+        };
+        if current != snapshot.version {
+            kept = true;
+            continue;
+        }
+        room.notify_mode = snapshot.notify_mode;
+        room.priority = snapshot.priority;
+        room.muted = snapshot.muted;
+    }
+    kept
+}
+
+/// 最近一个移除或同步超时的剩余等待时间；界面据此安排定时重绘，
+/// 没有键盘/鼠标输入时也能按时结算补偿。
+pub fn next_wake(chat: &Chat) -> Option<Duration> {
+    let navigation = &chat.shell.navigation;
+    let now = Instant::now();
+    let removals = navigation
+        .removals
+        .iter()
+        .map(|entry| (entry.started + REMOVAL_TIMEOUT).saturating_duration_since(now));
+    let syncs = navigation
+        .syncing
+        .iter()
+        .map(|entry| (entry.started + SYNC_TIMEOUT).saturating_duration_since(now));
+    removals.chain(syncs).min()
+}
+
+/// 每帧收尾：已从会话列表消失的清理视为 Bridge 已确认；换连接、账号或超时的清理恢复显示，
+/// 未回执的同步回滚到快照。只影响记录里的账号与代际。
+pub fn reconcile(chat: &mut Chat) {
+    reconcile_at(chat, Instant::now());
+}
+
+pub fn reconcile_at(chat: &mut Chat, now: Instant) {
+    let Chat {
+        rooms,
+        shell,
+        bridge,
+        status,
+        ..
+    } = chat;
+    let navigation = &mut shell.navigation;
+    let generation = |account: usize| bridge.as_ref().map_or(0, |b| b.generation(account));
+    let mut notices: Vec<String> = Vec::new();
+    navigation.removals.retain(|entry| {
+        let exists = rooms.iter().any(|room| {
+            room.account == entry.account
+                && room.id == entry.local
+                && room.remote_id == entry.remote
+        });
+        if !exists {
+            return false;
+        }
+        if bridge.is_none() || generation(entry.account) != entry.generation {
+            notices.push(format!(
+                "账号 {} · {}：连接已更新，移除会话未确认，已恢复显示",
+                entry.account, entry.name
+            ));
+            return false;
+        }
+        if now.saturating_duration_since(entry.started) >= REMOVAL_TIMEOUT {
+            notices.push(format!(
+                "账号 {} · {}：移除会话超时未确认，已恢复显示",
+                entry.account, entry.name
+            ));
+            return false;
+        }
+        true
+    });
+    let Navigation {
+        syncing,
+        config_versions,
+        ..
+    } = navigation;
+    let versions: &HashMap<(usize, i64), u64> = config_versions;
+    syncing.retain(|entry| {
+        // 新连接或离线后的配置属于新代际，旧连接的快照不能拿来覆盖。
+        if bridge.is_none() || generation(entry.account) != entry.generation {
+            notices.push(format!(
+                "账号 {} · 连接已更新，已忽略未完成的 QQ 通知同步，当前设置不变",
+                entry.account
+            ));
+            return false;
+        }
+        if now.saturating_duration_since(entry.started) < SYNC_TIMEOUT {
+            return true;
+        }
+        let kept = restore_sync(rooms, entry, versions);
+        notices.push(if kept {
+            format!(
+                "账号 {} · 同步 QQ 通知设置超时，已保留之后的设置修改",
+                entry.account
+            )
+        } else {
+            format!(
+                "账号 {} · 同步 QQ 通知设置超时，已恢复原设置",
+                entry.account
+            )
+        });
+        false
+    });
+    if let Some(notice) = notices.pop() {
+        *status = notice;
+    }
 }
 
 fn travel(ui: &mut Ui<'_>, chat: &mut Chat, back: bool) {
@@ -289,7 +508,7 @@ pub fn room_key(groups: &Groups, chat: &Chat, account: usize) -> String {
     if let Some(key) = groups.local_key(account) {
         return key;
     }
-    if chat.bridge.is_none() {
+    if chat.is_demo() {
         return OFFLINE_KEY.to_owned();
     }
     chat.account_uid(account)
@@ -333,10 +552,11 @@ pub fn shortcuts(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
     true
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Operation {
     Read,
-    Hide,
+    /// 对齐 Electron 的清理会话：通过 removeChat 永久移出会话列表，不是本地隐藏。
+    Cleanup,
     Restore,
 }
 struct Batch {
@@ -348,14 +568,9 @@ struct Batch {
 fn eligible(room: &Room, operation: Operation, age: Age, now: i64) -> bool {
     match operation {
         Operation::Read => room.unread > 0,
-        Operation::Hide => {
-            !room.pinned
-                && !room.hidden
-                && room.unread == 0
-                && room.draft.is_empty()
-                && room.reply.is_none()
-                && age.matches(room, now)
-        }
+        // 与原版清理一致：按置顶策略时清理全部未置顶会话，按时间时清理超过范围的；
+        // 只保护本地手动隐藏与正在等待移除确认的会话。
+        Operation::Cleanup => !room.pinned && !room.hidden && age.matches(room, now),
         Operation::Restore => room.hidden,
     }
 }
@@ -373,6 +588,7 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::Sock
     let mut batch = None;
     let mut target = None;
     let mut restore = None;
+    let mut sync = false;
     ui.dropdown_menu(&trigger).children(|ui| {
         // 打开会话管理时按需向 Bridge 要一次权威忽略名单：被忽略的会话本来就不在 setAllRooms
         // 里，只有这样才能在重启后把名单列出来恢复。回包前不重复发送。
@@ -405,6 +621,20 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::Sock
         if ui.menu_item("全群自动签到").icon(IconName::Timer).clicked() {
             crate::auto_sign::open(chat);
         }
+        // 与原版设置页的「同步 QQ 通知设置」同一个 Bridge 事件；离线演示没有可同步的账号。
+        let busy = chat.shell.navigation.is_syncing(account);
+        if ui
+            .menu_item(if busy {
+                "正在同步 QQ 通知设置…"
+            } else {
+                "同步 QQ 通知设置"
+            })
+            .icon(IconName::Sync)
+            .disabled(chat.bridge.is_none() || busy)
+            .clicked()
+        {
+            sync = true;
+        }
         if ui
             .menu_item("Socket.IO 状态")
             .icon(IconName::Info)
@@ -416,19 +646,19 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::Sock
         for (action, age, label, icon) in [
             (Operation::Read, Age::Any, "全部已读", IconName::Check),
             (
-                Operation::Hide,
+                Operation::Cleanup,
                 Age::Any,
-                "隐藏未置顶的已读会话",
-                IconName::EyeOff,
+                "清理所有未置顶会话",
+                IconName::Trash,
             ),
             (
-                Operation::Hide,
+                Operation::Cleanup,
                 Age::Days(7),
                 "清理 7 天无新消息的会话",
                 IconName::Timer,
             ),
             (
-                Operation::Hide,
+                Operation::Cleanup,
                 Age::Days(30),
                 "清理 30 天无新消息的会话",
                 IconName::Timer,
@@ -440,11 +670,17 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::Sock
                 IconName::Eye,
             ),
         ] {
-            let matches = |r: &Room| r.account == account && eligible(r, action, age, now);
+            let matches = |r: &Room| {
+                r.account == account
+                    && eligible(r, action, age, now)
+                    && !chat.shell.navigation.removing(r)
+            };
+            // 只读历史库不允许清理会话：菜单项直接禁用，点不到。
+            let allowed = action != Operation::Cleanup || !chat.is_read_only();
             if ui
                 .menu_item(label)
                 .icon(icon)
-                .disabled(!chat.rooms.iter().any(matches))
+                .disabled(!allowed || !chat.rooms.iter().any(matches))
                 .clicked()
             {
                 let rooms = chat
@@ -535,6 +771,9 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::Sock
     {
         ui.toast(error).warning();
     }
+    if sync && let Err(error) = actions::sync_notifications(ui, chat, account) {
+        ui.toast(error).warning();
+    }
     if let Some(batch) = batch {
         chat.shell.navigation.batch = Some(batch);
         ui.open_dialog("chat-batch");
@@ -546,14 +785,23 @@ pub fn confirm(ui: &mut Ui<'_>, chat: &mut Chat) {
         return;
     };
     let range = batch.age.label();
+    let connected = chat.bridge.is_some();
     let (title, explain) = match batch.operation {
         Operation::Read => (
             "全部已读".to_owned(),
             "当前账号所有未读会话（含隐藏会话）将标为已读。连接时同步到 Bridge。".to_owned(),
         ),
-        Operation::Hide => (
-            format!("批量隐藏 · {range}"),
-            format!("仅本次运行隐藏当前账号{range}、已读且无草稿的会话，可随时恢复。"),
+        Operation::Cleanup => (
+            format!("清理会话 · {range}"),
+            if connected {
+                format!(
+                    "将从当前账号的 Bridge 会话列表永久移除{range}的会话（含未读与未发送草稿），不会退群或删除好友。"
+                )
+            } else if chat.is_demo() {
+                format!("将从本次演示永久移除{range}的会话及其消息，不会退群或删除好友。")
+            } else {
+                "只读历史库不能移除会话。".to_owned()
+            },
         ),
         Operation::Restore => (
             "恢复隐藏会话".to_owned(),
@@ -576,7 +824,7 @@ pub fn confirm(ui: &mut Ui<'_>, chat: &mut Chat) {
         return;
     }
     let batch = chat.shell.navigation.batch.take().unwrap();
-    let mut skipped = batch.rooms.len();
+    let total = batch.rooms.len();
     let account = chat.room().account;
     let now = chrono::Utc::now().timestamp_millis();
     // 确认期间如果有新消息或切换身份，不对变化后的会话执行原请求。
@@ -585,25 +833,83 @@ pub fn confirm(ui: &mut Ui<'_>, chat: &mut Chat) {
         .into_iter()
         .map(|(key, stamp, count)| (key.local, (key, stamp, count)))
         .collect();
-    for i in 0..chat.rooms.len() {
-        let room = &chat.rooms[i];
-        if room.account != account
-            || !eligible(room, batch.operation, batch.age, now)
-            || targets.get(&room.id) != Some(&(Target::of(room), room.activity_ms, room.unread))
-        {
-            continue;
-        }
-        match batch.operation {
-            Operation::Read => {
-                if actions::mark_read(chat, i).is_err() {
-                    continue;
+    let chosen: Vec<usize> = (0..chat.rooms.len())
+        .filter(|&i| {
+            let room = &chat.rooms[i];
+            room.account == account
+                && eligible(room, batch.operation, batch.age, now)
+                && !chat.shell.navigation.removing(room)
+                && targets.get(&room.id) == Some(&(Target::of(room), room.activity_ms, room.unread))
+        })
+        .collect();
+    let mut done = 0usize;
+    match batch.operation {
+        Operation::Read => {
+            for &i in &chosen {
+                if actions::mark_read(chat, i).is_ok() {
+                    done += 1;
                 }
             }
-            Operation::Hide => chat.rooms[i].hidden = true,
-            Operation::Restore => chat.rooms[i].hidden = false,
         }
-        skipped -= 1;
+        Operation::Cleanup if !connected && !chat.is_demo() => {
+            // 只读历史库：菜单已禁用，这里再兜底一次，绝不改动内存里的真实历史。
+            ui.toast("只读历史库不能清理会话").warning();
+            return;
+        }
+        Operation::Cleanup if connected => {
+            // removeChat 没有逐条 ACK：先乐观摘出可见列表，等回执失败时撤销记录即可恢复。
+            let generation = chat.bridge.as_ref().map_or(0, |b| b.generation(account));
+            for &i in &chosen {
+                let room = &chat.rooms[i];
+                let (local, remote, name) = (room.id, room.remote_id, room.name.clone());
+                match chat.dispatch(i, IcaCommand::RemoveChat) {
+                    Ok(()) => {
+                        chat.shell.navigation.removals.push(Removal {
+                            account,
+                            local,
+                            remote,
+                            name,
+                            generation,
+                            started: Instant::now(),
+                        });
+                        done += 1;
+                    }
+                    Err(error) => {
+                        ui.toast(error).warning();
+                    }
+                }
+            }
+            if done > 0 {
+                ui.toast(format_args!("已请求清理 {done} 个会话，等待 Bridge 确认"));
+            }
+        }
+        Operation::Cleanup => {
+            let ids: std::collections::HashSet<i64> =
+                chosen.iter().map(|&i| chat.rooms[i].id).collect();
+            let active = chat.room().id;
+            chat.rooms
+                .retain(|room| !(room.account == account && ids.contains(&room.id)));
+            done = ids.len();
+            if !chat.rooms.is_empty() && !chat.rooms.iter().any(|room| room.id == active) {
+                chat.selected = chat
+                    .rooms
+                    .iter()
+                    .position(|room| room.account == account && !room.hidden)
+                    .unwrap_or(0);
+                chat.focus_composer = false;
+                ui.clear_focus();
+            } else if let Some(position) = chat.rooms.iter().position(|room| room.id == active) {
+                chat.selected = position;
+            }
+        }
+        Operation::Restore => {
+            for &i in &chosen {
+                chat.rooms[i].hidden = false;
+                done += 1;
+            }
+        }
     }
+    let skipped = total.saturating_sub(done);
     if skipped > 0 {
         ui.toast(format_args!("{skipped} 个会话已变化或不可用，请重新检查"))
             .warning();

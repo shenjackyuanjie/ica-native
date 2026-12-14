@@ -4,7 +4,7 @@ use cpui::{IconName, Key, Ui};
 
 use crate::groups::Filter;
 use crate::model::Chat;
-use crate::shell::{actions, manage, rail, room_row, visible_rooms};
+use crate::shell::{actions, assistant, manage, rail, room_row, visible_rooms};
 use crate::{directory, preferences};
 
 pub fn sidebar(
@@ -14,11 +14,12 @@ pub fn sidebar(
     mut reset: bool,
     has_rail: bool,
     socket: &mut crate::socket::SocketUi,
+    host: &mut crate::shell::Host<'_>,
 ) {
     let tr = crate::i18n::text(ui);
     ui.row().w_fill().h(62).pl(18).pr(14).gap(7).children(|ui| {
         if !has_rail {
-            reset |= rail::account_button(ui, chat, 32.);
+            reset |= rail::account_button(ui, chat, 32., host);
         }
         let account = chat.room().account;
         let (title, size) = match chat.groups.selected(account) {
@@ -127,7 +128,56 @@ pub fn sidebar(
     } else {
         shell.show_hidden = false;
     }
-    let visible = visible_rooms(chat);
+    let normal = visible_rooms(chat);
+    let assistants = super::assistant_rooms(chat);
+    let assistant_empty = assistants.is_empty();
+    let query_active = !chat.shell.query.trim().is_empty() || chat.shell.unread_only;
+    let expanded = assistant::expanded(chat, account);
+    let showing_assistant = expanded || query_active;
+    let mute_all = chat.preferences.reading().mute_all;
+    let mention_rooms = assistants
+        .iter()
+        .filter(|&&i| assistant::mentions(&chat.rooms[i], mute_all))
+        .count();
+    let mut toggle_assistant = None;
+    if !assistants.is_empty() {
+        ui.row()
+            .w_fill()
+            .px(14)
+            .pb(6)
+            .items_center()
+            .gap(6)
+            .children(|ui| {
+                if ui
+                    .button(format!("群助手 · {}", assistants.len()))
+                    .small()
+                    .ghost()
+                    .icon(if expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .tooltip("群助手只收仅提及的群聊，只有 @我 或未被静音的 @全体 会提醒")
+                    .clicked()
+                {
+                    toggle_assistant = Some(!expanded);
+                }
+                if mention_rooms > 0 {
+                    counter(ui, mention_rooms, false);
+                }
+            });
+    }
+    let visible: Vec<usize> = if showing_assistant && !assistants.is_empty() {
+        let mut rows = assistants;
+        rows.extend(normal);
+        rows
+    } else {
+        normal
+    };
+    if let Some(next) = toggle_assistant {
+        assistant::toggle(ui, chat, account, next);
+        ui.request_repaint();
+    }
     let shell = &mut chat.shell;
     if visible.is_empty() {
         ui.column().fill().center().gap(10).muted().children(|ui| {
@@ -135,6 +185,8 @@ pub fn sidebar(
             let has_query = !shell.query.trim().is_empty();
             if shell.unread_only && !has_query {
                 ui.text(tr.shell_empty_unread);
+            } else if !assistant_empty {
+                ui.text("群助手已折叠，点击上方展开查看");
             } else {
                 ui.text(tr.shell_empty_search);
             }
@@ -166,7 +218,7 @@ pub fn sidebar(
         .show(|ui, row| {
             let index = visible[row];
             let room = &chat.rooms[index];
-            let hit = room_row::room_row(ui, chat, index, height);
+            let hit = room_row::room_row(ui, chat, index, height, assistant::is_assistant(room));
             if hit.double_clicked() {
                 pending = Some((index, actions::Action::Detached));
             } else if hit.clicked() {
@@ -187,6 +239,10 @@ pub fn sidebar(
         && let Some(row) = visible.iter().position(|&i| i == chat.selected)
     {
         ui.scroll_to_row(&list, row);
+    }
+    if let Some(next) = toggle_assistant {
+        assistant::toggle(ui, chat, account, next);
+        ui.request_repaint();
     }
     if let Some((index, action)) = pending {
         ui.take_key(Key::Enter);

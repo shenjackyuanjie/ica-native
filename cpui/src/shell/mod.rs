@@ -1,6 +1,7 @@
 //! 会话导航、窗口分栏和全局外观。
 
 mod actions;
+pub mod assistant;
 mod avatar;
 mod header;
 mod manage;
@@ -36,9 +37,22 @@ pub struct Shell {
     reveal: bool,
     pub list_open: bool,
     removing: Option<(usize, i64, i64)>,
+    /// 群助手各账号的折叠状态。
+    assistant: assistant::State,
 }
 
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::SocketUi) {
+/// 账号菜单与快捷键共享的宿主状态：注销与锁定不属于聊天数据。
+pub struct Host<'a> {
+    pub account: &'a mut crate::account::Account,
+    pub lock: &'a mut crate::lock::Lock,
+}
+
+pub fn show(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    socket: &mut crate::socket::SocketUi,
+    host: &mut Host<'_>,
+) {
     let tr = crate::i18n::text(ui);
     let width = ui.window_size().0;
     let narrow = width < 720.0;
@@ -61,6 +75,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::Socket
         });
         return;
     }
+    manage::reconcile(chat);
+    // 清理/同步的等待有截止时间：没有新的输入时也要在超时点唤醒界面结算回滚。
+    if let Some(delay) = manage::next_wake(chat) {
+        ui.request_repaint_after(delay);
+    }
     navigate(ui, chat);
     let colors = chat.preferences.colors(t);
     let has_rail = !chat.groups.disable_chat_group && !chat.groups.hide_chat_group_sidebar;
@@ -80,7 +99,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::Socket
                 let mut reset = false;
                 let mut remaining = width;
                 if has_rail {
-                    reset = rail::show(ui, chat, shortcut);
+                    reset = rail::show(ui, chat, shortcut, host);
                     remaining -= rail::WIDTH;
                 }
                 let side = if narrow {
@@ -93,7 +112,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::Socket
                     .h_fill()
                     .bg(colors.sidebar)
                     .children(|ui| {
-                        sidebar(ui, chat, search, reset, has_rail, socket);
+                        sidebar(ui, chat, search, reset, has_rail, socket, host);
                     });
                 if narrow {
                     return;
@@ -113,14 +132,14 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::socket::Socket
     preferences::show(ui, chat);
 }
 
+/// 常规列表：排除本地隐藏、群助手里的会话与正在等待移除确认的会话。
 fn visible_rooms(chat: &Chat) -> Vec<usize> {
     let shell = &chat.shell;
     let account = chat.room().account;
     let reading = chat.preferences.reading();
-    if shell.show_hidden {
+    let mut visible: Vec<usize> = if shell.show_hidden {
         let query = shell.query.trim().to_uppercase();
-        return chat
-            .rooms
+        chat.rooms
             .iter()
             .enumerate()
             .filter(|(_, r)| {
@@ -130,17 +149,49 @@ fn visible_rooms(chat: &Chat) -> Vec<usize> {
                     && groups::matches_query(r, &query, reading.clean_group_names)
             })
             .map(|(i, _)| i)
-            .collect();
+            .collect()
+    } else {
+        let mut list = chat.groups.visible(
+            account,
+            &chat.rooms,
+            &shell.query,
+            shell.unread_only,
+            reading,
+        );
+        list.retain(|&i| {
+            let room = &chat.rooms[i];
+            !room.hidden && !assistant::is_assistant(room)
+        });
+        list
+    };
+    visible.retain(|&i| !chat.shell.navigation.removing(&chat.rooms[i]));
+    visible
+}
+
+/// 群助手分组：只收当前账号 notifyMode=2 的群聊，按当前筛选、搜索与未读条件过滤；
+/// 未读筛选下只有带提及的会话才出现。
+fn assistant_rooms(chat: &Chat) -> Vec<usize> {
+    let shell = &chat.shell;
+    if shell.show_hidden {
+        return Vec::new();
     }
-    let mut visible = chat.groups.visible(
+    let account = chat.room().account;
+    let reading = chat.preferences.reading();
+    let mut list = chat.groups.visible(
         account,
         &chat.rooms,
         &shell.query,
         shell.unread_only,
         reading,
     );
-    visible.retain(|&i| !chat.rooms[i].hidden);
-    visible
+    list.retain(|&i| {
+        let room = &chat.rooms[i];
+        !room.hidden
+            && assistant::is_assistant(room)
+            && !chat.shell.navigation.removing(room)
+            && (!shell.unread_only || assistant::mentions(room, reading.mute_all))
+    });
+    list
 }
 
 /// 会话导航不跳出当前账号、分组或搜索结果。避免在输入法上屏帧切房。
@@ -168,7 +219,14 @@ fn navigate(ui: &mut Ui<'_>, chat: &mut Chat) {
     if !(previous || next || unread) {
         return;
     }
-    let visible = visible_rooms(chat);
+    let mut visible = visible_rooms(chat);
+    let account = chat.room().account;
+    let searching = !chat.shell.query.trim().is_empty() || chat.shell.unread_only;
+    if assistant::expanded(chat, account) || searching {
+        let mut rows = assistant_rooms(chat);
+        rows.extend(visible);
+        visible = rows;
+    }
     if visible.is_empty() {
         return;
     }
@@ -210,6 +268,9 @@ pub fn status_line(ui: &mut Ui<'_>, chat: &Chat, index: usize) {
         let state = bridge.connection(account);
         let label = format!("[{account}] {identity} · {state}");
         ui.text(&label).text_sm().truncate().tooltip(&label);
+    }
+    if let Some(notice) = crate::history::auto_fetch::notice(chat) {
+        ui.text(&notice).text_sm().truncate().tooltip(&notice);
     }
     if !chat.status.is_empty() {
         ui.text(&chat.status)

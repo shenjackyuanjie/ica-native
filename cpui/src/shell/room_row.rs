@@ -6,9 +6,16 @@ use crate::groups;
 use crate::i18n::Text;
 use crate::model::{Chat, Room};
 use crate::shell::sidebar::counter;
-use crate::shell::{preview, room_avatar_with_speaker};
+use crate::shell::{assistant, preview, room_avatar_with_speaker};
 
-pub fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui::Response {
+/// `mention_only` 用于群助手行：普通消息不计入浮出的未读数，只保留提及。
+pub fn room_row(
+    ui: &mut Ui<'_>,
+    chat: &Chat,
+    index: usize,
+    height: f32,
+    mention_only: bool,
+) -> cpui::Response {
     let tr = crate::i18n::text(ui);
     let room = &chat.rooms[index];
     let latest = room.latest();
@@ -86,7 +93,10 @@ pub fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui
                             if draft {
                                 ui.text(tr.shell_draft).text_color(t.danger).text_sm();
                             }
-                            if room.unread > 0 && (room.at_me || room.at_all && !reading.mute_all) {
+                            if room.unread > 0
+                                && !assistant::blocked(room)
+                                && (room.at_me || room.at_all && !reading.mute_all)
+                            {
                                 ui.text(if room.at_me {
                                     tr.shell_at_me
                                 } else {
@@ -117,7 +127,12 @@ pub fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, height: f32) -> cpui
                             .text_size(13)
                             .truncate()
                             .w_fill();
-                            if room.unread > 0 {
+                            let surfaced = if mention_only {
+                                assistant::mentions(room, reading.mute_all)
+                            } else {
+                                room.unread > 0 && !assistant::blocked(room)
+                            };
+                            if surfaced {
                                 counter(ui, room.unread, room.muted);
                             }
                         });
