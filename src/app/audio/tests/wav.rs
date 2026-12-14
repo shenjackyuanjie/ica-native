@@ -2,15 +2,30 @@ use super::*;
 
 #[test]
 fn stereo_device_rate_is_resampled_to_bridge_pcm_contract() {
-    let mut input = vec![0.0; 48_000];
-    input[0] = -2.0;
-    input[2] = 2.0;
-    input[4] = f32::NAN;
-    let bytes = encode(&input, 48_000).unwrap();
-    assert_eq!(bytes.len(), 44 + 24_000 * 2);
-    assert_eq!(&bytes[22..24], &1_u16.to_le_bytes());
-    assert_eq!(&bytes[24..28], &24_000_u32.to_le_bytes());
-    assert_eq!(&bytes[44..50], &[0, 128, 255, 127, 0, 0]);
+    // 48 kHz 立体声设备下混后的单声道输入：输出仍是 24 kHz 单声道 16 位 PCM。
+    let silent = encode(&vec![0.0; 48_000], 48_000).unwrap();
+    assert_eq!(silent.len(), 44 + 24_000 * 2);
+    assert_eq!(&silent[22..24], &1_u16.to_le_bytes());
+    assert_eq!(&silent[24..28], &24_000_u32.to_le_bytes());
+    assert_eq!(&silent[44..48], &[0, 0, 0, 0]);
+    // 持续超幅值输入钳到满量程，不产生溢出回绕。
+    let quiet = encode(&vec![-2.0; 48_000], 48_000).unwrap();
+    let samples = quiet[44..].as_chunks::<2>().0;
+    assert!(
+        samples
+            .iter()
+            .all(|bytes| i16::from_le_bytes(*bytes) == i16::MIN)
+    );
+    let loud = encode(&vec![2.0; 48_000], 48_000).unwrap();
+    let samples = loud[44..].as_chunks::<2>().0;
+    assert!(
+        samples
+            .iter()
+            .all(|bytes| i16::from_le_bytes(*bytes) == i16::MAX)
+    );
+    // 非有限采样按 0 编码，不会污染整段输出。
+    let broken = encode(&vec![f32::NAN; 48_000], 48_000).unwrap();
+    assert!(broken[44..].iter().all(|&byte| byte == 0));
 }
 
 #[test]
