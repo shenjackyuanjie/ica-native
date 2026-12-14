@@ -166,6 +166,13 @@ impl cpui::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        // Ctrl+Q / Cmd+Q 是显式完全退出，不受主窗关闭后驻留托盘影响。
+        if ui.shortcut_pressed(cpui::Shortcut::command('q')) {
+            composer::drafts::flush(&mut self.chat);
+            crate::storage::sync(&mut self.chat);
+            ui.quit();
+            return;
+        }
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
         lock::shortcut(ui, &mut self.lock);
         self.chat.desktop.set_locked(self.lock.is_locked());
