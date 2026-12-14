@@ -8,7 +8,6 @@ mod library;
 mod sync;
 mod view;
 
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -82,23 +81,11 @@ pub struct StickerHub {
     sync_rx: Option<mpsc::Receiver<Result<String, String>>>,
 }
 
+/// 本地贴图的唯一根目录：统一数据根下的 `stickers/`；旧 `ICA_CPUI_STICKERS_DIR` 仍可直接覆盖。
 pub fn stickers_dir() -> Option<PathBuf> {
-    if let Some(dir) = env::var_os("ICA_CPUI_STICKERS_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-    {
-        return Some(dir);
-    }
-    #[cfg(windows)]
-    let base = env::var_os("LOCALAPPDATA")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)?;
-    #[cfg(not(windows))]
-    let base = env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))?;
-    Some(base.join("ica-cpui").join("stickers"))
+    ica_config::paths::DataPaths::current()
+        .stickers_dir()
+        .map(Path::to_path_buf)
 }
 
 pub fn valid_segment(seg: &str) -> bool {

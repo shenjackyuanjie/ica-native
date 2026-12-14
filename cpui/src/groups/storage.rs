@@ -6,7 +6,7 @@ mod tests;
 
 use crate::groups::{ChatGroups, Groups};
 use std::{
-    env, fs,
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -24,28 +24,20 @@ pub enum Store {
 }
 
 fn directory() -> Option<PathBuf> {
-    let path = |name: &str| {
-        env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    if let Some(dir) = path("ICA_CPUI_GROUPS_DIR") {
-        return Some(dir);
-    }
-    #[cfg(windows)]
-    let base = path("LOCALAPPDATA")?;
-    #[cfg(not(windows))]
-    let base = path("XDG_DATA_HOME").or_else(|| path("HOME").map(|p| p.join(".local/share")))?;
-    Some(base.join("ica-cpui").join("groups"))
+    ica_config::paths::DataPaths::current()
+        .groups_dir()
+        .map(Path::to_path_buf)
 }
 
-/// 会话级本机状态放在 `ica-cpui` 根目录，与分组同级。
+/// 会话级本机状态放在数据根目录，与分组同级；旧 `ICA_CPUI_GROUPS_DIR` 仍取其上一级。
 /// 测试构建不接触真实用户目录，落盘规则由 `read_shortcuts` / `write_shortcuts` 的临时目录覆盖。
 fn state_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    directory().and_then(|dir| dir.parent().map(Path::to_path_buf))
+    ica_config::paths::DataPaths::current()
+        .state_dir()
+        .map(Path::to_path_buf)
 }
 
 // 同目录先写临时文件，再原子替换；写入中断不会截断上次的内容。
@@ -90,7 +82,7 @@ impl Groups {
         let state = self.changed(account);
         state.store = Store::Blocked;
         state.refresh(|s| s.local = None);
-        let dir = dir.ok_or("无法定位分组目录，请指定 ICA_CPUI_GROUPS_DIR")?;
+        let dir = dir.ok_or("无法定位分组目录，请设置 ICA_NATIVE_DATA_DIR")?;
         if key.is_empty()
             || !key
                 .bytes()

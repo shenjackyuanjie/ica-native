@@ -8,7 +8,9 @@ pub mod agent_context;
 pub mod appearance;
 pub mod chat_groups;
 pub mod cpui;
+pub mod migration;
 pub mod noticer;
+pub mod paths;
 mod store;
 
 pub use agent_context::{AgentContextConfig, Target};

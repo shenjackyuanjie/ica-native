@@ -1,7 +1,8 @@
 //! 下载目录解析与按会话自动下载规则。
 
-use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use ica_config::paths::DataPaths;
 
 use cpui::Ui;
 use serde_json::json;
@@ -14,42 +15,24 @@ pub fn default_download_dir(chat: &Chat) -> PathBuf {
     resolve_download_dir(&chat.preferences.download_dir)
 }
 
-/// 下载目录优先级：自定义目录、环境变量、系统下载目录。
+/// 下载目录优先级：自定义目录 > `ICA_NATIVE_DOWNLOADS_DIR` > `ICA_CPUI_DOWNLOADS_DIR` > 默认下载目录。
 pub fn resolve_download_dir(download_dir: &str) -> PathBuf {
+    resolve_download_dir_in(download_dir, &DataPaths::current())
+}
+
+/// 按已解析路径确定下载目录；自定义目录优先于所有环境变量。
+pub fn resolve_download_dir_in(download_dir: &str, paths: &DataPaths) -> PathBuf {
     let custom = download_dir.trim();
     if !custom.is_empty() {
         return PathBuf::from(custom);
     }
-    if let Some(dir) = env::var_os("ICA_CPUI_DOWNLOADS_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-    {
-        return dir;
-    }
-    #[cfg(windows)]
-    if let Some(profile) = env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-        return PathBuf::from(profile).join("Downloads").join("ica-cpui");
-    }
-    env::temp_dir().join("ica-cpui-downloads")
+    paths.downloads_dir().to_path_buf()
 }
 
 fn rules_path() -> Option<PathBuf> {
-    if let Some(dir) = env::var_os("ICA_CPUI_PREFERENCES_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-    {
-        return Some(dir.join("room_downloads.json"));
-    }
-    #[cfg(windows)]
-    let base = env::var_os("LOCALAPPDATA")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)?;
-    #[cfg(not(windows))]
-    let base = env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))?;
-    Some(base.join("ica-cpui").join("room_downloads.json"))
+    DataPaths::current()
+        .room_downloads_file()
+        .map(Path::to_path_buf)
 }
 
 pub fn ensure_rules_loaded(transfers: &mut Transfers) {

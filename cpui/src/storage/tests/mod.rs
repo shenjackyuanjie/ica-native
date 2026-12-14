@@ -61,6 +61,56 @@ fn posted(id: &str, sender: i64, name: &str, text: &str, time: i64) -> Value {
 }
 
 #[test]
+fn migrated_history_database_copies_sidecars_and_opens_offline() {
+    use ica_config::migration::migrate_with;
+    use ica_config::paths::{MapEnv, Platform, resolve};
+
+    let base = temp_dir("migration");
+    let local = base.join("local");
+    let legacy_db_dir = local.join("ica-cpui").join("data").join("databases");
+    std::fs::create_dir_all(&legacy_db_dir).unwrap();
+    let valid_source = legacy_db_dir.join("10001.db");
+    {
+        let connection = db::open_writer(&valid_source).unwrap();
+        drop(connection);
+    }
+    std::fs::write(legacy_db_dir.join("10002.db"), b"not-opened-dummy").unwrap();
+    std::fs::write(legacy_db_dir.join("10002.db-wal"), b"wal-sidecar").unwrap();
+    std::fs::write(legacy_db_dir.join("10002.db-shm"), b"shm-sidecar").unwrap();
+    std::fs::write(legacy_db_dir.join("10002.db-journal"), b"journal-sidecar").unwrap();
+    let env =
+        MapEnv::new(base.join("temp")).with("LOCALAPPDATA", local.to_string_lossy().into_owned());
+    let paths = resolve(&env, Platform::Windows);
+
+    let report = migrate_with(&env, Platform::Windows, None);
+    assert!(report.is_clean(), "{report:?}");
+    let new_db_dir = paths.data_dir().unwrap().join("databases");
+    assert_eq!(
+        std::fs::read(new_db_dir.join("10002.db")).unwrap(),
+        b"not-opened-dummy"
+    );
+    assert_eq!(
+        std::fs::read(new_db_dir.join("10002.db-wal")).unwrap(),
+        b"wal-sidecar"
+    );
+    assert_eq!(
+        std::fs::read(new_db_dir.join("10002.db-shm")).unwrap(),
+        b"shm-sidecar"
+    );
+    assert_eq!(
+        std::fs::read(new_db_dir.join("10002.db-journal")).unwrap(),
+        b"journal-sidecar"
+    );
+    assert!(valid_source.is_file(), "旧库源文件保持不动");
+
+    let migrated = new_db_dir.join("10001.db");
+    let chat = storage::open_offline(migrated.to_str().unwrap()).unwrap();
+    assert!(chat.storage.local.is_some());
+    assert!(chat.rooms.is_empty());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn bridge_events_mirror_per_account_and_open_read_only_without_leaks() {
     let dir = temp_dir("mirror");
     let (bridge, _commands) = Bridge::simulated(2);

@@ -16,6 +16,49 @@ use crate::transfers::{JobStatus, PendingResolve, TransferJob, queue::resolve_do
 use serde_json::{Value, json};
 
 #[test]
+fn download_folder_preference_beats_new_env_which_beats_legacy_env_and_platform_default() {
+    use crate::transfers::rules::resolve_download_dir_in;
+    use ica_config::paths::{
+        DOWNLOADS_DIR_ENV, LEGACY_DOWNLOADS_DIR_ENV, MapEnv, Platform, resolve,
+    };
+    let env = MapEnv::new("C:\\Temp")
+        .with(DOWNLOADS_DIR_ENV, "D:\\New")
+        .with(LEGACY_DOWNLOADS_DIR_ENV, "D:\\Old")
+        .with("USERPROFILE", "C:\\Users\\me");
+    let paths = resolve(&env, Platform::Windows);
+    assert_eq!(
+        resolve_download_dir_in("  D:\\Chosen  ", &paths),
+        PathBuf::from("D:\\Chosen")
+    );
+    assert_eq!(
+        resolve_download_dir_in("", &paths),
+        PathBuf::from("D:\\New")
+    );
+
+    let old = resolve(
+        &MapEnv::new("C:\\Temp").with(LEGACY_DOWNLOADS_DIR_ENV, "D:\\Old"),
+        Platform::Windows,
+    );
+    assert_eq!(resolve_download_dir_in("", &old), PathBuf::from("D:\\Old"));
+
+    let fallback = resolve(
+        &MapEnv::new("C:\\Temp").with("USERPROFILE", "C:\\Users\\me"),
+        Platform::Windows,
+    );
+    assert_eq!(
+        resolve_download_dir_in("", &fallback),
+        PathBuf::from("C:\\Users\\me")
+            .join("Downloads")
+            .join("ica-native")
+    );
+    let non_windows = resolve(&MapEnv::new("/tmp"), Platform::Linux);
+    assert_eq!(
+        resolve_download_dir_in("", &non_windows),
+        PathBuf::from("/tmp/ica-native-downloads")
+    );
+}
+
+#[test]
 fn safe_name_and_url_validation_reject_traversal_and_foreign_hosts() {
     assert!(safe_name("report.pdf"));
     assert!(!safe_name("../evil.txt"));
