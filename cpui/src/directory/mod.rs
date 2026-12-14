@@ -32,6 +32,7 @@ pub struct Directory {
     boards: HashMap<Key, board::Board>,
     pub extras: GroupExtras,
     next: u64,
+    revision: u64,
     panels: HashMap<cpui::Window, panel::Panel>,
 }
 impl Directory {
@@ -41,11 +42,41 @@ impl Directory {
         self.boards.retain(|key, _| key.account != account);
         self.extras.reset(account);
         self.panels.retain(|_, p| p.account != account);
+        self.revision = self.revision.wrapping_add(1);
     }
     fn request(&mut self) -> u64 {
         self.next += 1;
         self.next
     }
+    /// 群成员缓存修订号。成员加载、回执、失败与账号重置都会递增，
+    /// 供关系网等读取方按需重建而不必每帧扫描全部成员。
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+}
+
+/// 单个群的成员缓存状态。空成员列表也可能是有效已加载结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RosterState {
+    /// 尚未请求，或没有对应群会话。
+    Missing,
+    /// 请求在途，等待回执或超时事件。
+    Loading,
+    /// 已成功收到响应，可读取 rows（可能为空）。
+    Loaded,
+    /// 最近一次请求失败，需要显式重试。
+    Failed,
+}
+
+/// 供其他模块读取的群成员缓存视图；不暴露可变 Roster 或发送请求的入口。
+#[derive(Clone, Copy)]
+pub struct RosterView<'a> {
+    pub rows: &'a [Member],
+    pub state: RosterState,
+    pub error: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -149,6 +180,15 @@ struct Roster {
     note: Option<&'static str>,
 }
 impl Roster {
+    fn state(&self) -> RosterState {
+        if self.loading {
+            RosterState::Loading
+        } else if self.error.is_some() {
+            RosterState::Failed
+        } else {
+            RosterState::Loaded
+        }
+    }
     fn find(&self, id: i64) -> Option<&Member> {
         self.rows.iter().find(|m| m.id == id)
     }
@@ -210,6 +250,21 @@ pub fn members(chat: &Chat, index: usize) -> &[Member] {
 pub fn loading(chat: &Chat, index: usize) -> bool {
     roster(chat, index).is_some_and(|r| r.loading)
 }
+/// 按缓存键读取群成员状态与成员行；不会触发请求。
+pub fn roster_view(chat: &Chat, key: Key) -> RosterView<'_> {
+    match chat.directory.groups.get(&key) {
+        Some(roster) => RosterView {
+            rows: &roster.rows,
+            state: roster.state(),
+            error: roster.error,
+        },
+        None => RosterView {
+            rows: &[],
+            state: RosterState::Missing,
+            error: None,
+        },
+    }
+}
 pub fn set_self_card(chat: &mut Chat, index: usize, card: String) {
     let Some(room) = chat.rooms.get(index) else {
         return;
@@ -246,10 +301,31 @@ pub fn load_members(chat: &mut Chat, index: usize, refresh: bool) -> Result<(), 
         return Err("群号无效".into());
     }
     let result = chat.dispatch(index, |room_id| IcaCommand::FetchGroupMembers { room_id });
+    chat.directory.changed();
     let r = chat.directory.groups.entry(key).or_default();
     r.loading = result.is_ok();
     r.error = result.err();
     result.map_err(String::from)
+}
+
+/// 关系网等批量行情使用：只在未请求或显式允许重试失败项时派发，
+/// 复用 load_members 的单飞、错误记录与响应处理。
+pub fn retry_members(chat: &mut Chat, index: usize, retry_failed: bool) -> Result<bool, String> {
+    let Some(room) = chat.rooms.get(index).filter(|r| r.group) else {
+        return Err("仅群聊可加载成员".into());
+    };
+    let state = roster_view(chat, Key::of(room)).state;
+    match state {
+        RosterState::Missing => {
+            load_members(chat, index, false)?;
+            Ok(true)
+        }
+        RosterState::Failed if retry_failed => {
+            load_members(chat, index, true)?;
+            Ok(true)
+        }
+        RosterState::Loading | RosterState::Loaded | RosterState::Failed => Ok(false),
+    }
 }
 
 pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
@@ -307,7 +383,10 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
         return;
     };
     match name {
-        "groupMembersResponse" if r.loading => r.apply(&data["members"]),
+        "groupMembersResponse" if r.loading => {
+            r.apply(&data["members"]);
+            chat.directory.changed();
+        }
         "groupBanRequested"
             if r.ban.is_some()
                 && r.ban == data["targetId"].as_i64().zip(data["duration"].as_u64()) =>
@@ -320,6 +399,7 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
             Some("fetchGroupMembers") if r.loading => {
                 r.loading = false;
                 r.error = Some("成员加载失败，请刷新");
+                chat.directory.changed();
             }
             Some("setGroupBan") => {
                 r.ban = None;

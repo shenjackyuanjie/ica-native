@@ -28,6 +28,7 @@ mod media;
 mod message_ops;
 mod model;
 mod preferences;
+mod relation;
 mod resources;
 mod shell;
 mod socket;
@@ -143,6 +144,9 @@ impl cpui::App for App {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        // 独立关系网窗口被系统关闭时停止加载调度；打开时按账号同步数据并刷新图。
+        crate::relation::sync_window(chat, app.windows().contains(&relation::window()));
+        crate::relation::tick(chat);
         // 登录/重连完成后为最近会话补拉历史；事件已在 route_updates 中回流。
         // 每个请求要挂超时唤醒，后台没有新帧时也能结算。
         chat.history.auto.waker = Some(app.waker());
@@ -218,6 +222,10 @@ impl cpui::App for App {
         }
         if ui.window() == preferences::window() {
             preferences::show_window(ui, &mut self.chat);
+            return;
+        }
+        if ui.window() == relation::window() {
+            relation::show(ui, &mut self.chat);
             return;
         }
         if ui.window() != Window::MAIN {

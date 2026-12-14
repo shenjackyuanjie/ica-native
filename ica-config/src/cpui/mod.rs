@@ -9,6 +9,7 @@
 mod tests;
 
 use crate::IcaCfg;
+use crate::RelationNetworkSetting;
 use crate::appearance::MessageSendKey;
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// 使用 `Option<Settings>` 区分「TOML 没有该模式段」与「已显式保存默认值」：
 /// 前者允许一次性旧 JSON 迁移或旧顶层字段映射，后者始终优先且不会被覆盖。
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CpuiConfig {
     /// 离线演示 / 只读模式的偏好。
@@ -54,7 +55,7 @@ impl CpuiConfig {
 
 // 明确列出可落盘字段，避免保存会话、Bridge 状态或头像内容。
 // 下载目录是自由文本，不再派生 Copy：每帧只克隆这一个字段。
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     #[serde(default)]
@@ -76,6 +77,8 @@ pub struct Settings {
     /// 只由文件夹选择器写入；空值跟随系统默认目录。
     #[serde(default)]
     pub download_dir: String,
+    /// QQ 关系网渲染与布局设置；物理参数在布局时钳制到安全范围。
+    pub relation_network: RelationNetworkSetting,
 }
 
 impl Settings {
@@ -561,6 +564,7 @@ pub fn settings_from_legacy(cfg: &IcaCfg) -> Settings {
             fetch_history_on_open: cfg.ui_setting.auto_fetch_history_on_room_select,
             ..Reading::default()
         },
+        relation_network: cfg.ui_setting.relation_network.clone(),
         ..Settings::default()
     }
 }
@@ -634,6 +638,9 @@ pub fn settings_from_source(cfg: &IcaCfg, source: &str) -> Settings {
     if has(ui, "auto_fetch_history_on_room_select") {
         reading.fetch_history_on_open = cfg.ui_setting.auto_fetch_history_on_room_select;
     }
+    if has(ui, "relation_network") {
+        settings.relation_network = cfg.ui_setting.relation_network.clone();
+    }
     settings
 }
 
@@ -663,4 +670,5 @@ pub fn sync_legacy_fields(cfg: &mut IcaCfg, settings: &Settings) {
     c.auto_read_on_select = settings.reading.select_marks_read;
     c.high_contrast_chat = settings.display.high_contrast;
     cfg.ui_setting.auto_fetch_history_on_room_select = settings.reading.fetch_history_on_open;
+    cfg.ui_setting.relation_network = settings.relation_network.clone();
 }

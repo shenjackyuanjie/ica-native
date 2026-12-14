@@ -1255,6 +1255,8 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
     assert_eq!(p.reading.sticker_sort, StickerSort::Newest);
     assert!(!p.reading.fetch_history_on_open);
     assert!(app.chat.groups.hide_chat_group_sidebar && app.chat.groups.disable_chat_group_dot);
+    assert_eq!(p.relation_network.max_labels, 42);
+    assert!((p.relation_network.force_repulsion_strength - 1.25).abs() < f32::EPSILON);
 
     let mut h = Harness::with(Setup::new().size(920, 680), app);
     h.frame();
@@ -1268,6 +1270,7 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
     h.app.chat.preferences.display.high_contrast = false;
     h.app.chat.groups.disable_chat_group = false;
     h.app.chat.groups.hide_chat_group_sidebar = false;
+    h.app.chat.preferences.relation_network.max_labels = 77;
     h.frame();
 
     let stored = config_text(&dir);
@@ -1290,7 +1293,6 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
         "clear_search_on_room_select",
         "scroll_to_bottom_after_send",
         "reedit_draft_conflict_mode",
-        "relation_network",
     ] {
         assert_eq!(
             after["ui_setting"][key], before["ui_setting"][key],
@@ -1335,6 +1337,22 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
     ));
     assert!(flag(&after["cpui"]["demo"]["reading"]["select_marks_read"]));
     assert!(!flag(&after["cpui"]["demo"]["display"]["high_contrast"]));
+    assert_eq!(
+        after["cpui"]["demo"]["relation_network"]["max_labels"].as_integer(),
+        Some(77)
+    );
+    assert!(
+        (after["cpui"]["demo"]["relation_network"]["force_repulsion_strength"]
+            .as_float()
+            .unwrap()
+            - 1.25)
+            .abs()
+            < 1e-6
+    );
+    assert_eq!(
+        after["ui_setting"]["relation_network"]["max_labels"].as_integer(),
+        Some(77)
+    );
     // 另一模式在同步旧字段前先固化旧配置映射，保持演示/连接偏好独立。
     assert!(flag(&after["cpui"]["bridge"]["hide_images"]));
     assert_eq!(
@@ -1344,6 +1362,10 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
     assert!(!flag(
         &after["cpui"]["bridge"]["reading"]["fetch_history_on_open"]
     ));
+    assert_eq!(
+        after["cpui"]["bridge"]["relation_network"]["max_labels"].as_integer(),
+        Some(42)
+    );
     cleanup(&dir);
 }
 

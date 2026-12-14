@@ -18,6 +18,7 @@ use crate::{
     shell,
 };
 pub use dialog::{show, show_window, window};
+pub use ica_config::RelationNetworkSetting;
 pub use ica_config::cpui::{
     Alerts, Density, Display, Font, ImageQuality, Language, OptimizeMethod, Reading, SendKey,
     Settings, StickerPanelLayout, StickerSort, Zoom,
@@ -31,6 +32,8 @@ pub struct Preferences {
     pub hide_images: bool,
     pub hide_avatars: bool,
     pub reading: Reading,
+    /// QQ 关系网渲染与布局设置，关系网打开时读取。
+    pub relation_network: RelationNetworkSetting,
     pub download_dir: String,
     lang: Language,
     apply_language: bool,
@@ -54,6 +57,7 @@ impl Default for Preferences {
             hide_images: false,
             hide_avatars: false,
             reading: Reading::default(),
+            relation_network: RelationNetworkSetting::default(),
             download_dir: String::new(),
             lang: Language::Config,
             apply_language: true,
@@ -182,6 +186,7 @@ impl SettingsExt for Settings {
             alerts: p.alerts,
             quiet_nights: p.quiet_nights,
             download_dir: p.download_dir.clone(),
+            relation_network: p.relation_network.clone(),
         }
     }
 
@@ -208,6 +213,7 @@ impl SettingsExt for Settings {
         p.alerts = self.alerts;
         p.quiet_nights = self.quiet_nights;
         p.download_dir = self.download_dir.clone();
+        p.relation_network = self.relation_network.clone();
         // 发送侧只认已保存的档位：草稿预览不会影响下一次发送。
         IMAGE_QUALITY.store(self.reading.image_quality.code(), Ordering::Relaxed);
     }
