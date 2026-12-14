@@ -10,7 +10,7 @@ mod rail;
 use actions::Action;
 pub use actions::{event, mark_read, options};
 #[cfg(test)]
-#[path = "shell/tests/shell.rs"]
+#[path = "tests/shell.rs"]
 mod tests;
 
 use cpui::{IconName, Key, Shortcut, Theme, Ui};

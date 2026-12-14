@@ -3,7 +3,7 @@
 pub mod storage;
 
 #[cfg(test)]
-#[path = "transfers/tests/mod.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 use std::collections::HashMap;
 use std::path::PathBuf;

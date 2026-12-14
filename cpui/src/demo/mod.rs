@@ -5,7 +5,7 @@ mod feed;
 pub use avatars::avatar;
 mod stories;
 #[cfg(test)]
-#[path = "demo/tests/demo.rs"]
+#[path = "tests/demo.rs"]
 mod tests;
 
 use crate::model::{Message, Room};

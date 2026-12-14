@@ -3,7 +3,7 @@
 mod dialog;
 mod storage;
 #[cfg(test)]
-#[path = "preferences/tests/preferences.rs"]
+#[path = "tests/preferences.rs"]
 mod tests;
 
 use chrono::{Local, Timelike};

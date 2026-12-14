@@ -7,7 +7,7 @@ mod thumbnails;
 pub use thumbnails::Thumbnails;
 mod nt;
 #[cfg(test)]
-#[path = "media/tests/mod.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 pub mod visual;
 

@@ -2,7 +2,7 @@
 
 mod original;
 #[cfg(test)]
-#[path = "viewer/tests/viewer.rs"]
+#[path = "tests/viewer.rs"]
 mod tests;
 
 use crate::media::motion::Motion;

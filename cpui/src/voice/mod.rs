@@ -5,7 +5,7 @@ mod sound;
 mod wav;
 
 #[cfg(test)]
-#[path = "voice/tests/mod.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 
 use std::sync::{

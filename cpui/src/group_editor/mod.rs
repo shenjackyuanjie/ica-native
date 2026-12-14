@@ -2,7 +2,7 @@
 
 mod members;
 #[cfg(test)]
-#[path = "group_editor/tests/editor.rs"]
+#[path = "tests/editor.rs"]
 mod tests;
 
 use cpui::{IconName, Ui};

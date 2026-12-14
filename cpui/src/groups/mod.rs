@@ -2,7 +2,7 @@
 
 mod storage;
 #[cfg(test)]
-#[path = "groups/tests/groups.rs"]
+#[path = "tests/groups.rs"]
 mod tests;
 
 use crate::chat_groups::{ChatGroup, ChatGroups};
