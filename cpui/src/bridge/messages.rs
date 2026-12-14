@@ -130,8 +130,7 @@ pub fn summary(last: &LastMessage, utime: i64, mine: Option<i64>) -> Option<Box<
         _ if timestamp_ms > 0 => Local
             .timestamp_millis_opt(timestamp_ms)
             .single()
-            .map(|at| at.format("%H:%M").to_string())
-            .unwrap_or_default(),
+            .map_or_else(String::new, |at| at.format("%H:%M").to_string()),
         _ => String::new(),
     };
     let sender_id = last.user_id.unwrap_or_default();

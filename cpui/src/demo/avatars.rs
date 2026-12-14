@@ -4,6 +4,7 @@ use cpui::Bitmap;
 use std::sync::OnceLock;
 
 pub fn avatar(id: i64, group: bool) -> Option<Bitmap> {
+    static TILES: OnceLock<Vec<Bitmap>> = OnceLock::new();
     // 对应 stories 中的演示群和私聊；成员从私聊、群消息和资料页看到同一张头像。
     let tile = match (group, id) {
         (true, 1) => 8,
@@ -19,7 +20,6 @@ pub fn avatar(id: i64, group: bool) -> Option<Bitmap> {
         (false, 10001..=10008) => (id - 10001) as usize,
         _ => return None,
     };
-    static TILES: OnceLock<Vec<Bitmap>> = OnceLock::new();
     TILES
         .get_or_init(|| {
             let sheet =

@@ -1,10 +1,11 @@
 //! 通讯录与群成员导出：CSV 转义与落盘（B17/E14）。
 
+use std::fmt::Write as _;
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use crate::directory::Member;
-
-use std::path::Path;
 
 pub fn escape_csv(field: &str) -> String {
     let safe = if field.starts_with(['=', '+', '-', '@', '\t', '\r']) {
@@ -46,14 +47,15 @@ pub fn export_contacts_to(
         let mut csv = String::from("id,kind,name,original,remark\n");
         let kind = if group { "group" } else { "friend" };
         for c in rows {
-            csv.push_str(&format!(
-                "{},{},{},{},{}\n",
+            let _ = writeln!(
+                csv,
+                "{},{},{},{},{}",
                 c.remote.unsigned_abs(),
                 kind,
                 escape_csv(&c.name),
                 escape_csv(&c.original),
                 escape_csv(&c.remark),
-            ));
+            );
         }
         csv.into_bytes()
     };
@@ -85,8 +87,9 @@ pub fn export_members_to(path: &Path, members: &[Member]) -> Result<(), &'static
     } else {
         let mut csv = String::from("user_id,name,nickname,card,remark,role,title,level\n");
         for m in members {
-            csv.push_str(&format!(
-                "{},{},{},{},{},{},{},{}\n",
+            let _ = writeln!(
+                csv,
+                "{},{},{},{},{},{},{},{}",
                 m.id,
                 escape_csv(m.name()),
                 escape_csv(&m.nickname),
@@ -95,7 +98,7 @@ pub fn export_members_to(path: &Path, members: &[Member]) -> Result<(), &'static
                 escape_csv(&m.role),
                 escape_csv(&m.title),
                 escape_csv(&m.level),
-            ));
+            );
         }
         csv.into_bytes()
     };

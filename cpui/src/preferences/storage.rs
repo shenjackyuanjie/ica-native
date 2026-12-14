@@ -137,9 +137,9 @@ fn replace(
     // 先完成同目录临时文件；其他实例修改或文件损坏时不覆盖旧内容。
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = fs::File::create_new(&tmp).map_err(|_| FAILED)?;
-    let written = file.write_all(&bytes).and_then(|_| file.sync_all());
+    let written = file.write_all(&bytes).and_then(|()| file.sync_all());
     drop(file);
-    let result = written.map_err(|_| FAILED).and_then(|_| {
+    let result = written.map_err(|_| FAILED).and_then(|()| {
         if read(path)?.as_ref() != previous {
             return Err("偏好文件已在外部修改，请重启后再保存");
         }

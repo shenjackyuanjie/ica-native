@@ -103,8 +103,7 @@ impl Cache {
             };
             let entry = image
                 .and_then(|img| Bitmap::from_rgba(img.width(), img.height(), img.into_raw()))
-                .map(Entry::Ready)
-                .unwrap_or(Entry::Failed(now + RETRY_AFTER));
+                .map_or(Entry::Failed(now + RETRY_AFTER), Entry::Ready);
             if self.entries.len() == MAX_CACHE {
                 self.entries.pop_front();
             }

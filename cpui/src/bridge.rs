@@ -143,8 +143,8 @@ impl Bridge {
         });
         Ok(Self {
             lang: None,
-            group_options: Default::default(),
-            avatars: Default::default(),
+            group_options: config::GroupOptions::default(),
+            avatars: crate::media::avatars::Avatars::default(),
             updates: Vec::new(),
             raw_events: VecDeque::new(),
             sessions: HashMap::new(),

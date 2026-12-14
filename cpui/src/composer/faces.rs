@@ -12,11 +12,11 @@ pub fn name(id: u16) -> Option<&'static str> {
 }
 
 pub fn bitmap(id: u16) -> Option<Bitmap> {
+    // 子包不在原版清单目录。按需读入仓库自带的 APNG，最多保留一套 36px 静态缩略图。
+    static CACHE: OnceLock<HashMap<u16, OnceLock<Option<Bitmap>>>> = OnceLock::new();
     if !face_data::has_face(id) {
         return None;
     }
-    // 子包不在原版清单目录。按需读入仓库自带的 APNG，最多保留一套 36px 静态缩略图。
-    static CACHE: OnceLock<HashMap<u16, OnceLock<Option<Bitmap>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| {
         face_data::all_face_ids()
             .map(|id| (id, OnceLock::new()))

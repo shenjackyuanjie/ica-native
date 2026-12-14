@@ -57,10 +57,10 @@ impl Action {
                 }
             }
         }
-        if matches!(self, Self::WholeBan(_)) && !r.find(uid).is_some_and(|m| m.role_rank() > 0) {
+        if matches!(self, Self::WholeBan(_)) && r.find(uid).is_none_or(|m| m.role_rank() == 0) {
             return Err("仅群主或管理员可操作全员禁言");
         }
-        if matches!(self, Self::Leave(true)) && !r.find(uid).is_some_and(|m| m.role_rank() >= 2) {
+        if matches!(self, Self::Leave(true)) && r.find(uid).is_none_or(|m| m.role_rank() < 2) {
             return Err("仅群主可解散群");
         }
         match self {
@@ -80,7 +80,7 @@ impl Action {
                 chat.dispatch(index, |room_id| IcaCommand::SetGroupBan {
                     room_id,
                     target_id: 0,
-                    duration: if enable { 1 } else { 0 },
+                    duration: u64::from(enable),
                 })?;
             }
             Self::Kick(target_id, reject) => {

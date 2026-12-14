@@ -93,8 +93,7 @@ pub fn on_event(chat: &mut Chat, account: usize, name: &str, data: &Value) {
                                 .and_then(Value::as_array)
                                 .or_else(|| ack.as_array());
                             st.items = list
-                                .map(|arr| arr.iter().filter_map(parse_essence_item).collect())
-                                .unwrap_or_default();
+                                .map_or_default(|arr| arr.iter().map(parse_essence_item).collect());
                         }
                     }
                 }

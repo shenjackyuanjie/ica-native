@@ -327,7 +327,7 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
                 r.note = Some("群管理请求失败，请核对权限");
             }
             Some("sendGroupSign" | "sendGroupPoke") => {
-                r.note = Some("群操作未成功，请检查连接与权限")
+                r.note = Some("群操作未成功，请检查连接与权限");
             }
             _ => {}
         },

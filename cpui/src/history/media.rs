@@ -72,7 +72,7 @@ impl Photo<'_> {
                                 .overflow_hidden();
                             if let Some(image) = image {
                                 let (iw, ih) = fitted(&image, w, h);
-                                let (_, photo) = tile.children_with_response(|ui| {
+                                let ((), photo) = tile.children_with_response(|ui| {
                                     ui.image(&image).size(iw, ih).alt(label(
                                         "消息图片",
                                         slot,

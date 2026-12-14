@@ -202,7 +202,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
             ui.checkbox(&mut d.show_edit_card, "允许改名片");
             let mut popup = d.tip_window_type == 0;
             if ui.checkbox(&mut popup, "弹窗提醒").changed() {
-                d.tip_window_type = if popup { 0 } else { 1 };
+                d.tip_window_type = i64::from(!popup);
             }
         });
         let mut cancel = false;
@@ -266,12 +266,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
             for a in &b.items[range] {
                 let when = chrono::DateTime::from_timestamp(a.publish_time, 0)
                     .filter(|_| a.publish_time > 0)
-                    .map(|t| {
+                    .map_or_default(|t| {
                         t.with_timezone(&chrono::Local)
                             .format("%Y-%m-%d %H:%M")
                             .to_string()
-                    })
-                    .unwrap_or_default();
+                    });
                 ui.text(format!(
                     "{}{}{} · {} {when}",
                     if a.pinned { "[置顶] " } else { "" },
@@ -314,6 +313,6 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
                     }
                 });
             }
-        })
+        });
     });
 }

@@ -33,13 +33,13 @@ pub async fn supervise(
     handles: Handles,
 ) {
     loop {
-        let retry = generation(
+        let retry = Box::pin(generation(
             &config.name,
             &mut stop,
             &events,
             &handles,
             |rx, tx, commands| ica::run_bridge(rx, &config, tx, commands),
-        )
+        ))
         .await;
         if !retry {
             break;
@@ -47,7 +47,7 @@ pub async fn supervise(
         // 只替代已建立连接断开后的重试；首次连接失败仍使用协议层的退避和次数上限。
         tokio::select! {
             _ = &mut stop => break,
-            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            () = tokio::time::sleep(Duration::from_secs(1)) => {}
         }
     }
 }

@@ -249,7 +249,7 @@ impl Bridge {
                 );
             }
             Event::BridgeProtocolMismatch(_) => {
-                connection(session, "协议版本不匹配，请核对客户端及 Bridge 版本")
+                connection(session, "协议版本不匹配，请核对客户端及 Bridge 版本");
             }
             Event::LoginVerify(_)
             | Event::LoginQrcode(_)

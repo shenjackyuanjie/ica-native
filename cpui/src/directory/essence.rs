@@ -168,7 +168,7 @@ fn extract_essence_content(val: &Value) -> String {
     "[富媒体/卡片]".to_owned()
 }
 
-pub fn parse_essence_item(val: &Value) -> Option<EssenceItem> {
+pub fn parse_essence_item(val: &Value) -> EssenceItem {
     let msg_id = val
         .get("msg_id")
         .or_else(|| val.get("messageId"))
@@ -206,20 +206,19 @@ pub fn parse_essence_item(val: &Value) -> Option<EssenceItem> {
         .or_else(|| val.get("time"))
         .and_then(Value::as_i64)
         .and_then(|sec| chrono::DateTime::from_timestamp(sec, 0))
-        .map(|dt| {
+        .map_or_default(|dt| {
             dt.with_timezone(&chrono::Local)
                 .format("%m/%d %H:%M")
                 .to_string()
-        })
-        .unwrap_or_default();
-    Some(EssenceItem {
+        });
+    EssenceItem {
         msg_id,
         msg_seq,
         sender_nick,
         sender_uin,
         content,
         time_label,
-    })
+    }
 }
 
 pub fn show_essence_tab(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {

@@ -1,14 +1,14 @@
 //! 独立桌面入口。无参尝试连接默认配置，显式 --offline 进入离线体验。
 
 mod bridge;
-#[allow(dead_code)]
+#[allow(dead_code, clippy::pedantic)]
 #[path = "../../src/config/chat_groups.rs"]
 mod chat_groups;
 mod composer;
 mod demo;
 mod desktop;
 mod directory;
-#[allow(dead_code)]
+#[allow(dead_code, clippy::pedantic)]
 #[path = "../../src/face_data.rs"]
 mod face_data;
 mod forward;
@@ -17,7 +17,7 @@ mod group_editor;
 mod groups;
 mod history;
 mod i18n;
-#[allow(dead_code, unused_imports)]
+#[allow(dead_code, unused_imports, clippy::pedantic)]
 #[path = "../../src/ica/mod.rs"]
 mod ica;
 mod lookup;

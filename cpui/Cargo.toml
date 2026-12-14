@@ -42,3 +42,43 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 cpui-test = "0.3"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# 颜色常量按 0xRRGGBB 书写与设计稿一致，下划线分组反而难读。
+unreadable_literal = "allow"
+# 中文文档里的英文术语不强制加反引号。
+doc_markdown = "allow"
+# 成对的坐标与尺寸字段名本身就是文档。
+similar_names = "allow"
+# egui 视图函数按界面顺序阅读，拆分只增加跳转。
+too_many_lines = "allow"
+# 像素、颜色与进度比例的量级由调用点保证，逐处装箱没有收益。
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+# usize 与 i64 的互转发生在演示数据和控件尺寸上，来源都已限定在安全范围。
+cast_possible_wrap = "allow"
+# 功能状态的形态由结构体声明决定，字段初始化写 Default::default() 便于跟随类型变化。
+default_trait_access = "allow"
+# clone_into 对 String 字段读起来比 to_owned 赋值更绕，保留可读写法。
+assigning_clones = "allow"
+# 视图构建器按值接收文本更便于链式调用，改引用会散到全部调用点。
+needless_pass_by_value = "allow"
+# 界面状态结构本来就由多个开关组成，聚在一起比再包一层更直观。
+struct_excessive_bools = "allow"
+# 功能模块统一提供 update/reset 生命周期，空实现只是占位，不改成关联函数。
+unused_self = "allow"
+# 少量大对象按值传递是为了立刻转移所有权，装箱反而增加间接层。
+large_types_passed_by_value = "allow"
+# 测试夹具用固定大数组构造场景，栈占用在测试线程可接受。
+large_stack_arrays = "allow"
+# 字段名带类型后缀是为了与桥接协议字段对应，改名会失去对照。
+struct_field_names = "allow"
+# 测试里用 assert! 检查非空比 assert_ne!(len, 0) 更好读。
+assert_is_empty = "allow"
+# 条件为否时先写主分支更贴合阅读顺序，反转会多出一个空分支。
+if_not_else = "allow"
+# UI 构建器的条件闭包用方法名引用会暴露内部类型。
+redundant_closure_for_method_calls = "allow"

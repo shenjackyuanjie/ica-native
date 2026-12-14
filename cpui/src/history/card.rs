@@ -178,7 +178,7 @@ pub fn show(
 
 fn message_text(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading) {
     if let Some(id) = body::show(ui, actions.message, actions.group, reading, |ui, target| {
-        actions.context(ui, target, None)
+        actions.context(ui, target, None);
     }) {
         actions.pending = Some(Action::Profile(id));
     }
@@ -197,7 +197,7 @@ fn sender(
         return;
     }
     let msg = actions.message;
-    let (_, avatar) = ui.row().size(size, size).children_with_response(|ui| {
+    let ((), avatar) = ui.row().size(size, size).children_with_response(|ui| {
         shape.show(ui, &msg.avatar, msg.color, size, image.as_ref());
     });
     if actions.member() {
@@ -303,7 +303,7 @@ fn bubble(
     let theme = ui.theme();
     let compact = reading.density.compact();
     let padding = if compact { 10.0 } else { 13.0 };
-    let (_, card) = ui
+    let ((), card) = ui
         .column()
         .max_w(cap)
         .px(padding)
@@ -316,7 +316,7 @@ fn bubble(
         .shadow(3, 1, theme.shadow)
         .children_with_response(|ui| {
             if let Some(quote) = &msg.quote {
-                let (_, target) = ui
+                let ((), target) = ui
                     .row()
                     .gap(8)
                     .py(6)
@@ -349,7 +349,7 @@ fn bubble(
                 .text_sm();
             } else if let Some(photo) = photo {
                 photo.show(ui, msg, cap - 2.0 * padding, |ui, target, slot| {
-                    actions.context(ui, target, Some(slot))
+                    actions.context(ui, target, Some(slot));
                 });
             }
             if !msg.downloads.is_empty() {
@@ -460,17 +460,13 @@ fn attachments_card(
             continue;
         }
 
-        let size_hint = dl
-            .size
-            .filter(|&s| s > 0)
-            .map(|s| {
-                if s >= 1024 * 1024 {
-                    format!("{:.1} MiB", s as f64 / (1024.0 * 1024.0))
-                } else {
-                    format!("{} KiB", (s as u64).div_ceil(1024))
-                }
-            })
-            .unwrap_or_default();
+        let size_hint = dl.size.filter(|&s| s > 0).map_or_default(|s| {
+            if s >= 1024 * 1024 {
+                format!("{:.1} MiB", s as f64 / (1024.0 * 1024.0))
+            } else {
+                format!("{} KiB", (s as u64).div_ceil(1024))
+            }
+        });
 
         ui.column()
             .w_fill()

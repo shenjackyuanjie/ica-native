@@ -495,10 +495,10 @@ impl Chat {
             message.author = "我".into();
             message.avatar = "我".into();
             message.quote = room.reply.as_ref().map(|reply| {
-                let body = if !reply.text.is_empty() {
-                    &reply.text
-                } else {
+                let body = if reply.text.is_empty() {
                     reply.file.as_deref().unwrap_or("[图片]")
+                } else {
+                    &reply.text
                 };
                 format!(
                     "{}：{}",
