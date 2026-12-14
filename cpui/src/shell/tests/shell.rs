@@ -612,8 +612,12 @@ fn ignoring_a_chat_hides_it_clears_unread_and_can_be_restored_from_management() 
     assert!(h.app.chat.shell.navigation.ignored.is_empty());
 }
 
+fn names(chat: &crate::model::Chat) -> Vec<&str> {
+    chat.rooms.iter().map(|room| room.name.as_str()).collect()
+}
+
 #[test]
-fn timed_batch_clean_hides_only_rooms_older_than_the_chosen_range() {
+fn batch_cleanup_removes_rooms_instead_of_only_hiding() {
     let now = chrono::Utc::now().timestamp_millis();
     let day = 86_400_000;
     let room = |id, name: &str, days: i64, pinned: bool| Room {
@@ -624,11 +628,15 @@ fn timed_batch_clean_hides_only_rooms_older_than_the_chosen_range() {
         pinned,
         ..Room::default()
     };
+    let mut old = room(3, "一月前", 40, false);
+    old.draft.text = "没写完".into();
+    let mut recent = room(2, "一周前", 8, false);
+    recent.unread = 2;
     let mut app = App::default();
     app.chat.rooms = vec![
         room(1, "刚聊过", 1, false),
-        room(2, "一周前", 8, false),
-        room(3, "一月前", 40, false),
+        recent,
+        old,
         room(4, "置顶老会话", 40, true),
     ];
     app.chat.selected = 0;
@@ -638,33 +646,44 @@ fn timed_batch_clean_hides_only_rooms_older_than_the_chosen_range() {
     h.settle();
     assert!(
         h.find(Role::Button, "确认").is_some(),
-        "按时间清理仍要二次确认"
+        "永久清理仍要二次确认"
     );
     h.click(Role::Button, "确认");
     h.settle();
-    let hidden: Vec<bool> = h.app.chat.rooms.iter().map(|r| r.hidden).collect();
     assert_eq!(
-        hidden,
-        [false, false, true, false],
-        "只清理超过 30 天的非置顶会话"
+        names(&h.app.chat),
+        ["刚聊过", "一周前", "置顶老会话"],
+        "清理是真正移除会话，不是仅在本机隐藏；旧会话的草稿也随会话一起清掉"
     );
+    assert!(h.app.chat.rooms.iter().all(|room| !room.hidden));
 
-    h.click(Role::Button, "会话管理");
-    h.click(Role::MenuItem, "恢复所有隐藏会话");
-    h.settle();
-    h.click(Role::Button, "确认");
-    h.settle();
     h.click(Role::Button, "会话管理");
     h.click(Role::MenuItem, "清理 7 天无新消息的会话");
     h.settle();
     h.click(Role::Button, "确认");
     h.settle();
-    let hidden: Vec<bool> = h.app.chat.rooms.iter().map(|r| r.hidden).collect();
-    assert_eq!(
-        hidden,
-        [false, true, true, false],
-        "7 天范围内 6 天前的会话保留"
-    );
+    assert_eq!(names(&h.app.chat), ["刚聊过", "置顶老会话"]);
+
+    // 置顶策略：所有未置顶会话都被清理，置顶会话保留。
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "清理所有未置顶会话");
+    h.settle();
+    h.click(Role::Button, "确认");
+    h.settle();
+    assert_eq!(names(&h.app.chat), ["置顶老会话"]);
+
+    // 手动隐藏仍走本机恢复入口，不会被批量清理的移除语义吞掉。
+    h.secondary_click(Role::Button, "置顶老会话");
+    h.click(Role::MenuItem, "隐藏会话");
+    h.settle();
+    assert!(h.app.chat.rooms[0].hidden);
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "恢复所有隐藏会话");
+    h.settle();
+    h.click(Role::Button, "确认");
+    h.settle();
+    assert!(!h.app.chat.rooms[0].hidden);
+    assert!(h.find(Role::Button, "置顶老会话").is_some());
 }
 
 #[test]
@@ -895,4 +914,665 @@ fn failed_settings_without_a_room_id_do_not_stay_optimistic() {
     );
     assert_eq!(after, before);
     assert!(h.app.chat.status.contains("通知设置未能提交"));
+}
+
+fn bridge_room(remote: i64, name: &str, utime: i64, notify: Option<u8>) -> serde_json::Value {
+    let mut room = serde_json::json!({
+        "roomId": remote,
+        "roomName": name,
+        "index": 0,
+        "unreadCount": 0,
+        "priority": 3,
+        "utime": utime,
+        "lastMessage": {}
+    });
+    if let Some(mode) = notify {
+        room["notifyMode"] = serde_json::json!(mode);
+    }
+    room
+}
+
+fn connected_chat(
+    bridge: crate::bridge::Bridge,
+    accounts: &[(usize, Vec<serde_json::Value>)],
+) -> Chat {
+    let expected: usize = accounts.iter().map(|(_, rooms)| rooms.len()).sum();
+    for (account, _) in accounts {
+        bridge.inject(crate::ica::BridgeEvent::from_protocol(
+            account.to_string(),
+            "onlineData",
+            serde_json::json!([{ "uin": *account as i64 + 1000, "online": true }]),
+        ));
+    }
+    for (account, rooms) in accounts {
+        bridge.inject(crate::ica::BridgeEvent::from_protocol(
+            account.to_string(),
+            "setAllRooms",
+            serde_json::json!([rooms]),
+        ));
+    }
+    let mut chat = Chat::new(Some(bridge));
+    for _ in 0..200 {
+        pump(&mut chat);
+        if chat.rooms.iter().filter(|room| room.account != 0).count() >= expected {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    chat.route_updates();
+    chat
+}
+
+#[test]
+fn connected_batch_cleanup_persists_removal_and_rolls_back_failed_or_stale_targets() {
+    let (bridge, mut commands) = crate::bridge::Bridge::simulated(2);
+    let now = chrono::Utc::now().timestamp_millis();
+    let day = 86_400_000;
+    let chat = connected_chat(
+        bridge,
+        &[
+            (
+                1,
+                vec![
+                    bridge_room(-7, "近期", now, None),
+                    bridge_room(-8, "旧群A", now - 40 * day, None),
+                    bridge_room(-9, "旧群B", now - 40 * day, None),
+                    bridge_room(-10, "旧群C", now - 40 * day, None),
+                ],
+            ),
+            (2, vec![bridge_room(-8, "二号旧群", now - 40 * day, None)]),
+        ],
+    );
+    let selected = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 1 && room.remote_id == -7)
+        .expect("账号 1 的近期会话");
+    let mut h = Harness::with(
+        Setup::new().size(930, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.app.chat.selected = selected;
+    h.frame();
+    while commands[0].try_recv().is_ok() {}
+    while commands[1].try_recv().is_ok() {}
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "清理 30 天无新消息的会话");
+    h.advance(std::time::Duration::from_millis(500));
+    h.click(Role::Button, "确认");
+    h.advance(std::time::Duration::from_millis(1200));
+    let mut removed = Vec::new();
+    while let Ok(command) = commands[0].try_recv() {
+        if let IcaCommand::RemoveChat(remote) = command {
+            removed.push(remote);
+        }
+    }
+    removed.sort_unstable();
+    assert_eq!(
+        removed,
+        [-10, -9, -8],
+        "清理走 Bridge 的 removeChat 持久移除"
+    );
+    assert!(commands[1].try_recv().is_err(), "只提交当前账号的清理");
+    assert_eq!(h.app.chat.shell.navigation.removals.len(), 3);
+    let wake = super::manage::next_wake(&h.app.chat).expect("等待移除时有截止唤醒");
+    assert!(
+        wake <= super::manage::REMOVAL_TIMEOUT,
+        "按清理超时安排下一帧"
+    );
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .removals
+            .iter()
+            .all(|entry| entry.account == 1)
+    );
+    let second = h
+        .app
+        .chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 2 && room.remote_id == -8)
+        .expect("账号 2 同号会话");
+    assert!(
+        !h.app
+            .chat
+            .shell
+            .navigation
+            .removing(&h.app.chat.rooms[second]),
+        "清理等待不能隐藏另一个账号的同号会话"
+    );
+    // 多账号在线时会话名带账号前缀，按实际显示名定位。
+    assert!(
+        h.find(Role::Button, "[1] 旧群A").is_none(),
+        "确认后先从列表摘下"
+    );
+    assert!(h.find(Role::Button, "[1] 近期").is_some());
+
+    // 另一个账号的失败回执不命中本账号的等待。
+    h.app
+        .chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "2",
+            "commandFailed",
+            serde_json::json!({ "kind": "removeChat", "roomId": -8, "message": "x" }),
+        ));
+    pump(&mut h.app.chat);
+    h.app.chat.route_updates();
+    assert_eq!(h.app.chat.shell.navigation.removals.len(), 3);
+
+    // 本账号失败回执：撤销等待记录，会话恢复显示。
+    h.app
+        .chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "commandFailed",
+            serde_json::json!({ "kind": "removeChat", "roomId": -8, "message": "x" }),
+        ));
+    pump(&mut h.app.chat);
+    h.app.chat.route_updates();
+    assert_eq!(h.app.chat.shell.navigation.removals.len(), 2);
+    assert!(h.app.chat.status.contains("已恢复显示"));
+    h.frame();
+    assert!(
+        h.find(Role::Button, "[1] 旧群A").is_some(),
+        "失败后恢复显示"
+    );
+    assert!(h.find(Role::Button, "[1] 旧群B").is_none());
+
+    // 成功的移除由 Bridge 的权威会话快照确认：-9 从列表消失，等待记录一并清掉。
+    h.app
+        .chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "setAllRooms",
+            serde_json::json!([[
+                bridge_room(-7, "近期", now, None),
+                bridge_room(-8, "旧群A", now - 40 * day, None),
+                bridge_room(-10, "旧群C", now - 40 * day, None),
+            ]]),
+        ));
+    pump(&mut h.app.chat);
+    h.app.chat.route_updates();
+    h.frame();
+    assert!(
+        !h.app
+            .chat
+            .rooms
+            .iter()
+            .any(|room| room.account == 1 && room.remote_id == -9),
+        "Bridge 快照里移除的会话不再回来，重连也不会恢复"
+    );
+    assert_eq!(h.app.chat.shell.navigation.removals.len(), 1);
+    assert_eq!(h.app.chat.shell.navigation.removals[0].remote, -10);
+
+    // 连接换代：旧连接的 removeChat 未获确认，不能继续藏会话。
+    h.app
+        .chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "socketDisconnected",
+            serde_json::Value::Null,
+        ));
+    pump(&mut h.app.chat);
+    h.frame();
+    assert!(h.app.chat.shell.navigation.removals.is_empty());
+    assert!(
+        h.app
+            .chat
+            .rooms
+            .iter()
+            .any(|room| room.account == 1 && room.remote_id == -10),
+        "未确认的会话仍在本地，换代后恢复显示"
+    );
+    assert!(h.app.chat.status.contains("连接已更新"));
+    assert!(h.find(Role::Button, "[1] 旧群C").is_some());
+    assert!(
+        super::manage::next_wake(&h.app.chat).is_none(),
+        "等待清零后不再定时唤醒"
+    );
+}
+
+#[test]
+fn notification_sync_matches_receipts_by_account_and_rolls_back_on_failure() {
+    let (bridge, mut commands) = crate::bridge::Bridge::simulated(2);
+    let now = chrono::Utc::now().timestamp_millis();
+    let chat = connected_chat(
+        bridge,
+        &[
+            (1, vec![bridge_room(-7, "示例群", now, Some(1))]),
+            (2, vec![bridge_room(-8, "二号群", now, Some(1))]),
+        ],
+    );
+    let selected = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 1)
+        .expect("账号 1 会话");
+    let mut h = Harness::with(
+        Setup::new().size(930, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.app.chat.selected = selected;
+    h.frame();
+    while commands[0].try_recv().is_ok() {}
+    let inject = |h: &mut Harness<App>, account: &str, name: &str, data: serde_json::Value| {
+        h.app
+            .chat
+            .bridge
+            .as_mut()
+            .unwrap()
+            .inject(crate::ica::BridgeEvent::from_protocol(account, name, data));
+        pump(&mut h.app.chat);
+        h.app.chat.route_updates();
+    };
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "同步 QQ 通知设置");
+    h.advance(std::time::Duration::from_millis(300));
+    let mut sync_request = None;
+    while let Ok(command) = commands[0].try_recv() {
+        sync_request = Some(command);
+    }
+    assert!(
+        matches!(
+            sync_request,
+            Some(IcaCommand::SocketApiCall { event, expect_ack: true, .. }) if event == "syncNotificationSettings"
+        ),
+        "通过 Bridge 的 syncNotificationSettings 事件并等待 ACK"
+    );
+    assert!(h.app.chat.shell.navigation.is_syncing(1));
+    assert!(
+        super::manage::next_wake(&h.app.chat).is_some(),
+        "同步等待也安排截止唤醒"
+    );
+    assert!(h.app.chat.status.contains("正在同步"));
+    let index = selected;
+    let before = (
+        h.app.chat.rooms[index].notify_mode,
+        h.app.chat.rooms[index].priority,
+        h.app.chat.rooms[index].muted,
+    );
+
+    // 同步途中 Bridge 先推送了一条设置变化；失败回执要把它退回去。
+    let mut changed = bridge_room(-7, "示例群", now, Some(4));
+    changed["priority"] = serde_json::json!(1);
+    inject(&mut h, "1", "updateRoom", serde_json::json!([changed]));
+    assert_eq!(h.app.chat.rooms[index].notify_mode, 4, "途中更新先落地");
+
+    // 别的账号的回包不命中账号 1 的等待。
+    inject(
+        &mut h,
+        "2",
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "syncNotificationSettings",
+            "ack": [{ "ok": true, "syncedGroups": 9 }]
+        }),
+    );
+    assert!(h.app.chat.shell.navigation.is_syncing(1));
+    assert!(!h.app.chat.status.contains("已同步"));
+
+    // 失败回执：回滚快照并给出可读原因，不显示原始报错。
+    inject(
+        &mut h,
+        "1",
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "syncNotificationSettings",
+            "ack": [{ "ok": false, "syncedGroups": 0, "error": "当前协议适配器不支持同步 QQ 通知设置" }]
+        }),
+    );
+    assert!(!h.app.chat.shell.navigation.is_syncing(1));
+    let restored = (
+        h.app.chat.rooms[index].notify_mode,
+        h.app.chat.rooms[index].priority,
+        h.app.chat.rooms[index].muted,
+    );
+    assert_eq!(restored, before, "失败后恢复同步前的通知设置");
+    assert!(h.app.chat.status.contains("同步 QQ 通知设置失败"));
+    assert!(h.app.chat.status.contains("不支持"));
+
+    // 成功回执：保留途中落地的变化并报告更新了多少群。
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "同步 QQ 通知设置");
+    h.advance(std::time::Duration::from_millis(300));
+    while commands[0].try_recv().is_ok() {}
+    let mut changed = bridge_room(-7, "示例群", now, Some(2));
+    changed["priority"] = serde_json::json!(1);
+    inject(&mut h, "1", "updateRoom", serde_json::json!([changed]));
+    inject(
+        &mut h,
+        "1",
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "syncNotificationSettings",
+            "ack": [{ "ok": true, "syncedGroups": 3 }]
+        }),
+    );
+    assert!(!h.app.chat.shell.navigation.is_syncing(1));
+    assert_eq!(h.app.chat.rooms[index].notify_mode, 2, "成功不回滚");
+    assert!(
+        h.app
+            .chat
+            .status
+            .contains("已同步 QQ 通知设置（更新 3 个群聊）")
+    );
+
+    // 命令失败（含 ACK 超时）：同样回滚并清掉等待，迟到回包不再生效。
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "同步 QQ 通知设置");
+    h.advance(std::time::Duration::from_millis(300));
+    let mut changed = bridge_room(-7, "示例群", now, Some(4));
+    changed["priority"] = serde_json::json!(1);
+    inject(&mut h, "1", "updateRoom", serde_json::json!([changed]));
+    inject(
+        &mut h,
+        "1",
+        "commandFailed",
+        serde_json::json!({ "kind": "socketApiCall", "event": "syncNotificationSettings", "message": "ACK 等待超时" }),
+    );
+    assert!(!h.app.chat.shell.navigation.is_syncing(1));
+    assert_eq!(h.app.chat.rooms[index].notify_mode, 2, "超时后回滚到同步前");
+    assert!(h.app.chat.status.contains("同步 QQ 通知设置失败"));
+    assert!(h.app.chat.status.contains("等待回执超时"));
+    let status = h.app.chat.status.clone();
+    inject(
+        &mut h,
+        "1",
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "syncNotificationSettings",
+            "ack": [{ "ok": true, "syncedGroups": 99 }]
+        }),
+    );
+    assert_eq!(h.app.chat.status, status, "没有等待时的迟到回包被忽略");
+}
+
+#[test]
+fn notification_sync_failure_keeps_concurrent_edits_and_new_connection_settings() {
+    let (bridge, mut commands) = crate::bridge::Bridge::simulated(1);
+    let now = chrono::Utc::now().timestamp_millis();
+    let chat = connected_chat(
+        bridge,
+        &[(1, vec![bridge_room(-7, "示例群", now, Some(1))])],
+    );
+    let mut h = Harness::with(
+        Setup::new().size(930, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.frame();
+    while commands[0].try_recv().is_ok() {}
+    let inject = |h: &mut Harness<App>, name: &str, data: serde_json::Value| {
+        h.app
+            .chat
+            .bridge
+            .as_mut()
+            .unwrap()
+            .inject(crate::ica::BridgeEvent::from_protocol("1", name, data));
+        pump(&mut h.app.chat);
+        h.app.chat.route_updates();
+    };
+
+    // 同步等待中，用户自己把会话改成免打扰；Bridge 随后回推了这个选择。
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "同步 QQ 通知设置");
+    h.advance(std::time::Duration::from_millis(300));
+    while commands[0].try_recv().is_ok() {}
+    assert!(h.app.chat.shell.navigation.is_syncing(1));
+    h.click(Role::Button, "会话选项");
+    h.click(Role::MenuItem, "消息通知");
+    h.click(Role::MenuItem, "免打扰");
+    h.advance(std::time::Duration::from_millis(300));
+    let mut requested = false;
+    while let Ok(command) = commands[0].try_recv() {
+        if matches!(
+            command,
+            IcaCommand::SocketApiCall { event, .. } if event == "setRoomNotifyMode"
+        ) {
+            requested = true;
+        }
+    }
+    assert!(requested, "用户修改仍然提交给 Bridge");
+    let mut changed = bridge_room(-7, "示例群", now, Some(4));
+    changed["priority"] = serde_json::json!(1);
+    inject(&mut h, "updateRoom", serde_json::json!([changed]));
+    assert_eq!(h.app.chat.rooms[0].notify_mode, 4);
+
+    // 失败的同步回执只能回滚仍与快照一致的会话，不能覆盖用户刚才的修改。
+    inject(
+        &mut h,
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "syncNotificationSettings",
+            "ack": [{ "ok": false, "syncedGroups": 0, "error": "拉取失败" }]
+        }),
+    );
+    assert!(!h.app.chat.shell.navigation.is_syncing(1));
+    assert_eq!(
+        (
+            h.app.chat.rooms[0].notify_mode,
+            h.app.chat.rooms[0].priority,
+            h.app.chat.rooms[0].muted
+        ),
+        (4, 1, true),
+        "并发修改保留下来"
+    );
+    assert!(h.app.chat.status.contains("已保留同步后的设置修改"));
+
+    // 换连接后旧同步快照作废：新连接下发的配置不能被旧快照覆盖。
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "同步 QQ 通知设置");
+    h.advance(std::time::Duration::from_millis(300));
+    while commands[0].try_recv().is_ok() {}
+    assert!(h.app.chat.shell.navigation.is_syncing(1));
+    inject(&mut h, "socketDisconnected", serde_json::Value::Null);
+    inject(
+        &mut h,
+        "onlineData",
+        serde_json::json!([{ "uin": 1001, "online": true }]),
+    );
+    let mut fresh = bridge_room(-7, "示例群", now + 1, Some(2));
+    fresh["priority"] = serde_json::json!(1);
+    inject(&mut h, "setAllRooms", serde_json::json!([[fresh]]));
+    h.frame();
+    assert!(!h.app.chat.shell.navigation.is_syncing(1));
+    assert_eq!(
+        h.app.chat.rooms[0].notify_mode, 2,
+        "新连接的通知配置不被旧连接快照回滚"
+    );
+    assert!(h.app.chat.status.contains("连接已更新"));
+    assert!(!h.app.chat.status.contains("已恢复原设置"));
+}
+
+#[test]
+fn group_assistant_folds_mention_only_groups_and_restores_after_ignore() {
+    let mut app = App::default();
+    app.chat.rooms = vec![
+        Room {
+            id: 1,
+            remote_id: -7,
+            name: "普通群".into(),
+            group: true,
+            notify_mode: 1,
+            priority: 3,
+            ..Room::default()
+        },
+        Room {
+            id: 2,
+            remote_id: -8,
+            name: "通知群".into(),
+            group: true,
+            notify_mode: 2,
+            priority: 1,
+            unread: 7,
+            ..Room::default()
+        },
+        Room {
+            id: 3,
+            remote_id: -9,
+            name: "提及群".into(),
+            group: true,
+            notify_mode: 2,
+            priority: 1,
+            unread: 2,
+            at_me: true,
+            ..Room::default()
+        },
+        Room {
+            id: 4,
+            remote_id: 5,
+            name: "亲友".into(),
+            notify_mode: 2,
+            priority: 3,
+            ..Room::default()
+        },
+        Room {
+            id: 5,
+            remote_id: -10,
+            name: "屏蔽群".into(),
+            group: true,
+            notify_mode: 3,
+            priority: 1,
+            unread: 5,
+            at_me: true,
+            ..Room::default()
+        },
+    ];
+    app.chat.selected = 0;
+    let mut h = Harness::with(Setup::new().size(930, 680), app);
+    assert!(h.find(Role::Button, "普通群").is_some());
+    assert!(
+        h.find(Role::Button, "亲友").is_some(),
+        "私聊即使 notifyMode=2 也不进群助手"
+    );
+    assert!(
+        h.find(Role::Label, "5").is_none(),
+        "屏蔽会话即使有未读提及也不浮出计数"
+    );
+    assert!(h.find(Role::Button, "通知群").is_none(), "默认折叠");
+    assert!(h.find(Role::Button, "提及群").is_none());
+    h.click(Role::Button, "群助手 · 2");
+    h.settle();
+    assert!(h.find(Role::Button, "通知群").is_some());
+    assert!(h.find(Role::Button, "提及群").is_some());
+    assert!(
+        h.find(Role::Label, "7").is_none(),
+        "群助手的普通未读不浮出计数"
+    );
+    assert!(h.find(Role::Label, "2").is_some(), "提及未读仍显示计数");
+
+    // 与忽略会话衔接：忽略后从群助手消失、计数减少；恢复后回到群助手且保持展开。
+    h.secondary_click(Role::Button, "提及群");
+    h.click(Role::MenuItem, "忽略该会话");
+    h.settle();
+    assert!(h.find(Role::Button, "提及群").is_none());
+    assert!(h.find(Role::Button, "群助手 · 1").is_some());
+    assert!(h.find(Role::Button, "通知群").is_some(), "展开状态保持");
+    h.click(Role::Button, "会话管理");
+    h.click(Role::MenuItem, "恢复 提及群");
+    h.settle();
+    assert!(h.find(Role::Button, "群助手 · 2").is_some());
+    assert!(h.find(Role::Button, "提及群").is_some());
+}
+
+#[test]
+fn notify_modes_share_one_unread_and_mention_rule() {
+    use crate::preferences::Reading;
+
+    let reading = Reading {
+        notify_level: 1,
+        ..Reading::default()
+    };
+    // 与真实 Bridge 下发一致：仅提及映射为 priority=1、muted=true。
+    let mut assistant = Room {
+        group: true,
+        notify_mode: 2,
+        priority: 1,
+        muted: true,
+        unread: 3,
+        ..Room::default()
+    };
+    assert!(!super::assistant::counts_unread(&assistant, reading));
+    assistant.at_all = true;
+    assert!(
+        super::assistant::counts_unread(&assistant, reading),
+        "仅提及的 @全体 在允许统计时计数"
+    );
+    let quiet_all = Reading {
+        mute_all: true,
+        ..reading
+    };
+    assert!(
+        !super::assistant::counts_unread(&assistant, quiet_all),
+        "禁用 @全体 后仅提及的 @全体 不计数"
+    );
+    assistant.at_me = true;
+    assert!(super::assistant::counts_unread(&assistant, reading));
+    assert!(super::assistant::counts_unread(&assistant, quiet_all));
+    let blocked = Room {
+        group: true,
+        notify_mode: 3,
+        priority: 5,
+        unread: 3,
+        at_me: true,
+        ..Room::default()
+    };
+    assert!(
+        !super::assistant::counts_unread(&blocked, reading),
+        "屏蔽会话即使有提及也不计数"
+    );
+}
+
+#[test]
+fn assistant_fold_state_is_stored_per_account_and_tolerates_bad_files() {
+    use std::collections::BTreeMap;
+
+    let dir = std::env::temp_dir().join(format!("ica-cpui-assistant-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut saved = BTreeMap::new();
+    saved.insert("key-account-a".to_owned(), true);
+    saved.insert("key-account-b".to_owned(), false);
+    super::assistant::write_state(Some(&dir), &saved).expect("写入群助手状态");
+    let loaded = super::assistant::read_state(Some(&dir));
+    assert_eq!(loaded.get("key-account-a"), Some(&true));
+    assert_eq!(loaded.get("key-account-b"), Some(&false));
+    assert_eq!(loaded.len(), 2, "状态按账号键分开保存");
+
+    std::fs::write(dir.join(super::assistant::STATE_FILE), b"not json").expect("写入坏文件");
+    assert!(
+        super::assistant::read_state(Some(&dir)).is_empty(),
+        "损坏的状态文件退回默认折叠而不是阻断列表"
+    );
+
+    let blocked =
+        std::env::temp_dir().join(format!("ica-cpui-assistant-bad-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&blocked);
+    std::fs::create_dir_all(blocked.join(super::assistant::STATE_FILE)).expect("占位目录");
+    let result = super::assistant::write_state(Some(&blocked), &saved);
+    assert!(result.is_err(), "保存失败要返回错误，界面才能保留旧状态");
+    let _ = std::fs::remove_dir_all(&blocked);
+    let _ = std::fs::remove_dir_all(&dir);
 }

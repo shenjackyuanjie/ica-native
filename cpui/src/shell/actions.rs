@@ -1,10 +1,12 @@
 //! 主窗与独立窗共用会话菜单。菜单定位用本地稳定键，协议目标由 Chat 核验后构造。
 
+use std::time::Instant;
+
 use cpui::{IconName, Ui, Window};
 
 use crate::ica::IcaCommand;
 use crate::model::{Chat, Room};
-use crate::shell::manage::Pending;
+use crate::shell::manage::{Pending, Sync, SyncRoom, restore_sync};
 use crate::{directory, gallery, lookup, transfers, windows};
 
 /// 消息通知四档。Bridge 的 RoomNotifyMode 只有 1 提醒 / 2 群助手 / 3 屏蔽 / 4 接收不提醒，
@@ -128,6 +130,9 @@ pub fn mark_read(chat: &mut Chat, index: usize) -> Result<(), &'static str> {
 /// 忽略会话：Bridge 会把它移出会话列表并停止投递，本机同步隐藏、清掉未读。
 /// 忽略名单只记在本次运行里，恢复入口在「会话管理」菜单。
 pub fn ignore(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) -> Result<(), &'static str> {
+    if chat.is_read_only() {
+        return Err("只读历史库不能忽略会话");
+    }
     let room = chat.rooms.get(index).ok_or("会话已失效")?;
     let account = room.account;
     let remote = room.remote_id;
@@ -157,6 +162,9 @@ pub fn unignore(
     account: usize,
     remote: i64,
 ) -> Result<(), &'static str> {
+    if chat.is_read_only() {
+        return Err("只读历史库不能修改忽略名单");
+    }
     if chat.bridge.is_some() {
         chat.dispatch_account(account, IcaCommand::RemoveIgnoredChat(remote))?;
         ui.toast("已请求恢复该会话");
@@ -171,6 +179,56 @@ pub fn unignore(
     {
         chat.rooms[index].hidden = false;
     }
+    Ok(())
+}
+
+/// 向当前账号的 Bridge 请求同步 QQ 群通知设置。快照用于失败时回滚期间落地的变化。
+pub fn sync_notifications(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    account: usize,
+) -> Result<(), &'static str> {
+    if chat.room().account != account {
+        return Err("当前账号已切换，请重新操作");
+    }
+    let Some(bridge) = chat.bridge.as_ref() else {
+        return Err("离线演示不支持同步 QQ 通知设置");
+    };
+    if chat.shell.navigation.is_syncing(account) {
+        return Err("正在同步 QQ 通知设置，请稍候");
+    }
+    let generation = bridge.generation(account);
+    let rooms: Vec<SyncRoom> = chat
+        .rooms
+        .iter()
+        .filter(|room| room.account == account)
+        .map(|room| SyncRoom {
+            remote: room.remote_id,
+            notify_mode: room.notify_mode,
+            priority: room.priority,
+            muted: room.muted,
+            version: chat
+                .shell
+                .navigation
+                .config_version(account, room.remote_id),
+        })
+        .collect();
+    chat.dispatch_account(
+        account,
+        IcaCommand::SocketApiCall {
+            event: "syncNotificationSettings".into(),
+            args: Vec::new(),
+            expect_ack: true,
+        },
+    )?;
+    chat.shell.navigation.syncing.push(Sync {
+        account,
+        generation,
+        started: Instant::now(),
+        rooms,
+    });
+    chat.status = format!("账号 {account} · 正在同步 QQ 通知设置…");
+    ui.toast("已请求同步 QQ 通知设置");
     Ok(())
 }
 
@@ -449,6 +507,7 @@ fn execute(
         Action::Mute => {
             let muted = !room.muted;
             let priority = if muted { 1 } else { 3 };
+            let (owner, target) = (room.account, room.remote_id);
             if connected {
                 chat.dispatch(index, |room_id| IcaCommand::SetRoomPriority {
                     room_id,
@@ -460,8 +519,10 @@ fn execute(
                 room.muted = muted;
                 room.priority = priority;
             }
+            chat.shell.navigation.bump_config(owner, target);
         }
         Action::Priority(level) => {
+            let (owner, target) = (room.account, room.remote_id);
             if !(1..=5).contains(&level) {
                 return Err("提醒级别无效");
             }
@@ -483,6 +544,7 @@ fn execute(
                 // 同步后图标不会跳变。
                 room.muted = level < 3;
             }
+            chat.shell.navigation.bump_config(owner, target);
         }
         Action::Read if room.unread > 0 => mark_read(chat, index)?,
         Action::Read => {
@@ -513,6 +575,7 @@ fn execute(
         }
 
         Action::NotifyMode(mode) => {
+            let (owner, target) = (room.account, room.remote_id);
             if !(1..=4).contains(&mode) {
                 return Err("通知模式无效");
             }
@@ -539,6 +602,7 @@ fn execute(
                 room.priority = if mode == 1 { 3 } else { 1 };
                 room.muted = mode != 1;
             }
+            chat.shell.navigation.bump_config(owner, target);
         }
         Action::Ignore => ignore(ui, chat, index)?,
         Action::Hide => {
@@ -595,6 +659,13 @@ pub fn confirm_remove(ui: &mut Ui<'_>, chat: &mut Chat) {
         chat.shell.removing = None;
         return;
     };
+    // 只读历史库不能移除会话：连确认框都不弹，直接给可读拒绝。
+    if chat.is_read_only() {
+        ui.close_dialog("remove-chat");
+        chat.shell.removing = None;
+        ui.toast("只读历史库不能移除会话").warning();
+        return;
+    }
     let room = &chat.rooms[index];
     let title = format!("移除会话“{}”？", room.name);
     let explanation = if chat.bridge.is_some() {
@@ -690,6 +761,10 @@ fn apply_ignored_chats(chat: &mut Chat, account: usize, payload: &serde_json::Va
         chat.shell.navigation.take_reply(account, event);
         return;
     }
+    if event == "syncNotificationSettings" {
+        apply_notification_sync(chat, account, data);
+        return;
+    }
     if event != "getIgnoredChats" {
         return;
     }
@@ -698,6 +773,112 @@ fn apply_ignored_chats(chat: &mut Chat, account: usize, payload: &serde_json::Va
     } else {
         chat.shell.navigation.finish_ignored(account);
         chat.status = format!("账号 {account} · 忽略名单回包无法解析，已保留本地列表");
+    }
+}
+
+/// 通知同步的回执：只认本账号且仍在等回执的那一次；过期代际或没有等待时忽略。
+/// 失败按同步前快照回滚期间收到的通知设置变化，提示里不回显服务端原文。
+fn apply_notification_sync(chat: &mut Chat, account: usize, data: &serde_json::Value) {
+    let generation = chat
+        .bridge
+        .as_ref()
+        .map_or(0, |bridge| bridge.generation(account));
+    // 只认本账号、本连接代际的等待；旧连接的迟到回执不会消费新连接的等待或改新配置。
+    let Some(sync) = chat.shell.navigation.take_sync(account, generation) else {
+        return;
+    };
+    match sync_reply(data) {
+        SyncReply::Done(synced) => {
+            chat.status = format!("账号 {account} · 已同步 QQ 通知设置（更新 {synced} 个群聊）");
+        }
+        SyncReply::Failed(error) => {
+            let kept = restore_sync(
+                &mut chat.rooms,
+                &sync,
+                &chat.shell.navigation.config_versions,
+            );
+            let tail = if kept {
+                "已保留同步后的设置修改"
+            } else {
+                "已恢复原设置"
+            };
+            chat.status = format!(
+                "账号 {account} · 同步 QQ 通知设置失败：{}，{tail}",
+                sync_reason(error.as_deref())
+            );
+        }
+    }
+}
+
+/// 同步失败收尾：命令失败或超时只回滚同账号、同代际且同步后没被用户改过的会话；
+/// 旧代际或没有等待时忽略迟到回执。
+fn fail_notification_sync(chat: &mut Chat, account: usize, reason: &str) {
+    let generation = chat
+        .bridge
+        .as_ref()
+        .map_or(0, |bridge| bridge.generation(account));
+    let Some(sync) = chat.shell.navigation.take_sync(account, generation) else {
+        return;
+    };
+    let kept = restore_sync(
+        &mut chat.rooms,
+        &sync,
+        &chat.shell.navigation.config_versions,
+    );
+    let tail = if kept {
+        "已保留同步后的设置修改"
+    } else {
+        "已恢复原设置"
+    };
+    chat.status = format!("账号 {account} · 同步 QQ 通知设置失败：{reason}，{tail}");
+}
+
+/// Bridge 的同步结果：`{ ok, syncedGroups, error? }`，ACK 可能多包一层数组。
+enum SyncReply {
+    Done(usize),
+    Failed(Option<String>),
+}
+
+fn first_object(value: &serde_json::Value) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    match value {
+        serde_json::Value::Object(map) => Some(map),
+        serde_json::Value::Array(list) => list.iter().find_map(first_object),
+        _ => None,
+    }
+}
+
+fn sync_reply(data: &serde_json::Value) -> SyncReply {
+    let Some(object) = data.get("ack").and_then(first_object) else {
+        return SyncReply::Failed(None);
+    };
+    let Some(ok) = object.get("ok").and_then(serde_json::Value::as_bool) else {
+        return SyncReply::Failed(None);
+    };
+    if ok {
+        let synced = object
+            .get("syncedGroups")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0) as usize;
+        SyncReply::Done(synced)
+    } else {
+        let error = object
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+        SyncReply::Failed(error)
+    }
+}
+
+/// 只翻译原版适配器会给出的几类原因；未知原文不直接显示给用户。
+fn sync_reason(error: Option<&str>) -> &'static str {
+    match error {
+        Some(text) if text.contains("不支持") => "当前协议适配器不支持同步 QQ 通知设置",
+        Some(text) if text.contains("未登录") || text.contains("存储") => {
+            "当前未登录或存储未就绪"
+        }
+        _ => "同步 QQ 通知设置失败，请稍后重试",
     }
 }
 
@@ -752,6 +933,17 @@ pub fn event(chat: &mut Chat, account: usize, event: &crate::ica::BridgeEvent) {
                 chat.shell.navigation.finish_ignored(account);
                 chat.status = format!("账号 {account} · 忽略名单同步失败，已保留本地列表");
             }
+            "syncNotificationSettings" => {
+                let reason = if data["message"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("超时"))
+                {
+                    "等待回执超时"
+                } else {
+                    "请求未能完成"
+                };
+                fail_notification_sync(chat, account, reason);
+            }
             _ => report_failed_setting(chat, account, event),
         }
         return;
@@ -759,6 +951,24 @@ pub fn event(chat: &mut Chat, account: usize, event: &crate::ica::BridgeEvent) {
     let Some(remote) = data["roomId"].as_i64() else {
         return;
     };
+    // 批量清理的移除等待：失败回执只撤掉同账号同代际的记录，会话随即恢复显示。
+    if data["kind"].as_str() == Some("removeChat") {
+        let generation = chat
+            .bridge
+            .as_ref()
+            .map_or(0, |bridge| bridge.generation(account));
+        if let Some(removal) = chat
+            .shell
+            .navigation
+            .take_removal(account, remote, generation)
+        {
+            chat.status = format!(
+                "账号 {account} · {}：移除会话失败，已恢复显示",
+                removal.name
+            );
+            return;
+        }
+    }
     let Some(room) = chat
         .rooms
         .iter()

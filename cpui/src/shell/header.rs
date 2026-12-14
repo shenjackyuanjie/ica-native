@@ -60,7 +60,8 @@ pub fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
                     }
                 }
                 options(ui, chat, chat.selected);
-                if chat.bridge.is_none() {
+                // 演示菜单（模拟来信等）只属于内存演示；只读历史库不能出现这些假动作。
+                if chat.is_demo() {
                     demo_menu(ui, chat);
                 }
             });
