@@ -1114,24 +1114,49 @@ fn legacy_json_migrates_once_per_mode_and_saved_cpui_wins() {
     )
     .unwrap();
 
-    let mut demo = Chat::default();
-    storage::bind(&mut demo, Some(dir.clone()), false);
-    assert!(demo.preferences.hide_images);
-    assert_eq!(demo.send_key, SendKey::CtrlEnter);
+    let start = |connected: bool| {
+        let mut app = App::default();
+        storage::bind(&mut app.chat, Some(dir.clone()), connected);
+        Harness::with(Setup::new().size(920, 680), app)
+    };
+    let mut demo = start(false);
+    assert!(demo.app.chat.preferences.hide_images);
+    assert_eq!(demo.app.chat.send_key, SendKey::CtrlEnter);
     let stored: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
     assert_eq!(stored.cpui.demo.as_ref().map(|s| s.hide_images), Some(true));
     assert_eq!(stored.cpui.bridge, None, "只迁移当前模式，连接模式保持缺失");
     let migrated = config_text(&dir);
+    assert!(!migrated.contains("[screen]"), "迁移不能注入默认窗口段");
     assert_eq!(
         fs::read_to_string(dir.join("demo.json")).unwrap(),
         r#"{"hide_images":true,"send_key":"CtrlEnter"}"#,
         "迁移不改写旧 JSON 文件"
     );
 
-    let mut live = Chat::default();
-    storage::bind(&mut live, Some(dir.clone()), true);
-    assert!(!live.preferences.hide_images);
-    assert_eq!(live.send_key, SendKey::ShiftEnter);
+    // 演示模式真实保存一次：保存时先迁移另一模式的 bridge.json，不能用旧顶层字段预填。
+    demo.app.chat.preferences.hide_previews = true;
+    demo.frame();
+    let saved: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(
+        saved.cpui.demo.as_ref().map(|s| s.hide_previews),
+        Some(true)
+    );
+    let migrated_bridge = saved
+        .cpui
+        .bridge
+        .as_ref()
+        .expect("保存前先完成另一模式旧 JSON 迁移");
+    assert!(!migrated_bridge.hide_images);
+    assert_eq!(migrated_bridge.send_key, SendKey::ShiftEnter);
+    assert_eq!(
+        fs::read_to_string(dir.join("bridge.json")).unwrap(),
+        r#"{"hide_images":false,"send_key":"ShiftEnter"}"#,
+        "保存演示偏好不改写另一模式旧 JSON"
+    );
+
+    let live = start(true);
+    assert!(!live.app.chat.preferences.hide_images);
+    assert_eq!(live.app.chat.send_key, SendKey::ShiftEnter);
     let stored: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
     assert_eq!(stored.cpui.demo.as_ref().map(|s| s.hide_images), Some(true));
     assert_eq!(
@@ -1155,6 +1180,280 @@ fn legacy_json_migrates_once_per_mode_and_saved_cpui_wins() {
     assert_eq!(live.send_key, SendKey::ShiftEnter);
     assert_eq!(config_text(&dir), both, "重复启动不再改写 TOML");
     assert!(migrated.contains("[cpui.demo]"));
+    cleanup(&dir);
+}
+
+#[test]
+fn saving_connected_preferences_still_migrates_demo_json() {
+    let dir = isolated_dir("legacy-migration-reverse");
+    fs::write(
+        dir.join("demo.json"),
+        r#"{"hide_images":true,"send_key":"CtrlEnter"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("bridge.json"),
+        r#"{"hide_images":false,"send_key":"ShiftEnter"}"#,
+    )
+    .unwrap();
+    let mut app = App::default();
+    storage::bind(&mut app.chat, Some(dir.clone()), true);
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    assert_eq!(h.app.chat.send_key, SendKey::ShiftEnter);
+    h.app.chat.preferences.hide_previews = true;
+    h.frame();
+    let saved: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert!(
+        saved
+            .cpui
+            .bridge
+            .as_ref()
+            .is_some_and(|settings| settings.hide_previews)
+    );
+    let migrated_demo = saved
+        .cpui
+        .demo
+        .as_ref()
+        .expect("连接模式保存前先迁移 demo.json");
+    assert!(migrated_demo.hide_images);
+    assert_eq!(migrated_demo.send_key, SendKey::CtrlEnter);
+    assert_eq!(
+        fs::read_to_string(dir.join("demo.json")).unwrap(),
+        r#"{"hide_images":true,"send_key":"CtrlEnter"}"#,
+        "保存连接模式不改写 demo.json"
+    );
+    let mut demo = Chat::default();
+    storage::bind(&mut demo, Some(dir.clone()), false);
+    assert!(demo.preferences.hide_images);
+    assert_eq!(demo.send_key, SendKey::CtrlEnter);
+    cleanup(&dir);
+}
+
+#[test]
+fn saving_one_mode_does_not_forge_or_skip_corrupt_other_legacy_json() {
+    let bridge_dir = isolated_dir("legacy-corrupt-bridge");
+    let broken_bridge = b"{unfinished";
+    fs::write(bridge_dir.join("bridge.json"), broken_bridge).unwrap();
+    let mut demo_app = App::default();
+    storage::bind(&mut demo_app.chat, Some(bridge_dir.clone()), false);
+    let mut demo = Harness::with(Setup::new().size(920, 680), demo_app);
+    demo.app.chat.preferences.hide_previews = true;
+    demo.frame();
+    let saved: ica_config::IcaCfg = toml::from_str(&config_text(&bridge_dir)).unwrap();
+    assert!(saved.cpui.demo.is_some());
+    assert!(
+        saved.cpui.bridge.is_none(),
+        "损坏的 bridge.json 不能伪造已迁移段"
+    );
+    assert_eq!(
+        fs::read(bridge_dir.join("bridge.json")).unwrap(),
+        broken_bridge
+    );
+    let (bridge, _commands) = Bridge::simulated(1);
+    let mut chat = Chat::new(Some(bridge));
+    chat.rooms[0].account = 1;
+    storage::bind(&mut chat, Some(bridge_dir.clone()), true);
+    assert!(
+        chat.preferences.store.warning.is_some(),
+        "保存演示模式后损坏的 bridge.json 仍须触发告警"
+    );
+    assert!(!chat.bridge.as_ref().unwrap().avatars.enabled());
+    assert!(chat.preferences.hide_avatars && chat.preferences.reading.manual_images);
+    assert_eq!(
+        fs::read(bridge_dir.join("bridge.json")).unwrap(),
+        broken_bridge
+    );
+    cleanup(&bridge_dir);
+
+    let demo_dir = isolated_dir("legacy-corrupt-demo");
+    let broken_demo = b"{unfinished";
+    fs::write(demo_dir.join("demo.json"), broken_demo).unwrap();
+    let mut live_app = App::default();
+    storage::bind(&mut live_app.chat, Some(demo_dir.clone()), true);
+    let mut live = Harness::with(Setup::new().size(920, 680), live_app);
+    live.app.chat.preferences.hide_previews = true;
+    live.frame();
+    let saved: ica_config::IcaCfg = toml::from_str(&config_text(&demo_dir)).unwrap();
+    assert!(saved.cpui.bridge.is_some());
+    assert!(
+        saved.cpui.demo.is_none(),
+        "损坏的 demo.json 不能伪造已迁移段"
+    );
+    assert_eq!(fs::read(demo_dir.join("demo.json")).unwrap(), broken_demo);
+    let mut demo = Chat::default();
+    storage::bind(&mut demo, Some(demo_dir.clone()), false);
+    assert!(
+        demo.preferences.store.warning.is_some(),
+        "保存连接模式后损坏的 demo.json 仍须触发告警"
+    );
+    assert_eq!(fs::read(demo_dir.join("demo.json")).unwrap(), broken_demo);
+    cleanup(&demo_dir);
+}
+
+#[test]
+fn missing_relation_network_in_cpui_or_legacy_json_inherits_and_preserves_legacy_custom_setting() {
+    // 已有 [cpui.bridge] 但缺 relation_network：继承旧 ui_setting 自定义值，保存时不被默认值覆盖。
+    let dir = isolated_dir("relation-cpui-section");
+    fs::write(
+        dir.join("ica_native.toml"),
+        "lang = \"zh-CN\"\n[ui_setting.relation_network]\nmax_labels = 42\n[cpui.bridge]\nhide_previews = false\n",
+    )
+    .unwrap();
+    let mut app = App::default();
+    storage::bind(&mut app.chat, Some(dir.clone()), true);
+    assert_eq!(app.chat.preferences.relation_network.max_labels, 42);
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.app.chat.preferences.hide_previews = true;
+    h.frame();
+    let stored: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(stored.ui_setting.relation_network.max_labels, 42);
+    assert_eq!(
+        stored
+            .cpui
+            .bridge
+            .as_ref()
+            .map(|settings| settings.relation_network.max_labels),
+        Some(42)
+    );
+    cleanup(&dir);
+
+    // 显式 [cpui.bridge.relation_network] 优先，并在保存时同步回旧字段。
+    let dir = isolated_dir("relation-cpui-explicit");
+    fs::write(
+        dir.join("ica_native.toml"),
+        "lang = \"zh-CN\"\n[ui_setting.relation_network]\nmax_labels = 42\n[cpui.bridge]\nhide_previews = false\n[cpui.bridge.relation_network]\nmax_labels = 66\n",
+    )
+    .unwrap();
+    let mut app = App::default();
+    storage::bind(&mut app.chat, Some(dir.clone()), true);
+    assert_eq!(app.chat.preferences.relation_network.max_labels, 66);
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.app.chat.preferences.hide_previews = true;
+    h.frame();
+    let stored: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(stored.ui_setting.relation_network.max_labels, 66);
+    assert_eq!(
+        stored
+            .cpui
+            .bridge
+            .as_ref()
+            .map(|settings| settings.relation_network.max_labels),
+        Some(66)
+    );
+    cleanup(&dir);
+
+    // 旧 JSON 缺 relation_network：迁移与保存都保留旧 ui_setting 自定义值。
+    let dir = isolated_dir("relation-legacy-missing");
+    fs::write(
+        dir.join("ica_native.toml"),
+        "lang = \"zh-CN\"\n[ui_setting.relation_network]\nmax_labels = 42\n",
+    )
+    .unwrap();
+    fs::write(dir.join("bridge.json"), r#"{"hide_previews":false}"#).unwrap();
+    let mut app = App::default();
+    storage::bind(&mut app.chat, Some(dir.clone()), true);
+    assert_eq!(app.chat.preferences.relation_network.max_labels, 42);
+    let migrated: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(migrated.ui_setting.relation_network.max_labels, 42);
+    assert_eq!(
+        migrated
+            .cpui
+            .bridge
+            .as_ref()
+            .map(|settings| settings.relation_network.max_labels),
+        Some(42)
+    );
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.app.chat.preferences.hide_previews = true;
+    h.frame();
+    let saved: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(saved.ui_setting.relation_network.max_labels, 42);
+    assert_eq!(
+        saved
+            .cpui
+            .bridge
+            .as_ref()
+            .map(|settings| settings.relation_network.max_labels),
+        Some(42)
+    );
+    cleanup(&dir);
+
+    // 旧 JSON 显式给出 relation_network：加载用它，保存按新值同步。
+    let dir = isolated_dir("relation-legacy-explicit");
+    fs::write(
+        dir.join("ica_native.toml"),
+        "lang = \"zh-CN\"\n[ui_setting.relation_network]\nmax_labels = 42\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("bridge.json"),
+        r#"{"relation_network":{"max_labels":88}}"#,
+    )
+    .unwrap();
+    let mut app = App::default();
+    storage::bind(&mut app.chat, Some(dir.clone()), true);
+    assert_eq!(app.chat.preferences.relation_network.max_labels, 88);
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.app.chat.preferences.hide_previews = true;
+    h.frame();
+    let saved: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(saved.ui_setting.relation_network.max_labels, 88);
+    assert_eq!(
+        saved
+            .cpui
+            .bridge
+            .as_ref()
+            .map(|settings| settings.relation_network.max_labels),
+        Some(88)
+    );
+    cleanup(&dir);
+}
+
+#[test]
+fn saving_preferences_does_not_inject_missing_screen_geometry_or_drop_explicit_screen() {
+    let start = |dir: &Path| {
+        let mut app = App::default();
+        storage::bind(&mut app.chat, Some(dir.to_path_buf()), false);
+        Harness::with(Setup::new().size(920, 680), app)
+    };
+    let dir = isolated_dir("screen-missing");
+    let mut h = start(&dir);
+    h.app.chat.preferences.hide_previews = true;
+    h.frame();
+    let saved = config_text(&dir);
+    assert!(
+        !saved.contains("[screen]"),
+        "未配置 [screen] 时保存不能注入默认窗口段: {saved}"
+    );
+    let stored: ica_config::IcaCfg = toml::from_str(&saved).unwrap();
+    assert!(stored.screen.is_none());
+    assert_eq!(
+        crate::bridge::config::window_geometry(&saved),
+        crate::bridge::config::WindowGeometry::default()
+    );
+    cleanup(&dir);
+
+    let dir = isolated_dir("screen-explicit");
+    fs::write(
+        dir.join("ica_native.toml"),
+        "lang = \"zh-CN\"\n[screen]\nwidth = 1024.0\nheight = 768.0\ncentered = false\n",
+    )
+    .unwrap();
+    let mut h = start(&dir);
+    h.app.chat.preferences.hide_previews = true;
+    h.frame();
+    let saved = config_text(&dir);
+    let stored: ica_config::IcaCfg = toml::from_str(&saved).unwrap();
+    let screen = stored.screen.expect("显式 [screen] 保存后必须保留");
+    assert_eq!(
+        (screen.width, screen.height, screen.centered),
+        (1024.0, 768.0, false)
+    );
+    let geometry = crate::bridge::config::window_geometry(&saved);
+    assert_eq!(
+        (geometry.width, geometry.height, geometry.centered),
+        (1024.0, 768.0, false)
+    );
     cleanup(&dir);
 }
 
@@ -1182,12 +1481,13 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
             allow_protocol_mismatch: false,
         },
     ];
-    cfg.screen.width = 1280.0;
-    cfg.screen.height = 800.0;
-    cfg.screen.vsync = false;
-    cfg.screen.renderer = ica_config::RendererBackend::Wgpu;
-    cfg.screen.wgpu_backend = ica_config::WgpuBackend::Vulkan;
-    cfg.screen.centered = true;
+    let screen = cfg.screen.get_or_insert_with(Default::default);
+    screen.width = 1280.0;
+    screen.height = 800.0;
+    screen.vsync = false;
+    screen.renderer = ica_config::RendererBackend::Wgpu;
+    screen.wgpu_backend = ica_config::WgpuBackend::Vulkan;
+    screen.centered = true;
     cfg.ui_setting.clear_search_on_room_select = false;
     cfg.ui_setting.auto_fetch_history_on_room_select = false;
     cfg.ui_setting.scroll_to_bottom_after_send = false;

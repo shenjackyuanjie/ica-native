@@ -16,7 +16,7 @@ use crate::preferences::RelationNetworkSetting;
 use cpui::{Options, Ui, Window};
 use model::{RelationGraphBuilder, RelationMember, RelationRoom};
 use state::RelationNetworkState;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 /// 同时进行的群成员请求上限。
@@ -118,6 +118,8 @@ pub struct Relation {
     pub drag: Option<DragState>,
     /// 上一帧画布在窗口中的矩形；CPUI Response 的 rect 滞后一帧，用于指针换算。
     pub canvas_rect: Option<cpui::Rect>,
+    /// 当前加载轮次已派发过的群键，避免反复挑同一批失败群。
+    attempted: HashSet<Key>,
     stamp: Option<BuildStamp>,
 }
 
@@ -140,6 +142,7 @@ impl Default for Relation {
             notice: String::new(),
             drag: None,
             canvas_rect: None,
+            attempted: HashSet::new(),
             stamp: None,
         }
     }
@@ -169,6 +172,7 @@ impl Relation {
         self.state.load_started_at = None;
         self.state.load_start_loaded_groups = 0;
         self.state.load_last_rebuild_loaded_groups = 0;
+        self.attempted.clear();
     }
 
     fn bind(&mut self, chat: &Chat, account: Option<usize>) {
@@ -207,41 +211,76 @@ impl Relation {
         self.member_progress = progress.member_progress();
     }
 
-    /// 从目录 Roster 状态与房间列表收集进度；只读/演示同样基于当前缓存。
-    fn continue_loading(&mut self, chat: &mut Chat, account: usize, retry_failed: bool) {
-        let progress = collect_progress(chat, account);
-        let slots = RELATION_MEMBER_LOAD_CONCURRENCY.saturating_sub(progress.loading_groups);
-        if slots == 0 {
-            return;
+    /// 当前轮次尚未派发、需要加载的群；缺失优先于失败，且跳过本轮已尝试的群。
+    fn unattempted_candidates(
+        &self,
+        chat: &Chat,
+        account: usize,
+        limit: usize,
+    ) -> Vec<(usize, Key)> {
+        let mut missing = Vec::new();
+        let mut failed = Vec::new();
+        for (index, room) in chat.rooms.iter().enumerate() {
+            if room.account != account || !room.group || room.remote_id == 0 {
+                continue;
+            }
+            let key = Key::of(room);
+            if self.attempted.contains(&key) {
+                continue;
+            }
+            match directory::roster_view(chat, key).state {
+                RosterState::Missing => missing.push((index, key)),
+                RosterState::Failed => failed.push((index, key)),
+                RosterState::Loading | RosterState::Loaded => {}
+            }
         }
-        let candidates: Vec<usize> = chat
-            .rooms
-            .iter()
-            .enumerate()
-            .filter(|(_, room)| {
-                room.account == account && room.group && room.remote_id != 0 && {
-                    let state = directory::roster_view(chat, Key::of(room)).state;
-                    state == RosterState::Missing || (retry_failed && state == RosterState::Failed)
-                }
-            })
-            .map(|(index, _)| index)
-            .take(slots)
-            .collect();
+        missing.into_iter().chain(failed).take(limit).collect()
+    }
+
+    fn has_loadable_groups(&self, chat: &Chat, account: usize) -> bool {
+        chat.rooms.iter().any(|room| {
+            room.account == account
+                && room.group
+                && room.remote_id != 0
+                && matches!(
+                    directory::roster_view(chat, Key::of(room)).state,
+                    RosterState::Missing | RosterState::Failed
+                )
+        })
+    }
+
+    /// 派发候选并登记已尝试键；返回成功排队的数量与是否遇到派发错误。
+    fn queue_groups(&mut self, chat: &mut Chat, candidates: Vec<(usize, Key)>) -> (usize, bool) {
         let mut queued = 0usize;
-        for index in candidates {
-            match directory::retry_members(chat, index, retry_failed) {
+        let mut failed = false;
+        for (index, key) in candidates {
+            self.attempted.insert(key);
+            match directory::retry_members(chat, index, true) {
                 Ok(true) => queued += 1,
                 Ok(false) => {}
                 Err(error) => {
                     self.notice = format!("群成员请求失败: {error}");
                     tracing::warn!(error = %error, "关系网群成员请求失败");
+                    failed = true;
                     break;
                 }
             }
         }
-        if queued > 0 {
+        (queued, failed)
+    }
+
+    /// 从目录 Roster 状态与房间列表收集进度；只读/演示同样基于当前缓存。
+    fn continue_loading(&mut self, chat: &mut Chat, account: usize) {
+        let progress = collect_progress(chat, account);
+        let slots = RELATION_MEMBER_LOAD_CONCURRENCY.saturating_sub(progress.loading_groups);
+        if slots == 0 {
+            return;
+        }
+        let candidates = self.unattempted_candidates(chat, account, slots);
+        let (queued, failed) = self.queue_groups(chat, candidates);
+        if queued > 0 && !failed {
             self.notice = format!("关系网已开始加载 {queued} 个群的成员列表");
-        } else if !self.state.load_all_active && self.notice.is_empty() {
+        } else if !failed && !self.state.load_all_active && self.notice.is_empty() {
             self.notice = "关系网没有需要加载的群成员列表".into();
         }
         self.refresh_progress(chat, account);
@@ -265,15 +304,18 @@ impl Relation {
         self.state.load_start_loaded_groups = self.progress.loaded_groups;
         self.state.load_last_rebuild_loaded_groups = self.progress.loaded_groups;
         self.notice.clear();
-        self.continue_loading(chat, account, true);
-        self.finish_if_idle(account);
+        // 显式加载全部开启新一轮：所有缺失与失败群各尝试一次，失败不自动无限重试。
+        self.attempted.clear();
+        self.continue_loading(chat, account);
+        self.finish_if_idle(chat, account);
     }
 
-    fn finish_if_idle(&mut self, account: usize) {
+    fn finish_if_idle(&mut self, chat: &Chat, account: usize) {
         let progress = self.progress;
         if self.state.load_all_active
             && progress.loading_groups == 0
             && progress.pending_groups == 0
+            && self.unattempted_candidates(chat, account, 1).is_empty()
         {
             self.state.load_all_active = false;
             let started = self.state.load_started_at.take();
@@ -319,37 +361,25 @@ impl Relation {
         let slots = RELATION_MEMBER_LOAD_CONCURRENCY
             .saturating_sub(progress.loading_groups)
             .min(limit);
-        let candidates: Vec<usize> = chat
-            .rooms
-            .iter()
-            .enumerate()
-            .filter(|(_, room)| {
-                room.account == account && room.group && room.remote_id != 0 && {
-                    let state = directory::roster_view(chat, Key::of(room)).state;
-                    state == RosterState::Missing || state == RosterState::Failed
-                }
-            })
-            .map(|(index, _)| index)
-            .take(slots)
-            .collect();
-        let mut queued = 0usize;
-        for index in candidates {
-            match directory::retry_members(chat, index, true) {
-                Ok(true) => queued += 1,
-                Ok(false) => {}
-                Err(error) => {
-                    self.notice = format!("群成员请求失败: {error}");
-                    tracing::warn!(error = %error, "关系网群成员请求失败");
-                    break;
-                }
-            }
-        }
-        if queued > 0 {
-            self.notice = format!("关系网已开始加载 {queued} 个群的成员列表");
-        } else if slots == 0 && progress.loading_groups >= RELATION_MEMBER_LOAD_CONCURRENCY {
-            self.notice = "当前加载请求已达并发上限，请稍后再试".into();
+        let mut candidates = if slots > 0 {
+            self.unattempted_candidates(chat, account, slots)
         } else {
-            self.notice = "关系网没有需要加载的群成员列表".into();
+            Vec::new()
+        };
+        if slots > 0 && candidates.is_empty() && self.has_loadable_groups(chat, account) {
+            // 本轮所有可加载群都已尝试：显式新批次开启新一轮，允许重试失败群。
+            self.attempted.clear();
+            candidates = self.unattempted_candidates(chat, account, slots);
+        }
+        let (queued, failed) = self.queue_groups(chat, candidates);
+        if queued > 0 && !failed {
+            self.notice = format!("关系网已开始加载 {queued} 个群的成员列表");
+        } else if !failed {
+            if slots == 0 && progress.loading_groups >= RELATION_MEMBER_LOAD_CONCURRENCY {
+                self.notice = "当前加载请求已达并发上限，请稍后再试".into();
+            } else {
+                self.notice = "关系网没有需要加载的群成员列表".into();
+            }
         }
         self.refresh_progress(chat, account);
     }
@@ -408,8 +438,8 @@ impl Relation {
             self.notice = "连接已断开，已停止加载群成员".into();
         }
         if self.state.load_all_active {
-            self.continue_loading(chat, account, false);
-            self.finish_if_idle(account);
+            self.continue_loading(chat, account);
+            self.finish_if_idle(chat, account);
         } else {
             self.refresh_progress(chat, account);
         }

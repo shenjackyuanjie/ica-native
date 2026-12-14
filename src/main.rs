@@ -92,6 +92,8 @@ fn egui_main() -> anyhow::Result<()> {
     // 获取一个 cfg 快照
     let config = config_store.snapshot();
     memory_probe::log("cfg:snapshot");
+    // 旧 egui 客户端没有显式 [screen] 时沿用原默认窗口与渲染设置。
+    let screen = config.screen.clone().unwrap_or_default();
 
     // 图标走「内嵌 PNG → RGBA8 → IconData」，egui 窗口图标只接受原始像素缓冲。
     let icon = {
@@ -107,7 +109,7 @@ fn egui_main() -> anyhow::Result<()> {
     };
     memory_probe::log("icon:loaded");
 
-    let renderer = match config.screen.renderer {
+    let renderer = match screen.renderer {
         RendererBackend::Glow => eframe::Renderer::Glow,
         RendererBackend::Wgpu => eframe::Renderer::Wgpu,
     };
@@ -115,7 +117,7 @@ fn egui_main() -> anyhow::Result<()> {
     // 低延迟预设（LOW_LATENCY）用于压小输入到显示的延迟。
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default().with_surface_config(
         eframe::egui_wgpu::SurfaceConfig {
-            present_mode: if config.screen.vsync {
+            present_mode: if screen.vsync {
                 eframe::wgpu::PresentMode::AutoVsync
             } else {
                 eframe::wgpu::PresentMode::AutoNoVsync
@@ -127,7 +129,7 @@ fn egui_main() -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup {
         // 显式选择图形 API，避免 WGPU 自动落回会触发闪屏的 OpenGL 路径。
-        setup.instance_descriptor.backends = match config.screen.wgpu_backend {
+        setup.instance_descriptor.backends = match screen.wgpu_backend {
             WgpuBackend::Dx12 => eframe::wgpu::Backends::DX12,
             WgpuBackend::Vulkan => eframe::wgpu::Backends::VULKAN,
             WgpuBackend::Metal => {
@@ -137,24 +139,24 @@ fn egui_main() -> anyhow::Result<()> {
         };
     }
     tracing::info!(
-        renderer = ?config.screen.renderer,
-        wgpu_backend = ?config.screen.wgpu_backend,
-        vsync = config.screen.vsync,
+        renderer = ?screen.renderer,
+        wgpu_backend = ?screen.wgpu_backend,
+        vsync = screen.vsync,
         "初始化渲染后端"
     );
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([config.screen.width, config.screen.height])
+            .with_inner_size([screen.width, screen.height])
             .with_drag_and_drop(true)
             .with_icon(icon),
         renderer,
         glow_options: eframe::egui_glow::GlowConfiguration {
-            vsync: config.screen.vsync,
+            vsync: screen.vsync,
             ..Default::default()
         },
         wgpu_options,
-        centered: config.screen.centered,
+        centered: screen.centered,
         ..Default::default()
     };
     memory_probe::log("egui:before_run_native");
