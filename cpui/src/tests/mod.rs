@@ -11,8 +11,19 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 #[test]
-fn launch_waits_for_confirmation_and_keeps_a_failed_path_for_retry() {
-    let app = crate::startup::launch(&[]).unwrap();
+fn default_connects_but_manual_selection_waits_and_preserves_a_failed_path_for_retry() {
+    use crate::startup::{Startup, launch};
+    let mut app = launch(&[]).unwrap();
+    // 不把默认路径传给 update；测试不得实际读取用户配置。
+    assert!(matches!(app.connect, Some(Startup::Pending(_))));
+    let offline = launch(&["--offline".into()]).unwrap();
+    assert!(
+        offline.connect.is_none()
+            && offline.chat.bridge.is_none()
+            && !offline.chat.rooms.is_empty()
+    );
+    assert!(launch(&["--offline".into(), "--bridge".into(), "custom.toml".into()]).is_err());
+    app.connect = Some(Startup::Welcome);
     let mut h = Harness::with(Setup::new().size(380, 480), app);
     assert!(h.app.chat.rooms.is_empty() && h.app.chat.bridge.is_none());
     assert!(h.click(Role::Button, "选择配置文件").file_dialog.is_some());

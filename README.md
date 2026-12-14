@@ -21,17 +21,19 @@ icalingua but native
 
 ## 启动
 
-在仓库根目录执行 `cargo run --release` 仍启动原版 `ica-native`（egui）。要离线体验独立的 CPUI 客户端，请运行：
+在仓库根目录执行 `cargo run --release` 仍启动原版 `ica-native`（egui）。独立的 CPUI 客户端可这样启动：
 
 ```powershell
-cargo run --release -p ica-cpui -- --demo
+cargo run --release -p ica-cpui
+cargo run --release -p ica-cpui -- --config "D:\path\ica_native.toml"
+cargo run --release -p ica-cpui -- --offline
 ```
 
-双击 `ica-cpui` 或不带参数启动时，先进入连接页，不自动读取配置或联网。点「选择配置文件」（`Ctrl+O`）选择原版 TOML，核对文件名后点「确认连接」。文件读取或解析失败可以重试或重新选择；在没有可用账号和会话时，可停止连接并返回。
+`ica-cpui` 双击或无参数启动默认尝试连接。配置路径按 `--config <路径>`（兼容 `--bridge <路径>`）、非空环境变量 `ICA_NATIVE_CONFIG`、当前工作目录的 `ica_native.toml` 依次确定。只读选定的那一个文件；找不到或解析失败会显示重试和重新选择入口，不会静默改连其他配置。`Ctrl+O` 手选 TOML 后确认连接。尚无可用账号和会话时，可停止连接返回。
 
-也可点「离线体验」或使用 `--demo`。会话和消息都在内存中模拟，不读取 Bridge 配置，也不对外发送。可在会话顶栏选择「离线演示 → 模拟一条来信」。
+显式指定 `--offline`（兼容 `offline`、`--demo`）或在恢复页点「离线体验」才使用模拟会话，不读取 Bridge 配置，也不对外发送。可在会话顶栏选择「离线演示 → 模拟一条来信」。
 
-也可以从命令行直接连接，传入 `--bridge <路径>`：`cargo run --release -p ica-cpui -- --bridge "<路径>"`。将 `<路径>` 换成原版 TOML 配置文件的路径。CPUI 只读加载顶层 `lang`、`[[bridges]]` 和 `[custom_chat]` 中的分组选项，不写回原配置，并尝试连接所有启用的 Bridge。
+CPUI 只读加载顶层 `lang`、`[[bridges]]` 和 `[custom_chat]` 中的分组选项，不写回原配置，并尝试连接所有启用的 Bridge。
 
 Bridge 地址须包含主机，支持 `http://`、`https://`、`ws://` 和 `wss://`。可直接沿用原版地址，CPUI 不改写协议、路径或查询参数。
 

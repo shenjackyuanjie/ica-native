@@ -1,4 +1,4 @@
-//! 启动时只做模式选择。文件选择不是连接授权；仅确认或显式 --bridge 后读取配置。
+//! 默认连接已有配置；显式离线不探测配置，手动选文件仍需确认。
 
 use std::{ffi::OsString, path::PathBuf};
 
@@ -15,12 +15,20 @@ pub enum Startup {
     Failed(PathBuf, &'static str),
 }
 
+fn default_config() -> PathBuf {
+    std::env::var_os("ICA_NATIVE_CONFIG")
+        .filter(|path| !path.is_empty())
+        .map_or_else(|| PathBuf::from("ica_native.toml"), PathBuf::from)
+}
+
 pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
     let start = match args {
-        [] => Startup::Welcome,
-        [mode] if mode == "--demo" => return Ok(demo()),
-        [mode, path] if mode == "--bridge" && !path.is_empty() => Startup::Pending(path.into()),
-        _ => anyhow::bail!("用法：ica-cpui [--demo | --bridge <配置文件路径>]"),
+        [] => Startup::Pending(default_config()),
+        [mode] if mode == "--offline" || mode == "offline" || mode == "--demo" => return Ok(demo()),
+        [mode, path] if (mode == "--bridge" || mode == "--config") && !path.is_empty() => {
+            Startup::Pending(path.into())
+        }
+        _ => anyhow::bail!("用法：ica-cpui [--offline | --config <路径> | --bridge <路径>]"),
     };
     Ok(App {
         chat: Chat::connecting(),
