@@ -26,6 +26,47 @@ fn message(id: u64) -> Message {
     }
 }
 
+/// 演示数据里的长历史会话带着可继续翻页的保留区；截短后消息更少，但仍能按页补历史。
+fn archive_chat() -> Chat {
+    let mut rooms = crate::demo::rooms();
+    let room = rooms
+        .iter_mut()
+        .find(|room| room.messages.len() >= 1000)
+        .expect("演示数据包含长历史会话");
+    let base = room.messages[0].id;
+    room.messages = (0..200).map(|index| message(base + index)).collect();
+    room.unread = 0;
+    room.activity_ms = 0;
+    room.read_through_ms = 0;
+    room.has_older = true;
+    let mut chat = Chat::connecting();
+    chat.rooms = rooms;
+    chat.selected = chat
+        .rooms
+        .iter()
+        .position(|room| room.messages.len() == 200)
+        .expect("截短的长历史会话仍在列表里");
+    chat
+}
+
+/// 顶部一条可见且唯一的正文，用来确认补页后视口仍停在原处。
+fn top_label(h: &Harness<Timeline>) -> (String, f32) {
+    let labels: Vec<_> = h
+        .all(Role::Label)
+        .into_iter()
+        .filter_map(|label| label.name().map(|name| (name.to_owned(), label.rect().y)))
+        .collect();
+    labels
+        .iter()
+        .filter(|(name, y)| {
+            (44.0..260.0).contains(y)
+                && labels.iter().filter(|(other, _)| other == name).count() == 1
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(name, y)| (name.clone(), *y))
+        .expect("顶部有可见且唯一的正文")
+}
+
 #[test]
 fn switching_rooms_keeps_the_reading_anchor_until_returning_to_latest() {
     let rooms = [1, 2].map(|id| Room {
@@ -443,4 +484,76 @@ fn unread_boundary_breaks_grouping_and_jump_keeps_unread() {
     assert!(h.find(Role::Button, "跳到首条未读").is_none());
     // 默认贴底没有被改变：最新一条仍在视口内。
     assert!(h.find(Role::Label, &message(4).text).is_some());
+}
+
+#[test]
+fn preloading_older_follows_the_saved_setting_on_a_manual_scroll_to_the_top() {
+    let mut h = Harness::with(Setup::new().size(460, 520), Timeline(archive_chat()));
+    h.settle();
+    let count = |h: &Harness<Timeline>| h.app.0.room().messages.len();
+    let start = count(&h);
+    // 首次进入停在底部，开关没开不会自己翻历史。
+    assert!(h.find(Role::Button, "加载更早消息").is_none());
+
+    // 关闭时滚到顶部只有按钮。
+    h.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
+    h.settle();
+    assert_eq!(count(&h), start);
+    assert!(h.find(Role::Button, "加载更早消息").is_some());
+    h.click(Role::Button, "加载更早消息");
+    h.settle();
+    let after_button = count(&h);
+    assert!(after_button > start);
+
+    // 回到底部再回到顶部，记住补页前停在的那一行。
+    h.scroll_at((240.0, 260.0), 0.0, 2_000_000.0);
+    h.settle();
+    h.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
+    h.settle();
+    let (anchor, at) = top_label(&h);
+
+    // 已保存的开关打开后，用户向上滚到顶部自动补一页，并停在原来的行上。
+    h.scroll_at((240.0, 260.0), 0.0, 400.0);
+    h.settle();
+    h.app.0.preferences.reading.preload_older = true;
+    h.frame();
+    assert_eq!(count(&h), after_button);
+    h.scroll_at((240.0, 260.0), 0.0, -400.0);
+    h.settle();
+    let after_preload = count(&h);
+    assert!(after_preload > after_button);
+    let restored = h.get(Role::Label, &anchor).rect().y;
+    assert!((restored - at).abs() <= 1.0, "补页后应停在原来的消息上");
+
+    // 同一次滚动手势只补一页；布局变化也不会自己再翻历史。
+    h.settle();
+    assert_eq!(count(&h), after_preload);
+    h.app.0.room_mut().messages[0].text = "brief\n".repeat(60);
+    h.settle();
+    assert_eq!(count(&h), after_preload);
+}
+
+#[test]
+fn preloading_older_yields_to_programmatic_jumps_and_seeks() {
+    let mut chat = archive_chat();
+    chat.preferences.reading.preload_older = true;
+    let mut h = Harness::with(Setup::new().size(460, 520), Timeline(chat));
+    h.settle();
+    let count = |h: &Harness<Timeline>| h.app.0.room().messages.len();
+    let start = count(&h);
+
+    // 程序跳到最早已加载的消息：列表停在顶部也不补页。
+    let (room, first) = (h.app.0.room().id, h.app.0.room().messages[0].id);
+    h.app.0.history.jump_to_message(room, first);
+    h.settle();
+    assert_eq!(count(&h), start);
+
+    // 定位任务没结束时，用户滚到顶部也不补页，把加载让给逐页查找。
+    h.scroll_at((240.0, 260.0), 0.0, 2_000_000.0);
+    h.settle();
+    let index = h.app.0.selected;
+    crate::lookup::jump_remote(&mut h.app.0, index, "missing".into());
+    h.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
+    h.settle();
+    assert_eq!(count(&h), start);
 }

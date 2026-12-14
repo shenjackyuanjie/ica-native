@@ -7,8 +7,90 @@ mod tests;
 
 use crate::chat_groups::{ChatGroup, ChatGroups};
 use crate::model::Room;
+use crate::preferences::Reading;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use storage::Store;
+
+/// 只去旧版群名里的 <$%& + 1-4 个 U+0000..U+01FF + > 表情代码。
+/// 真实 emoji、普通文字与源数据保持不动，显示层裁剪不影响检索与协议字段。
+pub fn clean_group_name(name: &str) -> Cow<'_, str> {
+    if !name.contains('<') {
+        return Cow::Borrowed(name);
+    }
+    let mut cleaned = String::with_capacity(name.len());
+    let mut index = 0;
+    while index < name.len() {
+        if name.as_bytes()[index] == b'<'
+            && let Some(end) = legacy_emote_end(name, index)
+        {
+            index = end;
+            continue;
+        }
+        let ch = name[index..].chars().next().expect("索引落在字符边界");
+        cleaned.push(ch);
+        index += ch.len_utf8();
+    }
+    if cleaned.len() == name.len() {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(cleaned)
+    }
+}
+
+/// 与 Electron removeGroupNameEmotes 的 /<[$%&][\u0000-\u01ff]{1,4}>/g 等价。
+fn legacy_emote_end(name: &str, start: usize) -> Option<usize> {
+    let mut chars = name[start + 1..].char_indices();
+    match chars.next() {
+        Some((_, '$' | '%' | '&')) => {}
+        _ => return None,
+    }
+    let mut count = 0;
+    for (offset, ch) in chars {
+        if ch == '>' {
+            return (1..=4).contains(&count).then_some(start + offset + 2);
+        }
+        if u32::from(ch) > 0x01FF {
+            return None;
+        }
+        count += 1;
+        if count > 4 {
+            return None;
+        }
+    }
+    None
+}
+
+/// 列表、窗口标题与右键菜单共用的显示名；原名仍保留在 Room 上。
+/// 只处理群名，私聊昵称可能恰好含尖括号，不能当旧表情代码裁剪；裁空时回退原名。
+pub fn room_name<'a>(room: &'a Room, clean: bool) -> Cow<'a, str> {
+    if !clean || !room.group {
+        return Cow::Borrowed(&room.name);
+    }
+    match clean_group_name(&room.name) {
+        Cow::Borrowed(name) => Cow::Borrowed(name),
+        Cow::Owned(name) if name.is_empty() => Cow::Borrowed(&room.name),
+        Cow::Owned(name) => Cow::Owned(name),
+    }
+}
+
+/// 分组徽标与会话列表共用的计数规则：普通消息必须达到通知优先级，
+/// @我 与未被静音统计的 @全体 在分组计数里保留例外；免打扰硬限制只作用于提醒。
+pub fn counts_unread(room: &Room, reading: Reading) -> bool {
+    !room.hidden
+        && room.unread > 0
+        && (room.priority >= reading.notify_level
+            || room.at_me
+            || (room.at_all && !reading.mute_all))
+}
+
+/// 检索匹配显示名或原名，清理群名后仍可用原始表情代码命中；私聊只按原名匹配。
+pub fn matches_query(room: &Room, query: &str, clean: bool) -> bool {
+    query.is_empty()
+        || room.name.to_uppercase().contains(query)
+        || room.remote_id.to_string().contains(query)
+        || (clean && room.group && room_name(room, true).to_uppercase().contains(query))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Filter {
@@ -52,30 +134,14 @@ impl AccountGroups {
     }
 }
 
+#[derive(Default)]
 pub struct Groups {
     accounts: HashMap<usize, AccountGroups>,
     generation: u64,
-    pub notify_level: u8,
-    pub mute_all: bool,
     pub disable_chat_group: bool,
     pub disable_chat_group_dot: bool,
     pub count_messages: bool,
     pub hide_chat_group_sidebar: bool,
-}
-
-impl Default for Groups {
-    fn default() -> Self {
-        Self {
-            accounts: HashMap::new(),
-            generation: 0,
-            notify_level: 3,
-            mute_all: false,
-            disable_chat_group: false,
-            disable_chat_group_dot: false,
-            count_messages: false,
-            hide_chat_group_sidebar: false,
-        }
-    }
 }
 
 impl Groups {
@@ -145,38 +211,51 @@ impl Groups {
         rooms: &[Room],
         query: &str,
         unread_only: bool,
+        reading: Reading,
     ) -> Vec<usize> {
         let query = query.trim().to_uppercase();
         let filter = self.selected(account);
+        let clean = reading.clean_group_names;
         let mut visible: Vec<_> = rooms
             .iter()
             .enumerate()
             .filter(|(_, r)| {
                 (!unread_only || r.unread > 0)
                     && self.matches(account, filter, r)
-                    && (query.is_empty()
-                        || r.name.to_uppercase().contains(&query)
-                        || r.remote_id.to_string().contains(&query))
+                    && matches_query(r, &query, clean)
             })
             .map(|(i, _)| i)
             .collect();
-        // Bridge 和演示数据已有活跃顺序，同级保持原有次序。
-        visible.sort_by_key(|&i| (!rooms[i].pinned, std::cmp::Reverse(rooms[i].activity_ms)));
+        // 置顶始终在最前且仍按时间；只有非置顶组在开启后按通知级别排序。
+        visible.sort_by_key(|&i| {
+            let room = &rooms[i];
+            let priority = if reading.sort_priority && !room.pinned {
+                room.priority
+            } else {
+                0
+            };
+            (
+                !room.pinned,
+                std::cmp::Reverse(priority),
+                std::cmp::Reverse(room.activity_ms),
+            )
+        });
         visible
     }
 
-    pub fn unread(&self, account: usize, rooms: &[Room], filter: Filter) -> usize {
+    pub fn unread(
+        &self,
+        account: usize,
+        rooms: &[Room],
+        filter: Filter,
+        reading: Reading,
+    ) -> usize {
         if self.disable_chat_group_dot {
             return 0;
         }
         rooms
             .iter()
-            .filter(|r| {
-                !r.hidden
-                    && r.unread > 0
-                    && (r.priority >= self.notify_level || r.at_me || (r.at_all && !self.mute_all))
-                    && self.matches(account, filter, r)
-            })
+            .filter(|r| counts_unread(r, reading) && self.matches(account, filter, r))
             .fold(0usize, |total, r| {
                 total.saturating_add(if self.count_messages { r.unread } else { 1 })
             })

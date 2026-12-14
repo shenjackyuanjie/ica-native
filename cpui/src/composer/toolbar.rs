@@ -165,6 +165,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
     let online_uid = (chat.bridge.is_some())
         .then(|| chat.account_uid(account))
         .flatten();
+    // 本地贴图排序跟随阅读设置（含未保存的预览），与历史列表的展示偏好一致。
+    chat.favorites.stickers.newest_stickers = chat.preferences.reading().newest_stickers;
     let (closed, pending_cmd) = faces::show(
         ui,
         face_key,

@@ -168,6 +168,52 @@ fn search_does_not_follow_duplicate_message_ids_across_rooms_or_survive_redactio
 }
 
 #[test]
+fn global_search_shortcut_opens_the_global_tab_in_main_and_detached_windows() {
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "读书".into(),
+        remote_id: 1,
+        has_older: true,
+        ..Room::default()
+    }];
+    app.chat.selected = 0;
+    let mut h = Harness::with(Setup::new().size(1080, 700), app);
+    let opened = h.shortcut(Shortcut::command('f').shift());
+    assert_eq!(opened.open_windows.len(), 1);
+    let tools = opened.open_windows[0].0;
+    assert_eq!(h.app.chat.room().lookup.tab, super::Tab::Global);
+    h.ctx.set_windows(tools, &[cpui::Window::MAIN, tools]);
+    h.settle();
+    h.get(Role::TextInput, "全局检索关键词");
+
+    // Ctrl+F 仍是当前会话内的即时检索，不打开检索窗口。
+    h.ctx
+        .set_windows(cpui::Window::MAIN, &[cpui::Window::MAIN, tools]);
+    h.settle();
+    let inline = h.shortcut(Shortcut::command('f'));
+    assert!(inline.open_windows.is_empty());
+    assert!(h.app.chat.room().lookup.open);
+    h.click(Role::Button, "关闭搜索");
+    h.settle();
+
+    // 独立聊天窗口与主窗共用同一份检索窗口。
+    h.secondary_click(Role::Button, "读书");
+    let detached = h.click(Role::MenuItem, "在独立窗口打开").open_windows[0].0;
+    h.ctx
+        .set_windows(detached, &[cpui::Window::MAIN, detached, tools]);
+    h.settle();
+    let again = h.shortcut(Shortcut::command('f').shift());
+    assert!(
+        again
+            .open_windows
+            .iter()
+            .any(|(window, _)| *window == tools)
+    );
+    assert_eq!(h.app.chat.room().lookup.tab, super::Tab::Global);
+}
+
+#[test]
 fn roam_and_batch_dispatch_commands_stop_and_respect_account_isolation() {
     let (bridge, mut cmds) = Bridge::simulated(2);
     let mut chat = Chat::new(Some(bridge));

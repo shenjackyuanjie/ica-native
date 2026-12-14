@@ -137,7 +137,12 @@ impl Transfers {
 }
 
 pub fn default_download_dir(chat: &Chat) -> PathBuf {
-    let custom = chat.preferences.download_dir.trim();
+    resolve_download_dir(&chat.preferences.download_dir)
+}
+
+/// 下载目录优先级：自定义目录、环境变量、系统下载目录。
+pub fn resolve_download_dir(download_dir: &str) -> PathBuf {
+    let custom = download_dir.trim();
     if !custom.is_empty() {
         return PathBuf::from(custom);
     }

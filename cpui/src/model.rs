@@ -447,7 +447,7 @@ impl Chat {
                 crate::media::Request {
                     message: message_id,
                     index,
-                    quality: if self.preferences.reading().original_images {
+                    quality: if self.preferences.committed_reading().original_images {
                         crate::media::Quality::Original
                     } else {
                         crate::media::Quality::Preview

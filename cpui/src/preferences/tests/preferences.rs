@@ -1,5 +1,5 @@
 use super::{Alerts, SendKey, Settings, storage};
-use cpui::{Key, Shortcut};
+use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
 use std::{fs, path::PathBuf};
 
@@ -160,6 +160,99 @@ fn language_override_survives_restart_and_can_follow_the_bridge_config_again() {
 }
 
 #[test]
+fn download_folder_applies_only_after_done_and_survives_restart() {
+    let dir = isolated_dir("downloads");
+    let target = dir.join("保存位置");
+    fs::create_dir(&target).unwrap();
+    let start = || {
+        let mut app = App::default();
+        storage::bind(&mut app.chat, Some(dir.clone()), false);
+        Harness::with(Setup::new().size(920, 1200), app)
+    };
+    // 用铺满窗口的偏好独立窗口，消息页末的下载目录整块可见。
+    let open = |h: &mut Harness<App>| {
+        h.shortcut(Shortcut::command(','));
+        h.settle();
+        let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
+        let both = [Window::MAIN, pop];
+        h.ctx.set_windows(Window::MAIN, &both);
+        h.settle();
+        h.ctx.set_windows(pop, &both);
+        h.settle();
+        h.click(Role::RadioButton, "消息");
+        h.settle();
+    };
+    // 只走系统文件夹选择器：把宿主的返回值当作对话框结果交回。
+    let pick = |h: &mut Harness<App>, folder: &std::path::Path| {
+        let (id, _) = h
+            .click(Role::Button, "选择文件夹…")
+            .file_dialog
+            .expect("应打开系统文件夹选择器");
+        h.ctx.input.file_dialog = Some((id, vec![folder.to_path_buf()]));
+        h.settle();
+    };
+
+    let mut h = start();
+    open(&mut h);
+    pick(&mut h, &target);
+    // 点完成之前草稿里有值，但下载仍用生效目录。
+    assert!(h.app.chat.preferences.download_dir.is_empty());
+    assert_ne!(crate::transfers::default_download_dir(&h.app.chat), target);
+    h.click(Role::Button, "完成");
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+    h.settle();
+    assert_eq!(
+        h.app.chat.preferences.download_dir,
+        target.display().to_string()
+    );
+    assert_eq!(crate::transfers::default_download_dir(&h.app.chat), target);
+
+    // 重启后仍是用户选的目录；还原默认则回落到系统默认目录。
+    let mut restarted = start();
+    assert_eq!(
+        restarted.app.chat.preferences.download_dir,
+        target.display().to_string()
+    );
+    open(&mut restarted);
+    restarted.click(Role::Button, "还原默认");
+    restarted.click(Role::Button, "完成");
+    restarted.settle();
+    assert!(restarted.app.chat.preferences.download_dir.is_empty());
+    assert_ne!(
+        crate::transfers::default_download_dir(&restarted.app.chat),
+        target
+    );
+    assert!(start().app.chat.preferences.download_dir.is_empty());
+    fs::remove_file(dir.join("demo.json")).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn overlong_download_folder_is_refused_without_writing_an_unreadable_file() {
+    let dir = isolated_dir("downloads-long");
+    let start = || {
+        let mut app = App::default();
+        storage::bind(&mut app.chat, Some(dir.clone()), false);
+        Harness::with(Setup::new().size(920, 680), app)
+    };
+    let mut h = start();
+    h.app.chat.preferences.download_dir = format!("D:\\{}", "长".repeat(8_000));
+    h.frame();
+    let path = dir.join("demo.json");
+    assert!(
+        !path.exists(),
+        "超过上限的偏好不能落盘，否则下次启动会当作损坏文件"
+    );
+    // 换回正常路径后保存照常工作，下次启动能读到。
+    h.app.chat.preferences.download_dir = "D:\\下载".into();
+    h.frame();
+    assert!(fs::read(&path).unwrap().len() <= 16_384);
+    assert_eq!(start().app.chat.preferences.download_dir, "D:\\下载");
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(&dir).unwrap();
+}
+
+#[test]
 fn corrupt_file_survives_edits_and_reset() {
     let dir = isolated_dir("damaged");
     let path = dir.join("demo.json");
@@ -185,11 +278,81 @@ fn direct_alerts_respect_muting_and_overnight_quiet_hours() {
         quiet_nights: true,
         ..Settings::default()
     };
-    assert!(prefs.allows_alert(false, false, 8));
-    assert!(!prefs.allows_alert(true, false, 8));
-    assert!(!prefs.allows_alert(false, true, 8));
-    assert!(!prefs.allows_alert(false, false, 22));
-    assert!(!prefs.allows_alert(false, false, 7));
+    let private = Room {
+        priority: 3,
+        ..Room::default()
+    };
+    let group = Room {
+        group: true,
+        priority: 3,
+        ..Room::default()
+    };
+    let muted = Room {
+        muted: true,
+        priority: 3,
+        ..Room::default()
+    };
+    let below = Room {
+        priority: 2,
+        muted: true,
+        ..Room::default()
+    };
+    assert!(prefs.allows_alert(&private, 8));
+    assert!(!prefs.allows_alert(&group, 8));
+    assert!(!prefs.allows_alert(&muted, 8));
+    assert!(!prefs.allows_alert(&below, 8));
+    assert!(!prefs.allows_alert(&private, 22));
+    assert!(!prefs.allows_alert(&private, 7));
+}
+
+#[test]
+fn notify_level_gates_alerts_without_overriding_muting() {
+    let prefs = Settings {
+        alerts: Alerts::All,
+        ..Settings::default()
+    };
+    let normal = Room {
+        priority: 3,
+        ..Room::default()
+    };
+    let important = Room {
+        priority: 4,
+        ..Room::default()
+    };
+    let mentioned = Room {
+        priority: 3,
+        at_me: true,
+        ..Room::default()
+    };
+    assert!(prefs.allows_alert(&normal, 12));
+    assert!(prefs.allows_alert(&important, 12));
+
+    let raised = Settings {
+        reading: super::Reading {
+            notify_level: 4,
+            ..super::Reading::default()
+        },
+        ..prefs
+    };
+    assert!(!raised.allows_alert(&normal, 12));
+    assert!(raised.allows_alert(&important, 12));
+    // @ 只给分组计数例外，不影响提醒，也不穿透优先级门槛。
+    assert!(!raised.allows_alert(&mentioned, 12));
+}
+
+#[test]
+fn notify_level_is_clamped_when_settings_are_read() {
+    // 读到越界值时按最近档位收口。
+    let mut chat = Chat::default();
+    chat.preferences.reading.notify_level = 9;
+    assert_eq!(Settings::current(&chat).reading.notify_level, 5);
+
+    // 写回时也收口：手工编辑的越界值不能留在生效设置里。
+    let mut target = Chat::default();
+    let mut settings = Settings::current(&chat);
+    settings.reading.notify_level = 9;
+    settings.apply(&mut target);
+    assert_eq!(target.preferences.reading.notify_level, 5);
 }
 
 #[test]
@@ -483,4 +646,143 @@ fn classic_transcript_aligns_both_senders_and_keeps_the_second_message_actionabl
     h.settle();
     h.click(Role::MenuItem, "回复");
     assert_eq!(h.app.chat.room().reply.as_ref().unwrap().id, 2);
+}
+
+#[test]
+fn popped_preferences_keep_the_page_draft_and_preview_and_save_from_the_window() {
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "演示".into(),
+        ..Room::default()
+    }];
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    h.click(Role::RadioButton, "外观");
+    h.click(Role::RadioButton, "紧凑");
+    h.settle();
+    h.click(Role::Switch, "紧凑、纯文本和 QQ 2008 显示小头像");
+    h.click(Role::RadioButton, "常用");
+    h.click(Role::RadioButton, "110%");
+    h.click(Role::RadioButton, "外观");
+    assert!(h.ctx.zoom() > 1.0);
+    let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
+    assert_eq!(pop, crate::preferences::window());
+
+    // 独立窗口已开时，再从主窗打开偏好只聚焦它，不叠加第二份模态。
+    let both = [Window::MAIN, pop];
+    h.ctx.set_windows(Window::MAIN, &both);
+    h.settle();
+    let raise = h.shortcut(Shortcut::command(','));
+    assert_eq!(raise.open_windows[0].0, pop);
+    assert!(h.find(Role::Button, "恢复默认").is_none());
+
+    // 窗口带着当前页、所有编辑和实时预览。
+    h.ctx.set_windows(pop, &both);
+    h.settle();
+    h.get(Role::Button, "完成");
+    h.get(Role::RadioButton, "紧凑");
+    h.get(Role::Label, "消息预览");
+    // 打开后仍能在独立窗口里继续编辑，保存时一起提交。
+    h.click(Role::RadioButton, "深色");
+    assert!(h.click(Role::Button, "完成").close_window);
+    assert!(h.app.chat.preferences.reading().density.compact());
+    assert!(h.app.chat.preferences.reading().compact_avatars);
+    assert_eq!(h.app.chat.preferences.display.dark, Some(true));
+    assert!(h.app.chat.preferences.editor.is_none());
+
+    // 保存后从主窗重新打开，读到的就是刚提交的设置。
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+    h.settle();
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    h.get(Role::RadioButton, "常用");
+    h.click(Role::Button, "取消");
+}
+
+#[test]
+fn closing_the_popped_preferences_reverts_cancel_escape_and_title_bar_edits() {
+    for close in ["取消", "Esc", "标题栏"] {
+        let mut app = App::default();
+        app.chat.rooms = vec![Room {
+            id: 1,
+            name: "演示".into(),
+            ..Room::default()
+        }];
+        let mut h = Harness::with(Setup::new().size(920, 680), app);
+        h.shortcut(Shortcut::command(','));
+        h.settle();
+        h.click(Role::RadioButton, "110%");
+        let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
+        let both = [Window::MAIN, pop];
+        // 宿主建好窗口后，主窗收起模态，再由独立窗口接管。
+        h.ctx.set_windows(Window::MAIN, &both);
+        h.settle();
+        h.ctx.set_windows(pop, &both);
+        h.settle();
+        h.click(Role::RadioButton, "外观");
+        h.click(Role::RadioButton, "深色");
+        h.click(Role::RadioButton, "紧凑");
+        h.settle();
+        assert!(h.ctx.theme().is_dark());
+        assert_eq!(h.ctx.zoom(), 1.1);
+
+        match close {
+            "取消" => assert!(h.click(Role::Button, "取消").close_window),
+            "Esc" => assert!(h.key(Key::Escape).close_window),
+            _ => assert!(cpui::App::close_requested(&mut h.app, pop)),
+        }
+        h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+        h.settle();
+        assert!(!h.ctx.theme().is_dark());
+        assert_eq!(h.ctx.zoom(), 1.0);
+        assert!(!h.app.chat.preferences.reading().density.compact());
+        assert!(h.app.chat.preferences.editor.is_none());
+        // 关掉偏好只回滚草稿，主窗和托盘状态都不受影响。
+        h.get(Role::Button, "偏好设置");
+        assert!(!h.output().quit);
+    }
+}
+
+#[test]
+fn popped_preferences_return_to_the_modal_when_their_window_is_missing() {
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "演示".into(),
+        ..Room::default()
+    }];
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    h.click(Role::RadioButton, "110%");
+    // 宿主没能建成独立窗口：模态和草稿都留在原处，仍可正常取消。
+    h.click(Role::Button, "在独立窗口中打开");
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+    h.settle();
+    h.get(Role::Button, "恢复默认");
+    assert_eq!(h.ctx.zoom(), 1.1);
+    h.click(Role::Button, "取消");
+    assert_eq!(h.ctx.zoom(), 1.0);
+
+    // 独立窗口在没有经过标题栏关闭时消失：回到模态并保留未保存的编辑。
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    h.click(Role::RadioButton, "110%");
+    let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
+    let both = [Window::MAIN, pop];
+    h.ctx.set_windows(Window::MAIN, &both);
+    h.settle();
+    h.ctx.set_windows(pop, &both);
+    h.settle();
+    h.click(Role::RadioButton, "外观");
+    h.click(Role::RadioButton, "深色");
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+    h.settle();
+    h.get(Role::Button, "恢复默认");
+    assert_eq!(h.ctx.zoom(), 1.1);
+    h.click(Role::Button, "取消");
+    assert_eq!(h.ctx.zoom(), 1.0);
+    assert!(h.app.chat.preferences.editor.is_none());
 }

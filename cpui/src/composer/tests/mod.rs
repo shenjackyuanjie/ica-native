@@ -284,3 +284,118 @@ fn sticker_hub_and_file_attachment_respect_categories_and_upload_bounds() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn outgoing_spacing_fills_cjk_latin_gaps_and_leaves_addressing_untouched() {
+    let mentions = [Mention {
+        user_id: 7,
+        text: "@张三abc".into(),
+    }];
+    let message = Message {
+        text: "提醒@张三abc看https://example.org/v2的第3版[Face: 14]".into(),
+        mentions: mentions.to_vec(),
+        ..Default::default()
+    };
+    // 关闭时正文逐字不变，草稿也不参与转换。
+    assert_eq!(spacing::outgoing(message.clone(), false).text, message.text);
+    let sent = spacing::outgoing(message, true).text;
+    // 中文也是合法 URL 字符：紧跟链接的中文留在链接里，宁可少插空格也不破坏链接。
+    assert_eq!(
+        sent,
+        "提醒@张三abc 看 https://example.org/v2的第3版[Face: 14]"
+    );
+    // @ 可见文本内的中英文不被拆开，重复发送也不会再插一遍空格。
+    assert_eq!(spacing::spaced(&sent, &mentions).as_ref(), sent.as_str());
+    // 含中文路径的链接整段保留：显示端按 ASCII 分段会截断，发送端不能跟着丢。
+    let unicode = Message {
+        text: "看这个https://example.com/中文A好".into(),
+        ..Default::default()
+    };
+    // 中文路径整段保留，紧贴链接的中文也留在链接里。
+    assert_eq!(
+        spacing::outgoing(unicode, true).text,
+        "看这个 https://example.com/中文A好"
+    );
+    // 链接后已有间隔时，正文仍按中英文规则补空格。
+    let trailing = Message {
+        text: "看这个https://example.com/中文A 好".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        spacing::outgoing(trailing, true).text,
+        "看这个 https://example.com/中文A 好"
+    );
+}
+
+#[test]
+fn local_sticker_picker_sorts_newest_first_only_when_enabled() {
+    let at = |seconds: u64| {
+        let base = std::time::SystemTime::UNIX_EPOCH;
+        Some(base + std::time::Duration::from_secs(seconds))
+    };
+    let sticker = |rel: &str, category: &str, modified| stickers::LocalSticker {
+        rel_path: rel.into(),
+        category: category.into(),
+        name: rel.into(),
+        full_path: rel.into(),
+        sha256: String::new(),
+        modified,
+        thumb: None,
+    };
+    let mut hub = stickers::StickerHub::default();
+    hub.selected_category = "常用".into();
+    hub.locals = vec![
+        sticker("常用/a.png", "常用", at(30)),
+        sticker("常用/b.png", "常用", at(10)),
+        sticker("常用/c.png", "常用", at(20)),
+        sticker("常用/d.png", "常用", at(30)),
+        sticker("其他/e.png", "其他", at(40)),
+    ];
+    let names = |newest_first| {
+        hub.picker_items(newest_first)
+            .into_iter()
+            .map(|item| item.name)
+            .collect::<Vec<_>>()
+    };
+    // 旧行为按路径排列；开启后按修改时间倒序，同一时间仍按路径稳定排列。
+    assert_eq!(
+        names(false),
+        ["常用/a.png", "常用/b.png", "常用/c.png", "常用/d.png"]
+    );
+    assert_eq!(
+        names(true),
+        ["常用/a.png", "常用/d.png", "常用/c.png", "常用/b.png"]
+    );
+}
+
+#[test]
+fn pangu_send_spaces_new_messages_but_leaves_edit_resend_alone() {
+    let mut h = editor();
+    // 开关是行为型设置：只有已提交的偏好才会影响发送。
+    h.app.chat.preferences.reading.pangu_send = true;
+    h.type_text("看https://example.org/v2的第3版");
+    h.key(Key::Enter);
+    let sent = h.app.chat.room().messages.last().unwrap().text.clone();
+    assert_eq!(sent, "看 https://example.org/v2的第3版");
+    // 编辑重发按原消息正文提交，不再补空格。
+    h.app.chat.room_mut().messages.push(Message {
+        id: 9,
+        mine: true,
+        author: "我".into(),
+        text: "第3版".into(),
+        ..Default::default()
+    });
+    h.frame();
+    h.key(Key::Up);
+    assert_eq!(h.app.chat.room().draft.text, "第3版");
+    h.key(Key::Enter);
+    let edited = &h
+        .app
+        .chat
+        .room()
+        .messages
+        .iter()
+        .find(|message| message.id == 9)
+        .unwrap();
+    assert_eq!(edited.text, "第3版");
+}

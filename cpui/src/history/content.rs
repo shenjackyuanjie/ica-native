@@ -2,7 +2,7 @@
 
 use crate::{face_data, ica::types::message::Mention};
 use linkify::{LinkFinder, LinkKind};
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 pub enum Part<'a> {
     Text(&'a str),
@@ -54,12 +54,21 @@ fn is_ans(c: char) -> bool {
 
 /// 在中文与英文/数字之间自动补空格（G07 Pangu 排版）。
 pub fn pangu(text: &str) -> Cow<'_, str> {
+    pangu_skipping(text, &[])
+}
+
+/// 同上，但 keep 覆盖的字节区间内部不插空格。
+///
+/// 发送端用它保住协议寻址：@ 可见文本、表情标记与链接内部原样保留，
+/// 只在区间边界上按中英文规则补空格。
+pub fn pangu_skipping<'a>(text: &'a str, keep: &[Range<usize>]) -> Cow<'a, str> {
     let mut out = String::new();
     let mut prev: Option<char> = None;
     let mut changed = false;
     for (i, ch) in text.char_indices() {
         if let Some(p) = prev
             && ((is_cjk(p) && is_ans(ch)) || (is_ans(p) && is_cjk(ch)))
+            && !keep.iter().any(|r| r.start < i && i < r.end)
         {
             if !changed {
                 out.push_str(&text[..i]);
@@ -123,31 +132,38 @@ fn marker<'a>(tail: &'a str, mentions: &[Mention]) -> Option<(Part<'a>, usize)> 
 }
 
 // 沿用原版 ASCII 分段策略，避免把中文标点和紧邻 URL 的正文拼进目标。
-fn links<'a>(parts: &mut Vec<Part<'a>>, text: &'a str) {
-    let mut cursor = 0;
-    if text.contains('.') || text.contains("://") {
-        let mut finder = LinkFinder::new();
-        finder.kinds(&[LinkKind::Url]).url_must_have_scheme(false);
-        let mut offset = 0;
-        for run in text.split_inclusive(|c: char| !c.is_ascii()) {
-            let ascii = run.trim_end_matches(|c: char| !c.is_ascii());
-            if ascii.contains('.') || ascii.contains("://") {
-                for link in finder.links(ascii) {
-                    let first = offset + link.start();
-                    let last = offset + link.end();
-                    let label = &text[first..last];
-                    if target(label).is_none() {
-                        continue;
-                    }
-                    if first > cursor {
-                        parts.push(Part::Text(&text[cursor..first]));
-                    }
-                    parts.push(Part::Link(label));
-                    cursor = last;
+pub fn link_spans(text: &str) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    if !(text.contains('.') || text.contains("://")) {
+        return spans;
+    }
+    let mut finder = LinkFinder::new();
+    finder.kinds(&[LinkKind::Url]).url_must_have_scheme(false);
+    let mut offset = 0;
+    for run in text.split_inclusive(|c: char| !c.is_ascii()) {
+        let ascii = run.trim_end_matches(|c: char| !c.is_ascii());
+        if ascii.contains('.') || ascii.contains("://") {
+            for link in finder.links(ascii) {
+                let first = offset + link.start();
+                let last = offset + link.end();
+                if target(&text[first..last]).is_some() {
+                    spans.push(first..last);
                 }
             }
-            offset += run.len();
         }
+        offset += run.len();
+    }
+    spans
+}
+
+fn links<'a>(parts: &mut Vec<Part<'a>>, text: &'a str) {
+    let mut cursor = 0;
+    for span in link_spans(text) {
+        if span.start > cursor {
+            parts.push(Part::Text(&text[cursor..span.start]));
+        }
+        parts.push(Part::Link(&text[span.start..span.end]));
+        cursor = span.end;
     }
     if cursor < text.len() {
         parts.push(Part::Text(&text[cursor..]));

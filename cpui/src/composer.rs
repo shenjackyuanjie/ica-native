@@ -7,6 +7,7 @@ use crate::ica::types::message::Mention;
 pub use faces::Favorites;
 pub use mentions::mention;
 mod preview;
+mod spacing;
 #[cfg(test)]
 #[path = "composer/tests/mod.rs"]
 mod tests;
@@ -259,7 +260,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         return;
     }
     let mode = chat.send_key;
-    let auto_detect_type = chat.preferences.auto_detect_file_type;
+    let auto_detect_type = !chat.preferences.committed_reading().disable_type_detection;
+    // 发送取已保存设置：未保存的偏好草稿不能改变已发出的正文格式。
+    let pangu_send = chat.preferences.committed_reading().pangu_send;
     let mut focus = std::mem::take(crate::windows::focus(chat, ui.window()));
     let room = &mut chat.rooms[index];
     let mut send = !room.draft.picking && keyboard(ui, room, mode);
@@ -337,7 +340,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         if room.draft.editing.is_some() {
             crate::message_ops::submit_edit(ui, chat, index);
         } else {
-            let message = room.draft.message();
+            let message = spacing::outgoing(room.draft.message(), pangu_send);
             let accepted = chat.send_at(index, message);
             let draft = &mut chat.rooms[index].draft;
             draft.retry = !accepted;

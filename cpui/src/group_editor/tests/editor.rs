@@ -1,5 +1,6 @@
 use super::*;
 use crate::App;
+use crate::preferences::Reading;
 use cpui::Shortcut;
 use cpui_test::{Harness, Role, Setup};
 
@@ -54,7 +55,10 @@ fn editing_preserves_unloaded_members_and_follows_selection_on_reorder() {
     let groups = &chat.groups;
     assert_eq!(groups.selected(1), Filter::Custom(1));
     assert_eq!(groups.custom(1)[1].rooms, [-9, -6]);
-    assert_eq!(groups.visible(1, &chat.rooms, "", false), [1, 2]);
+    assert_eq!(
+        groups.visible(1, &chat.rooms, "", false, Reading::default()),
+        [1, 2]
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use super::{Alerts, Chat, DIALOG, Density, Display, Font, Language, SendKey, Settings, Zoom};
 use crate::shell::AvatarShape;
-use cpui::{IconName, Shortcut, Ui};
+use cpui::{FileDialog, IconName, Key, Options, Shortcut, Ui, Window};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -10,18 +10,84 @@ enum Page {
     Chat,
 }
 
+/// 下载目录只用窗口选择器写入，结果按固定 key 取回。
+const DOWNLOAD_DIR: &str = "preferences-download-dir";
+
+/// 偏好在独立窗口里的身份：同名窗口反复打开只会聚焦已开的那份。
+pub fn window() -> Window {
+    Window::named(DIALOG)
+}
+
+fn options(ui: &Ui<'_>) -> Options {
+    let tr = crate::i18n::text(ui);
+    Options::new(tr.preferences_title)
+        .size(520, 720)
+        .min_size(380, 480)
+        .locale(ui.locale())
+}
+
+/// 独立窗口已开时只聚焦它，否则在主窗打开模态，避免同时出现两份草稿。
+pub fn open(ui: &mut Ui<'_>) {
+    if ui.is_window_open(window()) {
+        ui.open_window(window(), options(ui));
+    } else {
+        ui.open_dialog(DIALOG);
+    }
+}
+
 #[derive(Default)]
 pub struct Editor {
     page: Page,
     pub draft: Settings,
     connected: bool,
+    /// 已请求独立窗口；窗口出现后由它接管草稿。
+    pub popped: bool,
+}
+
+/// 页面底部的提交方式，模态与独立窗口各自收尾。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Keep,
+    Save,
+    Cancel,
+}
+
+/// 保存草稿到当前模式，并结束编辑。
+pub fn commit(ui: &mut Ui<'_>, chat: &mut Chat, settings: Settings) {
+    settings.apply(chat);
+    settings.display.apply(ui);
+    chat.preferences.store.save(ui, settings);
+    chat.preferences.editor = None;
+}
+
+/// 放弃草稿：恢复已保存的外观，不再保留任何编辑。
+pub fn rollback(ui: &mut Ui<'_>, chat: &mut Chat) {
+    Settings::current(chat).display.apply(ui);
+    chat.preferences.editor = None;
+}
+
+/// 落定页面选择；返回是否已结束编辑。
+fn settle(ui: &mut Ui<'_>, chat: &mut Chat, choice: Choice) -> bool {
+    match choice {
+        Choice::Save => {
+            if let Some(settings) = chat.preferences.editor.as_ref().map(|e| e.draft.clone()) {
+                commit(ui, chat, settings);
+            }
+            true
+        }
+        Choice::Cancel => {
+            rollback(ui, chat);
+            true
+        }
+        Choice::Keep => false,
+    }
 }
 
 /// 对话框放在侧栏之外，缩放预览跨过窄屏断点后仍可操作。
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let tr = crate::i18n::text(ui);
     if ui.shortcut_pressed(Shortcut::command(',')) {
-        ui.open_dialog(DIALOG);
+        open(ui);
     }
     let current = Settings::current(chat);
     if ui.is_dialog_open(DIALOG) && chat.preferences.editor.is_none() {
@@ -31,42 +97,128 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             ..Editor::default()
         });
     }
-    let Some(editor) = &mut chat.preferences.editor else {
-        return;
+    // 已请求独立窗口：窗口出现后由它接管并收起模态；还没建成或被系统销毁时
+    // 保留（必要时重开）模态，草稿不会卡在只有窗口才能显示的状态。
+    if chat
+        .preferences
+        .editor
+        .as_ref()
+        .is_some_and(|editor| editor.popped)
+    {
+        if ui.is_window_open(window()) {
+            ui.close_dialog(DIALOG);
+            return;
+        }
+        if !ui.is_dialog_open(DIALOG) {
+            ui.open_dialog(DIALOG);
+        }
+    }
+    let (before, choice) = {
+        let Some(editor) = &mut chat.preferences.editor else {
+            return;
+        };
+        let before = editor.draft.display;
+        let choice = ui
+            .dialog(DIALOG)
+            .title(tr.preferences_title)
+            .children(|ui| {
+                let height = (ui.window_size().1 - 132.0).clamp(218.0, 742.0);
+                editor.show(ui, chat.preferences.store.warning, height, false)
+            })
+            .unwrap_or(Choice::Keep);
+        (before, choice)
     };
-    let before = editor.draft.display;
-    let save = ui
-        .dialog(DIALOG)
-        .title(tr.preferences_title)
-        .children(|ui| editor.show(ui, chat.preferences.store.warning));
-    if save == Some(true) {
-        let settings = editor.draft;
-        settings.apply(chat);
-        settings.display.apply(ui);
-        chat.preferences.store.save(ui, settings);
-        chat.preferences.editor = None;
+    if settle(ui, chat, choice) {
         ui.close_dialog(DIALOG);
     } else if !ui.is_dialog_open(DIALOG) {
-        current.display.apply(ui);
-        chat.preferences.editor = None;
-    } else if before != editor.draft.display {
+        rollback(ui, chat);
+    } else if let Some(editor) = &mut chat.preferences.editor
+        && before != editor.draft.display
+    {
+        editor.draft.display.apply(ui);
+    }
+}
+
+/// 独立窗口铺满偏好页面；Esc 与标题栏关闭都回滚同一份草稿。
+pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let tr = crate::i18n::text(ui);
+    if chat
+        .preferences
+        .editor
+        .as_ref()
+        .is_none_or(|editor| !editor.popped)
+    {
+        ui.close_window();
+        return;
+    }
+    if ui.key_pressed(Key::Escape) {
+        rollback(ui, chat);
+        ui.close_window();
+        return;
+    }
+    ui.set_title(tr.preferences_title);
+    let before = chat
+        .preferences
+        .editor
+        .as_ref()
+        .map(|editor| editor.draft.display);
+    let t = ui.theme();
+    let height = (ui.window_size().1 - 28.0).max(218.0);
+    let choice = ui
+        .column()
+        .fill()
+        .bg(t.background)
+        .px(16)
+        .py(14)
+        .children(|ui| {
+            let warning = chat.preferences.store.warning;
+            let editor = chat.preferences.editor.as_mut().expect("刚检查过偏好草稿");
+            editor.show(ui, warning, height, true)
+        });
+    if settle(ui, chat, choice) {
+        ui.close_window();
+    } else if let (Some(before), Some(editor)) = (before, &mut chat.preferences.editor)
+        && before != editor.draft.display
+    {
         editor.draft.display.apply(ui);
     }
 }
 
 impl Editor {
-    fn show(&mut self, ui: &mut Ui<'_>, warning: Option<&str>) -> bool {
+    fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        warning: Option<&str>,
+        height: f32,
+        popped: bool,
+    ) -> Choice {
         let tr = crate::i18n::text(ui);
-        let height = (ui.window_size().1 - 132.0).clamp(218.0, 742.0);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
-            ui.segmented(&mut self.page)
-                .w_fill()
-                .aria_label(tr.preferences_categories)
-                .children(|g| {
-                    g.item(Page::General, tr.preferences_page_general);
-                    g.item(Page::Display, tr.preferences_page_display);
-                    g.item(Page::Chat, tr.messages);
-                });
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.segmented(&mut self.page)
+                    .w_fill()
+                    .aria_label(tr.preferences_categories)
+                    .children(|g| {
+                        g.item(Page::General, tr.preferences_page_general);
+                        g.item(Page::Display, tr.preferences_page_display);
+                        g.item(Page::Chat, tr.messages);
+                    });
+                // 进入独立窗口后由窗口自身承担编辑，不再重复提供入口。
+                if !popped
+                    && ui
+                        .button(tr.preferences_popout)
+                        .ghost()
+                        .icon(IconName::ExternalLink)
+                        .icon_only()
+                        .tooltip(tr.preferences_popout)
+                        .clicked()
+                {
+                    // 先保留模态；窗口确认存在后由 show 收起，建窗失败仍可继续编辑。
+                    self.popped = true;
+                    let options = options(ui);
+                    ui.open_window(window(), options);
+                }
+            });
             if let Some(warning) = warning {
                 ui.text(warning).text_sm();
             }
@@ -101,9 +253,12 @@ impl Editor {
                 }
                 ui.spacer();
                 if ui.button(tr.preferences_cancel).ghost().clicked() {
-                    ui.close_dialog(DIALOG);
+                    return Choice::Cancel;
                 }
-                ui.button(tr.preferences_done).primary().clicked()
+                if ui.button(tr.preferences_done).primary().clicked() {
+                    return Choice::Save;
+                }
+                Choice::Keep
             })
         })
     }
@@ -188,6 +343,25 @@ impl Editor {
                 }
             }
         }
+        // 会话列表与托盘的新选项放在页面末尾，既有控件的位置保持不变。
+        Self::toggle(
+            ui,
+            &mut s.reading.show_unread_badge,
+            tr.preferences_show_unread_badge,
+            None,
+        );
+        Self::toggle(
+            ui,
+            &mut s.reading.sort_priority,
+            tr.preferences_sort_priority,
+            None,
+        );
+        Self::toggle(
+            ui,
+            &mut s.reading.clean_group_names,
+            tr.preferences_clean_group_names,
+            None,
+        );
     }
 
     fn theme(ui: &mut Ui<'_>, d: &mut Display) {
@@ -472,6 +646,19 @@ impl Editor {
             s.reading.disable_links = !links;
         }
         ui.switch(&mut s.reading.pangu_spacing, tr.preferences_pangu);
+        Self::toggle(
+            ui,
+            &mut s.reading.pangu_send,
+            tr.preferences_pangu_send,
+            Some(tr.preferences_pangu_send_hint),
+        );
+        let mut detect = !s.reading.disable_type_detection;
+        if ui
+            .switch(&mut detect, tr.preferences_type_detection)
+            .changed()
+        {
+            s.reading.disable_type_detection = !detect;
+        }
         ui.text(tr.preferences_alerts).font_medium();
         ui.segmented(&mut s.alerts)
             .w_fill()
@@ -485,6 +672,23 @@ impl Editor {
             ui.switch(&mut s.quiet_nights, tr.preferences_quiet_nights);
             ui.text(tr.preferences_quiet_nights_hint).muted().text_sm();
         }
+        // 手改配置可能落在范围外：渲染前归一，下拉不会出现空选。
+        s.reading.notify_level = s.reading.notify_level.clamp(1, 5);
+        ui.row().w_fill().items_center().gap(12).children(|ui| {
+            ui.text(tr.preferences_notify_level).font_medium().w_fill();
+            ui.select(
+                &mut s.reading.notify_level,
+                &[(1, "1"), (2, "2"), (3, "3"), (4, "4"), (5, "5")],
+            )
+            .w(72)
+            .aria_label(tr.preferences_notify_level);
+        });
+        ui.text(tr.preferences_notify_level_hint).muted().text_sm();
+        let mut count_all = !s.reading.mute_all;
+        if ui.switch(&mut count_all, tr.preferences_mute_all).changed() {
+            s.reading.mute_all = !count_all;
+        }
+        ui.text(tr.preferences_mute_all_hint).muted().text_sm();
         let mut automatic = !s.reading.manual_images;
         if ui
             .switch(&mut automatic, tr.preferences_auto_images)
@@ -507,6 +711,52 @@ impl Editor {
         let mut gestures = !s.reading.disable_gestures;
         if ui.switch(&mut gestures, tr.preferences_gestures).changed() {
             s.reading.disable_gestures = !gestures;
+        }
+        Self::toggle(
+            ui,
+            &mut s.reading.newest_stickers,
+            tr.preferences_newest_stickers,
+            None,
+        );
+        Self::toggle(
+            ui,
+            &mut s.reading.preload_older,
+            tr.preferences_preload_older,
+            None,
+        );
+        let border = ui.theme().border;
+        ui.row().w_fill().h(1).bg(border);
+        ui.text(tr.preferences_download_dir).font_semibold();
+        // 只展示生效目录，不给手填入口：路径由窗口选择器写入，点完成才落盘。
+        ui.text(
+            crate::transfers::resolve_download_dir(&s.download_dir)
+                .display()
+                .to_string(),
+        )
+        .muted()
+        .text_sm()
+        .truncate();
+        ui.text(tr.preferences_download_dir_hint).muted().text_sm();
+        let mut pick = false;
+        ui.row().w_fill().gap(8).items_center().children(|ui| {
+            pick = ui.button(tr.preferences_download_dir_choose).clicked();
+            if !s.download_dir.trim().is_empty()
+                && ui
+                    .button(tr.preferences_download_dir_restore)
+                    .ghost()
+                    .clicked()
+            {
+                s.download_dir.clear();
+            }
+        });
+        if let Some([folder]) = ui.file_dialog_result(DOWNLOAD_DIR) {
+            s.download_dir = folder.display().to_string();
+        }
+        if pick {
+            ui.show_file_dialog(
+                DOWNLOAD_DIR,
+                FileDialog::open_folder().title(tr.preferences_download_dir_choose),
+            );
         }
     }
 }

@@ -52,6 +52,11 @@ impl Lookup {
         self.loaded = None;
     }
 
+    /// 批量或连续定位还在推进时，历史列表不再自行补页，避免两边争用同一次加载。
+    pub fn seeking(&self) -> bool {
+        self.seek.is_some()
+    }
+
     fn refresh(&mut self, messages: &[Message], changed: bool) {
         if !changed && self.loaded == Some(messages.len()) {
             return;
@@ -276,7 +281,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
     let Some(index) = windows::index(chat, ui.window()) else {
         return false;
     };
-    if ui.shortcut_pressed(Shortcut::command('f')) {
+    // Ctrl+Shift+F 直接打开全局检索窗口；Ctrl+F 仍只在本会话内即时检索。
+    if ui.shortcut_pressed(Shortcut::command('f').shift()) {
+        open_tools(ui, chat, index, Tab::Global);
+    } else if ui.shortcut_pressed(Shortcut::command('f')) {
         open(chat, index);
     }
     if ui.shortcut_pressed(Shortcut::command('h').shift()) {

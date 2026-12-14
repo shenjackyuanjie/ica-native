@@ -54,6 +54,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
         let mut edit = None;
         let mut toggle = None;
         let groups = chat.groups.custom(account);
+        // 徽标是计数行为：跟随已保存的提醒门槛，不随未保存的草稿跳动。
+        let reading = chat.preferences.committed_reading();
         let unit = if chat.groups.count_messages {
             tr.unread_suffix
         } else {
@@ -71,7 +73,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
                     Filter::Private => (tr.rail_private, IconName::User),
                     Filter::Custom(i) => (groups[i].name.as_str(), IconName::Folder),
                 };
-                let unread = chat.groups.unread(account, &chat.rooms, filter);
+                let unread = chat.groups.unread(account, &chat.rooms, filter, reading);
                 let button = ui.key((account, index, label, chat.room().id), |ui| {
                     item(ui, label, icon, selected == filter, unread, unit)
                 });

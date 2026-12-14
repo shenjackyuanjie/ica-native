@@ -6,8 +6,8 @@ pub use body::launch as launch_browser;
 mod card;
 mod content;
 mod media;
-// 会话列表的单行摘要与正文共用同一套 @ 标记解析。
-pub use content::readable;
+// 会话列表的单行摘要与正文共用同一套 @ 标记解析；发送端复用同一套链接与排版判定。
+pub use content::{pangu_skipping, readable};
 #[cfg(test)]
 #[path = "history/tests/history.rs"]
 mod tests;
@@ -38,6 +38,8 @@ struct Position {
     // 进入会话时的未读边界。只用于显示分隔线和用户主动跳转，不参与已读上报。
     unread: Option<UnreadBoundary>,
     opened: bool,
+    // 上一帧列表的滚动偏移；只有它本帧变小才算用户把历史向上滚了一次。
+    offset: Option<f32>,
 }
 
 enum Jump {
@@ -184,6 +186,31 @@ impl Position {
         ui.window_focused() && room.unread > 0 && !room.manual_unread
     }
 
+    /// 用户把列表滚到接近顶部时补一页旧消息。
+    ///
+    /// 只认落在列表上的向上滚动；进入会话、布局变更和程序跳转都不会自己翻历史。
+    /// 失败后没有新滚动就不再重试，仍可由用户点按按钮重来。
+    fn preload(&mut self, ui: &Ui<'_>, list: &Response, room: &Room, enabled: bool) -> bool {
+        // 离顶部还有一屏的零头就开始补，滚动手感不中断。
+        const MARGIN: f32 = 240.0;
+        let Some(metrics) = ui.scroll_metrics(list) else {
+            self.offset = None;
+            return false;
+        };
+        let moved_up = self
+            .offset
+            .replace(metrics.offset)
+            .is_some_and(|previous| metrics.offset < previous);
+        enabled
+            && moved_up
+            && ui.input().scroll < 0.0
+            && metrics.max_offset() > 0.0
+            && metrics.offset <= MARGIN
+            && room.has_older
+            && !room.loading
+            && !room.lookup.seeking()
+    }
+
     fn highlight(&mut self, ui: &mut Ui<'_>) -> Option<u64> {
         if let Some(Jump::Message(id)) = self.jump {
             self.highlight = Some((id, ui.elapsed() + Duration::from_millis(1600)));
@@ -299,13 +326,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     };
     let room = &mut chat.rooms[room_index];
     let reading = chat.preferences.reading();
+    // 自动补历史只认已保存的偏好，避免独立窗口里未保存的勾选就发起网络请求。
+    let preload_older = chat.preferences.committed_reading().preload_older;
     let colors = chat.preferences.colors(ui.theme());
     let mut load = false;
     let mut mark_read = false;
     let mut command = None;
     let mut requests = media::Requests::default();
     // 默认自动补图；偏好要求手动时只保留占位按钮，等用户点按。
-    let auto_images = !reading.manual_images;
+    // 自动补图会发出不可撤销的远程请求：只看已保存的偏好，草稿不生效。
+    let auto_images = !chat.preferences.committed_reading().manual_images;
     ui.key(("messages", room.id), |ui| {
         ui.column().fill().children(|ui| {
             if room.messages.is_empty() {
@@ -427,7 +457,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         });
                 });
 
+            let jumping = pos.jump.is_some();
             mark_read = pos.after_layout(ui, &list, room);
+            if !jumping && !load && pos.preload(ui, &list, room, preload_older) {
+                load = true;
+            }
             chat.viewer.finish_list(ui, &list);
         });
     });

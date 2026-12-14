@@ -121,7 +121,7 @@ pub fn auto_ready(pic: &Picture) -> bool {
 /// 否则取 720 预览；表情和 GIF 由加载器统一改成原图。名额已满、来源失效或账号
 /// 不匹配时静默跳过，等这些槽位下次绘制再试，不占用提示条。
 pub fn auto_load(chat: &mut Chat, room_index: usize, slots: &[(u64, usize)]) {
-    let quality = if chat.preferences.reading().original_images {
+    let quality = if chat.preferences.committed_reading().original_images {
         Quality::Original
     } else {
         Quality::Preview

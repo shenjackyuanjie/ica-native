@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::model::Chat;
+use crate::preferences::Reading;
 use serde_json::{Value, json};
 use std::sync::mpsc as signal;
 
@@ -136,17 +137,30 @@ fn queued_groups_bind_to_confirmed_account_not_a_same_numbered_room() {
     assert!(f.chat.groups.custom(1).is_empty());
     let groups = &mut f.chat.groups;
     assert!(groups.select(2, Filter::Custom(0)));
-    assert_eq!(groups.visible(2, &f.chat.rooms, "", false), [1]);
+    assert_eq!(
+        groups.visible(2, &f.chat.rooms, "", false, Reading::default()),
+        [1]
+    );
     let mut mention = wire("提醒", 1);
     mention["senderId"] = json!(9);
     mention["at"] = json!(true);
     f.emit(2, "addMessage", json!([{"roomId":-7,"message":mention}]));
-    assert_eq!(f.chat.groups.unread(2, &f.chat.rooms, Filter::Custom(0)), 1);
+    assert_eq!(
+        f.chat
+            .groups
+            .unread(2, &f.chat.rooms, Filter::Custom(0), Reading::default()),
+        1
+    );
     f.emit(2, "syncRead", json!([-7]));
     mention["_id"] = json!("普通");
     mention["at"] = json!(false);
     f.emit(2, "addMessage", json!([{"roomId":-7,"message":mention}]));
-    assert_eq!(f.chat.groups.unread(2, &f.chat.rooms, Filter::Custom(0)), 0);
+    assert_eq!(
+        f.chat
+            .groups
+            .unread(2, &f.chat.rooms, Filter::Custom(0), Reading::default()),
+        0
+    );
     f.emit(2, "onlineData", json!([{"uin":3,"online":true}]));
     f.emit(2, "setAllChatGroups", snapshot);
     assert!(f.chat.groups.custom(2).is_empty());
@@ -321,7 +335,10 @@ fn first_message_keeps_its_room_and_unread_across_out_of_order_updates() {
         "unreadCount":n,"utime":1_700_000_000_000_i64+n*1000,"lastMessage":{}})
     };
     f.emit(2, "addMessage", arrival("首条", 1));
-    let first = f.chat.groups.visible(2, &f.chat.rooms, "", false)[0];
+    let first = f
+        .chat
+        .groups
+        .visible(2, &f.chat.rooms, "", false, Reading::default())[0];
     let id = f.chat.rooms[first].id;
     assert_eq!(f.chat.rooms[first].remote_id, -9);
     f.chat.rooms[first].draft.text = "留给新群".into();
