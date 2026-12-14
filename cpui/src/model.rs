@@ -1,7 +1,9 @@
 //! 两种数据来源共享的会话状态；演示数据从不写进连接模式。
 
 use crate::ica::{IcaCommand, types::message::Mention};
-use crate::{bridge::Bridge, composer, demo, history::History, shell::Shell};
+use crate::{
+    app::demo, bridge::Bridge, chat::composer, chat::history::History, chat::shell::Shell,
+};
 use chrono::Local;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -68,7 +70,7 @@ pub struct Message {
     pub role: String,
     pub title: String,
     pub mentions: Vec<Mention>,
-    pub forward: Option<crate::forward::Card>,
+    pub forward: Option<crate::chat::forward::Card>,
     pub hidden: bool,
     pub downloads: Vec<crate::ica::types::files::MessageFile>,
     pub raw_msg: Option<serde_json::Value>,
@@ -149,8 +151,8 @@ pub struct Room {
     pub reply: Option<Message>,
     pub has_older: bool,
     pub loading: bool,
-    pub lookup: crate::lookup::Lookup,
-    pub selection: crate::message_ops::Selection,
+    pub lookup: crate::chat::lookup::Lookup,
+    pub selection: crate::chat::message_ops::Selection,
 }
 
 impl Room {
@@ -186,24 +188,24 @@ pub struct Chat {
     pub history: History,
     pub thumbnails: crate::media::Thumbnails,
     pub shell: Shell,
-    pub viewer: crate::viewer::Viewer,
-    pub windows: crate::windows::Windows,
+    pub viewer: crate::media::viewer::Viewer,
+    pub windows: crate::app::windows::Windows,
     pub preferences: crate::preferences::Preferences,
     pub favorites: composer::Favorites,
-    pub drafts: crate::composer::drafts::Drafts,
+    pub drafts: crate::chat::composer::drafts::Drafts,
     pub directory: crate::directory::Directory,
-    pub forward: crate::forward::Forward,
-    pub gallery: crate::gallery::Gallery,
-    pub resources: crate::resources::Resources,
-    pub transfers: crate::transfers::Transfers,
-    pub voice: crate::voice::Voice,
-    pub desktop: crate::desktop::Desktop,
-    pub auto_sign: crate::auto_sign::AutoSign,
-    pub relation: crate::relation::Relation,
-    pub groups: crate::groups::Groups,
-    pub group_editor: crate::group_editor::GroupEditor,
+    pub forward: crate::chat::forward::Forward,
+    pub gallery: crate::media::gallery::Gallery,
+    pub resources: crate::features::resources::Resources,
+    pub transfers: crate::media::transfers::Transfers,
+    pub voice: crate::media::voice::Voice,
+    pub desktop: crate::app::desktop::Desktop,
+    pub auto_sign: crate::features::auto_sign::AutoSign,
+    pub relation: crate::features::relation::Relation,
+    pub groups: crate::chat::groups::Groups,
+    pub group_editor: crate::chat::group_editor::GroupEditor,
     /// 本地历史库：只读离线历史（A07）或 Bridge 事件镜像（G14），默认未启用。
-    pub storage: crate::storage::Storage,
+    pub storage: crate::app::storage::Storage,
     pub bridge: Option<Bridge>,
 }
 
@@ -248,7 +250,7 @@ impl Chat {
             chat.bridge = Some(connection);
         } else {
             chat.rooms = demo::rooms();
-            chat.groups = crate::groups::Groups::demo(&chat.rooms);
+            chat.groups = crate::chat::groups::Groups::demo(&chat.rooms);
             chat.status = "离线演示".into();
         }
         chat
@@ -302,12 +304,12 @@ impl Chat {
             match update {
                 Update::Event(account, event) => {
                     crate::directory::event(self, account, &event);
-                    crate::shell::event(self, account, &event);
-                    crate::forward::event(self, account, &event);
+                    crate::chat::shell::event(self, account, &event);
+                    crate::chat::forward::event(self, account, &event);
                 }
                 Update::Reset(account, removed) => {
-                    crate::auto_sign::reset(self, account);
-                    crate::relation::reset(self, account);
+                    crate::features::auto_sign::reset(self, account);
+                    crate::features::relation::reset(self, account);
                     self.directory.reset(account);
                     self.forward.disconnect(account);
                     self.gallery.reset(account, removed);
@@ -315,8 +317,8 @@ impl Chat {
                     self.transfers.reset(account, removed);
                     self.voice.reset(account, removed);
                     self.desktop.reset(account, removed);
-                    crate::lookup::on_reset(self, account, removed);
-                    crate::message_ops::on_reset(self, account, removed);
+                    crate::chat::lookup::on_reset(self, account, removed);
+                    crate::chat::message_ops::on_reset(self, account, removed);
                     if removed {
                         self.favorites.remove_account(account);
                     }
@@ -329,19 +331,19 @@ impl Chat {
             }
         }
         for (uin, event) in raw_events {
-            crate::message_ops::on_event(self, uin, &event);
-            crate::lookup::on_event(self, uin, &event);
-            crate::gallery::on_event(self, uin, &event);
-            crate::resources::on_event(self, uin, &event);
-            crate::transfers::on_event(self, uin, &event);
-            crate::voice::on_event(self, uin, &event);
-            crate::desktop::on_event(self, uin, &event);
-            crate::composer::stickers::on_event(self, uin, &event);
+            crate::chat::message_ops::on_event(self, uin, &event);
+            crate::chat::lookup::on_event(self, uin, &event);
+            crate::media::gallery::on_event(self, uin, &event);
+            crate::features::resources::on_event(self, uin, &event);
+            crate::media::transfers::on_event(self, uin, &event);
+            crate::media::voice::on_event(self, uin, &event);
+            crate::app::desktop::on_event(self, uin, &event);
+            crate::chat::composer::stickers::on_event(self, uin, &event);
             // 本地历史库镜像（G14）：只写已确认账号自己的库，失败写状态栏。
-            crate::storage::on_event(self, uin, &event);
+            crate::app::storage::on_event(self, uin, &event);
         }
         // 房间与分组是快照式状态，事件分发完成后按指纹增量落盘。
-        crate::storage::sync(self);
+        crate::app::storage::sync(self);
     }
 
     pub fn room(&self) -> &Room {
@@ -360,11 +362,11 @@ impl Chat {
         if changed {
             // 切走前先把原会话未落盘的草稿写完，切到新会话再读回它的落盘草稿。
             let previous = self.selected;
-            crate::composer::drafts::flush_room(self, previous);
+            crate::chat::composer::drafts::flush_room(self, previous);
         }
         self.selected = index;
         if changed {
-            crate::composer::drafts::open(self, index);
+            crate::chat::composer::drafts::open(self, index);
             // 只在进入会话时记录未读边界；不读取或修改未读计数。
             // 先记录再清手动未读，避免把“标为未读”误当成真实未读边界。
             self.history.begin_room(&self.rooms[index]);
@@ -375,7 +377,7 @@ impl Chat {
         self.fetch(index, false);
         // 选中即已读：边界已在上面记录，这里只把本地与远端未读推进到当前消息。
         if self.preferences.committed_reading().select_marks_read {
-            let _ = crate::shell::mark_read(self, index);
+            let _ = crate::chat::shell::mark_read(self, index);
         }
     }
 
@@ -485,7 +487,7 @@ impl Chat {
         if !self.is_live() {
             // 无桥接时只有只读历史库会真的取页；离线演示在这里是空操作。
             if self.is_read_only() {
-                crate::storage::fetch_local(self, index, older);
+                crate::app::storage::fetch_local(self, index, older);
             }
             return;
         }
@@ -518,7 +520,7 @@ impl Chat {
             self.fetch(index, true);
         } else if read_only {
             // 只读历史库：上面已检查过 loading 与 has_older，交给分页器按游标往前读。
-            crate::storage::fetch_local(self, index, true);
+            crate::app::storage::fetch_local(self, index, true);
         } else {
             demo::load_older(room);
         }

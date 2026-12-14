@@ -75,7 +75,7 @@ impl Panel {
         room_name: String,
     ) {
         ui.flow().w_fill().gap(5).items_center().children(|ui| {
-            crate::shell::room_avatar(ui, chat, &chat.rooms[index], 28.0);
+            crate::chat::shell::room_avatar(ui, chat, &chat.rooms[index], 28.0);
             ui.text(format!("群号 {}", key.remote.unsigned_abs()))
                 .selectable()
                 .text_sm();
@@ -108,7 +108,9 @@ impl Panel {
                     key.remote.unsigned_abs()
                 ))
                 .map_err(|_| "群管理地址无效")
-                .and_then(|url| crate::history::launch_browser(&url).map_err(|_| "无法启动浏览器"));
+                .and_then(|url| {
+                    crate::chat::history::launch_browser(&url).map_err(|_| "无法启动浏览器")
+                });
                 match opened {
                     Ok(()) => {
                         ui.toast("已在浏览器打开群管理页面，登录后可继续操作")
@@ -248,7 +250,7 @@ impl Panel {
                         m.id
                     );
                     ui.row().fill().items_center().gap(4).children(|ui| {
-                        crate::shell::contact_avatar(
+                        crate::chat::shell::contact_avatar(
                             ui,
                             chat,
                             key.account,
@@ -375,7 +377,7 @@ impl Panel {
 
 fn friend_header(ui: &mut Ui<'_>, chat: &Chat, key: Key, index: usize, friend_name: &str) {
     ui.row().gap(10).items_center().children(|ui| {
-        crate::shell::room_avatar(ui, chat, &chat.rooms[index], 48.0);
+        crate::chat::shell::room_avatar(ui, chat, &chat.rooms[index], 48.0);
         ui.column().w_fill().gap(2).children(|ui| {
             ui.text(friend_name).font_semibold().selectable();
             ui.text(format!("QQ 号 {}", key.remote))

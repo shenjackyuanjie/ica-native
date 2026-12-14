@@ -39,14 +39,14 @@ fn gif_delays_are_bounded_and_playback_wraps_on_frame_boundaries() {
 fn excessive_frame_count_keeps_only_the_static_preview() {
     let bytes = gif(MAX_FRAMES + 1);
     assert!(Clip::decode(&bytes).is_none());
-    assert!(crate::viewer::decode(&bytes).is_some());
+    assert!(crate::media::viewer::decode(&bytes).is_some());
 }
 
 #[test]
 fn viewer_can_pause_and_resume_a_synthetic_gif() {
     use crate::{
+        media::viewer::{Origin, Viewer},
         model::{Message, Picture},
-        viewer::{Origin, Viewer},
     };
     use cpui_test::{Harness, Role};
     struct Preview {
@@ -58,7 +58,10 @@ fn viewer_can_pause_and_resume_a_synthetic_gif() {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             if !self.open {
                 // 无窗口测试默认禁用动效，显式选择普通动效主题。
-                ui.set_themes(crate::shell::theme(false), crate::shell::theme(true));
+                ui.set_themes(
+                    crate::chat::shell::theme(false),
+                    crate::chat::shell::theme(true),
+                );
                 self.viewer.open(
                     ui,
                     Origin {
@@ -68,7 +71,7 @@ fn viewer_can_pause_and_resume_a_synthetic_gif() {
                     },
                     &self.message,
                     0,
-                    crate::viewer::room_pictures(std::slice::from_ref(&self.message)),
+                    crate::media::viewer::room_pictures(std::slice::from_ref(&self.message)),
                 );
                 self.open = true;
             } else {
@@ -102,13 +105,13 @@ fn viewer_can_pause_and_resume_a_synthetic_gif() {
 #[test]
 fn bundled_animated_face_png_decodes_but_static_face_stays_still() {
     // 仓库自带的表情资源是动画 PNG：按多帧解码，沿用的仍是 GIF 那套帧数与像素上限。
-    let animated = crate::composer::faces::asset(114).expect("114 有表情资源");
+    let animated = crate::chat::composer::faces::asset(114).expect("114 有表情资源");
     let clip = Clip::decode(&animated).expect("114 是动画 PNG");
     assert!(clip.frames.len() > 1);
     let (_, delay) = clip.sample(Duration::ZERO);
     assert!(delay > Duration::ZERO);
     // 358 的资源只有一帧：不进入动图缓存，由调用方回退静态大图。
-    let still = crate::composer::faces::asset(358).expect("358 有表情资源");
+    let still = crate::chat::composer::faces::asset(358).expect("358 有表情资源");
     assert!(Clip::decode(&still).is_none());
 }
 
@@ -122,13 +125,16 @@ fn shared_motion_cache_decodes_bundled_face_for_lightweight_renderers() {
     impl cpui::App for Face {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             // 无窗口测试默认禁用动效，显式选择普通动效主题。
-            ui.set_themes(crate::shell::theme(false), crate::shell::theme(true));
+            ui.set_themes(
+                crate::chat::shell::theme(false),
+                crate::chat::shell::theme(true),
+            );
             if crate::media::motion::shared_frame(ui, &self.bytes).is_some() {
                 self.frames += 1;
             }
         }
     }
-    let bytes = crate::composer::faces::asset(114).expect("114 有表情资源");
+    let bytes = crate::chat::composer::faces::asset(114).expect("114 有表情资源");
     let mut h = Harness::new(Face { bytes, frames: 0 });
     let start = std::time::Instant::now();
     while h.app.frames == 0 && start.elapsed() < Duration::from_secs(3) {

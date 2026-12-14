@@ -808,7 +808,7 @@ fn apply(ui: &mut Ui<'_>, chat: &mut Chat, key: Key, frame: Frame) {
             name: Some(name),
             fid: Some(fid),
         };
-        crate::transfers::start_download(ui, chat, index, &file, None, false);
+        crate::media::transfers::start_download(ui, chat, index, &file, None, false);
     }
     if chat.directory.extras.pending_upload == Some(key) {
         apply_upload(ui, chat, key);
@@ -889,8 +889,8 @@ fn apply_upload(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
             let Some(path) = paths.first() else {
                 return;
             };
-            match crate::transfers::storage::source(path).and_then(|(n, sz)| {
-                crate::transfers::storage::load(path, sz).map(|d| (n.to_owned(), d))
+            match crate::media::transfers::storage::source(path).and_then(|(n, sz)| {
+                crate::media::transfers::storage::load(path, sz).map(|d| (n.to_owned(), d))
             }) {
                 Ok((name, data)) => {
                     let parent_id = chat

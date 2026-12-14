@@ -2,12 +2,16 @@
 //! 一个图片槽，不依赖当前窗口。
 
 pub mod avatars;
+pub mod gallery;
 pub mod motion;
 mod nt;
 #[cfg(test)]
 mod tests;
 mod thumbnails;
+pub mod transfers;
+pub mod viewer;
 pub mod visual;
+pub mod voice;
 
 use crate::ica::BridgeHandle;
 use crate::model::{Picture, Room};

@@ -51,7 +51,7 @@ fn consecutive_sends_survive_foreign_echo_failure_and_disconnect_without_replayi
         text: "第一份".into(),
         ..Default::default()
     }));
-    let photo = Picture::local(include_bytes!("../../demo/city.png").as_slice());
+    let photo = Picture::local(include_bytes!("../../app/demo/city.png").as_slice());
     assert!(chat.send(Message {
         text: "第二份".into(),
         images: vec![photo.clone(), photo],
@@ -176,7 +176,7 @@ fn own_echo(id: &str, content: &str, images: usize) -> Value {
 fn plain_text_echo_still_settles_and_image_copies_do_not_block_it() {
     // 命令通道必须活到测试结束，否则提交会按「连接已关闭」失败。
     let (mut chat, _commands) = connected();
-    let photo = Picture::local(include_bytes!("../../demo/city.png").as_slice());
+    let photo = Picture::local(include_bytes!("../../app/demo/city.png").as_slice());
     // 图片配额被旧副本占满后，纯文本仍能提交，不会被图片副本堵死。
     for _ in 0..64 {
         assert!(chat.send(Message {
@@ -206,8 +206,8 @@ fn plain_text_echo_still_settles_and_image_copies_do_not_block_it() {
 #[test]
 fn image_echo_binds_candidate_and_settles_only_on_identical_original_bytes() {
     let (mut chat, mut commands) = connected();
-    let city = Picture::local(include_bytes!("../../demo/city.png").as_slice());
-    let lake = Picture::local(include_bytes!("../../demo/lake.png").as_slice());
+    let city = Picture::local(include_bytes!("../../app/demo/city.png").as_slice());
+    let lake = Picture::local(include_bytes!("../../app/demo/lake.png").as_slice());
     assert!(chat.send(Message {
         text: "看图".into(),
         images: vec![city],
@@ -256,7 +256,7 @@ fn image_echo_binds_candidate_and_settles_only_on_identical_original_bytes() {
     pending.verify(room);
     assert_eq!(pending.entries.len(), 2);
     // 原图就绪后逐张比对：字节一致才核销，不一致的保留候选交给人工。
-    let city: Arc<[u8]> = Arc::from(include_bytes!("../../demo/city.png").as_slice());
+    let city: Arc<[u8]> = Arc::from(include_bytes!("../../app/demo/city.png").as_slice());
     for message in &mut room.messages {
         match message.remote_id.as_str() {
             // 第二份副本是 lake.png，这里回 city.png 的字节制造不一致。
@@ -272,8 +272,8 @@ fn image_echo_binds_candidate_and_settles_only_on_identical_original_bytes() {
 #[test]
 fn consecutive_image_sends_are_bound_one_by_one() {
     let (mut chat, _commands) = connected();
-    let city = Picture::local(include_bytes!("../../demo/city.png").as_slice());
-    let lake = Picture::local(include_bytes!("../../demo/lake.png").as_slice());
+    let city = Picture::local(include_bytes!("../../app/demo/city.png").as_slice());
+    let lake = Picture::local(include_bytes!("../../app/demo/lake.png").as_slice());
     assert!(chat.send(Message {
         text: "看图".into(),
         images: vec![city],

@@ -8,8 +8,8 @@ use crate::bridge::events::rooms::{apply_rooms, ensure_conversation, retain_room
 use crate::bridge::events::{EventEffect, account_notice, room_updates, should_route};
 use crate::bridge::gateway::{Gateway, InboundMessage, InboundReply};
 use crate::bridge::{Bridge, Update, messages};
+use crate::chat::groups::Groups;
 use crate::chat_groups::ChatGroup;
-use crate::groups::Groups;
 use crate::ica::{BridgeEvent, BridgeEventKind as Event, types::message::NewMessage};
 use crate::model::Room;
 use serde::Deserialize;

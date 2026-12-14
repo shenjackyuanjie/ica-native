@@ -6,7 +6,7 @@ use cpui::{IconName, Ui};
 
 impl Editor {
     fn theme(ui: &mut Ui<'_>, d: &mut Display) {
-        let tr = crate::i18n::text(ui);
+        let tr = crate::app::i18n::text(ui);
         let system_dark = ui.theme().is_dark();
         let palette = |dark| {
             if dark {
@@ -101,7 +101,7 @@ impl Editor {
     }
 
     pub fn display(&mut self, ui: &mut Ui<'_>) {
-        let tr = crate::i18n::text(ui);
+        let tr = crate::app::i18n::text(ui);
         let d = &mut self.draft.display;
         Self::theme(ui, d);
         let narrow = ui.available_width() < 24.0 * ui.theme().font_size;

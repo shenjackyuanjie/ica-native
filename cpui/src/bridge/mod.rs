@@ -4,13 +4,14 @@ pub mod config;
 mod events;
 pub mod gateway;
 pub mod messages;
+pub mod noticer;
 pub mod outbox;
 #[cfg(test)]
 mod tests;
 mod transport;
 
 use self::gateway::Gateway;
-use crate::groups::Groups;
+use crate::chat::groups::Groups;
 use crate::ica::{BridgeEvent, BridgeHandle, IcaCommand};
 use crate::media::{Loader, Quality, Request};
 #[cfg(test)]
@@ -77,7 +78,7 @@ pub struct Bridge {
     /// 跨任务共享的账号状态、房间目录与当前代际发送句柄。
     pub gateway: Arc<Gateway>,
     /// 进程内 Noticer 服务句柄；未启用或配置错误时为 Disabled/InvalidConfig。
-    pub noticer: crate::noticer::NoticerHandle,
+    pub noticer: crate::bridge::noticer::NoticerHandle,
     runtime: Runtime,
 }
 
@@ -151,7 +152,7 @@ impl Bridge {
             ));
         }
         // Noticer 在账号 runtime 建立后尝试启动；错误只记录状态与日志，不影响连接。
-        let noticer = crate::noticer::start(
+        let noticer = crate::bridge::noticer::start(
             &bridge.runtime,
             &loaded.cfg,
             &loaded.bridges,
@@ -201,7 +202,7 @@ impl Bridge {
             refresh_windows: false,
             event_log: RefCell::new(VecDeque::new()),
             gateway: Gateway::new(),
-            noticer: crate::noticer::NoticerHandle::default(),
+            noticer: crate::bridge::noticer::NoticerHandle::default(),
             runtime,
         })
     }
@@ -343,7 +344,7 @@ impl Bridge {
     }
 
     /// Noticer 当前运行状态；用于界面状态行与测试观察。
-    pub fn noticer_status(&self) -> crate::noticer::NoticerStatus {
+    pub fn noticer_status(&self) -> crate::bridge::noticer::NoticerStatus {
         self.noticer.status()
     }
 
@@ -354,8 +355,12 @@ impl Bridge {
         cfg: &ica_config::IcaCfg,
         connections: &[config::Connection],
     ) {
-        self.noticer =
-            crate::noticer::start(&self.runtime, cfg, connections, Arc::clone(&self.gateway));
+        self.noticer = crate::bridge::noticer::start(
+            &self.runtime,
+            cfg,
+            connections,
+            Arc::clone(&self.gateway),
+        );
     }
 
     /// 记录一条收发事件；摘要脱敏后只保留最近 MAX_EVENT_LOG 条。
@@ -373,9 +378,12 @@ impl Bridge {
             generation: self.generation(account),
             event: event.to_owned(),
             summary: if matches!(event, "setAllRooms" | "setMessages" | "appendOlderMessages") {
-                format!("{event} · {} 条", crate::socket::payload_count(payload))
+                format!(
+                    "{event} · {} 条",
+                    crate::app::socket::payload_count(payload)
+                )
             } else {
-                crate::socket::summarize_event(event, payload)
+                crate::app::socket::summarize_event(event, payload)
             },
         };
         let mut log = self.event_log.borrow_mut();

@@ -100,7 +100,7 @@ impl Panel {
                 ui.list(range.len()).fill().row_height(42.).show(|ui, i| {
                     let c = rows[range.start + i];
                     ui.row().fill().gap(4).items_center().children(|ui| {
-                        crate::shell::contact_avatar(
+                        crate::chat::shell::contact_avatar(
                             ui,
                             chat,
                             self.account,

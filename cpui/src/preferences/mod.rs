@@ -3,6 +3,7 @@
 //! 纯偏好数据类型与 serde 兼容规则位于 `ica_config::cpui`；这里通过扩展 trait
 //! 提供依赖 Chat / CPUI 控件的运行逻辑，并 re-export 保持原有调用路径兼容。
 
+pub mod config_editor;
 mod dialog;
 mod storage;
 #[cfg(test)]
@@ -14,8 +15,8 @@ use cpui::{Appearance, Attention, IconName, Locale, Shortcut, TextScale, Theme, 
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::{
+    chat::shell,
     model::{Chat, Room},
-    shell,
 };
 pub use dialog::{show, show_window, window};
 pub use ica_config::RelationNetworkSetting;
@@ -223,7 +224,7 @@ impl SettingsExt for Settings {
     /// 会话级通知模式与列表/群助手同一套谓词：屏蔽（3）永不提醒；仅提及（2）只在
     /// 「全部」范围下认 @我 与未被静音统计的 @全体，普通消息不按普通未读弹提醒。
     fn allows_alert(&self, room: &Room, hour: u32) -> bool {
-        use crate::shell::assistant;
+        use crate::chat::shell::assistant;
         if assistant::blocked(room) || (self.quiet_nights && !(8..22).contains(&hour)) {
             return false;
         }
@@ -319,7 +320,7 @@ pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
         let lang = chat.preferences.lang;
         ui.set_locale(locale(lang, chat));
     }
-    if ui.window() != crate::viewer::window()
+    if ui.window() != crate::media::viewer::window()
         && let Some(font) = Font::shortcut(ui)
     {
         let p = &mut chat.preferences;
@@ -340,7 +341,7 @@ pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
         let count = std::mem::take(&mut p.pending);
         if count > 0 {
             if ui.window_focused() {
-                ui.toast(crate::i18n::text(ui).message_count(count));
+                ui.toast(crate::app::i18n::text(ui).message_count(count));
             } else {
                 ui.request_attention(Attention::Informational);
             }
@@ -349,7 +350,7 @@ pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 pub fn button(ui: &mut Ui<'_>) {
-    let tr = crate::i18n::text(ui);
+    let tr = crate::app::i18n::text(ui);
     if ui
         .button(tr.preferences_title)
         .ghost()

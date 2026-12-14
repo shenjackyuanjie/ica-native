@@ -92,7 +92,7 @@ fn super_face_payload_reaches_bridge_only_when_the_panel_selected_it() {
 
 #[test]
 fn subtitle_names_super_faces_and_keeps_other_text() {
-    let name = crate::composer::faces::name(311).expect("311 是内置表情");
+    let name = crate::chat::composer::faces::name(311).expect("311 是内置表情");
     assert_eq!(preview_text("[QLottie: 1,311]"), format!("[{name}]"));
     let long = "字".repeat(120);
     assert_eq!(preview_text(&long).chars().count(), 96);

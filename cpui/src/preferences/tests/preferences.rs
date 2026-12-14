@@ -218,7 +218,10 @@ fn download_folder_applies_only_after_done_and_survives_restart() {
     pick(&mut h, &target);
     // 点完成之前草稿里有值，但下载仍用生效目录。
     assert!(h.app.chat.preferences.download_dir.is_empty());
-    assert_ne!(crate::transfers::default_download_dir(&h.app.chat), target);
+    assert_ne!(
+        crate::media::transfers::default_download_dir(&h.app.chat),
+        target
+    );
     h.click(Role::Button, "完成");
     h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
     h.settle();
@@ -226,7 +229,10 @@ fn download_folder_applies_only_after_done_and_survives_restart() {
         h.app.chat.preferences.download_dir,
         target.display().to_string()
     );
-    assert_eq!(crate::transfers::default_download_dir(&h.app.chat), target);
+    assert_eq!(
+        crate::media::transfers::default_download_dir(&h.app.chat),
+        target
+    );
 
     // 重启后仍是用户选的目录；还原默认则回落到系统默认目录。
     let mut restarted = start();
@@ -240,7 +246,7 @@ fn download_folder_applies_only_after_done_and_survives_restart() {
     restarted.settle();
     assert!(restarted.app.chat.preferences.download_dir.is_empty());
     assert_ne!(
-        crate::transfers::default_download_dir(&restarted.app.chat),
+        crate::media::transfers::default_download_dir(&restarted.app.chat),
         target
     );
     assert!(start().app.chat.preferences.download_dir.is_empty());
@@ -650,7 +656,7 @@ fn avatar_opt_out_survives_restart_and_does_not_disable_demo_pictures() {
     );
     assert_eq!(
         restarted.app.chat.preferences.reading().avatar_shape,
-        crate::shell::AvatarShape::Rounded
+        crate::chat::shell::AvatarShape::Rounded
     );
     let mut demo = Chat::default();
     storage::bind(&mut demo, Some(dir.clone()), false);

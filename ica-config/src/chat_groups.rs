@@ -2,7 +2,7 @@
 //!
 //! 分组数据由 bridge 下发同步，因此虽然位于 `config` 库中，
 //! 却不写入配置文件（`IcaCfg::chat_groups` 标了 `#[serde(skip)]`）。
-//! 本模块只维护数据与规则；CPUI 的分组编辑与本地覆盖位于 `cpui/src/groups`。
+//! 本模块只维护数据与规则；CPUI 的分组编辑与本地覆盖位于 `cpui/src/chat/groups`。
 
 #[cfg(test)]
 mod tests;

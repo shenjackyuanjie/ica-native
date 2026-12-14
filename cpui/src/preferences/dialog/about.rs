@@ -29,12 +29,12 @@ fn recent(text: &str) -> String {
 /// 与群相册一致：用系统浏览器打开官方页面，登录状态由浏览器自己维护。
 fn open(address: &'static str) -> Result<(), &'static str> {
     let url = reqwest::Url::parse(address).map_err(|_| "链接地址无效")?;
-    crate::history::launch_browser(&url).map_err(|_| "无法启动浏览器")
+    crate::chat::history::launch_browser(&url).map_err(|_| "无法启动浏览器")
 }
 
 impl Editor {
     pub fn about(&mut self, ui: &mut Ui<'_>) {
-        let tr = crate::i18n::text(ui);
+        let tr = crate::app::i18n::text(ui);
         ui.text(tr.about_version).text_sm().muted();
         ui.row().w_fill().gap(6).items_center().children(|ui| {
             ui.text(format!("ica-native {}", env!("CARGO_PKG_VERSION")))
