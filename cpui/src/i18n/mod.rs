@@ -17,7 +17,7 @@ macro_rules! translations {
     };
 }
 
-include!("i18n/catalog.rs");
+include!("catalog.rs");
 
 impl Text {
     pub fn message_count(&self, count: usize) -> String {

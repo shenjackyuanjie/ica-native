@@ -6,7 +6,7 @@ mod seek;
 mod view;
 
 #[cfg(test)]
-#[path = "lookup/tests/mod.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 
 use crate::ica::BridgeEvent;

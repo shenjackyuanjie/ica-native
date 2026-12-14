@@ -9,7 +9,7 @@ pub use mentions::mention;
 mod preview;
 mod spacing;
 #[cfg(test)]
-#[path = "composer/tests/mod.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 mod toolbar;
 

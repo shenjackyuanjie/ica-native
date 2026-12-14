@@ -1,7 +1,7 @@
 //! 独立聊天窗只记录会话键和焦点。消息、草稿与历史锚点始终归属原会话。
 
 #[cfg(test)]
-#[path = "windows/tests/windows.rs"]
+#[path = "tests/windows.rs"]
 mod tests;
 
 use std::collections::HashMap;

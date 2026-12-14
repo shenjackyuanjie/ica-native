@@ -1,10 +1,10 @@
 //! Windows 托盘驻留与会话窗口抖动。
 
 #[cfg(all(test, windows))]
-#[path = "desktop/tests/tray.rs"]
+#[path = "tests/tray.rs"]
 mod tests;
 #[cfg(windows)]
-#[path = "desktop/tray.rs"]
+#[path = "tray.rs"]
 mod tray;
 
 use crate::ica::BridgeEvent;

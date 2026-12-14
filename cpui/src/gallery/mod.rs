@@ -1,7 +1,7 @@
 //! 会话相册：按当前会话汇总图片、动图、视频与文件，提供分类、月份筛选与原文定位跳转。
 
 #[cfg(test)]
-#[path = "gallery/tests/mod.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 
 use std::collections::{BTreeSet, HashSet};

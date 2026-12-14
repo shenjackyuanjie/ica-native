@@ -3,7 +3,7 @@
 mod card;
 mod details;
 #[cfg(test)]
-#[path = "forward/tests/forward.rs"]
+#[path = "tests/forward.rs"]
 mod tests;
 mod view;
 

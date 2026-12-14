@@ -6,7 +6,7 @@ mod messages;
 pub use messages::picture;
 pub mod outbox;
 #[cfg(test)]
-#[path = "bridge/tests/mod.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 mod transport;
 

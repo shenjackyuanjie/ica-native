@@ -7,11 +7,11 @@ pub mod export;
 pub mod files;
 pub mod honor;
 mod manage;
-#[path = "../../src/app/state/member.rs"]
+#[path = "../../../src/app/state/member.rs"]
 mod original;
 mod panel;
 #[cfg(test)]
-#[path = "directory/tests/mod.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 use crate::{
     ica::{BridgeEvent, IcaCommand},

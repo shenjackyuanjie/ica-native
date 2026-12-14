@@ -5,7 +5,7 @@
 //! 所有下发的动作都在窗口闭包结束后执行，渲染期间不改动对话状态。
 
 #[cfg(test)]
-#[path = "resources/tests/mod.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 
 mod browse;
