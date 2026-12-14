@@ -1,4 +1,4 @@
-use super::{Chat, SendKey, attachment, faces, mentions};
+use crate::composer::{Chat, SendKey, attachment, faces, mentions};
 use cpui::{Align, IconName, Response, Side, Ui};
 
 pub fn icon(ui: &mut Ui<'_>, symbol: IconName, name: &str) -> Response {

@@ -1,5 +1,5 @@
 //! 待发送的原图只在当前会话的预览弹层内解码，不注册成已发送消息。
-use super::{Draft, Favorites, attachment::Pending, toolbar::icon};
+use crate::composer::{Draft, Favorites, attachment::Pending, toolbar::icon};
 use cpui::{Bitmap, CursorIcon, IconName, Ui};
 
 fn fitted(bitmap: &Bitmap, width: f32, height: f32) -> (f32, f32) {
