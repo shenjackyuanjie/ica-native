@@ -203,7 +203,15 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 ### 基线后的连接进展（不回填基线分数）
 
-- **A01**：[启动页](../cpui/src/startup.rs) 可选择已有 TOML，确认后连接；读取或解析失败可重选和重试。初始等待时可以停止并返回，[连接监督](../cpui/src/bridge/transport.rs) 区分显式拒绝与短暂断线。未提供直连 QQ 或配置编辑器。
+- **A01**：[启动入口](../cpui/src/startup.rs) 默认按 egui 规则定位配置并连接，显式 `--offline` 使用离线体验；读取或解析失败可重选和重试。初始等待时可以停止并返回，[连接监督](../cpui/src/bridge/transport.rs) 区分显式拒绝与短暂断线。未提供直连 QQ 或配置编辑器。
+
+### 基线后的会话与桌面进展（不回填基线分数）
+
+- **A04 / B01 / B04**：[账号菜单](../cpui/src/shell/rail.rs) 支持在线状态请求，分组可按未读会话或消息数量统计；[会话摘要](../cpui/src/shell/preview.rs) 解析提及、展示最后发言人；[历史](../cpui/src/history.rs) 在可确定首条未读时标记并允许跳转。
+- **E01 / F01 / F05**：[资源面板](../cpui/src/resources.rs) 支持验证消息确认处理、收藏和闪传目录查询。未提供收藏编辑、闪传创建或批量下载。
+- **E02 / E09–E12**：[群快捷工具](../cpui/src/shell/actions.rs) 直达群公告、文件、相册和精华。群相册在系统浏览器中打开，使用浏览器自身的 QQ 登录状态。[资料卡](../cpui/src/directory/manage.rs) 分区显示成员与管理操作。
+- **F07**：[Windows 托盘](../cpui/src/desktop/tray.rs) 支持连接后隐藏、原窗口恢复与彻底退出，未读会话直达和其他平台仍未覆盖。
+- [聊天图片](../cpui/src/history/media.rs) 默认按可见行自动请求，可关闭；纯文本和 QQ 2008 默认自己靠右。发图的候选回显与原图核对见[发送副本](../cpui/src/bridge/outbox.rs)，不是服务端逐条 ACK。
 
 ### 基线后的图片浏览进展（不回填基线分数）
 
