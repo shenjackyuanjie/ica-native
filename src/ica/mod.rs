@@ -22,6 +22,7 @@ mod file_manager;
 mod handler;
 pub mod http;
 pub mod types;
+pub mod wav;
 
 use crate::StopGetter;
 use crate::config::IcaBridge;
