@@ -37,7 +37,12 @@ pub fn shortcut(ui: &Ui<'_>, chat: &Chat) -> Option<usize> {
         .position(|k| ui.shortcut_pressed(Shortcut::new(k).ctrl()))
 }
 
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
+pub fn show(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    shortcut: Option<usize>,
+    host: &mut crate::shell::Host<'_>,
+) -> bool {
     let tr = crate::i18n::text(ui);
     let t = ui.theme();
     let base = chat.preferences.colors(t).rail;
@@ -47,7 +52,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
             .w_fill()
             .h(68)
             .center()
-            .children(|ui| account_button(ui, chat, 38.));
+            .children(|ui| account_button(ui, chat, 38., host));
         let account = chat.room().account;
         let selected = chat.groups.selected(account);
         let mut choice = shortcut;
@@ -73,7 +78,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>) -> bool {
                     Filter::Private => (tr.rail_private, IconName::User),
                     Filter::Custom(i) => (groups[i].name.as_str(), IconName::Folder),
                 };
-                let unread = chat.groups.unread(account, &chat.rooms, filter, reading);
+                let unread = super::assistant::unread(chat, account, filter, reading);
                 let button = ui.key((account, index, label, chat.room().id), |ui| {
                     item(ui, label, icon, selected == filter, unread, unit)
                 });
@@ -216,7 +221,12 @@ fn item(
         })
 }
 
-pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
+pub fn account_button(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    size: f32,
+    host: &mut crate::shell::Host<'_>,
+) -> bool {
     let tr = crate::i18n::text(ui);
     let account = chat.room().account;
     let mut accounts = BTreeMap::new();
@@ -310,6 +320,29 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
                     }
                 }
             });
+        }
+        // 锁定与注销只作用于本机或当前账号，均从账号菜单主动发起。
+        ui.menu_separator();
+        if host.lock.has_password() {
+            if ui.menu_item("锁定").icon(IconName::Lock).clicked() {
+                host.lock.lock_now();
+                ui.request_repaint();
+                ui.waker().wake();
+            }
+            if ui.menu_item("修改锁定口令…").clicked() {
+                crate::lock::view::open_settings(ui, host.lock);
+            }
+        } else if ui.menu_item("设置锁定口令…").icon(IconName::Lock).clicked() {
+            crate::lock::view::open_settings(ui, host.lock);
+        }
+        if chat.bridge.is_some()
+            && account != 0
+            && ui
+                .menu_item("注销当前账号…")
+                .icon(IconName::LogOut)
+                .clicked()
+        {
+            host.account.request_logout(account);
         }
     });
     // 只在用户点选状态项时提交；打开菜单或绘制账号列表都不发送。

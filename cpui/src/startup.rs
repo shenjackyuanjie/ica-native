@@ -4,7 +4,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use cpui::{Bitmap, FileDialog, FileDialogOutcome, IconName, Shortcut, Ui};
 
-use crate::{App, config_editor::ConfigEditor, model::Chat, preferences};
+use crate::{App, config_editor::ConfigEditor, lock::Lock, model::Chat, preferences};
 
 const PICKER: &str = "bridge-config";
 
@@ -13,6 +13,8 @@ pub enum Startup {
     Selected(PathBuf),
     Pending(PathBuf),
     Failed(PathBuf, &'static str),
+    /// 只读历史库打不开：保留可读原因，允许改选配置文件或进入离线体验。
+    Offline(String),
 }
 
 fn default_config() -> PathBuf {
@@ -25,10 +27,18 @@ pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
     let start = match args {
         [] => Startup::Pending(default_config()),
         [mode] if mode == "--offline" || mode == "offline" || mode == "--demo" => return Ok(demo()),
+        [mode, target]
+            if (mode == "--offline" || mode == "--read-only" || mode == "offline")
+                && !target.is_empty() =>
+        {
+            return Ok(read_only(target.to_string_lossy().as_ref()));
+        }
         [mode, path] if (mode == "--bridge" || mode == "--config") && !path.is_empty() => {
             Startup::Pending(path.into())
         }
-        _ => anyhow::bail!("用法：ica-cpui [--offline | --config <路径> | --bridge <路径>]"),
+        _ => anyhow::bail!(
+            "用法：ica-cpui [--offline [账号或数据库] | --read-only <账号或数据库> | --config <路径> | --bridge <路径>]"
+        ),
     };
     Ok(App {
         chat: Chat::connecting(),
@@ -36,7 +46,28 @@ pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
         connect: Some(start),
         feed: Default::default(),
         socket: Default::default(),
+        account: Default::default(),
+        lock: Lock::load(),
     })
+}
+
+/// 离线只读历史库：成功时没有任何连接；打不开时停在启动页显示具体原因，不创建空库顶替。
+fn read_only(target: &str) -> App {
+    let mut app = App::default();
+    match crate::storage::open_offline(target) {
+        Ok(chat) => {
+            app.chat = chat;
+            preferences::load(&mut app.chat, false);
+            app.lock = Lock::load();
+            app
+        }
+        Err(reason) => {
+            app.chat = Chat::connecting();
+            app.connect = Some(Startup::Offline(reason));
+            app.lock = Lock::load();
+            app
+        }
+    }
 }
 
 fn demo() -> App {
@@ -45,6 +76,8 @@ fn demo() -> App {
         app.chat.status = error;
     }
     preferences::load(&mut app.chat, false);
+    // 离线体验同样服从本机锁定口令，不因数据是演示而绕过。
+    app.lock = Lock::load();
     app
 }
 
@@ -89,6 +122,23 @@ fn connection(ui: &mut Ui<'_>, state: &mut Startup, editor: &mut ConfigEditor) -
         }
         Startup::Selected(path) => (path, None),
         Startup::Failed(path, reason) => (path, Some(*reason)),
+        Startup::Offline(reason) => {
+            let danger = ui.theme().danger;
+            ui.text(format!("无法打开本地历史库：{reason}"))
+                .text_color(danger)
+                .text_sm()
+                .selectable();
+            ui.text("可用 --offline 进入离线演示，或选择 Bridge 配置继续连接。")
+                .text_sm()
+                .muted();
+            return ui
+                .button("选择配置文件")
+                .icon(IconName::Folder)
+                .primary()
+                .large()
+                .w_fill()
+                .clicked();
+        }
     };
     let choose = ui.row().w_fill().gap(8).items_center().children(|ui| {
         ui.icon(IconName::File).size(18);
@@ -128,6 +178,7 @@ fn connection(ui: &mut Ui<'_>, state: &mut Startup, editor: &mut ConfigEditor) -
     {
         *state = Startup::Pending(path.clone());
         ui.request_repaint();
+        ui.waker().wake();
     }
     choose
 }
@@ -153,6 +204,7 @@ pub fn waiting(ui: &mut Ui<'_>, app: &mut App) -> bool {
         app.chat = Chat::connecting();
         app.connect = Some(Startup::Welcome);
         ui.request_repaint();
+        ui.waker().wake();
     }
     true
 }
@@ -235,6 +287,7 @@ pub fn show(ui: &mut Ui<'_>, app: &mut App) {
     } else if offline {
         *app = demo();
         ui.request_repaint();
+        ui.waker().wake();
     }
     app.config_editor.show(ui);
 }
