@@ -1,5 +1,6 @@
 //! 每个会话保存自己的草稿和编辑器身份，发送只在 Chat 接受后清空。
 mod attachment;
+pub mod drafts;
 pub mod faces;
 mod mentions;
 mod preview;
@@ -55,6 +56,9 @@ pub struct Draft {
     attachments: Attachments,
     tags: mentions::Tags,
     queued_mention: Option<Mention>,
+    /// 表情面板插入的超级表情：编号与当时写入的标记文本。
+    /// 只有正文仍是这条标记才算显式发送；改动或手打后按普通文本处理。
+    lottie: Option<(u32, String)>,
     editor: Option<Response>,
     composing: bool,
     picking: bool,
@@ -75,10 +79,48 @@ impl Draft {
     pub fn clear_attachments(&mut self) {
         self.tags = Default::default();
         self.attachments = Attachments::default();
+        self.lottie = None;
     }
 
     pub fn message_parts(&self) -> Message {
         self.message()
+    }
+
+    /// 记下从表情面板插入的超级表情；标记文本已经替换进正文。
+    pub fn insert_super_face(&mut self, face_id: u32, marker: String) {
+        self.lottie = Some((face_id, marker));
+    }
+
+    /// 当前有效的超级表情意图：编号与面板插入的标记文本。
+    /// 正文改动后不再是那条标记，就没有意图，按普通文本发送。
+    pub fn super_face_intent(&self) -> Option<(u32, &str)> {
+        let (face_id, marker) = self.lottie.as_ref()?;
+        (marker == &self.text).then_some((*face_id, marker.as_str()))
+    }
+
+    /// 恢复草稿时写回超级表情意图：正文仍是同一条合法标记且编号对得上才生效。
+    pub fn restore_super_face(&mut self, face_id: u32, marker: String) {
+        if marker == self.text
+            && crate::superface::parse(&marker)
+                .is_some_and(|face| u32::from(face.face_id) == face_id)
+        {
+            self.lottie = Some((face_id, marker));
+        }
+    }
+
+    /// 正文本身就是一条整串合法的超级表情标记时（由已渲染的超级表情复制而来，
+    /// 或发送结果不确定后由待核副本恢复），记为显式超级表情，重发仍走表情通道。
+    pub fn mark_super_face(&mut self) -> bool {
+        let Some(face) = crate::superface::parse(&self.text) else {
+            return false;
+        };
+        self.lottie = Some((u32::from(face.face_id), self.text.clone()));
+        true
+    }
+
+    /// 正文仍是面板插入的那条标记时才按真实超级表情发送。
+    fn super_face(&self) -> bool {
+        self.super_face_intent().is_some()
     }
 
     #[cfg(test)]
@@ -97,6 +139,8 @@ impl Draft {
         }
         self.tags = mentions::Tags::restored(&text, mentions);
         self.text = text;
+        // 正文来自恢复流程而不是面板选择：清掉旧意图，由真实来源决定是否重新标记。
+        self.lottie = None;
         self.retry = true;
         true
     }
@@ -140,6 +184,9 @@ impl Draft {
         self.editing = None;
         self.tags = Default::default();
         self.retry = false;
+        // 清掉上一份草稿可能留下的超级表情意图；复制本身不凭正文形状升级，
+        // 由复制来源在成功后显式调用 mark_super_face。
+        self.lottie = None;
         Ok(count)
     }
 
@@ -169,6 +216,7 @@ impl Draft {
             file: self.attachments.file.as_ref().map(|f| f.name.clone()),
             pending_file: self.attachments.file.clone(),
             mentions: self.tags.outgoing(&self.text),
+            super_face: self.super_face(),
             ..Default::default()
         }
     }
@@ -304,6 +352,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         });
         return;
     }
+    // 首次显示某个会话的输入区时先读回上次退出前的草稿。
+    drafts::open(chat, index);
     let mode = chat.send_key;
     let auto_detect_type = !chat.preferences.committed_reading().disable_type_detection;
     // 发送取已保存设置：未保存的偏好草稿不能改变已发出的正文格式。
@@ -393,10 +443,13 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 draft.text.clear();
                 draft.tags = Default::default();
                 draft.attachments = Attachments::default();
+                draft.lottie = None;
             }
         }
         ui.request_repaint();
     }
+    // 绘制和发送处理之后再检查草稿：发送成功或手动清空会立即删掉落盘副本。
+    drafts::edited(ui, chat, index);
 }
 
 fn previews(ui: &mut Ui<'_>, room: &mut Room, favorites: &mut Favorites) -> bool {
