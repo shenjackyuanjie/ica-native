@@ -244,8 +244,13 @@ fn guard(chat: &Chat, key: Key) -> Result<usize, String> {
     if group_gin(key.remote).is_none() {
         return Err("仅群聊支持群文件操作".into());
     }
-    if chat.bridge.is_none() {
-        return Err("离线演示不连接群文件服务".into());
+    if !chat.is_live() {
+        let reason = if chat.is_read_only() {
+            "只读历史库不连接群文件服务"
+        } else {
+            "离线演示不连接群文件服务"
+        };
+        return Err(reason.into());
     }
     Ok(index)
 }
@@ -275,7 +280,7 @@ pub fn fetch_files(chat: &mut Chat, key: Key) {
     let Some(index) = key.index(chat) else {
         return;
     };
-    if chat.bridge.is_none() {
+    if chat.is_demo() {
         let st = chat.directory.extras.files.entry(key).or_default();
         st.loading = false;
         st.entries = vec![

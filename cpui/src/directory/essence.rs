@@ -31,7 +31,7 @@ pub fn fetch_essence(chat: &mut Chat, key: Key, page: usize) {
     let Some(index) = key.index(chat) else {
         return;
     };
-    if chat.bridge.is_none() {
+    if chat.is_demo() {
         let st = chat.directory.extras.essence.entry(key).or_default();
         st.loading = false;
         st.is_end = true;
@@ -83,7 +83,7 @@ pub fn set_essence_with_seq(
         return false;
     }
     let key = Key::of(room);
-    if chat.bridge.is_none() {
+    if chat.is_demo() {
         let st = chat.directory.extras.essence.entry(key).or_default();
         if enable {
             if !st.items.iter().any(|i| i.msg_id == trimmed) {

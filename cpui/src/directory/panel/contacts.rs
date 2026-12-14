@@ -25,8 +25,13 @@ impl Panel {
             self.query.clear();
             self.fetch(chat, false);
         }
-        let label = if chat.bridge.is_none() {
+        let label = if chat.is_demo() {
             "离线演示".into()
+        } else if chat.is_read_only() {
+            format!(
+                "只读历史库 · 账号 {}",
+                chat.account_uid(self.account).unwrap_or_default()
+            )
         } else {
             chat.account_uid(self.account)
                 .map_or_else(|| "账号未就绪".into(), |id| format!("账号 {id}"))

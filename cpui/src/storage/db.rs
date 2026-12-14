@@ -1,0 +1,849 @@
+//! SQLite 表结构与行读写。表形与 Electron `SQLStorageProvider` 的最终版本（dbVersion 27）一致：
+//! CPUI 同步出的库是标准 Icalingua 历史库，CPUI 也能只读打开 Electron 写出的库。
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::time::Duration;
+
+use rusqlite::types::Value as DbValue;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params, params_from_iter};
+use serde_json::{Map, Value, json};
+
+/// 与 Electron 的 `dbVersionLatest` 对齐。
+pub const SCHEMA_VERSION: i64 = 27;
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS dbVersion (dbVersion INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS rooms (
+  roomId TEXT PRIMARY KEY NOT NULL, roomName TEXT, \"index\" INTEGER, unreadCount INTEGER,
+  priority INTEGER, notifyMode INTEGER, utime INTEGER, users TEXT, lastMessage TEXT,
+  at TEXT, atMessageId TEXT, autoDownload INTEGER, downloadPath TEXT
+);
+CREATE INDEX IF NOT EXISTS rooms_unreadCount_priority_utime_index ON rooms (unreadCount, priority, utime);
+CREATE TABLE IF NOT EXISTS messages (
+  _id TEXT PRIMARY KEY NOT NULL, senderId TEXT, username TEXT, content TEXT, code TEXT,
+  timestamp TEXT, date TEXT, role TEXT, file TEXT, files TEXT, time INTEGER,
+  replyMessage TEXT, at TEXT, deleted INTEGER, system INTEGER, mirai TEXT, reveal INTEGER,
+  flash INTEGER, title TEXT, roomId INTEGER, anonymousId TEXT, anonymousflag TEXT, hide INTEGER,
+  bubble_id INTEGER, subid INTEGER, recallInfo TEXT, markdown INTEGER, button_rows TEXT,
+  emoji_reactions TEXT
+);
+CREATE INDEX IF NOT EXISTS messages_roomId_time_index ON messages (roomId, time);
+CREATE INDEX IF NOT EXISTS messages_senderId_roomId_time_index ON messages (senderId, roomId, time);
+CREATE TABLE IF NOT EXISTS ignoredChats (id INTEGER PRIMARY KEY NOT NULL, name TEXT);
+CREATE TABLE IF NOT EXISTS chatGroups (
+  name TEXT PRIMARY KEY NOT NULL, \"index\" INTEGER, rooms TEXT, includeAllPersonal INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS dbMetadata (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+-- CPUI 扩展表：撤回/隐藏墓碑（撤回可能先于消息正文到达）与已删除键（旧历史页不能再把它们写回来）。
+CREATE TABLE IF NOT EXISTS cpuiRedactions (_id TEXT PRIMARY KEY NOT NULL, deleted INTEGER, hide INTEGER, reveal INTEGER, flash INTEGER);
+CREATE TABLE IF NOT EXISTS cpuiRemoved (_id TEXT PRIMARY KEY NOT NULL);
+";
+
+/// 消息表的列顺序；读旧库时缺的列补 NULL。
+const MESSAGE_COLUMNS: [&str; 29] = [
+    "_id",
+    "senderId",
+    "username",
+    "content",
+    "code",
+    "timestamp",
+    "date",
+    "role",
+    "file",
+    "files",
+    "time",
+    "replyMessage",
+    "at",
+    "deleted",
+    "system",
+    "mirai",
+    "reveal",
+    "flash",
+    "title",
+    "roomId",
+    "anonymousId",
+    "anonymousflag",
+    "hide",
+    "bubble_id",
+    "subid",
+    "recallInfo",
+    "markdown",
+    "button_rows",
+    "emoji_reactions",
+];
+
+fn db_err(error: rusqlite::Error) -> String {
+    format!("本地历史库错误：{error}")
+}
+
+fn io_err(error: std::io::Error) -> String {
+    format!("本地历史库目录不可写：{error}")
+}
+
+/// 同步写入：按需建目录、建表。
+pub fn open_writer(path: &Path) -> Result<Connection, String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(io_err)?;
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+    )
+    .map_err(db_err)?;
+    conn.busy_timeout(Duration::from_millis(2_000))
+        .map_err(db_err)?;
+    create_schema(&conn)?;
+    Ok(conn)
+}
+
+/// 离线只读打开：不建文件、不建表，任何写入都会被 SQLite 拒绝。
+pub fn open_reader(path: &Path) -> Result<Connection, String> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db_err)
+}
+
+pub fn create_schema(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(SCHEMA).map_err(db_err)?;
+    conn.execute(
+        "INSERT INTO dbVersion (dbVersion) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM dbVersion)",
+        params![SCHEMA_VERSION],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
+pub fn table_exists(conn: &Connection, name: &str) -> Result<bool, String> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            params![name],
+            |row| row.get(0),
+        )
+        .map_err(db_err)?;
+    Ok(count > 0)
+}
+
+/// 一份会话行，字段与 Electron `rooms` 表一一对应。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RoomRow {
+    pub room_id: String,
+    pub name: String,
+    pub index: i64,
+    pub unread: i64,
+    pub priority: i64,
+    pub notify_mode: Option<i64>,
+    pub utime: i64,
+    pub last_message: Option<String>,
+    pub at: Option<String>,
+    pub auto_download: Option<bool>,
+    pub download_path: Option<String>,
+}
+
+/// 一份聊天分组行。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct GroupRow {
+    pub name: String,
+    pub index: i64,
+    pub rooms: String,
+    pub include_all_personal: bool,
+}
+
+const ROOM_UPSERT: &str = "
+INSERT INTO rooms (roomId, roomName, \"index\", unreadCount, priority, notifyMode, utime, users, lastMessage, at, atMessageId, autoDownload, downloadPath)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12)
+ON CONFLICT(roomId) DO UPDATE SET roomName = excluded.roomName, \"index\" = excluded.\"index\",
+  unreadCount = excluded.unreadCount, priority = excluded.priority, notifyMode = excluded.notifyMode,
+  utime = excluded.utime, users = excluded.users, lastMessage = excluded.lastMessage, at = excluded.at,
+  autoDownload = excluded.autoDownload, downloadPath = excluded.downloadPath
+";
+
+pub fn upsert_room(conn: &Connection, row: &RoomRow) -> Result<(), String> {
+    conn.execute(
+        ROOM_UPSERT,
+        params![
+            row.room_id,
+            row.name,
+            row.index,
+            row.unread,
+            row.priority,
+            row.notify_mode,
+            row.utime,
+            "[]",
+            row.last_message,
+            row.at,
+            row.auto_download.map(i64::from),
+            row.download_path,
+        ],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
+const GROUP_UPSERT: &str = "
+INSERT INTO chatGroups (name, \"index\", rooms, includeAllPersonal) VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT(name) DO UPDATE SET \"index\" = excluded.\"index\", rooms = excluded.rooms,
+  includeAllPersonal = excluded.includeAllPersonal
+";
+
+pub fn upsert_group(conn: &Connection, row: &GroupRow) -> Result<(), String> {
+    conn.execute(
+        GROUP_UPSERT,
+        params![
+            row.name,
+            row.index,
+            row.rooms,
+            i64::from(row.include_all_personal)
+        ],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
+pub fn clear_groups(conn: &Connection) -> Result<(), String> {
+    conn.execute("DELETE FROM chatGroups", []).map_err(db_err)?;
+    Ok(())
+}
+
+/// 整份房间与分组快照在一个事务里落地，半途失败不会留下局部状态。
+pub fn write_snapshot(
+    conn: &Connection,
+    rooms: &[RoomRow],
+    groups: &[GroupRow],
+    drop_groups: bool,
+) -> Result<(), String> {
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(db_err)?;
+    let outcome = (|| -> Result<(), String> {
+        for room in rooms {
+            upsert_room(conn, room)?;
+        }
+        if drop_groups {
+            clear_groups(conn)?;
+            for group in groups {
+                upsert_group(conn, group)?;
+            }
+        }
+        Ok(())
+    })();
+    finish_transaction(conn, outcome)
+}
+
+/// 统一事务收尾：写失败与提交失败都回滚，连接不会停在未结束的事务里。
+pub fn finish_transaction(conn: &Connection, outcome: Result<(), String>) -> Result<(), String> {
+    match outcome {
+        Ok(()) => match conn.execute_batch("COMMIT") {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                Err(db_err(error))
+            }
+        },
+        Err(error) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
+}
+
+pub fn load_rooms(conn: &Connection) -> Result<Vec<RoomRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT roomId, roomName, \"index\", unreadCount, priority, notifyMode, utime, lastMessage, at, autoDownload, downloadPath FROM rooms ORDER BY COALESCE(utime, 0) DESC, roomId ASC",
+        )
+        .map_err(db_err)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(RoomRow {
+                room_id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                name: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                index: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                unread: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                priority: row.get::<_, Option<i64>>(4)?.unwrap_or(3),
+                notify_mode: row.get::<_, Option<i64>>(5)?,
+                utime: row.get::<_, Option<i64>>(6)?.unwrap_or(0),
+                last_message: row.get::<_, Option<String>>(7)?,
+                at: row.get::<_, Option<String>>(8)?,
+                auto_download: row.get::<_, Option<i64>>(9)?.map(|v| v != 0),
+                download_path: row.get::<_, Option<String>>(10)?,
+            })
+        })
+        .map_err(db_err)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
+}
+
+pub fn load_groups(conn: &Connection) -> Result<Vec<GroupRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT name, \"index\", rooms, includeAllPersonal FROM chatGroups ORDER BY COALESCE(\"index\", 0) ASC",
+        )
+        .map_err(db_err)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(GroupRow {
+                name: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                index: row.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                rooms: row
+                    .get::<_, Option<String>>(2)?
+                    .unwrap_or_else(|| "[]".into()),
+                include_all_personal: row.get::<_, Option<i64>>(3)?.is_some_and(|v| v != 0),
+            })
+        })
+        .map_err(db_err)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
+}
+
+fn text_of(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn string_of(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str).map(str::to_owned)
+}
+
+fn int_of(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn bool_int(v: Option<&Value>) -> Option<i64> {
+    v.and_then(Value::as_bool).map(i64::from)
+}
+
+fn json_of(v: Option<&Value>) -> Option<String> {
+    v.filter(|value| !value.is_null()).map(Value::to_string)
+}
+
+fn code_of(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) => Some(s.clone()),
+        Value::Null => None,
+        other => Some(other.to_string()),
+    }
+}
+
+const MESSAGE_UPSERT: &str = "
+INSERT INTO messages (_id, senderId, username, content, code, timestamp, date, role, file, files, time,
+  replyMessage, at, deleted, system, mirai, reveal, flash, title, roomId, anonymousId, anonymousflag,
+  hide, bubble_id, subid, recallInfo, markdown, button_rows, emoji_reactions)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
+  ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)
+ON CONFLICT(_id) DO UPDATE SET senderId = excluded.senderId, username = excluded.username,
+  content = excluded.content, code = excluded.code, timestamp = excluded.timestamp,
+  date = excluded.date, role = excluded.role, file = excluded.file, files = excluded.files,
+  time = excluded.time, replyMessage = excluded.replyMessage, at = excluded.at,
+  -- 撤回/闪照/隐藏只增不减：迟到的旧历史页带着 0 回来也不能把已遮蔽的原文复活。
+  deleted = MAX(COALESCE(messages.deleted, 0), COALESCE(excluded.deleted, 0)),
+  system = excluded.system, mirai = excluded.mirai,
+  flash = MAX(COALESCE(messages.flash, 0), COALESCE(excluded.flash, 0)),
+  hide = CASE
+    WHEN COALESCE(messages.hide, 0) = 1 AND COALESCE(excluded.reveal, 0) = 0 THEN 1
+    WHEN COALESCE(messages.reveal, 0) = 1 THEN 0
+    ELSE COALESCE(excluded.hide, 0)
+  END,
+  reveal = CASE
+    WHEN COALESCE(messages.hide, 0) = 1 AND COALESCE(excluded.reveal, 0) = 0 THEN 0
+    WHEN COALESCE(messages.reveal, 0) = 1 THEN 1
+    ELSE COALESCE(excluded.reveal, 0)
+  END,
+  title = excluded.title, roomId = excluded.roomId,
+  anonymousId = excluded.anonymousId, anonymousflag = excluded.anonymousflag,
+  bubble_id = excluded.bubble_id, subid = excluded.subid, recallInfo = excluded.recallInfo,
+  markdown = excluded.markdown, button_rows = excluded.button_rows,
+  emoji_reactions = excluded.emoji_reactions
+";
+
+/// 把一条 Bridge 报文里的消息写进库；`room_id` 来自事件外层，避免消息体缺 roomId 时归错会话。
+pub fn upsert_message(conn: &Connection, room_id: i64, msg: &Value) -> Result<(), String> {
+    let id = text_of(msg.get("_id")).ok_or_else(|| "消息缺少 _id".to_owned())?;
+    let removed: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM cpuiRemoved WHERE _id = ?1)",
+            params![&id],
+            |row| row.get(0),
+        )
+        .map_err(db_err)?;
+    // 已经成功删除的消息不再被迟到的历史页写回。
+    if removed {
+        return Ok(());
+    }
+    conn.execute(
+        MESSAGE_UPSERT,
+        params![
+            &id,
+            text_of(msg.get("senderId")),
+            string_of(msg.get("username")),
+            string_of(msg.get("content")),
+            code_of(msg.get("code")),
+            string_of(msg.get("timestamp")),
+            string_of(msg.get("date")),
+            string_of(msg.get("role")),
+            json_of(msg.get("file")),
+            json_of(msg.get("files")),
+            int_of(msg.get("time")),
+            json_of(msg.get("replyMessage")),
+            json_of(msg.get("at")),
+            bool_int(msg.get("deleted")),
+            bool_int(msg.get("system")),
+            json_of(msg.get("mirai")),
+            bool_int(msg.get("reveal")),
+            bool_int(msg.get("flash")),
+            string_of(msg.get("title")),
+            room_id,
+            text_of(msg.get("anonymousId")),
+            string_of(msg.get("anonymousflag")),
+            bool_int(msg.get("hide")),
+            int_of(msg.get("bubble_id")),
+            int_of(msg.get("subid")),
+            string_of(msg.get("recallInfo")),
+            bool_int(msg.get("markdown")),
+            json_of(msg.get("button_rows")),
+            json_of(msg.get("emoji_reactions")),
+        ],
+    )
+    .map_err(db_err)?;
+    apply_tombstone(conn, &id)
+}
+
+/// 把墓碑里的撤回/隐藏/闪照意见应用到已存在的行；没有墓碑时什么也不做。
+fn apply_tombstone(conn: &Connection, id: &str) -> Result<(), String> {
+    conn.execute(APPLY_TOMBSTONE, params![id]).map_err(db_err)?;
+    Ok(())
+}
+
+/// `renewMessage` 携带的是局部更新；只覆盖消息里确实出现的列。
+pub fn patch_message(conn: &Connection, id: &str, update: &Value) -> Result<(), String> {
+    let Some(fields) = update.as_object() else {
+        return Ok(());
+    };
+    let mut sets: Vec<String> = Vec::new();
+    let mut values: Vec<DbValue> = Vec::new();
+    let mut put = |column: &str, value: Option<DbValue>| {
+        sets.push(format!("{column} = ?{}", values.len() + 1));
+        values.push(value.unwrap_or(DbValue::Null));
+    };
+    let text = |key: &str| {
+        fields
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .map(DbValue::Text)
+    };
+    let int = |key: &str| {
+        fields
+            .get(key)
+            .and_then(Value::as_i64)
+            .map(DbValue::Integer)
+    };
+    let flag = |key: &str| {
+        fields
+            .get(key)
+            .and_then(Value::as_bool)
+            .map(|b| DbValue::Integer(i64::from(b)))
+    };
+    let raw = |key: &str| json_of(fields.get(key)).map(DbValue::Text);
+    if fields.contains_key("content") {
+        put("content", text("content"));
+    }
+    if fields.contains_key("files") {
+        put("files", raw("files"));
+    }
+    if fields.contains_key("file") {
+        put("file", raw("file"));
+    }
+    if fields.contains_key("replyMessage") {
+        put("replyMessage", raw("replyMessage"));
+    }
+    if fields.contains_key("code") {
+        put("code", code_of(fields.get("code")).map(DbValue::Text));
+    }
+    if fields.contains_key("title") {
+        put("title", text("title"));
+    }
+    for (key, column) in [
+        ("markdown", "markdown"),
+        ("deleted", "deleted"),
+        ("hide", "hide"),
+        ("reveal", "reveal"),
+        ("flash", "flash"),
+    ] {
+        if fields.contains_key(key) {
+            put(column, flag(key));
+        }
+    }
+    for (key, column) in [
+        ("button_rows", "button_rows"),
+        ("emoji_reactions", "emoji_reactions"),
+    ] {
+        if fields.contains_key(key) {
+            put(column, raw(key));
+        }
+    }
+    if fields.contains_key("time") {
+        put("time", int("time"));
+    }
+    if sets.is_empty() {
+        return Ok(());
+    }
+    values.push(DbValue::Text(id.to_owned()));
+    let sql = format!(
+        "UPDATE messages SET {} WHERE _id = ?{}",
+        sets.join(", "),
+        values.len()
+    );
+    conn.execute(&sql, params_from_iter(values.iter()))
+        .map_err(db_err)?;
+    Ok(())
+}
+
+const APPLY_TOMBSTONE: &str = "
+UPDATE messages SET
+  deleted = COALESCE((SELECT deleted FROM cpuiRedactions WHERE _id = ?1), deleted),
+  flash = COALESCE((SELECT flash FROM cpuiRedactions WHERE _id = ?1), flash),
+  hide = COALESCE((SELECT hide FROM cpuiRedactions WHERE _id = ?1), hide),
+  reveal = COALESCE((SELECT reveal FROM cpuiRedactions WHERE _id = ?1), reveal)
+WHERE _id = ?1 AND EXISTS (SELECT 1 FROM cpuiRedactions WHERE _id = ?1)
+";
+
+/// 撤回、隐藏、重新显示：先记墓碑再改已有行。消息正文尚未入库时墓碑先留着，
+/// 之后 `upsert_message` 一写入就会立刻套用，迟到的旧历史页也不能把原文带回来。
+pub fn mark_message(conn: &Connection, id: &str, change: MessageMark) -> Result<(), String> {
+    let sql = match change {
+        MessageMark::Deleted => {
+            "INSERT INTO cpuiRedactions (_id, deleted, reveal) VALUES (?1, 1, 0) ON CONFLICT(_id) DO UPDATE SET deleted = 1, reveal = 0"
+        }
+        MessageMark::Hidden => {
+            "INSERT INTO cpuiRedactions (_id, hide, reveal) VALUES (?1, 1, 0) ON CONFLICT(_id) DO UPDATE SET hide = 1, reveal = 0"
+        }
+        MessageMark::Revealed => {
+            "INSERT INTO cpuiRedactions (_id, hide, reveal) VALUES (?1, 0, 1) ON CONFLICT(_id) DO UPDATE SET hide = 0, reveal = 1"
+        }
+    };
+    conn.execute(sql, params![id]).map_err(db_err)?;
+    apply_tombstone(conn, id)
+}
+
+/// 一条消息当前的撤回/隐藏标记，供只读历史预先登记被引用消息的脱敏原因。
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Flags {
+    pub deleted: bool,
+    pub hide: bool,
+    pub reveal: bool,
+    pub flash: bool,
+}
+
+/// 同时看 messages 行与 CPUI 墓碑表：已删除（cpuiRemoved）或正文还没入库就已撤回/隐藏
+/// （cpuiRedactions）的原消息也能命中，引用它的正文会被摘掉。旧库没有扩展表时只按
+/// messages 行判断，不报错。
+pub fn message_flags(conn: &Connection, id: &str) -> Result<Option<Flags>, String> {
+    let existing = column_names(conn, "messages")?;
+    let mut flags: Option<Flags> = None;
+    if existing.contains("_id") {
+        let column = |name: &str| {
+            if existing.contains(name) {
+                format!("\"{name}\"")
+            } else {
+                "NULL".to_owned()
+            }
+        };
+        let sql = format!(
+            "SELECT {}, {}, {}, {} FROM messages WHERE _id = ?1",
+            column("deleted"),
+            column("hide"),
+            column("reveal"),
+            column("flash")
+        );
+        flags = conn
+            .query_row(&sql, params![id], |row| {
+                Ok(Flags {
+                    deleted: row.get::<_, Option<i64>>(0)?.is_some_and(|v| v != 0),
+                    hide: row.get::<_, Option<i64>>(1)?.is_some_and(|v| v != 0),
+                    reveal: row.get::<_, Option<i64>>(2)?.is_some_and(|v| v != 0),
+                    flash: row.get::<_, Option<i64>>(3)?.is_some_and(|v| v != 0),
+                })
+            })
+            .optional()
+            .map_err(db_err)?;
+    }
+    if table_exists(conn, "cpuiRemoved")? {
+        let removed: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM cpuiRemoved WHERE _id = ?1)",
+                params![id],
+                |row| row.get(0),
+            )
+            .map_err(db_err)?;
+        if removed {
+            let mut value = flags.unwrap_or_default();
+            value.deleted = true;
+            return Ok(Some(value));
+        }
+    }
+    if table_exists(conn, "cpuiRedactions")? {
+        let tombstone = conn
+            .query_row(
+                "SELECT deleted, hide, reveal, flash FROM cpuiRedactions WHERE _id = ?1",
+                params![id],
+                |row| {
+                    Ok([
+                        row.get::<_, Option<i64>>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, Option<i64>>(3)?,
+                    ])
+                },
+            )
+            .optional()
+            .map_err(db_err)?;
+        if let Some([deleted, hide, reveal, flash]) = tombstone {
+            let value = flags.get_or_insert_with(Flags::default);
+            if deleted == Some(1) {
+                value.deleted = true;
+            }
+            if flash == Some(1) {
+                value.flash = true;
+            }
+            if let Some(hide) = hide {
+                value.hide = hide != 0;
+            }
+            if let Some(reveal) = reveal {
+                value.reveal = reveal != 0;
+            }
+        }
+    }
+    Ok(flags)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MessageMark {
+    Deleted,
+    Hidden,
+    Revealed,
+}
+
+/// 删除成功的消息留键作墓碑，随后迟到的旧历史页不能再写回同一 `_id`；整批在一个事务里完成。
+pub fn remove_messages(conn: &Connection, ids: &[String]) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(db_err)?;
+    let outcome = (|| -> Result<(), String> {
+        for id in ids {
+            conn.execute(
+                "INSERT OR IGNORE INTO cpuiRemoved (_id) VALUES (?1)",
+                params![id],
+            )
+            .map_err(db_err)?;
+            conn.execute("DELETE FROM messages WHERE _id = ?1", params![id])
+                .map_err(db_err)?;
+        }
+        Ok(())
+    })();
+    finish_transaction(conn, outcome)
+}
+
+fn column_names(conn: &Connection, table: &str) -> Result<HashSet<String>, String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(db_err)?;
+    let names = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(db_err)?;
+    names.collect::<Result<HashSet<_>, _>>().map_err(db_err)
+}
+
+fn as_text(value: &DbValue) -> Option<String> {
+    match value {
+        DbValue::Text(text) => Some(text.clone()),
+        DbValue::Integer(number) => Some(number.to_string()),
+        DbValue::Real(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+fn as_int(value: &DbValue) -> Option<i64> {
+    match value {
+        DbValue::Integer(number) => Some(*number),
+        DbValue::Real(number) => Some(*number as i64),
+        DbValue::Text(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn parse_json(value: Option<String>) -> Value {
+    value
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// 一页原始消息：`messages` 按时间正序还原；`cursor` 是本页最旧一行的 `(time, _id)`，
+/// `raw` 是 SQL 实际返回的行数（含后续可能解析失败的行），分页与 has_older 都以它为准。
+pub struct MessagePage {
+    pub messages: Vec<Value>,
+    pub cursor: Option<(i64, String)>,
+    pub raw: usize,
+}
+
+/// 按会话分页读消息：`before` 是上一页最旧一行的 `(time, _id)`；NULL 时间按 0 参与游标。
+pub fn load_messages(
+    conn: &Connection,
+    room_id: i64,
+    before: Option<(i64, &str)>,
+    limit: usize,
+) -> Result<MessagePage, String> {
+    let existing = column_names(conn, "messages")?;
+    if !existing.contains("_id") || !existing.contains("roomId") || !existing.contains("time") {
+        return Err("messages 表缺少 _id/roomId/time 列，无法读取历史".into());
+    }
+    let select = MESSAGE_COLUMNS
+        .iter()
+        .map(|column| {
+            if existing.contains(*column) {
+                format!("\"{column}\"")
+            } else {
+                format!("NULL AS \"{column}\"")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = if before.is_some() {
+        format!(
+            "SELECT {select} FROM messages WHERE roomId = ?1 AND (COALESCE(time, 0) < ?2 OR (COALESCE(time, 0) = ?2 AND _id < ?3)) ORDER BY COALESCE(time, 0) DESC, _id DESC LIMIT ?4"
+        )
+    } else {
+        format!(
+            "SELECT {select} FROM messages WHERE roomId = ?1 ORDER BY COALESCE(time, 0) DESC, _id DESC LIMIT ?2"
+        )
+    };
+    let mut stmt = conn.prepare(&sql).map_err(db_err)?;
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let read = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Vec<DbValue>> {
+        (0..MESSAGE_COLUMNS.len())
+            .map(|index| row.get::<_, DbValue>(index))
+            .collect()
+    };
+    let collected: Vec<Vec<DbValue>> = match before {
+        Some((time, id)) => stmt
+            .query_map(params![room_id, time, id, limit], read)
+            .map_err(db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_err)?,
+        None => stmt
+            .query_map(params![room_id, limit], read)
+            .map_err(db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_err)?,
+    };
+    let raw = collected.len();
+    // 游标取 SQL 页里最旧的那一行（含稍后解析失败的行），坏记录不会让翻页卡住或提前结束。
+    let cursor = collected.last().and_then(|columns| {
+        let id = as_text(&columns[0])?;
+        if id.is_empty() {
+            return None;
+        }
+        Some((as_int(&columns[10]).unwrap_or(0), id))
+    });
+    let mut messages: Vec<Value> = collected
+        .iter()
+        .filter_map(|columns| wire_from_columns(columns))
+        .collect();
+    // 数据库里按时间倒序取最近的一页，交给上层时恢复成时间正序。
+    messages.reverse();
+    Ok(MessagePage {
+        messages,
+        cursor,
+        raw,
+    })
+}
+
+/// 把一行数据库记录还原成 Bridge 报文形状，交给 `bridge::messages` 的同一套校验与转换。
+fn wire_from_columns(columns: &[DbValue]) -> Option<Value> {
+    if columns.len() < MESSAGE_COLUMNS.len() {
+        return None;
+    }
+    let id = as_text(&columns[0])?;
+    if id.is_empty() {
+        return None;
+    }
+    let mut map = Map::new();
+    map.insert("_id".into(), Value::String(id));
+    if let Some(sender) = as_text(&columns[1]) {
+        let value = sender
+            .trim()
+            .parse::<i64>()
+            .map_or_else(|_| Value::String(sender), |number| json!(number));
+        map.insert("senderId".into(), value);
+    }
+    map.insert(
+        "username".into(),
+        Value::String(as_text(&columns[2]).unwrap_or_default()),
+    );
+    map.insert(
+        "content".into(),
+        Value::String(as_text(&columns[3]).unwrap_or_default()),
+    );
+    if let Some(code) = as_text(&columns[4]) {
+        let parsed = serde_json::from_str::<Value>(&code).unwrap_or(Value::String(code));
+        map.insert("code".into(), parsed);
+    }
+    for (index, key) in [(5, "timestamp"), (6, "date"), (7, "role")] {
+        if let Some(text) = as_text(&columns[index]) {
+            map.insert(key.into(), Value::String(text));
+        }
+    }
+    for (index, key) in [
+        (8, "file"),
+        (9, "files"),
+        (11, "replyMessage"),
+        (12, "at"),
+        (15, "mirai"),
+        (27, "button_rows"),
+        (28, "emoji_reactions"),
+    ] {
+        let value = parse_json(as_text(&columns[index]));
+        if !value.is_null() {
+            map.insert(key.into(), value);
+        }
+    }
+    if let Some(time) = as_int(&columns[10]) {
+        map.insert("time".into(), json!(time));
+    }
+    for (index, key) in [
+        (13, "deleted"),
+        (14, "system"),
+        (16, "reveal"),
+        (17, "flash"),
+        (22, "hide"),
+        (26, "markdown"),
+    ] {
+        if let Some(number) = as_int(&columns[index]) {
+            map.insert(key.into(), json!(number != 0));
+        }
+    }
+    if let Some(title) = as_text(&columns[18]) {
+        map.insert("title".into(), Value::String(title));
+    }
+    if let Some(room) = as_int(&columns[19]) {
+        map.insert("roomId".into(), json!(room));
+    }
+    for (index, key) in [
+        (20, "anonymousId"),
+        (21, "anonymousflag"),
+        (25, "recallInfo"),
+    ] {
+        if let Some(text) = as_text(&columns[index]) {
+            map.insert(key.into(), Value::String(text));
+        }
+    }
+    for (index, key) in [(23, "bubble_id"), (24, "subid")] {
+        if let Some(number) = as_int(&columns[index]) {
+            map.insert(key.into(), json!(number));
+        }
+    }
+    Some(Value::Object(map))
+}

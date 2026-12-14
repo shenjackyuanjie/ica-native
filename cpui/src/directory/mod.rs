@@ -238,7 +238,7 @@ pub fn load_members(chat: &mut Chat, index: usize, refresh: bool) -> Result<(), 
     {
         return r.error.map_or(Ok(()), |e| Err(e.into()));
     }
-    if chat.bridge.is_none() {
+    if chat.is_demo() {
         chat.directory.groups.insert(key, Roster::demo(room));
         return Ok(());
     }

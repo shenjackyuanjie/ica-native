@@ -105,7 +105,7 @@ pub fn fetch(chat: &mut Chat, account: usize, refresh: bool) -> Result<(), &'sta
     if !refresh && chat.directory.contacts.contains_key(&account) {
         return Ok(());
     }
-    if chat.bridge.is_none() {
+    if chat.is_demo() {
         let mut book = Book::default();
         for room in chat.rooms.iter().filter(|r| r.account == account) {
             let part = if room.group {

@@ -88,7 +88,9 @@ impl GlobalSearch {
 
 /// C05：启动全局跨会话检索。
 pub fn request_global(chat: &mut Chat, index: usize) {
-    let demo = chat.bridge.is_none();
+    let demo = chat.is_demo();
+    // 只读历史只搜本地已加载的真实消息，不补演示历史，也不向不存在的连接派发检索。
+    let local_only = demo || chat.is_read_only();
     let Some(host_account) = chat.rooms.get(index).map(|r| r.account) else {
         return;
     };
@@ -152,12 +154,12 @@ pub fn request_global(chat: &mut Chat, index: usize) {
         }
     }
     collected.results.sort_by_key(|h| std::cmp::Reverse(h.time));
-    collected.total_rooms = if demo || keyword.is_empty() {
+    collected.total_rooms = if local_only || keyword.is_empty() {
         chat.rooms.len()
     } else {
         targets.len()
     };
-    collected.searched_rooms = if demo || keyword.is_empty() {
+    collected.searched_rooms = if local_only || keyword.is_empty() {
         collected.total_rooms
     } else {
         0

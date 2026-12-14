@@ -38,7 +38,7 @@ impl Change {
 
 pub fn fetch(chat: &mut Chat, key: Key) -> Result<(), &'static str> {
     let index = key.index(chat).ok_or("群聊已失效")?;
-    if chat.bridge.is_none() {
+    if chat.is_demo() {
         let board = chat.directory.boards.entry(key).or_default();
         board.items=parse_announcement_list(&json!({"feeds":[{"fid":"demo","u":10001,"msg":{"text":"欢迎加入！这是离线示例公告。"}}]})).unwrap_or_default();
         return Ok(());
