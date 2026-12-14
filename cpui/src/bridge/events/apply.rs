@@ -127,14 +127,12 @@ impl Bridge {
         groups: &mut Groups,
         gateway: &Gateway,
     ) {
-        let multiple = self.sessions.len() > 1;
         let selected_id = rooms.get(*selected).map(|r| r.id);
         // 识别来源后分发异步响应，禁止把上次登录的操作结果交给当前 UI。
         let route = ready && should_route(&event);
         let selected_account = rooms.get(*selected).map(|r| r.account);
         let effect = self.dispatch_event(
             account,
-            multiple,
             &event,
             rooms,
             selected_account,
@@ -177,7 +175,6 @@ impl Bridge {
     fn dispatch_event(
         &mut self,
         account: usize,
-        multiple: bool,
         event: &BridgeEvent,
         rooms: &mut Vec<Room>,
         selected_account: Option<usize>,
@@ -220,7 +217,7 @@ impl Bridge {
                 if full {
                     self.media_changed |= retain_rooms(session, account, rooms, &mut list);
                 }
-                apply_rooms(session, account, multiple, rooms, list, &mut self.next_room)
+                apply_rooms(session, account, rooms, list, &mut self.next_room)
             }
             Event::SetMessages(_) | Event::AppendOlderMessages(_) => apply_history(
                 session,

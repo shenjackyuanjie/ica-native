@@ -126,8 +126,8 @@ fn startup_fetch_orders_recent_rooms_per_account_and_advances_once_per_outcome()
         IcaCommand::FetchLatestHistory { room_id: 301, .. }
     ));
     let notice = auto_fetch::notice(&chat).expect("非静默模式应显示进度");
-    assert!(notice.contains("正在获取历史消息"));
-    assert!(notice.contains("[1]") && notice.contains("新私聊"));
+    assert!(notice.contains("QQ 1001 正在获取历史消息"));
+    assert!(notice.contains("新私聊"));
 
     // 发消息等其它操作也会广播 closeLoading；上翻分页回执也不是 fetchHistory 的完成回执。
     crate::chat::lookup::on_event(&mut chat, 1001, &event(1, "closeLoading", json!(null)));
@@ -186,7 +186,7 @@ fn startup_fetch_orders_recent_rooms_per_account_and_advances_once_per_outcome()
     auto_fetch::tick(&mut chat);
     assert!(commands[0].try_recv().is_err());
     assert!(auto_fetch::notice(&chat).is_some_and(|text| {
-        text.contains("[1] 历史消息获取完成") && text.contains("失败 1")
+        text.contains("QQ 1001 历史消息获取完成") && text.contains("失败 1")
     }));
 
     // 账号 2 只有收到本会话的 setMessages 才结算完成。
@@ -194,7 +194,7 @@ fn startup_fetch_orders_recent_rooms_per_account_and_advances_once_per_outcome()
     auto_fetch::tick(&mut chat);
     assert!(
         auto_fetch::notice(&chat)
-            .is_some_and(|text| { text.contains("[2] 正在获取历史消息") })
+            .is_some_and(|text| { text.contains("QQ 2002 正在获取历史消息") })
     );
     crate::chat::lookup::on_event(
         &mut chat,
@@ -204,7 +204,7 @@ fn startup_fetch_orders_recent_rooms_per_account_and_advances_once_per_outcome()
     auto_fetch::tick(&mut chat);
     assert!(commands[1].try_recv().is_err());
     assert!(auto_fetch::notice(&chat).is_some_and(|text| {
-        text.contains("[2] 历史消息获取完成") && text.contains("成功 1")
+        text.contains("QQ 2002 历史消息获取完成") && text.contains("成功 1")
     }));
 }
 

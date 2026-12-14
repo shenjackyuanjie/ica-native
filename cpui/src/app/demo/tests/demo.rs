@@ -15,7 +15,8 @@ fn paged_history_keeps_the_same_anchor_and_local_reply() {
     chat.load_older();
     let page = chat.room().messages.len() - before;
     assert!(page > 0);
-    chat.room_mut().reply = chat.room().messages.last().cloned();
+    let original = chat.room().messages.last().cloned().unwrap();
+    chat.room_mut().reply = Some(original.clone());
     assert!(chat.send(Message {
         text: "把这一页留给我吧。".into(),
         ..Message::default()
@@ -32,5 +33,6 @@ fn paged_history_keeps_the_same_anchor_and_local_reply() {
     );
     let sent = &messages[messages.len() - 2];
     assert!(sent.mine && sent.quote.is_some());
+    assert_eq!(sent.quote_author.as_deref(), Some(original.author.as_str()));
     assert!(!messages.last().unwrap().mine);
 }

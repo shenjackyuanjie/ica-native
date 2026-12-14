@@ -46,6 +46,7 @@ pub fn plus_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64)
     clone.id = 0;
     clone.remote_id.clear();
     clone.quote = None;
+    clone.quote_author = None;
     clone.quote_id = None;
     let saved_reply = chat.rooms[index].reply.take();
     if chat.send_at(index, clone) {
@@ -77,6 +78,10 @@ pub fn recall_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
         {
             m.text = "消息已撤回".into();
             m.system = true;
+            m.quote = None;
+            m.quote_author = None;
+            m.quote_id = None;
+            m.reply_files.clear();
             m.images.clear();
             m.downloads.clear();
             m.forward = None;

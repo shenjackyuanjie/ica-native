@@ -4,7 +4,7 @@ ica-native 的自动化测试统一通过 `cargo test` 执行，包括业务规�
 
 ## 工作区与默认入口
 
-workspace 默认成员是 `cpui/`，包名 `ica-native`（当前版本 0.2.2）。在仓库根目录运行 `cargo test` 默认测试 CPUI；依赖已缓存时可离线测试各包或整个工作区：
+workspace 默认成员是 `cpui/`，包名 `ica-native`（当前版本 0.2.3）。在仓库根目录运行 `cargo test` 默认测试 CPUI；依赖已缓存时可离线测试各包或整个工作区：
 
 ```powershell
 # 默认运行 CPUI（package ica-native）

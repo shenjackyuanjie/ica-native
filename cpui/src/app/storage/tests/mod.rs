@@ -119,7 +119,7 @@ fn bridge_events_mirror_per_account_and_open_read_only_without_leaks() {
         ..Default::default()
     };
     storage::enable_at(&mut app.chat, dir.clone());
-    for (account, uin, name) in [(1, 101_i64, "甲群"), (2, 202_i64, "乙群")] {
+    for (account, uin, name) in [(1, 101_i64, "[1] 甲群"), (2, 202_i64, "乙群")] {
         inject(
             &mut app,
             account,
@@ -175,7 +175,11 @@ fn bridge_events_mirror_per_account_and_open_read_only_without_leaks() {
     assert_eq!(chat.account_uid(0), Some(101));
     assert_eq!(chat.rooms.len(), 1);
     let room = &chat.rooms[0];
-    assert_eq!((room.remote_id, room.name.as_str()), (-7, "甲群"));
+    assert_eq!(
+        (room.remote_id, room.name.as_str()),
+        (-7, "[1] 甲群"),
+        "真实房间名里的方括号前缀不能被当成内部账号序号剥掉"
+    );
     assert_eq!(room.activity_ms, 1_700_000_003_000);
     let texts: Vec<&str> = room.messages.iter().map(|m| m.text.as_str()).collect();
     assert_eq!(texts, ["你好（已编辑）", "消息已撤回", "我在"]);

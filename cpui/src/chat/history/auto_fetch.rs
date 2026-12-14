@@ -353,6 +353,7 @@ pub fn notice(chat: &Chat) -> Option<String> {
     let now = Instant::now();
     let mut accounts: Vec<_> = chat.history.auto.accounts.iter().collect();
     accounts.sort_by_key(|(account, _)| **account);
+    let bridge = chat.bridge.as_ref();
     let mut lines = Vec::new();
     for (account, entry) in accounts {
         if entry.total == 0 {
@@ -361,8 +362,9 @@ pub fn notice(chat: &Chat) -> Option<String> {
         if let Some(active) = &entry.active {
             let current = (entry.done + entry.failed + 1).min(entry.total);
             let detail = entry.notice.clone().unwrap_or_else(|| active.name.clone());
+            let identity = account_identity(bridge, *account);
             lines.push(format!(
-                "[{account}] 正在获取历史消息 {current}/{} · {detail}",
+                "{identity} 正在获取历史消息 {current}/{} · {detail}",
                 entry.total
             ));
         } else if entry.finished
@@ -371,11 +373,19 @@ pub fn notice(chat: &Chat) -> Option<String> {
                     .is_some_and(|held| held < NOTICE_HOLD)
             })
         {
+            let identity = account_identity(bridge, *account);
             lines.push(format!(
-                "[{account}] 历史消息获取完成：{} 个会话，成功 {}，失败 {}",
+                "{identity} 历史消息获取完成：{} 个会话，成功 {}，失败 {}",
                 entry.total, entry.done, entry.failed
             ));
         }
     }
     (!lines.is_empty()).then(|| lines.join("；"))
+}
+
+fn account_identity(bridge: Option<&crate::bridge::Bridge>, account: usize) -> String {
+    bridge
+        .map(|bridge| bridge.account_label(account))
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| format!("账号 {account}"))
 }

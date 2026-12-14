@@ -491,14 +491,6 @@ impl Relation {
     }
 }
 
-fn clean_room_name(account: usize, room: &crate::model::Room) -> String {
-    let prefix = format!("[{account}] ");
-    room.name
-        .strip_prefix(&prefix)
-        .unwrap_or(&room.name)
-        .to_string()
-}
-
 /// 演示数据的群 remote_id 为正数，真实协议为负数；构图统一用负数作为群键。
 fn canonical_remote(room: &crate::model::Room) -> i64 {
     if room.group {
@@ -516,7 +508,7 @@ fn collect_rooms(chat: &Chat, account: usize) -> Vec<RelationRoom> {
         .map(|room| RelationRoom {
             group: room.group,
             remote_id: canonical_remote(room),
-            name: clean_room_name(account, room),
+            name: room.name.clone(),
         })
         .collect()
 }

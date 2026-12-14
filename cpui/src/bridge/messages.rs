@@ -66,6 +66,7 @@ impl Redactions {
                 && self.reason(remote, id).is_some()
             {
                 message.quote = None;
+                message.quote_author = None;
                 message.quote_id = None;
             }
         }
@@ -76,6 +77,7 @@ impl Redactions {
                 && self.reason(remote, id).is_some()
             {
                 reply.quote = None;
+                reply.quote_author = None;
                 reply.quote_id = None;
             }
         }
@@ -408,6 +410,7 @@ pub fn picture(url: &str, remaining: &mut usize) -> Picture {
 fn redact(message: &mut Message, placeholder: &str) {
     message.text = placeholder.into();
     message.quote = None;
+    message.quote_author = None;
     message.quote_id = None;
     message.images.clear();
     message.reply_files.clear();
@@ -575,6 +578,7 @@ fn convert(
             &reply.content
         };
         msg.quote = Some(format!("{}：{}", reply.sender_name, body));
+        msg.quote_author = Some(reply.sender_name.clone());
     }
     let mut remaining = MAX_TOTAL_BYTES;
     let mut files = Vec::new();
@@ -658,10 +662,17 @@ pub fn revised(room: &mut Room, index: usize) {
         room.subtitle = preview_text(&message.text);
     }
     let remote = message.remote_id.clone();
-    let quote = (!message.system).then(|| format!("{}：{}", message.author, message.text));
+    let system = message.system;
+    let author = message
+        .reply_author
+        .as_deref()
+        .unwrap_or(&message.author)
+        .to_owned();
+    let quote = (!system).then(|| format!("{author}：{}", message.text));
     for other in &mut room.messages {
         if other.quote_id.as_ref() == Some(&remote) {
             other.quote.clone_from(&quote);
+            other.quote_author = (!system).then(|| author.clone());
         }
     }
 }

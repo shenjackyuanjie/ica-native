@@ -228,7 +228,7 @@ fn photo_chat() -> (Harness<App>, Vec<UnboundedReceiver<IcaCommand>>) {
 
 fn switch_account(h: &mut Harness<App>, account: usize) {
     h.click(Role::Button, "切换账号");
-    h.click(Role::MenuItem, &format!("[{account}] QQ {account}"));
+    h.click(Role::MenuItem, &format!("QQ {account}"));
     h.settle();
     assert_eq!(h.app.chat.room().account, account);
 }

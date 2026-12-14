@@ -157,6 +157,7 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
                     cloned.id = 0;
                     cloned.remote_id.clear();
                     cloned.quote = None;
+                    cloned.quote_author = None;
                     cloned.quote_id = None;
                     if chat.send_at(target_idx, cloned) {
                         sent += 1;
