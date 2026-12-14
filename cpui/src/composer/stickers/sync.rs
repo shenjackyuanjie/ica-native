@@ -263,7 +263,7 @@ fn start_bidirectional_sync(
     let remote_files: Vec<(String, String)> = manifest
         .get("files")
         .and_then(Value::as_array)
-        .map(|arr| {
+        .map_or_default(|arr| {
             arr.iter()
                 .filter_map(|f| {
                     let p = f.get("path").and_then(Value::as_str)?;
@@ -271,18 +271,16 @@ fn start_bidirectional_sync(
                     Some((p.to_owned(), sha.to_owned()))
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let remote_dirs: HashSet<String> = manifest
         .get("dirs")
         .and_then(Value::as_array)
-        .map(|arr| {
+        .map_or_default(|arr| {
             arr.iter()
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     let missing_dirs: Vec<String> = hub
         .categories

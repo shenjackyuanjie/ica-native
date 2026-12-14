@@ -17,8 +17,7 @@ pub fn open_video(chat: &mut Chat, index: usize, msg_id: u64, file: MessageFile)
         .messages
         .iter()
         .find(|m| m.id == msg_id)
-        .map(|m| m.remote_id.clone())
-        .unwrap_or_default();
+        .map_or_default(|m| m.remote_id.clone());
     chat.transfers.video = Some(VideoPreview {
         account: room.account,
         room_id: room.id,
@@ -44,12 +43,10 @@ pub fn show_video_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
     let mut save_as = false;
     let mut refresh_url = false;
     let name = video.file.name.as_deref().unwrap_or("视频附件").to_owned();
-    let size_text = video
-        .file
-        .size
-        .filter(|&s| s > 0)
-        .map(|s| format!("{:.2} MiB", s as f64 / (1024.0 * 1024.0)))
-        .unwrap_or_else(|| "未知大小".into());
+    let size_text = video.file.size.filter(|&s| s > 0).map_or_else(
+        || "未知大小".into(),
+        |s| format!("{:.2} MiB", s as f64 / (1024.0 * 1024.0)),
+    );
 
     let accent = ui.theme().accent;
     ui.dialog(VIDEO_DIALOG)
@@ -63,14 +60,14 @@ pub fn show_video_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
                         ui.text(format!("大小：{size_text}")).text_sm().muted();
                     });
                 });
-                if !video.file.url.is_empty() {
+                if video.file.url.is_empty() {
+                    ui.text("暂无直链，可尝试刷新地址").text_sm().muted();
+                } else {
                     ui.text(&video.file.url)
                         .text_sm()
                         .muted()
                         .line_clamp(3)
                         .selectable();
-                } else {
-                    ui.text("暂无直链，可尝试刷新地址").text_sm().muted();
                 }
                 ui.row().w_fill().gap(6).items_center().children(|ui| {
                     if ui.button("下载并打开").primary().small().clicked() {

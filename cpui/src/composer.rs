@@ -174,12 +174,14 @@ fn keyboard(ui: &mut Ui<'_>, room: &mut Room, send_key: SendKey) -> bool {
             .shortcuts
             .iter()
             .find(|s| s.key == KeyCode::Named(Key::Enter))
-            .map(|s| s.mods)
-            .unwrap_or(Mods {
-                ctrl: input.command,
-                shift: input.shift,
-                ..Default::default()
-            });
+            .map_or(
+                Mods {
+                    ctrl: input.command,
+                    shift: input.shift,
+                    ..Default::default()
+                },
+                |s| s.mods,
+            );
         // 其余组合原样交给 textarea，保留多行选区、光标和撤销。
         return send_key.matches(mods) && ui.take_key(Key::Enter) && !room.draft.retry;
     }
@@ -239,10 +241,10 @@ pub fn height(room: &Room) -> f32 {
             0.0
         }
         + if room.reply.is_some() { 40.0 } else { 0.0 }
-        + if !room.draft.attachments.is_empty() {
-            56.0
-        } else {
+        + if room.draft.attachments.is_empty() {
             0.0
+        } else {
+            56.0
         }
 }
 

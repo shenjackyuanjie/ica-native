@@ -412,7 +412,7 @@ impl Viewer {
         let mut zoom = None;
         let mut cursor = (w * 0.5, h * 0.5);
         ui.column().fill().children(|ui| {
-            let (_, stage) = ui
+            let ((), stage) = ui
                 .column()
                 .fill()
                 .overflow_hidden()

@@ -55,7 +55,7 @@ async fn classic_group_query_is_preserved_without_nt_fallback() {
             if actual.as_str() == url.replace("/0?", "/720?") {
                 return ready(Ok(None));
             }
-            assert!(actual.as_str() == url);
+            assert_eq!(actual.as_str(), url);
             ready(Ok(Some(vec![1])))
         })
         .await

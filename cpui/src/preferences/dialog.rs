@@ -247,7 +247,7 @@ impl Editor {
                         self.display(ui);
                     }
                     Page::Chat => self.chat(ui),
-                })
+                });
             });
             ui.row().w_fill().gap(6).items_center().children(|ui| {
                 if ui.button(tr.preferences_reset).ghost().clicked() {
@@ -492,7 +492,7 @@ impl Editor {
     }
 
     fn toggle(ui: &mut Ui<'_>, on: &mut bool, label: &str, hint: Option<&str>) {
-        let (_, row) = ui
+        let ((), row) = ui
             .row()
             .w_fill()
             .gap(10)

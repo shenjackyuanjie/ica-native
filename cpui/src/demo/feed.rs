@@ -30,7 +30,7 @@ impl Clock {
                 // 最小化或渲染阻塞时只保留一个待处理事件，不积压来信。
                 match tick.try_send(()) {
                     Ok(()) => wake(),
-                    Err(TrySendError::Full(())) => continue,
+                    Err(TrySendError::Full(())) => {}
                     Err(TrySendError::Disconnected(())) => break,
                 }
             }
@@ -51,7 +51,9 @@ impl Feed {
         if clock.ticks.try_recv().is_err() {
             return;
         }
-        if !self.loaded {
+        if self.loaded {
+            self.push(chat);
+        } else {
             self.loaded = true;
             if let Some(message) = chat.rooms.iter_mut().find(|r| r.id == WALK).and_then(|r| {
                 r.messages
@@ -63,8 +65,6 @@ impl Feed {
             if !chat.auto_push {
                 self.clock = None;
             }
-        } else {
-            self.push(chat);
         }
     }
 

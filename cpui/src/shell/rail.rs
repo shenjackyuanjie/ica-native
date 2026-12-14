@@ -236,8 +236,7 @@ pub fn account_button(ui: &mut Ui<'_>, chat: &mut Chat, size: f32) -> bool {
         let identity = chat
             .bridge
             .as_ref()
-            .map(|b| b.account_label(number))
-            .unwrap_or_default();
+            .map_or_default(|b| b.account_label(number));
         if identity.is_empty() {
             format!("{} {number}", tr.account)
         } else {

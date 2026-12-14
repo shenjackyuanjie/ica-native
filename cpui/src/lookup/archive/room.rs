@@ -259,8 +259,7 @@ pub fn request_room(chat: &mut Chat, index: usize, more: bool) {
         .archive
         .query
         .as_ref()
-        .map(|q| q.keyword.clone())
-        .unwrap_or_default();
+        .map_or_default(|q| q.keyword.clone());
     if keyword.is_empty() {
         // 纯日期筛选使用本地已加载记录完成。
         return;

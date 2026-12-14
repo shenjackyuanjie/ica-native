@@ -271,8 +271,7 @@ pub fn stop_batch(chat: &mut Chat, index: usize) {
         .batch
         .current
         .as_ref()
-        .map(|item| item.account)
-        .unwrap_or(room.account);
+        .map_or(room.account, |item| item.account);
     if chat.bridge.is_some() && room.lookup.batch.running {
         let _ = chat.dispatch_account(active_account, IcaCommand::StopFetchingHistory);
     }

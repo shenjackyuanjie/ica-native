@@ -179,17 +179,7 @@ pub fn event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
         }
         "操作提交失败，请核对消息后重试"
     } else if action == Action::Edit {
-        if data["accepted"] != true {
-            if !message_system {
-                ops.extra.edits.insert(message_id, pending.edit);
-            }
-            if let Some(editing) = &mut room.draft.editing
-                && editing.local_id == message_id
-            {
-                editing.sending = false;
-            }
-            "编辑重发未确认，请先核对记录；再次编辑可取回草稿"
-        } else {
+        if data["accepted"] == true {
             if room
                 .draft
                 .editing
@@ -201,9 +191,7 @@ pub fn event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                 room.draft.clear_attachments();
                 room.reply = None;
             }
-            if !data["error"].is_null() {
-                "Bridge 已接收新消息，但旧消息撤回请求失败，请核对记录"
-            } else {
+            if data["error"].is_null() {
                 if !message_system {
                     ops.extra.pending.insert(
                         id.to_owned(),
@@ -215,7 +203,19 @@ pub fn event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                     );
                 }
                 "Bridge 已接收新消息，送达和撤回以实际记录为准"
+            } else {
+                "Bridge 已接收新消息，但旧消息撤回请求失败，请核对记录"
             }
+        } else {
+            if !message_system {
+                ops.extra.edits.insert(message_id, pending.edit);
+            }
+            if let Some(editing) = &mut room.draft.editing
+                && editing.local_id == message_id
+            {
+                editing.sending = false;
+            }
+            "编辑重发未确认，请先核对记录；再次编辑可取回草稿"
         }
     } else if action == Action::Reveal {
         "已收到显示回执，等待原文刷新"

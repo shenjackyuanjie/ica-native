@@ -107,7 +107,7 @@ impl Attachments {
         };
         self.file = Some(crate::model::PendingFile {
             name: name.to_owned(),
-            path: path.to_path_buf(),
+            path: path.clone(),
             size,
             file_type,
         });

@@ -136,18 +136,20 @@ fn month_key(ts_ms: i64) -> String {
     if ts_ms <= 0 {
         return "未知月份".into();
     }
-    DateTime::from_timestamp_millis(ts_ms)
-        .map(|dt| dt.with_timezone(&Local).format("%Y年%m月").to_string())
-        .unwrap_or_else(|| "未知月份".into())
+    DateTime::from_timestamp_millis(ts_ms).map_or_else(
+        || "未知月份".into(),
+        |dt| dt.with_timezone(&Local).format("%Y年%m月").to_string(),
+    )
 }
 
 fn time_text(ts_ms: i64, fallback: &str) -> String {
     if ts_ms <= 0 {
         return fallback.to_owned();
     }
-    DateTime::from_timestamp_millis(ts_ms)
-        .map(|dt| dt.with_timezone(&Local).format("%m/%d %H:%M").to_string())
-        .unwrap_or_else(|| fallback.to_owned())
+    DateTime::from_timestamp_millis(ts_ms).map_or_else(
+        || fallback.to_owned(),
+        |dt| dt.with_timezone(&Local).format("%m/%d %H:%M").to_string(),
+    )
 }
 
 fn is_gif(pic: &Picture) -> bool {
@@ -431,7 +433,7 @@ fn save_gallery_images(folder: &Path, entries: &[Entry]) -> Result<usize, &'stat
             .open(&target)
             .map_err(|_| "无法写入选定目录，请检查权限")?;
         file.write_all(bytes)
-            .and_then(|_| file.sync_all())
+            .and_then(|()| file.sync_all())
             .map_err(|_| "保存图片时写入失败")?;
         saved += 1;
     }

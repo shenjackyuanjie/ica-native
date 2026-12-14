@@ -87,8 +87,10 @@ fn classic_header(ui: &mut Ui<'_>, msg: &crate::model::Message, right: bool) {
     });
     let time = DateTime::from_timestamp_millis(msg.timestamp_ms)
         .filter(|_| msg.timestamp_ms > 0)
-        .map(|t| t.with_timezone(&Local).format("%H:%M:%S").to_string())
-        .unwrap_or_else(|| msg.time.clone());
+        .map_or_else(
+            || msg.time.clone(),
+            |t| t.with_timezone(&Local).format("%H:%M:%S").to_string(),
+        );
     ui.row()
         .w_fill()
         .gap(10)
@@ -110,7 +112,7 @@ fn classic_header(ui: &mut Ui<'_>, msg: &crate::model::Message, right: bool) {
 fn body(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading, right: bool, fill: bool) {
     let msg = actions.message;
     let tr = crate::i18n::text(ui);
-    let (_, row) = ui
+    let ((), row) = ui
         .column()
         .gap(2)
         .when(fill, |c| c.w_fill())

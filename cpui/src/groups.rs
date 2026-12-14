@@ -63,7 +63,7 @@ fn legacy_emote_end(name: &str, start: usize) -> Option<usize> {
 
 /// 列表、窗口标题与右键菜单共用的显示名；原名仍保留在 Room 上。
 /// 只处理群名，私聊昵称可能恰好含尖括号，不能当旧表情代码裁剪；裁空时回退原名。
-pub fn room_name<'a>(room: &'a Room, clean: bool) -> Cow<'a, str> {
+pub fn room_name(room: &Room, clean: bool) -> Cow<'_, str> {
     if !clean || !room.group {
         return Cow::Borrowed(&room.name);
     }

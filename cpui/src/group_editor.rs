@@ -185,6 +185,12 @@ impl Draft {
     }
 
     fn list(&mut self, ui: &mut Ui<'_>, has_override: bool) {
+        enum Action {
+            Edit(usize),
+            Move(usize, usize),
+            Remove(usize),
+        }
+
         ui.row().w_fill().items_center().children(|ui| {
             if ui.button("新建分组").primary().clicked() {
                 let index = self.groups.groups.len();
@@ -205,11 +211,6 @@ impl Draft {
                 ui.text("暂无自定义分组").muted();
             });
             return;
-        }
-        enum Action {
-            Edit(usize),
-            Move(usize, usize),
-            Remove(usize),
         }
         let mut action = None;
         ui.list(count).fill().row_height(44.).show(|ui, i| {

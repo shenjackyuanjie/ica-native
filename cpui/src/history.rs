@@ -217,7 +217,7 @@ impl Position {
         }
         let (id, until) = self.highlight?;
         if until > ui.elapsed() {
-            ui.request_repaint_after(until - ui.elapsed());
+            ui.request_repaint_after(until.checked_sub(ui.elapsed()).unwrap());
             Some(id)
         } else {
             self.highlight = None;

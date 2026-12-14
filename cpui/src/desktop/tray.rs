@@ -186,10 +186,10 @@ fn run(
     let waiting = ready.send(added).is_ok();
     if added && waiting {
         let mut message = MSG::default();
-        while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {
+        while unsafe { GetMessageW(&raw mut message, std::ptr::null_mut(), 0, 0) } > 0 {
             unsafe {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
+                TranslateMessage(&raw const message);
+                DispatchMessageW(&raw const message);
             }
         }
     }
@@ -211,7 +211,7 @@ fn open(shared: &Arc<Shared>, icon: Option<Bitmap>) -> Option<(HWND, HICON, bool
             lpszClassName: name.as_ptr(),
             ..Default::default()
         };
-        if RegisterClassW(&class) == 0 {
+        if RegisterClassW(&raw const class) == 0 {
             return None;
         }
         let hwnd = CreateWindowExW(
@@ -316,7 +316,7 @@ unsafe fn menu(shared: &Shared, hwnd: HWND) {
         AppendMenuW(handle, MF_STRING, ID_OPEN, open.as_ptr());
         AppendMenuW(handle, MF_STRING, ID_QUIT, quit.as_ptr());
         let mut point = POINT::default();
-        GetCursorPos(&mut point);
+        GetCursorPos(&raw mut point);
         SetForegroundWindow(hwnd);
         let chosen = TrackPopupMenu(
             handle,
@@ -407,7 +407,7 @@ unsafe fn send_icon(hwnd: HWND, hicon: HICON, tip: &str, message: u32) -> bool {
     let tip = wide(tip);
     let length = tip.len().min(data.szTip.len());
     data.szTip[..length].copy_from_slice(&tip[..length]);
-    unsafe { Shell_NotifyIconW(message, &data) != 0 }
+    unsafe { Shell_NotifyIconW(message, &raw const data) != 0 }
 }
 
 /// 把应用图标缩成系统小图标尺寸，做成 HICON。
@@ -439,9 +439,9 @@ unsafe fn create_icon(size: u32, rgba: &[u8]) -> Option<HICON> {
     let color = unsafe {
         CreateDIBSection(
             std::ptr::null_mut(),
-            &info,
+            &raw const info,
             DIB_RGB_COLORS,
-            &mut bits,
+            &raw mut bits,
             std::ptr::null_mut(),
             0,
         )
@@ -449,7 +449,7 @@ unsafe fn create_icon(size: u32, rgba: &[u8]) -> Option<HICON> {
     if color.is_null() || bits.is_null() {
         return None;
     }
-    let pixels = bits as *mut u8;
+    let pixels = bits.cast::<u8>();
     for (index, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
         unsafe {
             *pixels.add(index * 4) = pixel[2];

@@ -186,7 +186,7 @@ fn show_main(
                 match resources.tab {
                     Tab::Requests => show_requests(ui, resources, accounts, online, actions),
                     Tab::Favorites => {
-                        show_favorites(ui, resources, owner, accounts, online, actions)
+                        show_favorites(ui, resources, owner, accounts, online, actions);
                     }
                     Tab::Flash => show_flash(ui, resources, owner, accounts, online, actions),
                 }
@@ -224,8 +224,7 @@ fn show_requests(
             let label = accounts
                 .iter()
                 .find(|(id, _)| *id == account)
-                .map(|(_, label)| label.as_str())
-                .unwrap_or("该账号已断开");
+                .map_or("该账号已断开", |(_, label)| label.as_str());
             ui.column().w_fill().gap(6).children(|ui| {
                 ui.row().w_fill().gap(6).items_center().children(|ui| {
                     ui.text(format!("{label} · {} 条", inbox.list.len()))
@@ -329,7 +328,7 @@ fn show_request_row(
                                 actions.push(Action::CancelAsk);
                             }
                         }
-                        (State::Idle, None) | (State::Failed(_), None) => {
+                        (State::Idle | State::Failed(_), None) => {
                             let retry = matches!(request.state, State::Failed(_));
                             let (agree, refuse) = if retry {
                                 ("重试同意", "重试拒绝")
@@ -751,8 +750,7 @@ fn account_labels(chat: &Chat) -> Vec<(usize, String)> {
             let label = chat
                 .bridge
                 .as_ref()
-                .map(|bridge| bridge.account_label(account))
-                .unwrap_or_default();
+                .map_or_default(|bridge| bridge.account_label(account));
             let label = if label.trim().is_empty() {
                 format!("账号 {account}")
             } else {

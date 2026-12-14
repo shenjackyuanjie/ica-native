@@ -179,7 +179,7 @@ fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
                         } else {
                             submit |= ui.button("搜索").primary().disabled(running).clicked();
                         }
-                    })
+                    });
                 });
             }
             ui.row().w_fill().gap(8).items_center().children(|ui| {

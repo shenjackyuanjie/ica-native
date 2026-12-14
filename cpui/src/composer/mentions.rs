@@ -29,7 +29,7 @@ impl Tags {
             }
         }
         if !tags.spans.is_empty() {
-            tags.source = text.to_owned();
+            text.clone_into(&mut tags.source);
         }
         tags
     }

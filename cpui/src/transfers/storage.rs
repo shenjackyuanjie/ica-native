@@ -141,10 +141,7 @@ pub fn save(folder: &Path, name: &str, data: &[u8]) -> Result<String> {
     if !safe_name(name) || !folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Err("文件名或保存目录无效");
     }
-    let (stem, ext) = name
-        .rfind('.')
-        .map(|i| name.split_at(i))
-        .unwrap_or((name, ""));
+    let (stem, ext) = name.rfind('.').map_or((name, ""), |i| name.split_at(i));
     for serial in 0..1000 {
         let actual = if serial == 0 {
             name.to_owned()
@@ -161,7 +158,7 @@ pub fn save(folder: &Path, name: &str, data: &[u8]) -> Result<String> {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(_) => return Err("无法创建文件，请检查目录和写入权限"),
         };
-        if file.write_all(data).and_then(|_| file.sync_all()).is_err() {
+        if file.write_all(data).and_then(|()| file.sync_all()).is_err() {
             drop(file);
             let _ = std::fs::remove_file(&target);
             return Err("写入失败，请检查磁盘空间");

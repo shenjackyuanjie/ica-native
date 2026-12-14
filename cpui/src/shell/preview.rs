@@ -1,8 +1,10 @@
 //! 会话列表的单行摘要。实时消息、历史分页和服务端会话摘要都可能带 `<IcaAt>`
 //! 原文，因此标记解析复用聊天正文的同一套规则，再按单行长度截断。
 
-use crate::{history::readable, i18n::Text, model::Message};
 use std::borrow::Cow;
+use std::fmt::Write as _;
+
+use crate::{history::readable, i18n::Text, model::Message};
 
 /// 单行预览的字符上限；先解码标记再截断，标签不会占掉可见正文。
 const PREVIEW_CHARS: usize = 80;
@@ -50,13 +52,13 @@ pub fn summary(message: Option<&Message>, fallback: &str, tr: &Text) -> String {
     };
     let mut s = String::new();
     if last.images.len() > 1 {
-        s.push_str(&format!("[{} {}] ", last.images.len(), tr.images_suffix));
+        let _ = write!(s, "[{} {}] ", last.images.len(), tr.images_suffix);
     } else if !last.images.is_empty() {
         s.push_str(tr.image);
         s.push(' ');
     }
     if let Some(file) = &last.file {
-        s.push_str(&format!("{} {} ", tr.file, excerpt(file)));
+        let _ = write!(s, "{} {} ", tr.file, excerpt(file));
     }
     s.push_str(&excerpt(&last.text));
     s

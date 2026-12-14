@@ -187,7 +187,9 @@ impl Remote {
                     .is_some_and(|(k, _)| k.eq_ignore_ascii_case("spec"))
                 {
                     if !replaced {
-                        query.push_str(&format!("spec={spec}&"));
+                        query.push_str("spec=");
+                        query.push_str(spec);
+                        query.push('&');
                         replaced = true;
                     }
                 } else {
@@ -198,7 +200,8 @@ impl Remote {
             if replaced {
                 query.pop();
             } else {
-                query.push_str(&format!("spec={spec}"));
+                query.push_str("spec=");
+                query.push_str(spec);
             }
             url.set_query(Some(&query));
         }

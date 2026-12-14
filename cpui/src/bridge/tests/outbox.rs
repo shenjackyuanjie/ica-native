@@ -259,9 +259,8 @@ fn image_echo_binds_candidate_and_settles_only_on_identical_original_bytes() {
     let city: Arc<[u8]> = Arc::from(include_bytes!("../../demo/city.png").as_slice());
     for message in &mut room.messages {
         match message.remote_id.as_str() {
-            "一致" => message.images[0].bytes = Some(city.clone()),
             // 第二份副本是 lake.png，这里回 city.png 的字节制造不一致。
-            "不一致" => message.images[0].bytes = Some(city.clone()),
+            "一致" | "不一致" => message.images[0].bytes = Some(city.clone()),
             _ => {}
         }
     }

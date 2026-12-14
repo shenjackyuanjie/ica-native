@@ -199,7 +199,7 @@ fn save_selected_images(folder: &Path, msgs: &[Message]) -> Result<usize, &'stat
                 .open(&target)
                 .map_err(|_| "无法写入选定文件夹，请检查权限")?;
             file.write_all(bytes)
-                .and_then(|_| file.sync_all())
+                .and_then(|()| file.sync_all())
                 .map_err(|_| "保存图片时写入失败")?;
             saved += 1;
         }

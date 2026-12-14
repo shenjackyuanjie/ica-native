@@ -198,10 +198,10 @@ fn show_markdown(
                     for (b_idx, (label, url)) in row.iter().enumerate() {
                         ui.key(("md-btn", message.id, r_idx, b_idx), |ui| {
                             if ui.button(label).outline().small().clicked() {
-                                if !url.is_empty() {
-                                    opened_url = Some(url.clone());
-                                } else {
+                                if url.is_empty() {
                                     ui.toast(format!("已触发按钮：{label}"));
+                                } else {
+                                    opened_url = Some(url.clone());
                                 }
                             }
                         });

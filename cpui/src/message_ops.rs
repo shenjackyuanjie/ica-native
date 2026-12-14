@@ -22,6 +22,7 @@ pub use recall::{
 pub use share::{open_forward, open_raw_card, open_source};
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::time::Instant;
 
 use cpui::Ui;
@@ -101,7 +102,7 @@ impl Selection {
             text.push(' ');
             text.push_str(&m.time);
             if m.images.len() > 1 {
-                text.push_str(&format!("\n[{} 张图片]", m.images.len()));
+                let _ = write!(text, "\n[{} 张图片]", m.images.len());
             } else if !m.images.is_empty() {
                 text.push_str("\n[图片]");
             }

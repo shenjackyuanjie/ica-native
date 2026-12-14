@@ -32,8 +32,7 @@ pub fn start_download(
         room_path
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| default_download_dir(chat))
+            .map_or_else(|| default_download_dir(chat), PathBuf::from)
     });
     let file_name = file
         .name
@@ -205,8 +204,7 @@ pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
                         rule.map(|r| r.path.as_str())
                             .filter(|s| !s.trim().is_empty())
                     })
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| default_download_dir(chat));
+                    .map_or_else(|| default_download_dir(chat), PathBuf::from);
                 if let Some(files) = msg.get("files").and_then(Value::as_array) {
                     for f in files {
                         if let Ok(mf) = serde_json::from_value::<MessageFile>(f.clone()) {

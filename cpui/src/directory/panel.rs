@@ -290,13 +290,13 @@ impl Panel {
                 self.error = board::fetch(chat, key).err().map(String::from);
             }
             GroupTab::Files if !chat.directory.extras.files.contains_key(&key) => {
-                files::fetch_files(chat, key)
+                files::fetch_files(chat, key);
             }
             GroupTab::Essence if !chat.directory.extras.essence.contains_key(&key) => {
-                essence::fetch_essence(chat, key, 0)
+                essence::fetch_essence(chat, key, 0);
             }
             GroupTab::Honor if !chat.directory.extras.honor.contains_key(&key) => {
-                honor::fetch_honor(chat, key)
+                honor::fetch_honor(chat, key);
             }
             _ => {}
         }
@@ -567,7 +567,7 @@ impl Panel {
                     let title = format!(
                         "{}{} · {}",
                         m.role_label()
-                            .map_or("".to_owned(), |role| format!("[{role}] ")),
+                            .map_or(String::new(), |role| format!("[{role}] ")),
                         short(m.name()),
                         m.id
                     );
@@ -610,8 +610,7 @@ impl Panel {
             .directory
             .contacts
             .get(&self.account)
-            .map(|b| [b.friends.rows.len(), b.groups.rows.len()])
-            .unwrap_or_default();
+            .map_or_default(|b| [b.friends.rows.len(), b.groups.rows.len()]);
         ui.row().w_fill().gap(6).items_center().children(|ui| {
             for (group, label, count) in [(false, "好友", counts[0]), (true, "群聊", counts[1])]
             {

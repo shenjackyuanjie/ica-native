@@ -139,13 +139,14 @@ pub fn format_time(time_ms: i64) -> String {
     if time_ms <= 0 {
         return "未知时间".into();
     }
-    DateTime::from_timestamp_millis(time_ms)
-        .map(|dt| {
+    DateTime::from_timestamp_millis(time_ms).map_or_else(
+        || "未知时间".into(),
+        |dt| {
             dt.with_timezone(&Local)
                 .format("%Y-%m-%d %H:%M")
                 .to_string()
-        })
-        .unwrap_or_else(|| "未知时间".into())
+        },
+    )
 }
 
 pub fn matches_keyword(needle: &str, text: &str, file: Option<&str>) -> bool {
