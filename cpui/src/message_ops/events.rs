@@ -1,7 +1,7 @@
 //! 结果只更新原会话的待确认操作。消息正文始终服从 Bridge 的脱敏与回推。
 
-use super::{Action, Selection};
 use crate::ica::{BridgeEvent, BridgeEventKind as Event};
+use crate::message_ops::{Action, Selection};
 use crate::model::Chat;
 use serde_json::Value;
 use std::collections::HashMap;
