@@ -218,7 +218,20 @@ impl Bridge {
         if !self.incoming.is_empty() {
             (self.wake)();
         }
-        self.media_changed |= self.loader.poll(rooms);
+        // 只在图片完成时核对原图，避免每个空闲 UI 帧扫描聊天历史。
+        if self.loader.poll(rooms) {
+            self.media_changed = true;
+            for room in rooms.iter().filter(|r| !r.messages.is_empty()) {
+                if let Some(state) = self
+                    .sessions
+                    .get_mut(&room.account)
+                    .and_then(|s| s.rooms.get_mut(&room.remote_id))
+                    .filter(|state| state.local_id == room.id)
+                {
+                    state.pending.verify(room);
+                }
+            }
+        }
         std::mem::take(&mut self.media_changed)
     }
 
