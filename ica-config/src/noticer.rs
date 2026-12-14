@@ -1,15 +1,19 @@
 //! Noticer 配置模型、校验与安全硬上限。
 //!
-//! 硬上限同时约束配置校验与未来的运行时 HTTP 服务；配置模型与校验随 `ica-config` 保留，
-//! CPUI 当前暂不启动 Noticer 服务，后续实现可在 CPUI 侧继续使用同一组常量。
+//! 硬上限同时约束配置校验与运行时 HTTP 服务；配置模型与校验随 `ica-config` 保留，
+//! CPUI 的进程内 Noticer 服务复用同一组常量与校验规则。
+//!
+//! 新一轮设计按账号隔离：令牌挂在启用中的 `[[bridges]]` 条目下，令牌即账号；
+//! 房间表也挂在该账号下，无法跨账号按房间名或 room_id 路由。全局 `[noticer]`
+//! 只保留开关、监听地址、队列/超时/图片/幂等限额等与服务实例共享的参数。
 
 #[cfg(test)]
 mod tests;
 
 use crate::IcaBridge;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::net::IpAddr;
+use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 
 /// 请求体大小硬上限（512MB）；配置值超过它会被 `NoticerConfig::validate` 拒绝。
 pub const HARD_MAX_BODY_SIZE: usize = 512 * 1024 * 1024;
@@ -33,6 +37,9 @@ pub const HARD_MAX_RETRY_DELAY_SECONDS: f64 = 30.0;
 pub const HARD_MAX_IDEMPOTENCY_TTL_SECONDS: u64 = 24 * 60 * 60;
 /// 幂等记录条数硬上限。
 pub const HARD_MAX_IDEMPOTENCY_ENTRIES: usize = 65536;
+/// 账号 Bearer 令牌最大长度（字符数）；超长令牌在加载配置时即被拒绝。
+pub const HARD_MAX_TOKEN_LENGTH: usize = 1024;
+
 /// Noticer 默认监听地址：仅回环，避免未配令牌时暴露到局域网。
 fn noticer_host_default() -> String {
     "127.0.0.1".to_string()
@@ -43,7 +50,7 @@ fn noticer_port_default() -> u16 {
     10020
 }
 
-/// 待发送队列容量默认值（按任务个数计）。
+/// 每个账号的待发送队列容量默认值（按任务个数计）。
 fn noticer_queue_capacity_default() -> usize {
     256
 }
@@ -98,40 +105,33 @@ fn noticer_idempotency_entries_default() -> usize {
     2048
 }
 
-/// 内建 Noticer HTTP webhook 服务的持久化配置。
+/// 内建 Noticer HTTP 服务的全局配置；令牌与房间按 bridge 配置。
 ///
-/// 各项上限必须同时满足 `validate` 中的区间与 `noticer` 模块的硬上限；
-/// 房间表把「名字」映射到具体 bridge + 房间，供 `/v1/send` 按名路由。
+/// 各项上限必须同时满足 `validate` 中的区间与硬上限；全局不再保存
+/// `auth_token` / `direct_token` / `default_bridge` / 全局 `rooms`：
+/// 旧版全局配置不会迁移，旧 TOML 中这些未知字段由 serde 自然忽略。
+/// 真正的令牌与房间表位于 `IcaBridge::noticer`（`[bridges.noticer]`）。
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct NoticerConfig {
-    /// 是否启用内建 HTTP 服务。
+    /// 是否启用内建 HTTP 服务；为 false 时校验直接放行并忽略所有 Noticer 字段。
     #[serde(default)]
     pub enabled: bool,
-    /// 监听地址；非回环地址必须配置 `auth_token`（见 `validate`）。
+    /// 监听地址；非回环地址仍要求至少一个带令牌的启用账号，所有端点均强制 Bearer。
     #[serde(default = "noticer_host_default")]
     pub host: String,
     /// 监听端口。
     #[serde(default = "noticer_port_default")]
     pub port: u16,
-    /// `/send` 与 `/v1/send` 的 Bearer 令牌；为空表示关闭鉴权（仅限回环）。
-    #[serde(default)]
-    pub auth_token: String,
-    /// `/v1/send/direct` 的独立 Bearer 令牌；为空表示关闭直发端点。
-    #[serde(default)]
-    pub direct_token: String,
-    /// 直发端点与未指定 bridge 时使用的默认 bridge 标识。
-    #[serde(default)]
-    pub default_bridge: String,
-    /// 待发送队列容量（任务个数）。
+    /// 每个账号的待发送队列容量（任务个数）；单账号过载只拒绝该账号请求。
     #[serde(default = "noticer_queue_capacity_default")]
     pub queue_capacity: usize,
-    /// 单次发送超时（秒）；超时后结果未知，返回 504。
+    /// 单次发送超时（秒）；超时后结果未知，返回 504 且不自动重发。
     #[serde(default = "noticer_send_timeout_default")]
     pub send_timeout_seconds: f64,
-    /// 发送失败时的最大重试次数。
+    /// 发送失败时的最大尝试次数（含首次发送）。
     #[serde(default = "noticer_retry_attempts_default")]
     pub retry_attempts: usize,
-    /// 重试间隔（秒）。
+    /// 重试间隔（秒）；只覆盖明确失败，不覆盖超时结果未知。
     #[serde(default = "noticer_retry_delay_default")]
     pub retry_delay_seconds: f64,
     /// 请求体大小上限（字节）。
@@ -155,21 +155,15 @@ pub struct NoticerConfig {
     /// 幂等记录条数上限。
     #[serde(default = "noticer_idempotency_entries_default")]
     pub idempotency_max_entries: usize,
-    /// 房间名 → 房间定义；名字即 `/v1/send` 的 `room` 字段取值。
-    #[serde(default)]
-    pub rooms: BTreeMap<String, NoticerRoom>,
 }
 
-/// `Default` 实现：默认关闭，监听回环 10020，无令牌，限额取上述默认值。
+/// `Default` 实现：默认关闭，监听回环 10020，限额取上述默认值。
 impl Default for NoticerConfig {
     fn default() -> Self {
         Self {
             enabled: false,
             host: noticer_host_default(),
             port: noticer_port_default(),
-            auth_token: String::new(),
-            direct_token: String::new(),
-            default_bridge: String::new(),
             queue_capacity: noticer_queue_capacity_default(),
             send_timeout_seconds: noticer_send_timeout_default(),
             retry_attempts: noticer_retry_attempts_default(),
@@ -181,18 +175,22 @@ impl Default for NoticerConfig {
             max_queued_image_bytes: noticer_max_queued_image_bytes_default(),
             idempotency_ttl_seconds: noticer_idempotency_ttl_default(),
             idempotency_max_entries: noticer_idempotency_entries_default(),
-            rooms: BTreeMap::new(),
         }
     }
 }
 
 impl NoticerConfig {
-    /// 校验配置合法性；未启用时直接放行。
+    /// 独立校验 Noticer 配置；未启用时直接放行并忽略所有 Noticer 字段。
     ///
-    /// 检查分四组：各项限额落在 `1..=硬上限` 且层层不小于下级上限
-    /// （单图 ≤ 多图总量 ≤ 队列总量）、监听非回环地址必须配令牌、
-    /// 启用中的 bridge 标识不得重复、房间必须引用已启用 bridge 且 `room_id` 非零、
-    /// `default_bridge` 必填且已启用。
+    /// 校验规则：
+    /// - 各限额落在 `1..=硬上限` 且层层不小于下级上限（单图 ≤ 多图总量 ≤ 队列总量）；
+    /// - 至少一个启用账号配置了令牌；令牌去除首尾空白后非空、不含控制字符、长度受限；
+    /// - 令牌在启用账号间唯一，同一令牌不能代表两个账号；
+    /// - 配置了房间的启用账号必须同时有令牌；未配令牌且没有房间的账号不参与 Noticer；
+    /// - 房间名非空且无首尾空白，`room_id` 非零。
+    ///
+    /// 校验失败只阻止 Noticer 服务启动并记录脱敏日志，不影响主配置与聊天连接；
+    /// 错误文案不包含任何令牌内容。
     pub fn validate(&self, bridges: &[IcaBridge]) -> anyhow::Result<()> {
         if !self.enabled {
             return Ok(());
@@ -247,53 +245,110 @@ impl NoticerConfig {
             "noticer idempotency_max_entries 必须在 1..={HARD_MAX_IDEMPOTENCY_ENTRIES}"
         );
 
-        // localhost 与环回 IP（127.0.0.1 / ::1）视为本机访问，允许不配令牌。
-        let host = self.host.trim();
-        let loopback = host.eq_ignore_ascii_case("localhost")
-            || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-        anyhow::ensure!(
-            loopback || !self.auth_token.trim().is_empty(),
-            "noticer 监听非回环地址时必须配置 auth_token"
-        );
-
-        let mut bridge_keys = std::collections::HashSet::new();
+        let mut tokens = HashSet::new();
+        let mut bridge_keys = HashSet::new();
+        let mut participants = 0_usize;
         for bridge in bridges.iter().filter(|bridge| bridge.enable) {
+            let account = bridge.key();
+            // 稳定账号标识必须唯一，否则 Noticer 无法把令牌可靠地绑定到启用条目。
             anyhow::ensure!(
-                bridge_keys.insert(bridge.key().to_string()),
-                "启用的 bridge 标识重复: {}",
-                bridge.key()
+                bridge_keys.insert(account),
+                "启用的 bridge 标识重复: {account}"
             );
-        }
-        for (name, room) in &self.rooms {
-            anyhow::ensure!(!name.trim().is_empty(), "noticer 房间名不能为空");
-            anyhow::ensure!(
-                bridge_keys.contains(room.bridge.trim()),
-                "noticer 房间 {name} 引用了未启用的 bridge: {}",
-                room.bridge
-            );
-            anyhow::ensure!(room.room_id != 0, "noticer 房间 {name} 的 room_id 不能为 0");
+            let raw_token = &bridge.noticer.token;
+            let token = raw_token.trim();
+            let token_configured = !raw_token.is_empty();
+            // 房间必须挂在持有令牌的账号下：没有令牌的房间无法鉴权也不可路由。
+            if !bridge.noticer.rooms.is_empty() && !token_configured {
+                anyhow::bail!("noticer 账号 {account} 配置了房间但未配置 token");
+            }
+            if token_configured {
+                anyhow::ensure!(
+                    !token.is_empty()
+                        && token.chars().count() <= HARD_MAX_TOKEN_LENGTH
+                        && !token.chars().any(char::is_control),
+                    "noticer 账号 {account} 的 token 去除首尾空白后不能为空、不能超长或包含控制字符"
+                );
+                // 去除首尾空白后的令牌必须唯一；停用账号的旧值不参与冲突判断。
+                anyhow::ensure!(tokens.insert(token), "noticer token 在多个启用账号间重复");
+                participants += 1;
+            }
+            for (name, room) in &bridge.noticer.rooms {
+                anyhow::ensure!(
+                    !name.trim().is_empty() && name.trim() == name,
+                    "noticer 账号 {account} 的房间名不能为空或包含首尾空白"
+                );
+                anyhow::ensure!(
+                    room.room_id != 0,
+                    "noticer 账号 {account} 的房间 {name} 的 room_id 不能为 0"
+                );
+            }
         }
         anyhow::ensure!(
-            !self.default_bridge.trim().is_empty(),
-            "启用 noticer 时必须配置 default_bridge"
-        );
-        anyhow::ensure!(
-            bridge_keys.contains(self.default_bridge.trim()),
-            "noticer default_bridge 未启用: {}",
-            self.default_bridge
+            participants > 0,
+            "启用 noticer 时至少需要为一个启用的 bridge 配置 token"
         );
         Ok(())
     }
 }
 
-/// Noticer 中的一个房间：投递到哪个 bridge 的哪个会话。
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+/// 单个 bridge 的 Noticer 配置：令牌与房间映射。
+///
+/// 令牌即账号：持有该令牌的请求只能看到并操作本账号的房间与目录；
+/// 未配置令牌的账号不参与 Noticer。`Debug` 输出会对令牌脱敏。
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct NoticerBridgeConfig {
+    /// 该账号专属 Bearer 令牌；为空表示该账号不参与 Noticer。
+    #[serde(default)]
+    pub token: String,
+    /// 房间名到房间的定义；房间名即 `/v1/send` 与 `/v1/ask` 的 `room` 字段，
+    /// 只在该令牌对应账号内查找。
+    #[serde(default)]
+    pub rooms: BTreeMap<String, NoticerRoom>,
+}
+
+/// `Default` 实现：无令牌、无房间，即默认不参与 Noticer。
+impl Default for NoticerBridgeConfig {
+    fn default() -> Self {
+        Self {
+            token: String::new(),
+            rooms: BTreeMap::new(),
+        }
+    }
+}
+
+impl NoticerBridgeConfig {
+    /// 实际用于 Bearer 鉴权的令牌：去除首尾空白后的值；未配置时为 None。
+    pub fn effective_token(&self) -> Option<&str> {
+        let token = self.token.trim();
+        (!token.is_empty()).then_some(token)
+    }
+}
+
+/// 手写 `Debug`：只输出令牌是否配置，绝不把令牌明文写入日志或调试字符串；
+/// 序列化仍按正常 TOML 写出，以便配置文件保存用户自己的设置。
+impl fmt::Debug for NoticerBridgeConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NoticerBridgeConfig")
+            .field(
+                "token",
+                &if self.token.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
+            .field("rooms", &self.rooms)
+            .finish()
+    }
+}
+
+/// Noticer 中的一个房间：投递到所属账号的哪个会话。
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct NoticerRoom {
-    /// 承担发送的 bridge 标识，必须对应一个启用中的 bridge。
-    pub bridge: String,
-    /// 房间（群 / 私聊）ID；0 视为未配置。
+    /// 房间（群 / 私聊）ID；0 视为未配置。负数群聊，正数私聊。
     pub room_id: i64,
-    /// 可选说明，仅用于 `/status` 展示。
+    /// 可选说明，仅用于 `/status` 与 `/config` 展示。
     #[serde(default)]
     pub description: String,
 }
