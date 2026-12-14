@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### Changed
+- 升级 Socket.IO 客户端依赖 `rust_socketio` 到 0.8.1（rev `ffd3dcf`）：WebSocket 一帧按单包解码（原先沿用 polling 的 `0x1e` 分批规则，附件里出现该字节会被截断）、握手响应里同批到达的包不再丢失、同步客户端按手动/服务端/传输三种原因决定重连、建连握手、WebSocket 升级探测与 polling 发送请求（POST）都有 15 秒期限、待确认 ACK 在连接结束时回收（首个 Pong 与命名空间 CONNECT 的写入不在这 15 秒内）。本仓库调用的 API 未变，只需跟随 revision。
+- 升级 Socket.IO 客户端依赖 `rust_socketio` 到 0.8.0（rev `d29a1b9`），主程序与 CPUI 同步：上游删掉了弃用的 `Payload::String` 变体与 `SocketBuilder`/`Socket` 别名，统一了同步/异步的附件收集与 ACK id 分配，异步 polling 改为整篇响应读完再解码。本仓库不使用被删掉的 API，调用点无需改动。
+- 修复 Bridge 断开后主循环收不到通知的问题：Socket.IO 的断开是库生命周期事件 `Event::Close`，此前注册的是字符串 `"disconnect"`（会被当成自定义事件），因此断线信号从未触发。现在改为监听 `Event::Close` 并显式 `reconnect(false)`，重连统一由主循环调度，不再与库内自动重连互相覆盖。
+
+## [0.2.0] - 2026-12-14（CPUI 预发布）
+
+本次仅发布 Windows x64 版 `ica-cpui.exe`。原版 egui 客户端 `ica-native` 仍为 0.1.22。
+
 ### Added
 - CPUI Windows 连接并取得会话后，关闭主窗口默认驻留系统托盘，可从托盘重新打开或退出。在常用偏好中可关闭驻留；无可用托盘、离线演示及初始连接阶段仍正常退出。
 - CPUI 会话管理菜单支持按账号查看及确认处理验证消息、浏览 QQ 收藏和查看闪传文件集目录。提交验证请求前先确认，失败后允许重试。
@@ -41,9 +50,6 @@
 - CPUI 完善通讯录、好友资料与群管理扩展：支持好友资料详情、修改好友/群备注与本人群名片、查看共同群聊、保存头像与复制名称/号码/头像地址、CSV/JSON 导出联系人与群成员列表；群管理新增全员禁言/解禁、移出群成员（含拒绝再次加群）与退群/群主解散群二次确认，并新增群文件管理（目录浏览、上传、下载队列联动、新建目录与删除）、群精华查看与消息右键设为/移出精华，以及群荣誉榜。
 
 ### Changed
-- 升级 Socket.IO 客户端依赖 `rust_socketio` 到 0.8.1（rev `ffd3dcf`）：WebSocket 一帧按单包解码（原先沿用 polling 的 `0x1e` 分批规则，附件里出现该字节会被截断）、握手响应里同批到达的包不再丢失、同步客户端按手动/服务端/传输三种原因决定重连、建连握手、WebSocket 升级探测与 polling 发送请求（POST）都有 15 秒期限、待确认 ACK 在连接结束时回收（首个 Pong 与命名空间 CONNECT 的写入不在这 15 秒内）。本仓库调用的 API 未变，只需跟随 revision。
-- 升级 Socket.IO 客户端依赖 `rust_socketio` 到 0.8.0（rev `d29a1b9`），主程序与 CPUI 同步：上游删掉了弃用的 `Payload::String` 变体与 `SocketBuilder`/`Socket` 别名，统一了同步/异步的附件收集与 ACK id 分配，异步 polling 改为整篇响应读完再解码。本仓库不使用被删掉的 API，调用点无需改动。
-- 修复 Bridge 断开后主循环收不到通知的问题：Socket.IO 的断开是库生命周期事件 `Event::Close`，此前注册的是字符串 `"disconnect"`（会被当成自定义事件），因此断线信号从未触发。现在改为监听 `Event::Close` 并显式 `reconnect(false)`，重连统一由主循环调度，不再与库内自动重连互相覆盖。
 - CPUI 改进 Bridge 连接监督与事件路由：Socket.IO 连接改为独立代际监督，断线时终止旧通道并在重连时轮换命令句柄，增强多账号/会话隔离与撤回、隐藏、更新、已读同步可靠性。
 - CPUI 扩展 Bridge 通用命令派发与有界事件分发底座，并接入后续功能模块（相册、资源中心、文件传输、语音、桌面集成）的独立事件与渲染骨架。
 
