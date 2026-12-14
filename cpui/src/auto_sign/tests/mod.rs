@@ -23,7 +23,9 @@ fn group(id: i64, account: usize, name: &str, activity_ms: i64) -> Room {
 #[test]
 fn select_takes_groups_of_one_account_and_orders_hot_mode_by_activity() {
     let mut chat = Chat::connecting();
+    // 夹具故意打乱活跃度：Hot 模式的顺序必须由代码排出来，不能靠输入本来就有序。
     chat.rooms = vec![
+        group(3, 1, "热群", 9_000_000),
         group(1, 1, "旧群", 100),
         Room {
             id: 2,
@@ -33,24 +35,26 @@ fn select_takes_groups_of_one_account_and_orders_hot_mode_by_activity() {
             activity_ms: 9_900_000,
             ..Default::default()
         },
-        group(3, 1, "热群", 9_000_000),
         group(4, 1, "次热群", 8_000_000),
+        group(6, 1, "边界群", 6_400_000),
+        group(7, 1, "过期群", 6_399_999),
         group(5, 2, "别的账号", 9_500_000),
     ];
     let now = 10_000_000;
 
+    // 所有群：只按会话顺序保留当前账号的群，私聊与其他账号都被排除。
     let all: Vec<_> = select(&chat, 1, AutoSignMode::All, 12, now)
         .into_iter()
         .map(|room| room.room_name)
         .collect();
-    assert_eq!(all, ["旧群", "热群", "次热群"]);
+    assert_eq!(all, ["热群", "旧群", "次热群", "边界群", "过期群"]);
 
-    // 1 小时窗口只留 6_400_000 之后活跃的群，并按最后活跃倒序。
+    // 1 小时窗口的 cutoff 是 6_400_000：恰好相等保留，早一毫秒排除，再按活跃倒序。
     let hot: Vec<_> = select(&chat, 1, AutoSignMode::Hot, 1, now)
         .into_iter()
         .map(|room| room.room_name)
         .collect();
-    assert_eq!(hot, ["热群", "次热群"]);
+    assert_eq!(hot, ["热群", "次热群", "边界群"]);
 }
 
 #[test]

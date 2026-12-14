@@ -41,6 +41,9 @@ fn settings(ui: &mut Ui<'_>, chat: &mut Chat) {
     ui.text("按设定的随机间隔依次请求当前账号的群签到，失败不会中断整批。")
         .text_sm()
         .muted();
+    ui.text("任务在应用有画面刷新时推进；窗口全部隐藏会随之暂停，可点「立即签下一个」手动继续。")
+        .text_sm()
+        .muted();
     if running {
         ui.text(format!(
             "选群模式：{}（运行中不可更改）",
