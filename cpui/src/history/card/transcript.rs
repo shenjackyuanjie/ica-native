@@ -62,7 +62,7 @@ fn stamp(ui: &mut Ui<'_>, msg: &crate::model::Message, fixed: bool) {
 fn byline(ui: &mut Ui<'_>, msg: &crate::model::Message, joined: bool, width: f32, right: bool) {
     ui.column()
         .when(!right, |c| c.w((width * 0.18).clamp(48.0, 104.0)))
-        .when(right, |c| c.items_end())
+        .when(right && !joined, |c| c.min_w(22).max_w(104).items_end())
         .children(|ui| {
             if !joined {
                 let ink = ui.theme().accent;

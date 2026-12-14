@@ -57,7 +57,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 impl Editor {
     fn show(&mut self, ui: &mut Ui<'_>, warning: Option<&str>) -> bool {
         let tr = crate::i18n::text(ui);
-        let height = (ui.window_size().1 - 144.0).clamp(218.0, 452.0);
+        let height = (ui.window_size().1 - 132.0).clamp(218.0, 742.0);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
             ui.segmented(&mut self.page)
                 .w_fill()
@@ -70,10 +70,30 @@ impl Editor {
             if let Some(warning) = warning {
                 ui.text(warning).text_sm();
             }
-            ui.scroll().fill().gap(12).children(|ui| match self.page {
-                Page::General => self.general(ui),
-                Page::Display => self.display(ui),
-                Page::Chat => self.chat(ui),
+            let pinned = self.page == Page::Display && height >= 490.;
+            if pinned {
+                let large = height >= 635.;
+                let preview_height = match (self.draft.reading.density, large) {
+                    (Density::Plain, true) => 144,
+                    (Density::Qq2008, true) => 182,
+                    (Density::Compact, true) => 210,
+                    (Density::Comfortable, true) => 242,
+                    (Density::Plain | Density::Qq2008, false) => 110,
+                    (_, false) => 156,
+                };
+                self.preview(ui, Some(preview_height), large);
+            }
+            ui.key(("preferences-page", self.page as u8), |ui| {
+                ui.scroll().fill().gap(9).children(|ui| match self.page {
+                    Page::General => self.general(ui),
+                    Page::Display => {
+                        if !pinned {
+                            self.preview(ui, None, true);
+                        }
+                        self.display(ui);
+                    }
+                    Page::Chat => self.chat(ui),
+                })
             });
             ui.row().w_fill().gap(6).items_center().children(|ui| {
                 if ui.button(tr.preferences_reset).ghost().clicked() {
@@ -258,14 +278,74 @@ impl Editor {
         });
     }
 
+    fn preview(&self, ui: &mut Ui<'_>, height: Option<u32>, include_reply: bool) {
+        let tr = crate::i18n::text(ui);
+        let t = ui.theme();
+        let colors = crate::shell::ChatColors::new(t, self.draft.display.ica(t.is_dark()));
+        ui.column()
+            .w_fill()
+            .when_some(height, |c, h| c.h(h))
+            .bg(t.background)
+            .border(1, t.border)
+            .rounded(10)
+            .py(8)
+            .children(|ui| {
+                ui.row().w_fill().px(12).items_center().children(|ui| {
+                    ui.text(tr.preferences_preview).muted().text_sm();
+                    ui.spacer();
+                    ui.text(format!("{} px", Font::pixels(ui)))
+                        .muted()
+                        .text_sm();
+                });
+                let example = |ui: &mut Ui<'_>| {
+                    crate::history::preview(
+                        ui,
+                        self.draft.reading,
+                        colors,
+                        !self.draft.hide_avatars,
+                        include_reply,
+                    );
+                };
+                // 调整字号和组间距时，固定示例区域，避免滑条在指针下移动。
+                if height.is_some() {
+                    ui.scroll().fill().children(example);
+                } else {
+                    example(ui);
+                }
+            });
+    }
+
+    fn toggle(ui: &mut Ui<'_>, on: &mut bool, label: &str, hint: Option<&str>) {
+        let (_, row) = ui
+            .row()
+            .w_fill()
+            .gap(10)
+            .items_center()
+            .children_with_response(|ui| {
+                ui.column().w_fill().gap(2).children(|ui| {
+                    ui.text(label);
+                    if let Some(hint) = hint {
+                        ui.text(hint).text_sm().muted();
+                    }
+                });
+                ui.switch(on, "").aria_label(label);
+            });
+        if row.hovered() {
+            ui.set_cursor(cpui::CursorIcon::Pointer);
+        }
+        if row.clicked() {
+            *on = !*on;
+        }
+    }
+
     fn display(&mut self, ui: &mut Ui<'_>) {
         let tr = crate::i18n::text(ui);
         let d = &mut self.draft.display;
         Self::theme(ui, d);
         let narrow = ui.available_width() < 24.0 * ui.theme().font_size;
-        let px = Font::pixels(ui);
+        let mut px = Font::pixels(ui);
         ui.row().w_fill().items_center().gap(8).children(|ui| {
-            ui.text(tr.preferences_font).font_medium();
+            ui.text(tr.preferences_reading).font_semibold();
             ui.spacer();
             let mut system = d.font == Font::System;
             if ui.switch(&mut system, tr.preferences_system).changed() {
@@ -282,9 +362,24 @@ impl Editor {
         if narrow {
             Self::font_input(ui, &mut d.font, px);
         }
-        ui.text(tr.preferences_font_hint).muted().text_sm();
+        ui.row().w_fill().gap(10).items_center().children(|ui| {
+            ui.text("12").muted().text_sm();
+            if ui
+                .slider(&mut px, Font::MIN..=Font::MAX)
+                .w_fill()
+                .step(1)
+                .aria_label(tr.preferences_font)
+                .tooltip(tr.preferences_font_hint)
+                .changed()
+            {
+                d.font = Font::Pixels(px);
+            }
+            ui.text("20").muted().text_sm();
+        });
+        let border = ui.theme().border;
+        ui.row().w_fill().h(1).bg(border);
         let r = &mut self.draft.reading;
-        ui.text(tr.preferences_density).font_medium();
+        ui.text(tr.preferences_density).font_semibold();
         let choices = [
             (Density::Comfortable, tr.preferences_density_comfortable),
             (Density::Compact, tr.preferences_density_compact),
@@ -305,21 +400,39 @@ impl Editor {
                     }
                 });
         }
-        let mut right = !r.left_align_self;
-        if ui.switch(&mut right, tr.preferences_own_right).changed() {
+        Self::toggle(
+            ui,
+            &mut r.merge,
+            tr.preferences_merge,
+            Some(tr.preferences_merge_hint),
+        );
+        Self::toggle(
+            ui,
+            &mut r.compact_avatars,
+            tr.preferences_compact_avatars,
+            None,
+        );
+        if r.density.text_only() {
+            let mut right = !r.left_align_self;
+            Self::toggle(ui, &mut right, tr.preferences_own_right, None);
             r.left_align_self = !right;
         }
-        ui.switch(&mut r.merge, tr.preferences_merge)
-            .tooltip(tr.preferences_merge_hint);
         ui.row().w_fill().items_center().gap(8).children(|ui| {
-            ui.text(tr.preferences_gap).font_medium();
-            ui.spacer();
+            ui.text(tr.preferences_gap).font_medium().w_fill();
             ui.number_input(&mut r.extra_gap, 0..=24)
                 .steppers_around()
                 .w(64)
                 .aria_label(tr.preferences_gap);
         });
-        ui.switch(&mut d.reduce_motion, tr.preferences_reduce_motion);
+        ui.row().w_fill().items_center().gap(10).children(|ui| {
+            ui.text("0").text_sm().muted();
+            ui.slider(&mut r.extra_gap, 0..=24)
+                .step(1)
+                .w_fill()
+                .aria_label(tr.preferences_gap);
+            ui.text("24").text_sm().muted();
+        });
+        Self::toggle(ui, &mut d.reduce_motion, tr.preferences_reduce_motion, None);
     }
 
     fn font_input(ui: &mut Ui<'_>, font: &mut Font, mut px: u8) {

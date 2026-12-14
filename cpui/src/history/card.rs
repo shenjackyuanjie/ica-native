@@ -26,7 +26,7 @@ pub fn show(
     ui: &mut Ui<'_>,
     opts: Options,
     avatar: Option<Bitmap>,
-    photo: Photo<'_>,
+    photo: Option<Photo<'_>>,
     mut actions: Actions<'_>,
 ) -> Option<Action> {
     let Options {
@@ -88,8 +88,21 @@ pub fn show(
     let right = msg.mine && (!plain || !reading.left_align_self);
     let narrow = width < 480.0 || compact;
     let inset = if narrow { 10.0 } else { 22.0 };
-    let size = if narrow { 30.0 } else { 36.0 };
-    let cap = (width - 2.0 * inset - if compact { 0.0 } else { size + 12.0 })
+    let size = if plain {
+        20.0
+    } else if compact {
+        24.0
+    } else if narrow {
+        30.0
+    } else {
+        36.0
+    };
+    let avatar_space = if reading.show_avatar() {
+        size + if plain { 7.0 } else { 10.0 }
+    } else {
+        0.0
+    };
+    let cap = (width - 2.0 * inset - avatar_space)
         .min(width * 0.78)
         .clamp(80.0, 640.0);
     let padding = match reading.density {
@@ -117,11 +130,7 @@ pub fn show(
         .when(right, |row| row.justify_end())
         .children(|ui| {
             actions.selection.checkbox(ui, msg);
-            if plain {
-                transcript::show(ui, &mut actions, reading, joined, width);
-                return;
-            }
-            if !compact && !msg.mine {
+            if reading.show_avatar() && !right {
                 sender(
                     ui,
                     &mut actions,
@@ -131,32 +140,36 @@ pub fn show(
                     reading.avatar_shape,
                 );
             }
-            if joined && msg.mine {
-                actions.more(ui);
+            if plain {
+                transcript::show(ui, &mut actions, reading, joined, width - avatar_space);
+            } else {
+                if joined && msg.mine {
+                    actions.more(ui);
+                }
+                ui.column()
+                    .max_w(cap)
+                    .gap(if compact { 0 } else { 3 })
+                    .when(msg.mine, |c| c.items_end())
+                    .children(|ui| {
+                        if !joined {
+                            header(ui, &mut actions, cap);
+                        }
+                        bubble(
+                            ui,
+                            &mut actions,
+                            cap,
+                            reading,
+                            bubble_color,
+                            voice_stage,
+                            photo,
+                        );
+                        reactions_bar(ui, &mut actions, cap);
+                    });
+                if joined && !msg.mine {
+                    actions.more(ui);
+                }
             }
-            ui.column()
-                .max_w(cap)
-                .gap(if compact { 0 } else { 3 })
-                .when(msg.mine, |c| c.items_end())
-                .children(|ui| {
-                    if !joined {
-                        header(ui, &mut actions, cap);
-                    }
-                    bubble(
-                        ui,
-                        &mut actions,
-                        cap,
-                        reading,
-                        bubble_color,
-                        voice_stage,
-                        photo,
-                    );
-                    reactions_bar(ui, &mut actions, cap);
-                });
-            if joined && !msg.mine {
-                actions.more(ui);
-            }
-            if !compact && msg.mine {
+            if reading.show_avatar() && right {
                 sender(ui, &mut actions, avatar, size, joined, reading.avatar_shape);
             }
         });
@@ -284,7 +297,7 @@ fn bubble(
     reading: Reading,
     color: Color,
     voice_stage: Option<crate::voice::PlayStage>,
-    photo: Photo<'_>,
+    photo: Option<Photo<'_>>,
 ) {
     let msg = actions.message;
     let theme = ui.theme();
@@ -334,7 +347,7 @@ fn bubble(
                 ))
                 .muted()
                 .text_sm();
-            } else {
+            } else if let Some(photo) = photo {
                 photo.show(ui, msg, cap - 2.0 * padding, |ui, target, slot| {
                     actions.context(ui, target, Some(slot))
                 });

@@ -44,6 +44,7 @@ pub struct Actions<'a> {
     pub selection: &'a mut message_ops::Selection,
     pub group: bool,
     pub hide_images: bool,
+    pub preview: bool,
     pub pending: Option<Action>,
 }
 
@@ -53,6 +54,9 @@ impl Actions<'_> {
     }
 
     pub fn more(&mut self, ui: &mut Ui<'_>) {
+        if self.preview {
+            return;
+        }
         let more = ui
             .button("消息操作")
             .small()
@@ -68,7 +72,9 @@ impl Actions<'_> {
     }
 
     pub fn context(&mut self, ui: &mut Ui<'_>, target: &Response, slot: Option<usize>) {
-        ui.context_menu(target).children(|ui| self.menu(ui, slot));
+        if !self.preview {
+            ui.context_menu(target).children(|ui| self.menu(ui, slot));
+        }
     }
 
     /// 发言人头像的右键：只给成员相关操作，绝不混入正文菜单。
