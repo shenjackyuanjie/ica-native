@@ -70,7 +70,7 @@ fn sanitize_label(name: &str) -> String {
         .collect()
 }
 
-/// 校验完整配置：启用 Bridge 的私钥与端点、Noticer 与 Agent 的联动约束。
+/// 校验完整配置：启用 Bridge 的私钥与端点，以及保留的 Noticer 配置约束。
 ///
 /// 返回的文案不含地址、名称或私钥片段，可直接展示在启动页与配置编辑器。
 pub fn validate_cfg(cfg: &IcaCfg) -> Result<(), &'static str> {
@@ -83,7 +83,7 @@ pub fn validate_cfg(cfg: &IcaCfg) -> Result<(), &'static str> {
         }
     }
     cfg.validate_private_keys()
-        .map_err(|_| "配置校验失败，请检查 Bridge 私钥、Noticer 与 Agent 设置")?;
+        .map_err(|_| "配置校验失败，请检查 Bridge 私钥与 Noticer 设置")?;
     Ok(())
 }
 

@@ -1523,14 +1523,13 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
     cfg.noticer.port = 10088;
     cfg.noticer.default_bridge = "主账号".into();
     cfg.noticer.auth_token = "noticer-secret-token".into();
-    cfg.agent_context.port = 10099;
-    cfg.agent_context.auth_token = "read-token".into();
-    cfg.agent_context.allowlist = vec![ica_config::Target {
-        bridge: "主账号".into(),
-        room_id: -7,
-    }];
-    let source = toml::to_string_pretty(&cfg).unwrap();
+    let mut source = toml::to_string_pretty(&cfg).unwrap();
     assert!(!source.contains("[cpui"));
+    // 已废弃的 Agent 上下文段不再解析或参与联动校验，下次保存时移除。
+    source.push_str(
+        "\n[agent_context]\nenabled = true\nport = 10099\nauth_token = \"noticer-secret-token\"\n\n[[agent_context.allowlist]]\nbridge = \"主账号\"\nroom_id = -7\n",
+    );
+    assert!(source.contains("[agent_context]"));
     fs::write(dir.join("ica_native.toml"), &source).unwrap();
     let before: toml::Value = toml::from_str(&source).unwrap();
 
@@ -1585,10 +1584,14 @@ fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
         "disk_image_cache_max_bytes",
         "tokio_rt_work_thread",
         "noticer",
-        "agent_context",
     ] {
         assert_eq!(after[key], before[key], "顶层字段 {key} 必须原样保留");
     }
+    assert!(before.get("agent_context").is_some());
+    assert!(
+        after.get("agent_context").is_none(),
+        "已废弃的 [agent_context] 应在下次保存时移除"
+    );
     for key in [
         "clear_search_on_room_select",
         "scroll_to_bottom_after_send",

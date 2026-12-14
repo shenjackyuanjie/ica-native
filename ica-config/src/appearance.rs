@@ -1,8 +1,8 @@
 //! 聊天界面的持久化外观与交互选项。
 //!
-//! 只保存数据（`ChatAppearanceSettings`）与枚举定义；对应的 egui 渲染与读写
-//! 入口位于 `app::settings` 与聊天视图。选项命名与 Icalingua++ 的设置项对齐，
-//! 便于两边配置互译。
+//! 只保存历史 `[custom_chat]` 兼容数据（`ChatAppearanceSettings`）与枚举定义；
+//! CPUI 通过 `ica_config::cpui` 映射运行偏好，未映射字段保留但不生效。
+//! 选项命名与 Icalingua++ 的设置项对齐，便于配置互译。
 
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +29,7 @@ impl MessageSendKey {
     }
 }
 
-/// 聊天界面的持久化外观选项。此类型只保存数据，egui 渲染位于 `app::settings`。
+/// 历史聊天界面的持久化外观选项；CPUI 只读取其中有映射的字段。
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct ChatAppearanceSettings {
     /// 发送消息的快捷键（与本体一致的三种模式）。

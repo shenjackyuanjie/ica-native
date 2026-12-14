@@ -1,82 +1,9 @@
-[package]
-name = "ica-native"
-version = "0.1.22"
-edition = "2024"
-
+# ica-native 工作区：默认成员是接管 ica-native 名称的 CPUI 桌面客户端（cpui/）。
+# 另一个 crate ica-core 提供协议核心，ica-config 提供完整配置模型、路径解析与迁移。
 [workspace]
 members = ["ica-core", "ica-config", "cpui"]
-default-members = ["."]
+default-members = ["cpui"]
 resolver = "3"
-
-[dependencies]
-ica-core = { path = "ica-core" }
-ica-config = { path = "ica-config" }
-
-eframe = { version = "0.36", default-features = false, features = [
-    "accesskit",
-    "default_fonts",
-    "glow",
-    "wgpu_no_default_features",
-] }
-egui = "0.36"
-egui-system-fonts = "0.36"
-egui_extras = { version = "0.36", features = ["file", "http", "svg"] }
-
-anyhow = "1.0"
-
-foldhash = "0.2"
-base64 = "0.23"
-hex = "0.4"
-sha2 = "0.11"
-
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-roxmltree = "0.21"
-image = { version = "0.25", default-features = false, features = [
-    "bmp",
-    "gif",
-    "jpeg",
-    "png",
-    "tiff",
-    "webp",
-] }
-toml = "1.1"
-
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
-axum = "0.8"
-
-tokio = { version = "1.54", features = ["full"] }
-
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["time", "env-filter"] }
-chrono = { version = "0.4", features = ["serde"] }
-rand = "0.10"
-lru = "0.18"
-rfd = "0.17"
-arboard = "3.6"
-# rodio 0.22 使用 cpal 0.17；保持同系列，避免同时链接两套音频后端。
-cpal = "0.17"
-rodio = { version = "0.22", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac"] }
-linkify = "0.11"
-urlencoding = "2.1"
-
-[target.'cfg(windows)'.dependencies]
-wgpu = { version = "30.0", default-features = false, features = ["dx12", "vulkan"] }
-windows-sys = { version = "0.61", features = [
-    "Win32_Foundation",
-    "Win32_System_DataExchange",
-    "Win32_System_Memory",
-    "Win32_System_Ole",
-    "Win32_System_ProcessStatus",
-    "Win32_System_Threading",
-    "Win32_UI_Input_KeyboardAndMouse",
-] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-wgpu = { version = "30.0", default-features = false, features = ["gles", "vulkan"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-wgpu = { version = "30.0", default-features = false, features = ["metal"] }
 
 # 使用仓库内 vendored 的 cpui 0.3.0，补充焦点输入框光标闪烁补丁；
 # cpui-test 等传递依赖也解析到同一份 path crate。

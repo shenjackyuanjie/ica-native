@@ -22,7 +22,12 @@ fn default_connects_but_manual_selection_waits_and_preserves_a_failed_path_for_r
             && offline.chat.bridge.is_none()
             && !offline.chat.rooms.is_empty()
     );
-    assert!(launch(&["--offline".into(), "--bridge".into(), "custom.toml".into()]).is_err());
+    let error = launch(&["--offline".into(), "--bridge".into(), "custom.toml".into()])
+        .err()
+        .expect("非法参数应报错")
+        .to_string();
+    assert!(error.contains("用法：ica-native "), "usage: {error}");
+    assert!(!error.contains("ica-cpui"), "旧二进制名不应出现在用法中");
     app.connect = Some(Startup::Welcome);
     let mut h = Harness::with(Setup::new().size(380, 480), app);
     assert!(h.app.chat.rooms.is_empty() && h.app.chat.bridge.is_none());

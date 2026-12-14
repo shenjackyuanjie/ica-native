@@ -2,7 +2,7 @@
 
 ## 审查口径
 
-- **对照对象**：ICA 指 Icalingua++ Electron 桌面版 `63c56856`。CPUI 基线为 `ica-native` 的 `feat/cpui` 提交 `645cc1c`。本仓库的 egui 客户端不是分母；它独有的能力另列，不给 CPUI 加分。
+- **对照对象**：ICA 指 Icalingua++ Electron 桌面版 `63c56856`。CPUI 基线为 `ica-native` 的 `feat/cpui` 提交 `645cc1c`。原 egui 客户端已在 0.3.0 移除，不再作为分母；其历史能力处置见文末附表。
 - **纳入范围**：用户在正式版能走通的流程。仅直连、网页或部分适配器支持的功能，以及缓存、插件、锁等仍计入；Bridge 暂不支持不构成排除理由。仅排除开发调试入口（DEBUG、开发者工具、原始 OICQ）、纯框架网页重载和标准系统窗口按钮。
 - **冻结规则**：下表编号、范围和权重按独立审查固定，每项等权，P0/P1/P2 只标优先级。后续只更新实现证据和复核结果；不得因未实现而删项、拆并项目、改权重或降低标准。范围如需修订，另立版本并保留本表。
 
@@ -32,7 +32,7 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 | 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
 | --- | --- | --- | --- | --- |
-| A01 | P0 | Bridge 配置接入与断线恢复 | 待核 | [配置](../cpui/src/bridge/config.rs)、[连接事件](../cpui/src/bridge/events.rs)、[模拟断线及重认](../cpui/src/bridge/tests/mod.rs)。 |
+| A01 | P0 | Bridge 配置接入与断线恢复 | 待核 | [配置](../cpui/src/bridge/config.rs)、[连接事件](../cpui/src/bridge/events/mod.rs)、[模拟断线及重认](../cpui/src/bridge/tests/mod.rs)。 |
 | A02 | P1 | 直连 QQ 登录含验证 | 待核 | — |
 | A03 | P1 | 自动登录与注销清除本地登录记录 | 待核 | — |
 | A04 | P1 | 切换在线状态 | 待核 | — |
@@ -47,10 +47,10 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 | 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
 | --- | --- | --- | --- | --- |
-| B01 | P0 | 会话列表预览、排序与切房 | 待核 | [列表](../cpui/src/shell.rs)、[排序](../cpui/src/groups.rs)、[切房草稿](../cpui/src/tests/mod.rs)。 |
+| B01 | P0 | 会话列表预览、排序与切房 | 待核 | [列表](../cpui/src/shell/mod.rs)、[排序](../cpui/src/groups/mod.rs)、[切房草稿](../cpui/src/tests/mod.rs)。 |
 | B02 | P0 | 按名称/号码搜索并筛选群聊私聊 | 待核 | [筛选规则](../cpui/src/groups/tests/groups.rs)、[搜索后切房](../cpui/src/shell/tests/shell.rs)。 |
 | B03 | P0 | 置顶及取消 | 待核 | — |
-| B04 | P0 | 未读及 @ 提示、定位首条未读 | 待核 | [未读与 @ 计数](../cpui/src/groups.rs)、[阅读位置](../cpui/src/history.rs)。 |
+| B04 | P0 | 未读及 @ 提示、定位首条未读 | 待核 | [未读与 @ 计数](../cpui/src/groups/mod.rs)、[阅读位置](../cpui/src/history/mod.rs)。 |
 | B05 | P1 | 标记会话/指定消息未读 | 待核 | — |
 | B06 | P1 | 全部已读 | 待核 | — |
 | B07 | P0 | 删除会话 | 待核 | — |
@@ -72,7 +72,7 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 | 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
 | --- | --- | --- | --- | --- |
-| C01 | P0 | 收取实时消息与上下翻阅历史、回到底部 | 待核 | [接收](../cpui/src/bridge/events.rs)、[历史前插与跟随](../cpui/src/tests/mod.rs)。 |
+| C01 | P0 | 收取实时消息与上下翻阅历史、回到底部 | 待核 | [接收](../cpui/src/bridge/events/mod.rs)、[历史前插与跟随](../cpui/src/tests/mod.rs)。 |
 | C02 | P0 | 主动拉取会话漫游历史及停止 | 待核 | — |
 | C03 | P1 | 批量拉取近期会话历史 | 待核 | — |
 | C04 | P0 | 会话内关键词/日期检索并跳转 | 待核 | [已加载消息检索](../cpui/src/lookup/tests/mod.rs)。 |
@@ -203,25 +203,25 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 ### 基线后的连接进展（不回填基线分数）
 
-- **A01**：[启动入口](../cpui/src/startup.rs) 默认按 egui 规则定位配置并连接，显式 `--offline` 使用离线体验；读取或解析失败可重选和重试。初始等待时可以停止并返回，[连接监督](../cpui/src/bridge/transport.rs) 区分显式拒绝与短暂断线。未提供直连 QQ 或配置编辑器。
+- **A01**：[启动入口](../cpui/src/startup.rs) 默认按 egui 规则定位配置并连接，显式 `--offline` 使用离线体验；读取或解析失败可重选和重试。初始等待时可以停止并返回，[连接监督](../cpui/src/bridge/transport.rs) 区分显式拒绝与短暂断线。未提供直连 QQ；启动页配置编辑器可直接编辑当前 TOML。
 
 ### 基线后的会话与桌面进展（不回填基线分数）
 
-- **A04 / B01 / B04**：[账号菜单](../cpui/src/shell/rail.rs) 支持在线状态请求，分组可按未读会话或消息数量统计；[会话摘要](../cpui/src/shell/preview.rs) 解析提及、展示最后发言人；[历史](../cpui/src/history.rs) 在可确定首条未读时标记并允许跳转。
-- **E01 / F01 / F05**：[资源面板](../cpui/src/resources.rs) 支持验证消息确认处理、收藏和闪传目录查询。未提供收藏编辑、闪传创建或批量下载。
+- **A04 / B01 / B04**：[账号菜单](../cpui/src/shell/rail.rs) 支持在线状态请求，分组可按未读会话或消息数量统计；[会话摘要](../cpui/src/shell/preview.rs) 解析提及、展示最后发言人；[历史](../cpui/src/history/mod.rs) 在可确定首条未读时标记并允许跳转。
+- **E01 / F01 / F05**：[资源面板](../cpui/src/resources/mod.rs) 支持验证消息确认处理、收藏和闪传目录查询。未提供收藏编辑、闪传创建或批量下载。
 - **E02 / E09–E12**：[群快捷工具](../cpui/src/shell/actions.rs) 直达群公告、文件、相册和精华。群相册在系统浏览器中打开，使用浏览器自身的 QQ 登录状态。[资料卡](../cpui/src/directory/manage.rs) 分区显示成员与管理操作。
 - **F07**：[Windows 托盘](../cpui/src/desktop/tray.rs) 支持连接后隐藏、原窗口恢复与彻底退出，未读会话直达和其他平台仍未覆盖。
 - [聊天图片](../cpui/src/history/media.rs) 默认按可见行自动请求，可关闭；纯文本和 QQ 2008 默认自己靠右。发图的候选回显与原图核对见[发送副本](../cpui/src/bridge/outbox.rs)，不是服务端逐条 ACK。
 
 ### 基线后的图片浏览进展（不回填基线分数）
 
-- **D13 / D14 / D15**：对照 Icalingua++ `5317e0a0`。[图片分类](../cpui/src/media/visual.rs) 识别协议表情标记、表情地址及 GIF/WebP 尺寸；[相册](../cpui/src/gallery.rs) 的普通图片与表情分开筛选，动图分类仍可交叉查看。月份和分类也限制批量保存及相册翻页范围。
+- **D13 / D14 / D15**：对照 Icalingua++ `5317e0a0`。[图片分类](../cpui/src/media/visual.rs) 识别协议表情标记、表情地址及 GIF/WebP 尺寸；[相册](../cpui/src/gallery/mod.rs) 的普通图片与表情分开筛选，动图分类仍可交叉查看。月份和分类也限制批量保存及相册翻页范围。
 - [查看器回归](../cpui/src/viewer/tests/viewer.rs) 覆盖同一会话跨消息切换、重复图片定位和隐藏失效。翻页只使用已加载内容。
-- **G05 / D13 / D15**：对照 `c02537dd` 的 `qqImageUrl.ts` 与 `SettingsView.vue`。[下载器](../cpui/src/media/nt.rs) 在原有 HTTPS 图源范围内优先请求 720，点开[大图](../cpui/src/viewer/original.rs)后升级原图，表情和已标记 GIF 除外。消息偏好支持单图模式和触摸板开关；仍使用内置查看器，未接系统查看器。
+- **G05 / D13 / D15**：对照 `c02537dd` 的 `qqImageUrl.ts` 与 `SettingsView.vue`。[下载器](../cpui/src/media/nt.rs) 在原有 HTTPS 图源范围内优先请求 720，点开[大图](../cpui/src/viewer/original.rs)后升级原图，表情和已标记 GIF 除外。消息偏好支持单图模式和触摸板开关；内置查看器默认启用，偏好页也提供「使用系统图片查看器」开关。
 
 ### 基线后的外观进展（不回填基线分数）
 
-- **G01**：[外观页](../cpui/src/preferences/dialog.rs) 支持「系统、深色、浅色」。[偏好与快捷键](../cpui/src/preferences.rs) 沿用旧版深浅选择，并将系统模式交给 CPUI 随系统变化。
+- **G01**：[外观页](../cpui/src/preferences/dialog/mod.rs) 支持「系统、深色、浅色」。[偏好与快捷键](../cpui/src/preferences/mod.rs) 沿用旧版深浅选择，并将系统模式交给 CPUI 随系统变化。
 - **G07**：「消息」页可分别设置网页链接高亮和中英文、数字间距。[历史正文](../cpui/src/history/body.rs) 读取偏好，消息原文和发送内容不变。
 - [离屏操作回归](../cpui/src/preferences/tests/preferences.rs) 覆盖旧设置迁移、重启后切换系统深浅、输入字号与取消预览、同名成员分组和复制原文。
 
@@ -238,13 +238,13 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 - **G10 语音链路**：[共享 WAV 重采样](../ica-core/src/wav.rs) 以带抗混叠低通替代线性插值，CPUI 与 egui 共用；Bridge 对已校验的 24 kHz 单声道 PCM WAV 直喂 SILK 编码器。SILK 封装不暴露码率/采样率档位，仍未提供可选的语音画质开关。
 - **A02 仍缺失**：CPUI 不内嵌 QQ 协议栈或浏览器，无法在 Rust 侧重写登录、T544 签名与滑块/设备验证；Bridge 的 `login-*` 接口属于已登录 Electron 驱动的代理登录，登录仍由 Bridge/原版承担。
 
-## egui 客户端补充对照（不计分）
+## 历史 egui 客户端能力处置（不计分）
 
-以下是本仓库原版用户迁移前应另行核对的扩展，既不增加 ICA 分母，也不抵消缺失项。
+原 egui 客户端已在 0.3.0 移除；以下列出的历史扩展不再计入对照分母，仅记录迁移或废弃状态。
 
-| 扩展 | egui 入口 | CPUI 基线 |
-| --- | --- | --- |
-| 本机 Agent 聊天上下文授权与快照 | [授权设置](../src/app/agent_context/settings.rs) | 无对应服务入口 |
-| 内建 Noticer 通知服务 | [服务设置](../src/app/settings/noticer.rs) | 无对应服务入口 |
-| QQ 关系网可视化 | [关系网窗口](../src/app/relation_network/view/mod.rs) | 无对应窗口 |
-| 全群定时签到 | [自动签到](../src/app/auto_sign.rs) | 无对应任务入口，不等于 E08 单群打卡 |
+| 历史能力 | 当前处置 |
+| --- | --- |
+| 本机 Agent 聊天上下文授权与快照 | 已废弃并移除运行时与配置模型；旧 `[agent_context]` 段被忽略，并在下次保存配置时移除 |
+| 内建 Noticer 通知服务 | 旧 egui 运行时已移除；`ica_config::noticer` 配置模型与校验保留，CPUI 当前暂不启用服务，后续独立接入 |
+| QQ 关系网可视化 | 已迁到 CPUI：[关系网模块](../cpui/src/relation/mod.rs) |
+| 全群定时签到 | 已在 CPUI 实现：[自动签到](../cpui/src/auto_sign/mod.rs)，不再是 egui 独有能力 |

@@ -51,7 +51,7 @@ pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
             Startup::Pending(path.into())
         }
         _ => anyhow::bail!(
-            "用法：ica-cpui [--offline [账号或数据库] | --read-only <账号或数据库> | --config <路径> | --bridge <路径>]"
+            "用法：ica-native [--offline [账号或数据库] | --read-only <账号或数据库> | --config <路径> | --bridge <路径>]"
         ),
     };
     Ok(App {
@@ -96,7 +96,7 @@ fn demo() -> App {
 }
 
 pub fn icon() -> Option<Bitmap> {
-    image_bitmap(include_bytes!("../../assets/png/icon_512x512.png"))
+    image_bitmap(include_bytes!("../assets/png/icon_512x512.png"))
 }
 
 fn image_bitmap(bytes: &[u8]) -> Option<Bitmap> {
@@ -111,7 +111,7 @@ fn header(ui: &mut Ui<'_>) {
         }
         ui.text("Icalingua").text_size(22).font_semibold();
         ui.spacer();
-        ui.text(concat!("CPUI  ", env!("CARGO_PKG_VERSION")))
+        ui.text(concat!("ica-native  ", env!("CARGO_PKG_VERSION")))
             .muted()
             .text_sm();
     });

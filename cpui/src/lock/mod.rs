@@ -20,7 +20,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// 锁定记录文件名，位于 `ica-cpui` 状态目录下。
+/// 锁定记录文件名，位于统一 `ica-native` 数据根下（旧 `ica-cpui` 记录启动时一次性迁移）。
 pub const FILE: &str = "lock.json";
 /// 口令长度上限（字符），避免超长输入拖慢派生。
 pub const MAX_PASSWORD_CHARS: usize = 128;
