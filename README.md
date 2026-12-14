@@ -29,15 +29,17 @@ cargo run --release -p ica-cpui -- --config "D:\path\ica_native.toml"
 cargo run --release -p ica-cpui -- --offline
 ```
 
-`ica-cpui` 双击或无参数启动默认尝试连接。配置路径按 `--config <路径>`（兼容 `--bridge <路径>`）、非空环境变量 `ICA_NATIVE_CONFIG`、当前工作目录的 `ica_native.toml` 依次确定。只读选定的那一个文件；找不到或解析失败会显示重试和重新选择入口，不会静默改连其他配置。`Ctrl+O` 手选 TOML 后确认连接。尚无可用账号和会话时，可停止连接返回。
+`ica-cpui` 双击或无参数启动默认尝试连接。配置路径按 `--config <路径>`（兼容 `--bridge <路径>`）、非空环境变量 `ICA_NATIVE_CONFIG`、当前工作目录的 `ica_native.toml` 依次确定。CPUI 按完整的 `ica_config::IcaCfg` 解析并校验选定文件（全部顶层字段、Bridge 地址/私钥、Noticer 与 Agent 设置），找不到或解析/校验失败会显示重试和重新选择入口，不会自动创建配置或静默改连其他配置。`Ctrl+O` 手选 TOML 后确认连接。尚无可用账号和会话时，可停止连接返回。
 
-显式指定 `--offline`（兼容 `offline`、`--demo`）或在恢复页点「离线体验」才使用模拟会话，不读取 Bridge 配置，也不对外发送。可在会话顶栏选择「离线演示 → 模拟一条来信」。
+显式指定 `--offline`（兼容 `offline`、`--demo`）或在恢复页点「离线体验」才使用模拟会话，不连接 Bridge，也不对外发送。离线演示与 `--read-only` 仍从同一份 `ica_native.toml`（环境变量 `ICA_NATIVE_CONFIG` 或当前目录默认路径）读取并保存 `[cpui.demo]` 偏好与初始窗口尺寸；文件缺失、损坏或校验失败时保持演示可用，不创建或覆盖原文件，偏好仅本次运行生效并在偏好设置中提示。可在会话顶栏选择「离线演示 → 模拟一条来信」。
 
-CPUI 只读加载顶层 `lang`、`[[bridges]]` 和 `[custom_chat]` 中的分组选项，不写回原配置，并尝试连接所有启用的 Bridge。
+CPUI 读取并校验完整 `ica_native.toml`，并尝试连接所有启用的 Bridge。偏好保存经 `ConfigStore` 原子写回整份配置：写入 `[cpui.demo]` / `[cpui.bridge]`，同步更新与 CPUI 偏好有明确对应关系的旧顶层字段，其余字段（`lang`、`bridges`、`screen`、`ui_setting.relation_network`、未映射的 `custom_chat` 项、`sticker_path`、`cache_path`、缓存上限、`tokio_rt_work_thread`、`noticer`、`agent_context` 等）原样保留。文件被外部修改或损坏时给出警告、不覆盖原文件，当前运行态偏好不丢失。
 
-Bridge 地址须包含主机，支持 `http://`、`https://`、`ws://` 和 `wss://`。可直接沿用原版地址，CPUI 不改写协议、路径或查询参数。
+Bridge 地址须包含主机，支持 `http://`、`https://`、`ws://` 和 `wss://`。可直接沿用原版地址，CPUI 不改写协议、路径或查询参数。内部事件与会话按启用顺序生成的数字序号路由，重复的名称只影响展示；错误提示不回显地址或私钥片段。
 
-**只读的是配置文件，不是聊天。** 真实模式下，发送文字、图片或引用回复会提交给真实 Bridge。结果不明时请先核对聊天记录，避免重复发送。
+**账号连接配置除偏好保存与注销外不会被改写，聊天不是只读的。** 真实模式下，发送文字、图片或引用回复会提交给真实 Bridge。结果不明时请先核对聊天记录，避免重复发送。
+
+`[screen]` 中的显式 `width`、`height`、`centered` 用作 CPUI 主窗初始尺寸；未写出的字段沿用 CPUI 原有 1180×780 居中默认值。`renderer`、`wgpu_backend` 与 `vsync` 只属于原版 egui 渲染器，CPUI 会解析并原样保留这些字段，但不会应用它们。
 
 若提示「登录账号已变更，该连接已停止」，请确认 Bridge 当前登录的账号，退出 `ica-cpui` 后用上述 `--bridge <路径>` 命令重新启动。
 
@@ -66,13 +68,40 @@ Windows 上，连接并取得会话后，关闭主窗口默认隐藏到系统托
 
 真实模式下，本地修改按 Bridge 地址和已确认的登录账号分别保存为 JSON，演示分组单独使用 `demo.json`。默认目录为 Windows 的 `%LOCALAPPDATA%\ica-cpui\groups`，其他平台为 `$XDG_DATA_HOME/ica-cpui/groups`（未设置时用 `~/.local/share/ica-cpui/groups`）。可用 `ICA_CPUI_GROUPS_DIR` 指定分组目录。
 
+### CPUI 配置与偏好
+
+CPUI 专属偏好保存在同一份 `ica_native.toml` 的两个独立段中：`[cpui.demo]` 用于离线演示/只读，`[cpui.bridge]` 用于真实连接。每段对应一份完整的 CPUI 偏好，字段命名、serde 别名与旧迁移（`compact`、`newest_stickers`、`preload_older`、`Zoom` 的 Small/Normal/Large、语言枚举等）保持不变：
+
+```toml
+[cpui.bridge]
+send_key = "CtrlEnter"
+hide_images = false
+
+[cpui.bridge.display]
+dark = true
+zoom = "110"
+
+[cpui.bridge.reading]
+density = "Comfortable"
+sticker_sort = "newest"
+```
+
+加载优先级按模式独立判断：
+
+1. 已存在对应 `[cpui.demo]` / `[cpui.bridge]`（即使全是默认值）时始终以它为准，不再读取旧 JSON 或旧顶层字段。
+2. 对应段缺失且旧版 CPUI JSON 存在时，一次性读取 `%LOCALAPPDATA%\ica-cpui\preferences\demo.json` 或 `bridge.json`（其他平台用 `$XDG_DATA_HOME/ica-cpui/preferences`，可用 `ICA_CPUI_PREFERENCES_DIR` 覆盖）作为该模式偏好并写回 TOML；旧 JSON 文件保持不动，迁移后不再被读取或写入。旧 JSON 损坏/不可读时沿用保守策略：保留原文件、提示警告，连接模式暂停头像与聊天图片自动请求，偏好仅本次运行生效。
+3. 没有对应 `[cpui.<mode>]` 也没有旧 JSON 时，按旧版 egui 配置中**显式写出**的字段映射 CPUI 默认值：`lang` 作为「跟随配置」的语言来源；`custom_chat` 中的发送快捷键、隐藏图片/视频、禁用超级表情、同会话多图切换、链接高亮、Pangu、贴图排序、自动已读、高对比度、图片查看器手势、群分组相关开关；`ui_setting.auto_fetch_history_on_room_select` 映射到切换会话自动拉取历史。没有明确等价映射或存在语义反转风险的字段（如内置图片查看器、单面板、群名表情清理、群聊消息头像等）保持原值不改写；缺失的旧字段保持 CPUI 原有默认值。
+4. 其余情况使用 CPUI 原有默认值。
+
+在 CPUI 中点击「完成」保存偏好时，会同时更新对应 `[cpui.<mode>]` 与有映射关系的旧顶层字段，并在另一模式尚未保存过时先把当前旧字段映射固化到它的 `[cpui.<mode>]` 段，避免演示与连接两套偏好通过共享旧字段互相覆盖。取消预览不会写盘；保存失败不会回滚当前运行态偏好。
+
 ### CPUI 聊天与偏好
 
 - 在会话顶栏点「独立窗口打开」，用「收回主窗口」返回，草稿仍归原会话。
 - `Ctrl+F` 只搜索当前会话已加载的正文和文件名。要查服务端历史可用 `Ctrl+Shift+H`。右键消息选「多选」，勾选后点「复制所选」，按消息先后顺序复制文本，图片用占位符表示。
-- 主窗口按 `Ctrl+,` 打开「偏好设置」，可调整界面缩放、减少动效或隐藏会话列表中的消息和草稿预览。偏好按演示和连接模式分别保存在本机。
+- 主窗口按 `Ctrl+,` 打开「偏好设置」，可调整界面缩放、减少动效或隐藏会话列表中的消息和草稿预览。偏好按演示和连接模式分别保存在 `ica_native.toml` 的 `[cpui.demo]` / `[cpui.bridge]` 段中，取消不写盘，重启恢复。
 - 在「常用 → 界面语言 / Language」选择语言，点「完成」后，偏好设置、分组栏、会话列表、消息输入和搜索等常用界面与 CPUI 内置控件同步切换。部分业务弹窗和错误提示仍为中文；聊天内容、自定义分组名不变。
-- 默认「跟随配置」。连接模式可在 TOML 文件开头（所有表头之前）写 `lang = "en-US"`；支持 `zh-CN`、`zh-TW`、`en-US`、`ja-JP` 和 `ko-KR`。未配置、不支持的语言或演示模式默认使用简体中文。手动选择优先于 `lang`，选回「跟随配置」可取消覆盖。
+- 默认「跟随配置」。可在 TOML 文件开头（所有表头之前）写 `lang = "en-US"`（演示模式也读取同一顶层字段）；支持 `zh-CN`、`zh-TW`、`en-US`、`ja-JP` 和 `ko-KR`。未配置或不支持的语言默认使用简体中文。手动选择优先于 `lang`，选回「跟随配置」可取消覆盖。
 
 ### CPUI 图文消息
 

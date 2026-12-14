@@ -27,7 +27,7 @@ fn header() -> &'static str {
 }
 
 fn footer() -> &'static str {
-    "[custom_chat]\ndisable_chat_group = true\n"
+    "[custom_chat]\ndisable_chat_group = true\n\n[cpui.bridge]\nhide_images = true\n"
 }
 
 fn sample(extra_disabled: bool) -> String {
@@ -78,7 +78,7 @@ fn clearing_uses_the_bound_entry_fingerprint_not_the_current_order() {
     let config = bridge::config::parse(&clear_account(&base, &bound[0]).unwrap()).unwrap();
     assert_eq!(config.bridges.len(), 1);
     assert_eq!(config.bridges[0].private_key, KEY_TWO);
-    assert_eq!(config.lang.as_deref(), Some("zh-CN"));
+    assert_eq!(config.cfg.lang.as_deref(), Some("zh-CN"));
     let config = bridge::config::parse(&clear_account(&base, &bound[1]).unwrap()).unwrap();
     assert_eq!(config.bridges.len(), 1);
     assert_eq!(config.bridges[0].private_key, KEY_ONE);
@@ -100,7 +100,11 @@ fn clearing_uses_the_bound_entry_fingerprint_not_the_current_order() {
     let config = bridge::config::parse(&updated).unwrap();
     assert_eq!(config.bridges.len(), 1);
     assert_eq!(config.bridges[0].private_key, KEY_TWO);
-    assert!(config.custom_chat.disable_chat_group);
+    assert!(config.cfg.custom_chat.disable_chat_group);
+    assert_eq!(
+        config.cfg.cpui.bridge.as_ref().map(|s| s.hide_images),
+        Some(true)
+    );
 
     // 外部把目标账号的私钥换掉后指纹不再匹配：拒绝，且不碰其它账号。
     let changed = base.replace(KEY_ONE, KEY_CHANGED);
@@ -166,7 +170,18 @@ fn logout_rewrites_only_the_bound_account_and_reports_remaining_accounts() {
     let config = bridge::config::parse(&stored).unwrap();
     assert_eq!(config.bridges.len(), 1);
     assert_eq!(config.bridges[0].label, "次账号");
-    assert!(config.custom_chat.disable_chat_group);
+    assert!(config.cfg.custom_chat.disable_chat_group);
+    let table: toml::Table = stored.parse().unwrap();
+    assert_eq!(
+        table["cpui"]["bridge"]["hide_images"].as_bool(),
+        Some(true),
+        "注销必须保留新建的 [cpui] 段"
+    );
+    assert_eq!(
+        table["lang"].as_str(),
+        Some("zh-CN"),
+        "注销必须保留其它顶层字段"
+    );
 
     // 注销最后一个账号：凭据全部清除，剩余启用数为 0，宿主据此回启动页。
     let last = prints(&stored);

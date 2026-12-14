@@ -18,9 +18,7 @@ pub enum Startup {
 }
 
 fn default_config() -> PathBuf {
-    std::env::var_os("ICA_NATIVE_CONFIG")
-        .filter(|path| !path.is_empty())
-        .map_or_else(|| PathBuf::from("ica_native.toml"), PathBuf::from)
+    preferences::default_config_path()
 }
 
 pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
@@ -150,7 +148,7 @@ fn connection(ui: &mut Ui<'_>, state: &mut Startup, editor: &mut ConfigEditor) -
                 .small()
                 .ghost()
                 .icon(IconName::Edit)
-                .tooltip("只编辑当前选中的 TOML，保存前会校验语法")
+                .tooltip("只编辑当前选中的 TOML，保存前会校验配置格式、Bridge 私钥与端点")
                 .clicked()
             {
                 editor.open(path.clone());

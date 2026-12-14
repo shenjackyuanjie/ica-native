@@ -19,17 +19,15 @@ use attachment::Attachments;
 use cpui::{IconName, Key, KeyCode, Mods, Response, Shortcut, Ui};
 
 pub use faces::Favorites;
+pub use ica_config::cpui::SendKey;
 pub use mentions::mention;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum SendKey {
-    #[default]
-    Enter,
-    CtrlEnter,
-    ShiftEnter,
+/// 发送快捷键与 CPUI 修饰键的匹配规则；纯枚举已迁入 `ica_config::cpui`。
+pub trait SendKeyExt {
+    fn matches(self, mods: Mods) -> bool;
 }
 
-impl SendKey {
+impl SendKeyExt for SendKey {
     fn matches(self, mods: Mods) -> bool {
         if mods.alt || mods.cmd {
             return false;

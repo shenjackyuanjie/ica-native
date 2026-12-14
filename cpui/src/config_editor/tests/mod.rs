@@ -81,3 +81,33 @@ fn staging_keeps_the_target_complete_until_atomic_replace() {
     );
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn invalid_schema_endpoint_and_private_key_are_rejected_without_touching_the_file() {
+    let (dir, path) = temp_target();
+    let original = b"lang = \"zh-CN\"\n";
+    fs::write(&path, original).unwrap();
+
+    assert!(save_to(&path, "screen = \"wide\"\n").is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    let bad_key = "[[bridges]]\nname = \"主账号\"\nurl = \"wss://private-marker.invalid\"\nprivate_key = \"00\"\n";
+    let error = save_to(&path, bad_key).unwrap_err();
+    assert!(!error.contains("private-marker"), "错误信息不能回显地址");
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    let bad_endpoint = "[[bridges]]\nname = \"主账号\"\nurl = \"http:///private-marker\"\nprivate_key = \"0000000000000000000000000000000000000000000000000000000000000000\"\n";
+    let error = save_to(&path, bad_endpoint).unwrap_err();
+    assert!(!error.contains("private-marker"), "错误信息不能回显地址");
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    // 注销最后一个账号会留下禁用的空私钥条目，它仍须能通过保存校验。
+    let disabled = "[[bridges]]\nname = \"主账号\"\nurl = \"wss://ok.invalid\"\nprivate_key = \"\"\nenable = false\n";
+    save_to(&path, disabled).unwrap();
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("enable = false")
+    );
+    let _ = fs::remove_dir_all(dir);
+}

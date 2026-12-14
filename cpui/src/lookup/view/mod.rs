@@ -10,6 +10,7 @@ use cpui::{Options, Ui, Window};
 use crate::lookup::Tab;
 use crate::lookup::archive::{self, Hit};
 use crate::lookup::view::roam::show_roam_tab;
+use crate::shell::AvatarShapeUi as _;
 use crate::{directory, model::Chat, windows};
 
 pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat, key: (usize, i64)) {

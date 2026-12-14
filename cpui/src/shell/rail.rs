@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use cpui::{Align, Color, IconName, Response, Shortcut, Theme, Ui};
 
+use crate::shell::AvatarShapeUi as _;
 use crate::{group_editor, groups::Filter, ica::IcaCommand, model::Chat};
 
 pub const WIDTH: f32 = 68.;

@@ -156,13 +156,13 @@ fn stage_and_replace(path: &Path, temp: &Path, text: &str) -> Result<(), String>
     replace_file(temp, path).map_err(|error| format!("替换配置文件失败：{error}"))
 }
 
-/// 只写临时文件并校验；目标文件此时仍保持原样。
+/// 只写临时文件并按完整 `IcaCfg` 校验 schema、私钥与端点；目标文件此时仍保持原样。
 fn stage_text(temp: &Path, text: &str) -> Result<(), String> {
     fs::write(temp, text).map_err(|error| format!("写入临时文件失败：{error}"))?;
     let staged = fs::read_to_string(temp).map_err(|error| format!("读取临时文件失败：{error}"))?;
-    toml::from_str::<toml::Value>(&staged)
-        .map(|_| ())
-        .map_err(|error| format!("TOML 语法错误：{error}"))
+    let config: ica_config::IcaCfg =
+        toml::from_str(&staged).map_err(|error| format!("配置格式错误：{error}"))?;
+    crate::bridge::config::validate_cfg(&config).map_err(str::to_owned)
 }
 
 fn temp_path(path: &Path, parent: &Path) -> PathBuf {

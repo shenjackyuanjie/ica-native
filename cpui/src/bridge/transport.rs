@@ -6,7 +6,7 @@
 #[path = "tests/transport.rs"]
 mod tests;
 
-use crate::bridge::{BridgeEvent, BridgeHandle, IcaCommand, Session, config::IcaBridge};
+use crate::bridge::{BridgeEvent, BridgeHandle, IcaCommand, Session, config::Connection};
 use crate::ica::{self, BridgeEventKind as Event};
 use ica_core::BridgeConfig;
 use std::time::Duration;
@@ -28,7 +28,7 @@ impl Session {
 }
 
 pub async fn supervise(
-    config: IcaBridge,
+    config: Connection,
     mut stop: crate::StopGetter,
     events: Events,
     handles: Handles,

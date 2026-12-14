@@ -18,7 +18,6 @@ use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
-    path::Path,
     sync::Arc,
     time::Duration,
 };
@@ -55,7 +54,8 @@ pub struct Bridge {
     pub lang: Option<String>,
     /// 同步自已保存偏好的「切换会话时自动获取历史」；默认开启以兼容旧行为。
     pub fetch_history_on_open: bool,
-    pub group_options: config::GroupOptions,
+    /// 旧版 `custom_chat` 的分组允许开关；偏好加载后由 [cpui] 设置同步覆盖。
+    pub custom_chat: ica_config::ChatAppearanceSettings,
     pub avatars: crate::media::avatars::Avatars,
     pub updates: Vec<Update>,
     raw_events: VecDeque<(usize, i64, BridgeEvent)>,
@@ -112,16 +112,15 @@ struct Conversation {
 }
 
 impl Bridge {
-    pub fn connect(
-        path: &Path,
+    /// 用已经完整解析并校验的配置建立连接；配置源文本与共享存储由调用方保留。
+    pub fn connect_loaded(
+        loaded: &config::Loaded,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, &'static str> {
-        let source = std::fs::read_to_string(path).map_err(|_| "无法读取 Bridge 配置")?;
-        let configs = config::parse(&source)?;
         let mut bridge = Self::new(Arc::new(wake))?;
-        bridge.lang = configs.lang;
-        bridge.group_options = configs.custom_chat;
-        for mut config in configs.bridges {
+        bridge.lang = loaded.cfg.lang.clone();
+        bridge.custom_chat = loaded.cfg.custom_chat.clone();
+        for mut config in loaded.bridges.clone() {
             let endpoint = Sha256::digest(config.url.as_bytes()).into();
             let account = config.name.parse().map_err(|_| "连接序号无效")?;
             let http_base = if let Some(rest) = config.url.strip_prefix("ws://") {
@@ -169,7 +168,7 @@ impl Bridge {
         Ok(Self {
             lang: None,
             fetch_history_on_open: true,
-            group_options: config::GroupOptions::default(),
+            custom_chat: ica_config::ChatAppearanceSettings::default(),
             avatars: crate::media::avatars::Avatars::default(),
             updates: Vec::new(),
             raw_events: VecDeque::new(),
