@@ -145,3 +145,25 @@ fn stopping_the_task_sends_no_more_commands() {
     assert!(!chat.auto_sign.running);
     assert!(chat.auto_sign.message.contains("已停止"));
 }
+/// 推进必须受排定的间隔约束：每帧都发会让整批请求挤在一起触发限流。
+#[test]
+fn tick_waits_for_the_scheduled_interval_before_sending_again() {
+    let (mut chat, mut commands) = fixture();
+    start(&mut chat).expect("在线状态可以开始");
+    tick(&mut chat);
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SendGroupSign { room_id: -7 })
+    ));
+    // 第一群之后已经排定下一次，默认间隔在 2 秒以上，连跑两帧都不该再发。
+    tick(&mut chat);
+    tick(&mut chat);
+    assert!(commands[0].try_recv().is_err(), "间隔未到不应继续发送");
+    // 把下一次提前到当下，才允许处理队列里的第二个群。
+    chat.auto_sign.next_tick_at = Some(Instant::now());
+    tick(&mut chat);
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SendGroupSign { room_id: -8 })
+    ));
+}
