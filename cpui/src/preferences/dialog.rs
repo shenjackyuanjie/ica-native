@@ -161,6 +161,12 @@ impl Editor {
         }
         if self.connected {
             ui.text(tr.preferences_avatars_hint).muted().text_sm();
+            if cfg!(windows) {
+                let mut tray = !s.reading.quit_on_close;
+                if ui.switch(&mut tray, tr.preferences_tray).changed() {
+                    s.reading.quit_on_close = !tray;
+                }
+            }
         }
     }
 
