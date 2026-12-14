@@ -1,15 +1,18 @@
-//! GIF 只在有可见消费者时安排下一帧，不设常驻定时器。后台解码受并发和累计像素限制。
+//! GIF 与动画 PNG 只在有可见消费者时安排下一帧，不设常驻定时器。后台解码受并发和累计像素限制。
 
 #[cfg(test)]
 #[path = "tests/motion.rs"]
 mod tests;
 
 use cpui::{Bitmap, Ui};
-use image::{AnimationDecoder, ImageDecoder, Limits, codecs::gif::GifDecoder};
+use image::{
+    AnimationDecoder, ImageDecoder, Limits,
+    codecs::{gif::GifDecoder, png::PngDecoder},
+};
 use std::{
     collections::VecDeque,
     io::Cursor,
-    sync::{Arc, Weak, mpsc},
+    sync::{Arc, Mutex, OnceLock, Weak, mpsc},
     time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -26,9 +29,30 @@ struct Clip {
     pixels: u64,
 }
 
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+fn animated(bytes: &[u8]) -> bool {
+    matches!(bytes.get(..6), Some(b"GIF87a" | b"GIF89a")) || bytes.starts_with(PNG_SIGNATURE)
+}
+
 impl Clip {
     fn decode(bytes: &[u8]) -> Option<Self> {
-        let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+        if matches!(bytes.get(..6), Some(b"GIF87a" | b"GIF89a")) {
+            let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+            let (w, h) = decoder.dimensions();
+            let pixels = u64::from(w) * u64::from(h);
+            if !(1..=MAX_FRAME_PIXELS).contains(&pixels) {
+                return None;
+            }
+            let mut limits = Limits::default();
+            limits.max_image_width = Some(2048);
+            limits.max_image_height = Some(2048);
+            limits.max_alloc = Some(16 * 1024 * 1024);
+            decoder.set_limits(limits).ok()?;
+            return Self::collect(decoder, w, h, pixels);
+        }
+        // APNG 与 GIF 共用帧数、单帧与整段像素预算；静态 PNG 在这里解不出多帧，自然落回静图。
+        let mut decoder = PngDecoder::new(Cursor::new(bytes)).ok()?;
         let (w, h) = decoder.dimensions();
         let pixels = u64::from(w) * u64::from(h);
         if !(1..=MAX_FRAME_PIXELS).contains(&pixels) {
@@ -39,6 +63,16 @@ impl Clip {
         limits.max_image_height = Some(2048);
         limits.max_alloc = Some(16 * 1024 * 1024);
         decoder.set_limits(limits).ok()?;
+        let frames = decoder.apng().ok()?;
+        Self::collect(frames, w, h, pixels)
+    }
+
+    fn collect<'a, D: AnimationDecoder<'a>>(
+        decoder: D,
+        w: u32,
+        h: u32,
+        pixels: u64,
+    ) -> Option<Self> {
         let mut frames = Vec::new();
         let mut end = 0;
         let mut total = 0;
@@ -121,10 +155,7 @@ impl Motion {
         bytes: &Arc<[u8]>,
         elapsed: Duration,
     ) -> Option<(Bitmap, Duration)> {
-        if ui.theme().motion == 0.0
-            || bytes.len() > 8 * 1024 * 1024
-            || !matches!(bytes.get(..6), Some(b"GIF87a" | b"GIF89a"))
-        {
+        if ui.theme().motion == 0.0 || bytes.len() > 8 * 1024 * 1024 || !animated(bytes) {
             return None;
         }
         let key = Arc::downgrade(bytes);
@@ -161,4 +192,16 @@ impl Motion {
         self.entries.push_back((key, state));
         frame
     }
+}
+
+/// 不持有 Viewer 的渲染点（如消息正文里的超级表情）共用一份动图缓存。
+///
+/// 帧数、单帧与整段像素、条目上限与查看器里的 Motion 完全一致；每次取帧都会回收失效条目。
+pub fn shared_frame(ui: &mut Ui<'_>, bytes: &Arc<[u8]>) -> Option<(Bitmap, Duration)> {
+    static SHARED: OnceLock<Mutex<Motion>> = OnceLock::new();
+    let mut motion = SHARED
+        .get_or_init(|| Mutex::new(Motion::default()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    motion.frame(ui, bytes, ui.elapsed())
 }

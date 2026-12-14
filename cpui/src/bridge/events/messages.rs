@@ -190,6 +190,10 @@ pub fn apply_command_failed(
         Some("sendMessage" | "sendImageMessage" | "sendMultiImageMessage") => {
             notice(state.pending.failed(room));
         }
+        // 手打的同形标记文本走 raw 文本链发送，同样要结算待核副本并回滚草稿。
+        Some("sendRawMessage") if state.pending.has_raw_marker() => {
+            notice(state.pending.failed(room));
+        }
         _ => {}
     }
     EventEffect::Continue

@@ -28,6 +28,8 @@ pub struct Outbox {
 struct Entry {
     id: u64,
     text: String,
+    /// 面板选中或复制而来的真实超级表情；恢复草稿后重发仍走表情通道。
+    super_face: bool,
     images: Vec<Picture>,
     mentions: Vec<Mention>,
     reply: Option<(u64, String)>,
@@ -132,6 +134,7 @@ impl Bridge {
         let entry = Entry {
             id: pending.sequence + 1,
             text: message.text.clone(),
+            super_face: message.super_face,
             images: message.images.clone(),
             mentions: message.mentions.clone(),
             reply: target.reply.as_ref().map(|r| (r.id, r.remote_id.clone())),
@@ -284,6 +287,16 @@ impl Outbox {
         });
     }
 
+    /// 待核队列里是否有以 raw 文本链按字面发出的同形标记（手打超级表情）。
+    /// 猜拳、骰子等其它 raw 命令不入待核队列，它们失败时不能让无关副本变成待核。
+    pub fn has_raw_marker(&self) -> bool {
+        self.entries.iter().any(|entry| {
+            entry.images.is_empty()
+                && !entry.super_face
+                && crate::superface::parse(&entry.text).is_some()
+        })
+    }
+
     pub fn failed(&mut self, room: &mut Room) -> &'static str {
         // 同房间连续提交没有逐条 ACK，不以“最后一次”或队首代替真正失败的消息。
         // 已有回显的副本不再写回草稿：那多半正是重复发送该消息的原因。
@@ -314,6 +327,10 @@ impl Outbox {
             )
         {
             return false;
+        }
+        if entry.super_face {
+            // 正文整串仍是合法标记才恢复意图；面板来源与复制来源都不会在重发时退化成普通文字。
+            room.draft.mark_super_face();
         }
         room.reply = entry.reply.as_ref().and_then(|(local, remote)| {
             room.messages

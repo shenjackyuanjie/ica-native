@@ -295,3 +295,57 @@ fn consecutive_image_sends_are_bound_one_by_one() {
     emit(&mut chat, 1, "addMessage", own_echo("第一张", "看图", 1));
     assert_eq!(bound(&mut chat), [true, true]);
 }
+
+#[test]
+fn restored_super_face_copy_keeps_its_identity_but_typed_text_does_not_gain_one() {
+    let (mut chat, _commands) = connected();
+    let marker = "[QLottie: 1,311]";
+    assert!(chat.send(Message {
+        text: marker.into(),
+        super_face: true,
+        ..Default::default()
+    }));
+    assert!(chat.send(Message {
+        text: marker.into(),
+        ..Default::default()
+    }));
+    let (room, pending) = split(&mut chat);
+    // 面板选中的副本恢复后仍是真实超级表情，重发不会退化成普通文字。
+    assert!(pending.restore(0, room));
+    assert_eq!(room.draft.text, marker);
+    assert!(room.draft.message_parts().super_face);
+    // 手打的同形文本副本恢复后只是普通文字。
+    room.draft.text.clear();
+    assert!(pending.restore(0, room));
+    assert_eq!(room.draft.text, marker);
+    assert!(!room.draft.message_parts().super_face);
+}
+
+#[test]
+fn failed_raw_marker_receipt_restores_the_typed_draft_instead_of_hanging() {
+    let (mut chat, _commands) = connected();
+    let marker = "[QLottie: 1,311]";
+    // 手打的同形标记走 raw 文本链；它的失败回执要像普通文本一样结算待核副本并回滚草稿。
+    assert!(chat.send(Message {
+        text: marker.into(),
+        ..Default::default()
+    }));
+    emit(
+        &mut chat,
+        1,
+        "commandFailed",
+        json!({"kind":"sendRawMessage","roomId":-7,"message":"sendRawMessage 失败"}),
+    );
+    assert_eq!(chat.room().draft.text, marker);
+    assert!(!chat.room().draft.message_parts().super_face);
+    assert!(state(&mut chat).entries.is_empty());
+    // 猜拳、骰子等不入待核队列的 raw 失败不能动无关草稿。
+    chat.room_mut().draft.text.clear();
+    emit(
+        &mut chat,
+        1,
+        "commandFailed",
+        json!({"kind":"sendRawMessage","roomId":-7,"message":"sendRawMessage 失败"}),
+    );
+    assert!(chat.room().draft.text.is_empty());
+}

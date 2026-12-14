@@ -1,6 +1,7 @@
 //! 普通正文保留原生选择和复制。富文本处理链接及 @，图片表情用同一行的可换行容器。
 
 use crate::history::content::{self, Part};
+use crate::superface::{self, SuperFace};
 use crate::{composer::faces, model::Message, preferences::Reading};
 use cpui::{Response, Ui};
 
@@ -11,8 +12,20 @@ pub fn show(
     reading: Reading,
     mut menu: impl FnMut(&mut Ui<'_>, &Response),
 ) -> Option<i64> {
-    let text = &message.text;
     let plain = reading.density.text_only();
+    // 超级表情：整条正文就是一个 QLottie 标记且未关闭、非纯文本布局时按大图动画渲染；
+    // 关闭偏好或纯文本布局降级为普通 QQ 表情标记，混在文字里的同形文本按原文显示。
+    let downgraded;
+    let text: &str = match superface::parse(&message.text) {
+        Some(face) if !plain && !reading.disable_super_face => {
+            return super_face(ui, &face, &message.text, &mut menu);
+        }
+        Some(face) => {
+            downgraded = superface::downgrade(face.face_id);
+            &downgraded
+        }
+        None => &message.text,
+    };
     let compact = reading.density.compact();
     let pangu_spacing = reading.pangu_spacing;
     let (size, height): (u32, u32) = if compact { (14, 20) } else { (15, 23) };
@@ -36,7 +49,7 @@ pub fn show(
         let display = if pangu_spacing {
             content::pangu(text)
         } else {
-            std::borrow::Cow::Borrowed(text.as_str())
+            std::borrow::Cow::Borrowed(text)
         };
         let body = ui
             .text(display.as_ref())
@@ -282,4 +295,47 @@ pub fn launch(url: &reqwest::Url) -> std::io::Result<()> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// 超级表情的大图边长：资源多为 128px，缩到 120px 既清楚又不挤占气泡。
+const SUPER_FACE: f32 = 120.0;
+
+/// 大图动画渲染：优先用内置表情资源的动图帧（经 Motion 解码，沿用帧数、像素与缓存上限），
+/// 帧未就绪、动效被关闭或资源本身只有一帧时回退同编号的静态大图；缺资源时显示原文。
+fn super_face(
+    ui: &mut Ui<'_>,
+    face: &SuperFace,
+    raw: &str,
+    menu: &mut impl FnMut(&mut Ui<'_>, &Response),
+) -> Option<i64> {
+    let frame =
+        faces::asset(face.face_id).and_then(|bytes| crate::media::motion::shared_frame(ui, &bytes));
+    let bitmap = match &frame {
+        Some((bitmap, _)) => Some(bitmap.clone()),
+        None => faces::still(face.face_id),
+    };
+    let Some(bitmap) = bitmap else {
+        let body = ui.text(raw).selectable().response();
+        menu(ui, &body);
+        return None;
+    };
+    let name = faces::name(face.face_id).unwrap_or("超级表情");
+    let lottie = face.lottie_id;
+    let detail = match face.result_id {
+        Some(result) => format!("超级表情 · {name} · 结果 {result}"),
+        None => format!("超级表情 · {name} · 动画 {lottie}"),
+    };
+    if let Some((_, delay)) = frame {
+        ui.request_repaint_after(delay);
+    }
+    let (w, h) = bitmap.size();
+    let scale = SUPER_FACE / w.max(h).max(1) as f32;
+    let ((), image) = ui.row().children_with_response(|ui| {
+        ui.image(&bitmap)
+            .size(w as f32 * scale, h as f32 * scale)
+            .alt(detail.clone())
+            .tooltip(detail);
+    });
+    menu(ui, &image);
+    None
 }
