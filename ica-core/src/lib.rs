@@ -21,6 +21,7 @@ pub mod event;
 mod file_manager;
 mod handler;
 pub mod http;
+mod send_lane;
 pub mod types;
 pub mod wav;
 
@@ -38,6 +39,7 @@ use rust_socketio::asynchronous::{Client, ClientBuilder};
 use rust_socketio::{Event, Payload, TransportType};
 use serde_json::Value as JsonValue;
 use serde_json::json;
+use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// 一次性「停止通知」接收端。
@@ -381,6 +383,19 @@ pub async fn run_bridge(
             }
         };
 
+        // 每个连接代际一条有序发送任务：发送期间事件循环仍处理事件与其他命令。
+        let client = Arc::new(client);
+        let (send_tx, send_rx) = tokio::sync::mpsc::channel(send_lane::SEND_LANE_CAPACITY);
+        let send_task = tokio::spawn(send_lane::run(
+            send_rx,
+            Arc::clone(&client),
+            event_tx.clone(),
+            bridge_key.clone(),
+            bridge_cfg.url.clone(),
+            http_api_url.clone(),
+            http_clients.clone(),
+        ));
+
         // 内层循环只负责“已连接状态下”的命令处理和断线监听。
         let should_reconnect = loop {
             tokio::select! {
@@ -395,6 +410,7 @@ pub async fn run_bridge(
                             tracing::warn!(bridge = %bridge_key, socket = "main", error = %e, "断开 Socket.IO 失败");
                         }
                     }
+                    send_task.abort();
                     emit_ui_event(&event_tx, &bridge_key, "socketDisconnected", JsonValue::Null);
                     return Ok(());
                 }
@@ -411,19 +427,26 @@ pub async fn run_bridge(
                     }
                 }
                 Some(command) = command_rx.recv() => {
-                    handler::handle_command(
-                        command,
-                        &client,
-                        &event_tx,
-                        &bridge_key,
-                        &bridge_cfg.url,
-                        &http_api_url,
-                        &http_clients,
-                    )
-                    .await;
+                    if send_lane::is_send_command(&command) {
+                        send_lane::try_submit(&send_tx, command, &event_tx, &bridge_key);
+                    } else {
+                        handler::handle_command(
+                            command,
+                            &client,
+                            &event_tx,
+                            &bridge_key,
+                            &bridge_cfg.url,
+                            &http_api_url,
+                            &http_clients,
+                        )
+                        .await;
+                    }
                 }
             }
         };
+        // 连接代际结束：中止在途发送并丢弃排队命令，oneshot 回执随之失败。
+        send_task.abort();
+        drop(send_tx);
 
         if should_reconnect {
             reconnect_attempt += 1;
