@@ -26,6 +26,11 @@ fn recent(text: &str) -> String {
     out.join("\n")
 }
 
+/// 关于页按纯文本渲染摘要：去掉条目标题里的 Markdown 粗体标记，完整格式留给仓库与浏览器。
+fn plain(text: &str) -> String {
+    text.replace("**", "")
+}
+
 /// 与群相册一致：用系统浏览器打开官方页面，登录状态由浏览器自己维护。
 fn open(address: &'static str) -> Result<(), &'static str> {
     let url = reqwest::Url::parse(address).map_err(|_| "链接地址无效")?;
@@ -45,6 +50,7 @@ impl Editor {
                 .small()
                 .ghost()
                 .icon(IconName::Copy)
+                .tooltip(tr.about_copy_version)
                 .clicked()
             {
                 ui.copy_text(env!("CARGO_PKG_VERSION"));
@@ -79,6 +85,7 @@ impl Editor {
                 .small()
                 .outline()
                 .icon(IconName::ExternalLink)
+                .tooltip(tr.about_homepage)
                 .clicked()
                 && let Err(error) = open(HOMEPAGE)
             {
@@ -89,6 +96,7 @@ impl Editor {
                 .small()
                 .outline()
                 .icon(IconName::ExternalLink)
+                .tooltip(tr.about_full_changelog)
                 .clicked()
                 && let Err(error) = open(CHANGELOG_URL)
             {
@@ -111,8 +119,11 @@ impl Editor {
                         ui.text(heading).font_semibold();
                     } else if let Some(heading) = line.strip_prefix("### ") {
                         ui.text(heading).text_sm().muted();
+                    } else if let Some(heading) = line.strip_prefix("#### ") {
+                        // 主题小标题帮助在摘要里快速定位；缩进子项只属于完整更新日志。
+                        ui.text(heading).text_sm().font_semibold();
                     } else if let Some(item) = line.strip_prefix("- ") {
-                        ui.text(format!("· {item}")).text_sm();
+                        ui.text(format!("· {}", plain(item))).text_sm();
                     }
                 }
             });

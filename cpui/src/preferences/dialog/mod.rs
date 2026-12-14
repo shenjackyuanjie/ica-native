@@ -217,10 +217,14 @@ impl Editor {
                     .w_fill()
                     .aria_label(tr.preferences_categories)
                     .children(|g| {
-                        g.item(Page::General, tr.preferences_page_general);
-                        g.item(Page::Display, tr.preferences_page_display);
-                        g.item(Page::Chat, tr.messages);
-                        g.item(Page::About, tr.preferences_page_about);
+                        g.item(Page::General, tr.preferences_page_general)
+                            .tooltip(tr.preferences_page_general_tip);
+                        g.item(Page::Display, tr.preferences_page_display)
+                            .tooltip(tr.preferences_page_display_tip);
+                        g.item(Page::Chat, tr.messages)
+                            .tooltip(tr.preferences_page_chat_tip);
+                        g.item(Page::About, tr.preferences_page_about)
+                            .tooltip(tr.preferences_page_about_tip);
                     });
                 // 进入独立窗口后由窗口自身承担编辑，不再重复提供入口。
                 if !popped
@@ -268,17 +272,36 @@ impl Editor {
                 });
             });
             ui.row().w_fill().gap(6).items_center().children(|ui| {
-                if ui.button(tr.preferences_reset).ghost().clicked() {
+                if ui
+                    .button(tr.preferences_reset)
+                    .ghost()
+                    .tooltip(tr.preferences_reset_tip)
+                    .clicked()
+                {
                     self.draft = Settings::default();
                 }
                 ui.spacer();
-                if ui.button(tr.preferences_cancel).ghost().clicked() {
+                if ui
+                    .button(tr.preferences_cancel)
+                    .ghost()
+                    .tooltip(tr.preferences_cancel_tip)
+                    .clicked()
+                {
                     return Choice::Cancel;
                 }
-                if ui.button(tr.preferences_apply).clicked() {
+                if ui
+                    .button(tr.preferences_apply)
+                    .tooltip(tr.preferences_apply_tip)
+                    .clicked()
+                {
                     return Choice::Apply;
                 }
-                if ui.button(tr.preferences_done).primary().clicked() {
+                if ui
+                    .button(tr.preferences_done)
+                    .primary()
+                    .tooltip(tr.preferences_done_tip)
+                    .clicked()
+                {
                     return Choice::Save;
                 }
                 Choice::Keep
@@ -324,7 +347,12 @@ impl Editor {
     }
 
     fn toggle(ui: &mut Ui<'_>, on: &mut bool, label: &str, hint: Option<&str>) {
-        Self::toggle_with(ui, on, label, hint, |_| {});
+        Self::toggle_row(ui, on, label, hint, hint, |_| {});
+    }
+
+    /// 不显示常驻说明、只用 hover tooltip 补充信息的开关。
+    fn toggle_tip(ui: &mut Ui<'_>, on: &mut bool, label: &str, tip: &str) {
+        Self::toggle_row(ui, on, label, None, Some(tip), |_| {});
     }
 
     /// 一行开关：标签与说明在左，开关在右；可在开关左侧附带下拉框、数字框等控件。
@@ -335,6 +363,30 @@ impl Editor {
         hint: Option<&str>,
         controls: impl FnOnce(&mut Ui<'_>),
     ) {
+        Self::toggle_row(ui, on, label, hint, hint, controls);
+    }
+
+    fn toggle_with_tip(
+        ui: &mut Ui<'_>,
+        on: &mut bool,
+        label: &str,
+        hint: Option<&str>,
+        tip: &str,
+        controls: impl FnOnce(&mut Ui<'_>),
+    ) {
+        Self::toggle_row(ui, on, label, hint, Some(tip), controls);
+    }
+
+    fn toggle_row(
+        ui: &mut Ui<'_>,
+        on: &mut bool,
+        label: &str,
+        hint: Option<&str>,
+        tip: Option<&str>,
+        controls: impl FnOnce(&mut Ui<'_>),
+    ) {
+        // 开关与标签都挂上同一个提示；有常驻说明时直接复用，避免两套文案漂移。
+        let tip = tip.or(hint).unwrap_or(label);
         let ((), row) = ui
             .row()
             .w_fill()
@@ -342,13 +394,13 @@ impl Editor {
             .items_center()
             .children_with_response(|ui| {
                 ui.column().w_fill().gap(2).children(|ui| {
-                    ui.text(label);
+                    ui.text(label).tooltip(tip);
                     if let Some(hint) = hint {
                         ui.text(hint).text_sm().muted();
                     }
                 });
                 controls(ui);
-                ui.switch(on, "").aria_label(label);
+                ui.switch(on, "").aria_label(label).tooltip(tip);
             });
         if row.hovered() {
             ui.set_cursor(cpui::CursorIcon::Pointer);
@@ -359,12 +411,14 @@ impl Editor {
     }
 
     fn font_input(ui: &mut Ui<'_>, font: &mut Font, mut px: u8) {
-        let label = crate::app::i18n::text(ui).preferences_font;
+        let tr = crate::app::i18n::text(ui);
+        let label = tr.preferences_font;
         if ui
             .number_input(&mut px, Font::MIN..=Font::MAX)
             .steppers_around()
             .w(64)
             .aria_label(label)
+            .tooltip(tr.preferences_font_hint)
             .changed()
         {
             *font = Font::Pixels(px);

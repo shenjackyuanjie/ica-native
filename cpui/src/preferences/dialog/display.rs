@@ -45,9 +45,12 @@ impl Editor {
                 .w_fill()
                 .aria_label(tr.preferences_theme)
                 .children(|g| {
-                    g.item(None, tr.preferences_theme_system);
-                    g.item(Some(true), tr.preferences_theme_dark);
-                    g.item(Some(false), tr.preferences_theme_light);
+                    g.item(None, tr.preferences_theme_system)
+                        .tooltip(tr.preferences_theme_tip);
+                    g.item(Some(true), tr.preferences_theme_dark)
+                        .tooltip(tr.preferences_theme_tip);
+                    g.item(Some(false), tr.preferences_theme_light)
+                        .tooltip(tr.preferences_theme_tip);
                 });
             // 配色按钮独立于分段选择。系统项沿用当前生效的明暗，不写死模式。
             for (index, mode) in [None, Some(true), Some(false)].into_iter().enumerate() {
@@ -75,7 +78,7 @@ impl Editor {
                                 .small()
                                 .icon(IconName::ChevronDown)
                                 .icon_only()
-                                .tooltip(&name)
+                                .tooltip(format!("{} · {}", name, tr.preferences_palette_tip))
                                 .response()
                         });
                     ui.dropdown_menu(&trigger).children(|ui| {
@@ -109,11 +112,18 @@ impl Editor {
         ui.text(tr.preferences_reading).font_semibold();
         let mut system = d.font == Font::System;
         let was_system = system;
-        Self::toggle_with(ui, &mut system, tr.preferences_system, None, |ui| {
-            if !narrow {
-                Self::font_input(ui, &mut d.font, px);
-            }
-        });
+        Self::toggle_with_tip(
+            ui,
+            &mut system,
+            tr.preferences_system,
+            None,
+            tr.preferences_system_font_tip,
+            |ui| {
+                if !narrow {
+                    Self::font_input(ui, &mut d.font, px);
+                }
+            },
+        );
         if system != was_system {
             d.font = if system {
                 Font::System
@@ -151,14 +161,15 @@ impl Editor {
         if narrow {
             ui.select(&mut r.density, &choices)
                 .w_fill()
-                .aria_label(tr.preferences_density);
+                .aria_label(tr.preferences_density)
+                .tooltip(tr.preferences_density_tip);
         } else {
             ui.segmented(&mut r.density)
                 .w_fill()
                 .aria_label(tr.preferences_density)
                 .children(|g| {
                     for (density, name) in choices {
-                        g.item(density, name);
+                        g.item(density, name).tooltip(tr.preferences_density_tip);
                     }
                 });
         }
@@ -184,19 +195,31 @@ impl Editor {
             ui.number_input(&mut r.extra_gap, 0..=24)
                 .steppers_around()
                 .w(64)
-                .aria_label(tr.preferences_gap);
+                .aria_label(tr.preferences_gap)
+                .tooltip(tr.preferences_gap_tip);
         });
         ui.row().w_fill().items_center().gap(10).children(|ui| {
             ui.text("0").text_sm().muted();
             ui.slider(&mut r.extra_gap, 0..=24)
                 .step(1)
                 .w_fill()
-                .aria_label(tr.preferences_gap);
+                .aria_label(tr.preferences_gap)
+                .tooltip(tr.preferences_gap_tip);
             ui.text("24").text_sm().muted();
         });
-        Self::toggle(ui, &mut d.reduce_motion, tr.preferences_reduce_motion, None);
+        Self::toggle_tip(
+            ui,
+            &mut d.reduce_motion,
+            tr.preferences_reduce_motion,
+            tr.preferences_reduce_motion_tip,
+        );
         // 高对比度与深浅正交：勾上后仍按当前明暗取对应的高对比配色。
         // 放在页面末尾，前面既有控件的位置不变。
-        Self::toggle(ui, &mut d.high_contrast, tr.preferences_high_contrast, None);
+        Self::toggle_tip(
+            ui,
+            &mut d.high_contrast,
+            tr.preferences_high_contrast,
+            tr.preferences_high_contrast_tip,
+        );
     }
 }
