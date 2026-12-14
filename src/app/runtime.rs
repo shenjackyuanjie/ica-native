@@ -74,9 +74,17 @@ impl AppRuntime {
             let state = BridgeState::new(bridge_key.clone(), config.chat_groups.clone());
             sessions.push(BridgeSession::new(handle, state, stop_tx));
 
+            // 根包配置只向协议层交出连接所需字段，配置类型与偏好逻辑留在根包。
+            let transport = ica_core::BridgeConfig {
+                name: bridge.name,
+                url: bridge.url,
+                private_key: bridge.private_key,
+                enable: bridge.enable,
+                allow_protocol_mismatch: bridge.allow_protocol_mismatch,
+            };
             let event_tx = bridge_tx.clone();
             tokio.spawn(async move {
-                if let Err(error) = ica::run_bridge(stop_rx, &bridge, event_tx, command_rx).await {
+                if let Err(error) = ica::run_bridge(stop_rx, &transport, event_tx, command_rx).await {
                     tracing::error!(bridge = %bridge_key, error = %error, "Socket.IO bridge 异常停止");
                 }
             });

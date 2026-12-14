@@ -2327,6 +2327,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ica-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "ed25519-dalek",
+ "futures-util",
+ "hex",
+ "reqwest",
+ "rust_socketio",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "urlencoding",
+]
+
+[[package]]
 name = "ica-cpui"
 version = "0.2.1"
 dependencies = [
@@ -2336,16 +2356,14 @@ dependencies = [
  "cpal",
  "cpui",
  "cpui-test",
- "ed25519-dalek",
- "futures-util",
  "hex",
+ "ica-core",
  "image",
  "linkify",
  "reqwest",
  "rodio",
  "roxmltree 0.21.1",
  "rusqlite",
- "rust_socketio",
  "serde",
  "serde_json",
  "sha2",
@@ -2366,14 +2384,13 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "cpal",
- "ed25519-dalek",
  "eframe",
  "egui",
  "egui-system-fonts",
  "egui_extras",
  "foldhash",
- "futures-util",
  "hex",
+ "ica-core",
  "image",
  "linkify",
  "lru",
@@ -2382,7 +2399,6 @@ dependencies = [
  "rfd",
  "rodio",
  "roxmltree 0.21.1",
- "rust_socketio",
  "serde",
  "serde_json",
  "sha2",

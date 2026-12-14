@@ -1,5 +1,8 @@
 //! 独立桌面入口。无参尝试连接默认配置，显式 --offline 进入离线体验。
 
+pub use ica_core as ica;
+pub use ica_core::StopGetter;
+
 mod account;
 mod auto_sign;
 mod bridge;
@@ -22,10 +25,6 @@ mod group_editor;
 mod groups;
 mod history;
 mod i18n;
-// 复用主 crate 源码：CPUI 只用其中一部分，告警按主 crate 的配置检查。
-#[allow(dead_code, unused_imports, clippy::pedantic)]
-#[path = "../../src/ica/mod.rs"]
-mod ica;
 mod lock;
 mod lookup;
 mod media;
@@ -48,11 +47,9 @@ mod windows;
 
 use startup::Startup;
 
-use bridge::{Bridge, config};
+use bridge::Bridge;
 use cpui::{AppControl, Appearance, Locale, Options, Ui, Window};
 use model::Chat;
-
-pub type StopGetter = tokio::sync::oneshot::Receiver<()>;
 
 #[derive(Default)]
 struct App {

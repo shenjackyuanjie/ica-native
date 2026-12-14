@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+ica-core = { path = "../ica-core" }
+
 cpui = { version = "0.3", features = ["jpeg", "png", "webp"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 anyhow = "1.0"
@@ -13,13 +15,11 @@ roxmltree = "0.21"
 base64 = "0.23"
 hex = "0.4"
 sha2 = "0.11"
-ed25519-dalek = { version = "3.0" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 tokio = { version = "1.54", features = ["full"] }
-futures-util = "0.3"
 tracing = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 urlencoding = "2.1"
@@ -27,10 +27,6 @@ urlencoding = "2.1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 cpal = "0.17"
 rodio = { version = "0.22", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac"] }
-rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", rev = "ffd3dcfa274ad16fc837ece966d750ce6493f574", default-features = false, features = [
-    "async",
-    "rustls-tls-native-roots",
-] }
 
 # 系统托盘只用已缓存的 windows-sys，与 ica-native 同版本。
 [target.'cfg(windows)'.dependencies]

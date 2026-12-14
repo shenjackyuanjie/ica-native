@@ -8,6 +8,7 @@ mod tests;
 
 use crate::bridge::{BridgeEvent, BridgeHandle, IcaCommand, Session, config::IcaBridge};
 use crate::ica::{self, BridgeEventKind as Event};
+use ica_core::BridgeConfig;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
@@ -32,13 +33,21 @@ pub async fn supervise(
     events: Events,
     handles: Handles,
 ) {
+    // CPUI 配置保留展示名等界面字段，协议层只接收连接所需字段。
+    let transport = BridgeConfig {
+        name: config.name,
+        url: config.url,
+        private_key: config.private_key,
+        enable: config.enable,
+        allow_protocol_mismatch: config.allow_protocol_mismatch,
+    };
     loop {
         let retry = Box::pin(generation(
-            &config.name,
+            &transport.name,
             &mut stop,
             &events,
             &handles,
-            |rx, tx, commands| ica::run_bridge(rx, &config, tx, commands),
+            |rx, tx, commands| ica::run_bridge(rx, &transport, tx, commands),
         ))
         .await;
         if !retry {

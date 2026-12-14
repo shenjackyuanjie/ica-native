@@ -2,18 +2,20 @@
 //!
 //! 本文件只做「装配」：声明全部子模块、解析命令行日志级别、加载配置快照、
 //! 选择渲染后端，并把 [`ConfigStore`](crate::config::ConfigStore) 交给
-//! [`IcaApp`](crate::app::IcaApp)。聊天界面、Bridge 通信与各项工具分别位于
-//! `app`、`ica` 等子模块中，入口不承载业务逻辑。
+//! [`IcaApp`](crate::app::IcaApp)。聊天界面与各项工具位于 `app` 等子模块中，
+//! 协议客户端由工作区 crate `ica-core` 提供，入口不承载业务逻辑。
 //!
 //! 启动顺序：`main` → `init_logging` → `egui_main`；
 //! 窗口关闭后由 `egui_main` 负责把运行期内可能变化的配置写回磁盘。
+
+pub use ica_core as ica;
+pub use ica_core::StopGetter;
 
 pub mod agent_context;
 pub mod app;
 pub mod assets;
 pub mod config;
 pub mod face_data;
-pub mod ica;
 pub mod image_loader;
 pub mod memory_probe;
 pub mod noticer;
@@ -26,13 +28,6 @@ use egui::IconData;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 项目仓库地址，用于「关于 / 反馈入口」中引导用户打开浏览器。
 pub const GITHUB_LINK: &str = "https://github.com/shenjackyuanjie/ica-native";
-
-/// 一次性「停止通知」接收端。
-///
-/// 后台服务（如 Noticer、Agent 上下文服务）把 `oneshot::Sender<()>` 交给控制器
-/// 持有，需要停机时发送方 `send` 或直接 drop，都会让本接收端立即返回，
-/// 从而触发 `axum` 的优雅关闭。
-pub type StopGetter = tokio::sync::oneshot::Receiver<()>;
 
 /// 从命令行参数推断日志级别：`--vv` 为 `TRACE`，`--v` 为 `DEBUG`，其余为 `INFO`。
 ///

@@ -4,11 +4,13 @@ version = "0.1.22"
 edition = "2024"
 
 [workspace]
-members = ["cpui"]
+members = ["ica-core", "cpui"]
 default-members = ["."]
 resolver = "3"
 
 [dependencies]
+ica-core = { path = "ica-core" }
+
 eframe = { version = "0.36", default-features = false, features = [
     "accesskit",
     "default_fonts",
@@ -25,7 +27,6 @@ foldhash = "0.2"
 base64 = "0.23"
 hex = "0.4"
 sha2 = "0.11"
-ed25519-dalek = { version = "3.0" }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -40,15 +41,10 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 toml = "1.1"
 
-rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", rev = "ffd3dcfa274ad16fc837ece966d750ce6493f574", default-features = false, features = [
-    "async",
-    "rustls-tls-native-roots",
-] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 axum = "0.8"
 
 tokio = { version = "1.54", features = ["full"] }
-futures-util = "0.3"
 
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["time", "env-filter"] }
