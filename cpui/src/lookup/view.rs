@@ -2,8 +2,8 @@
 
 use cpui::{IconName, Options, Theme, Ui, Window};
 
-use super::archive::{self, Hit, SenderScope};
-use super::{Lookup, Tab, roam};
+use crate::lookup::archive::{self, Hit, SenderScope};
+use crate::lookup::{Lookup, Tab, roam};
 use crate::{directory, model::Chat, windows};
 
 pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat, key: (usize, i64)) {

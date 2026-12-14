@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::archive::account_matches;
 use crate::ica::{BridgeEvent, IcaCommand};
+use crate::lookup::archive::account_matches;
 use crate::model::{Chat, Room};
 
 const ROAM_TIMEOUT: Duration = Duration::from_secs(30);
