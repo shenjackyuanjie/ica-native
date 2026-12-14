@@ -26,7 +26,8 @@
 
 - Vendor 路径：`vendor/cpui`（cpui 0.3.0 crates.io 发布包内容 + 光标闪烁补丁）。
 - 对照基线：本机 registry `D:\apps\rust\cargo\registry\src\rsproxy.cn-e3de039b2554c837\cpui-0.3.0`（其他机器的 registry hash 可能不同）。
-- 相对 registry 0.3.0 共有 13 个文件有差异，其中真正改变运行行为的只有光标闪烁；其余差异是 rustfmt 换行/格式重排（`context/focus.rs`、`context/images.rs`、`context/pointer.rs`、`context/snap.rs`、`context/text.rs`、`context/touch/tests.rs` 等整文件只是重排，未带到上游）。
+- 相对 registry 0.3.0 删除了 `android/java/dev/cpui/` 下三个仅用于 Android 集成的 Java 源文件（`CpuiActivity.java`、`CpuiInputConnection.java`、`CpuiInputView.java`）；CPUI 在桌面构建中不会编译这些文件，Rust 侧带 `cfg(target_os = "android")` 的平台代码原样保留。
+- 除上述删除外，相对 registry 0.3.0 另有 13 个文件有差异，其中真正改变运行行为的只有光标闪烁；其余差异是 rustfmt 换行/格式重排（`context/focus.rs`、`context/images.rs`、`context/pointer.rs`、`context/snap.rs`、`context/text.rs`、`context/touch/tests.rs` 等整文件只是重排，未带到上游）。
 
 ### 光标闪烁功能改动（vendor 与上游 PR 同源）
 
