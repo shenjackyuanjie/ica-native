@@ -170,4 +170,26 @@ fn tick_waits_for_the_scheduled_interval_before_sending_again() {
         commands[0].try_recv(),
         Ok(IcaCommand::SendGroupSign { room_id: -8 })
     ));
+    // 队列用尽即收尾：不再运行、没有下一次、处理数与总数一致，再 tick 也不发。
+    assert!(!chat.auto_sign.running);
+    assert!(chat.auto_sign.next_wait().is_none());
+    assert_eq!(chat.auto_sign.done(), chat.auto_sign.total());
+    tick(&mut chat);
+    assert!(commands[0].try_recv().is_err());
+}
+
+/// 任务跟着启动时的账号走，切到别的会话不会改变推进目标。
+#[test]
+fn task_keeps_its_queue_when_the_selected_room_changes() {
+    let (mut chat, mut commands) = fixture();
+    start(&mut chat).expect("在线状态可以开始");
+    tick(&mut chat);
+    let _ = commands[0].try_recv();
+    chat.selected = 1;
+    chat.auto_sign.next_tick_at = Some(Instant::now());
+    tick(&mut chat);
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SendGroupSign { room_id: -8 })
+    ));
 }

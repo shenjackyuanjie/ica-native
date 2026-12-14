@@ -16,6 +16,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const HOT_DEFAULT_HOURS: u32 = 12;
 /// 一键预设：7 天。
 pub const HOT_WEEK_HOURS: u32 = 7 * 24;
+/// 活跃窗口的可调上限：30 天，与原版一致。
+pub const HOT_MAX_HOURS: u32 = 30 * 24;
 /// 随机间隔的可调下限（秒）。
 pub const MIN_DELAY_SECONDS: f64 = 0.1;
 /// 随机间隔的可调上限（秒）。
@@ -74,6 +76,8 @@ pub struct AutoSign {
     pub current_room: Option<String>,
     /// 最近一条状态或结果文案。
     pub message: String,
+    /// 应用唤醒器：窗口隐藏时也能靠它把定时任务叫醒，不必等重绘。
+    pub waker: Option<cpui::Waker>,
     /// 抖动种子：每次排定下一次时推进。
     seed: u64,
     pub open: bool,
@@ -98,6 +102,7 @@ impl Default for AutoSign {
             next_tick_at: None,
             current_room: None,
             message: "尚未开始".into(),
+            waker: None,
             seed: 0x9E37_79B9_7F4A_7C15,
             open: false,
             opening: false,
@@ -114,15 +119,33 @@ impl AutoSign {
         self.signed = 0;
         self.failed = 0;
         self.current_room = None;
-        self.started_at = Some(Instant::now());
         self.finished_at = None;
-        self.next_tick_at = Some(Instant::now());
         self.running = !self.rooms.is_empty();
-        self.message = if self.running {
-            format!("已创建 {} 个群的签到任务", self.rooms.len())
+        // 空队列不安排时间，否则 elapsed 会一直涨，界面上像还在跑。
+        if self.running {
+            self.started_at = Some(Instant::now());
+            self.book(Duration::ZERO);
+            self.message = format!("已创建 {} 个群的签到任务", self.rooms.len());
         } else {
-            "当前账号没有符合条件的群".into()
+            self.started_at = None;
+            self.next_tick_at = None;
+            self.message = "当前账号没有符合条件的群".into();
+        }
+    }
+
+    /// 排定下一次并挂一个延时唤醒：窗口隐藏时重绘会停，靠唤醒器把帧要回来。
+    fn book(&mut self, delay: Duration) {
+        self.next_tick_at = Some(Instant::now() + delay);
+        let Some(waker) = self.waker.clone() else {
+            return;
         };
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        handle.spawn(async move {
+            tokio::time::sleep(delay).await;
+            waker.wake();
+        });
     }
 
     /// 正常跑完队列后收尾。
@@ -162,6 +185,7 @@ impl AutoSign {
             max_delay_seconds: self.max_delay_seconds,
             open: self.open,
             opening: self.opening,
+            waker: self.waker.clone(),
             seed: self.seed,
             ..Self::default()
         };
@@ -222,7 +246,7 @@ impl AutoSign {
             self.max_delay_seconds,
             self.seed ^ nanos_now(),
         );
-        self.next_tick_at = Some(now + Duration::from_secs_f64(delay));
+        self.book(Duration::from_secs_f64(delay));
     }
 }
 
