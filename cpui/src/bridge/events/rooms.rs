@@ -33,7 +33,6 @@ pub fn retain_rooms(
 pub fn apply_rooms(
     session: &mut Session,
     account: usize,
-    multiple: bool,
     rooms: &mut Vec<Room>,
     list: Vec<(WireRoom, &Value)>,
     next_room: &mut i64,
@@ -58,25 +57,15 @@ pub fn apply_rooms(
             rooms.len() - 1
         });
         let room = &mut rooms[i];
-        update_room(room, wire, raw, account, multiple, session.user);
+        update_room(room, wire, raw, session.user);
     }
     EventEffect::Refresh
 }
 
-fn update_room(
-    room: &mut Room,
-    wire: WireRoom,
-    raw: &Value,
-    account: usize,
-    multiple: bool,
-    user: Option<i64>,
-) {
+fn update_room(room: &mut Room, wire: WireRoom, raw: &Value, user: Option<i64>) {
     room.avatar = wire.room_name.chars().take(1).collect();
-    room.name = if multiple {
-        format!("[{account}] {}", wire.room_name)
-    } else {
-        wire.room_name
-    };
+    // 会话名直接使用协议房间名，不展示内部 Bridge 序号前缀。
+    room.name = wire.room_name;
     room.group = wire.room_id < 0;
     room.color = if room.group {
         ACCENT_SELF

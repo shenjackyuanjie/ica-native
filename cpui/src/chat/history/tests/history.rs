@@ -212,7 +212,8 @@ fn clicking_a_quote_keeps_the_reply_draft_and_reveals_the_local_source() {
     let mut messages: Vec<_> = (1..90).map(message).collect();
     messages[0].remote_id = "source".into();
     let last = messages.last_mut().unwrap();
-    last.quote = Some("Earlier message".into());
+    last.quote = Some("朋友：Earlier message".into());
+    last.quote_author = Some("朋友".into());
     last.quote_id = Some("source".into());
     chat.rooms.push(Room {
         id: 1,
@@ -221,6 +222,7 @@ fn clicking_a_quote_keeps_the_reply_draft_and_reveals_the_local_source() {
     });
     chat.room_mut().draft.text = "pending".into();
     let mut h = Harness::with(Setup::new().size(440, 480), Timeline(chat));
+    assert!(h.find(Role::Label, "朋友：Earlier message").is_none());
     h.click(Role::Label, "Earlier message");
     h.settle();
     assert!(h.get(Role::Label, &message(1).text).rect().y < 240.0);

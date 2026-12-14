@@ -293,12 +293,8 @@ fn room_row(room: &Room) -> RoomRow {
     };
     RoomRow {
         room_id: room.remote_id.to_string(),
-        // 多个 Bridge 并行时界面名带 `[账号序号] ` 前缀；落到库里存协议原名，和 Electron 一致。
-        name: room
-            .name
-            .strip_prefix(&format!("[{}] ", room.account))
-            .unwrap_or(&room.name)
-            .to_owned(),
+        // 界面名已直接使用协议房间名；不能再剥 `[序号] `，否则真实群名会被误删前缀。
+        name: room.name.clone(),
         index: i64::from(room.pinned),
         unread: i64::try_from(room.unread).unwrap_or(i64::MAX),
         priority: i64::from(room.priority),

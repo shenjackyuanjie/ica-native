@@ -66,8 +66,9 @@ pub fn room_row(
                         ui.row().w_fill().gap(5).children(|ui| {
                             ui.text(name.as_ref())
                                 .truncate()
-                                .text_size(15)
-                                .font_semibold()
+                                // 与原版 RoomEntry 对齐：会话名 16px 粗体。
+                                .text_size(16)
+                                .font_bold()
                                 .text_color(accent);
                             ui.spacer();
                             if room.pinned {
@@ -83,7 +84,8 @@ pub fn room_row(
                             if let Some(time) = preview::time(latest, room.activity_ms) {
                                 ui.text(time)
                                     .muted()
-                                    .text_sm()
+                                    // 原版时间戳为 11px。
+                                    .text_size(11)
                                     .tabular_nums(true)
                                     .layout_priority(1.0);
                             }
@@ -124,7 +126,8 @@ pub fn room_row(
                                 }
                                 run.text(&summary).muted();
                             })
-                            .text_size(13)
+                            // 原版摘要为 12px。
+                            .text_size(12)
                             .truncate()
                             .w_fill();
                             let surfaced = if mention_only {

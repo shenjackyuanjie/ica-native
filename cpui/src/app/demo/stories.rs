@@ -45,8 +45,11 @@ fn picture(who: Person, caption: &str, bytes: &[u8]) -> Message {
 }
 
 fn quote(who: Person, source: &str, text: &str) -> Message {
+    let author = source.split_once('：').map(|(author, _)| author);
     Message {
+        // `quote` 保持合并格式供纯文本展示与复制；卡片只用 quote_author 拆出作者行。
         quote: Some(source.into()),
+        quote_author: author.map(str::to_owned),
         ..say(who, text)
     }
 }

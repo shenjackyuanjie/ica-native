@@ -251,7 +251,7 @@ pub fn account_button(
         if identity.is_empty() {
             format!("{} {number}", tr.account)
         } else {
-            format!("[{number}] {identity}")
+            identity
         }
     };
     let single = accounts.len() == 1;

@@ -5,6 +5,31 @@ use cpui::{Key, Shortcut};
 use cpui_test::{Harness, Role, Setup};
 
 #[test]
+fn dragging_the_chat_list_divider_resizes_without_switching_rooms() {
+    let mut h = Harness::with(Setup::new().size(960, 640), App::default());
+    let room = h.app.chat.room().name.clone();
+    let before = h.get(Role::Button, &room).rect().w;
+    let (x, y) = h.only(Role::Splitter).center();
+    h.drag_at((x, y), (x + 80.0, y));
+    h.settle();
+    let after = h.get(Role::Button, &room).rect().w;
+    assert!(
+        (after - before - 80.0).abs() <= 2.0,
+        "拖动分隔条应同步调整会话列表宽度：{before} → {after}"
+    );
+    assert_eq!(h.app.chat.room().name, room);
+
+    // 窗口变窄时显示宽度临时收口；只点击分隔条不应把较小的显示宽度写成新的保存值。
+    h.app.chat.shell.list_width = Some(520.0);
+    h.resize(720, 640);
+    h.frame();
+    let (x, y) = h.only(Role::Splitter).center();
+    h.click_at((x, y));
+    h.settle();
+    assert_eq!(h.app.chat.shell.list_width, Some(520.0));
+}
+
+#[test]
 fn opening_filtered_result_keeps_its_draft_unsent() {
     let mut app = App::default();
     let room = |id, name: &str, unread| Room {
@@ -1047,12 +1072,12 @@ fn connected_batch_cleanup_persists_removal_and_rolls_back_failed_or_stale_targe
             .removing(&h.app.chat.rooms[second]),
         "清理等待不能隐藏另一个账号的同号会话"
     );
-    // 多账号在线时会话名带账号前缀，按实际显示名定位。
+    // 多账号在线时会话名不带内部账号序号前缀。
     assert!(
-        h.find(Role::Button, "[1] 旧群A").is_none(),
+        h.find(Role::Button, "旧群A").is_none(),
         "确认后先从列表摘下"
     );
-    assert!(h.find(Role::Button, "[1] 近期").is_some());
+    assert!(h.find(Role::Button, "近期").is_some());
 
     // 另一个账号的失败回执不命中本账号的等待。
     h.app
@@ -1085,11 +1110,8 @@ fn connected_batch_cleanup_persists_removal_and_rolls_back_failed_or_stale_targe
     assert_eq!(h.app.chat.shell.navigation.removals.len(), 2);
     assert!(h.app.chat.status.contains("已恢复显示"));
     h.frame();
-    assert!(
-        h.find(Role::Button, "[1] 旧群A").is_some(),
-        "失败后恢复显示"
-    );
-    assert!(h.find(Role::Button, "[1] 旧群B").is_none());
+    assert!(h.find(Role::Button, "旧群A").is_some(), "失败后恢复显示");
+    assert!(h.find(Role::Button, "旧群B").is_none());
 
     // 成功的移除由 Bridge 的权威会话快照确认：-9 从列表消失，等待记录一并清掉。
     h.app
@@ -1143,7 +1165,7 @@ fn connected_batch_cleanup_persists_removal_and_rolls_back_failed_or_stale_targe
         "未确认的会话仍在本地，换代后恢复显示"
     );
     assert!(h.app.chat.status.contains("连接已更新"));
-    assert!(h.find(Role::Button, "[1] 旧群C").is_some());
+    assert!(h.find(Role::Button, "旧群C").is_some());
     assert!(
         super::manage::next_wake(&h.app.chat).is_none(),
         "等待清零后不再定时唤醒"

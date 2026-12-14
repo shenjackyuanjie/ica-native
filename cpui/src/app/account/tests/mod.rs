@@ -253,7 +253,7 @@ fn confirm_dialog_logs_out_the_bound_account_even_after_external_reorder() {
     fs::write(&path, sample(false)).unwrap();
     let (mut h, _commands) = connected(2, &path);
     h.click(Role::Button, "切换账号");
-    h.click(Role::MenuItem, "[1] QQ 1");
+    h.click(Role::MenuItem, "QQ 1");
     h.settle();
     assert_eq!(h.app.chat.room().account, 1);
 

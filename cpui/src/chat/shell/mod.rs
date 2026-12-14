@@ -4,6 +4,7 @@ mod actions;
 pub mod assistant;
 mod avatar;
 mod header;
+mod layout;
 mod manage;
 mod palette;
 mod preview;
@@ -41,6 +42,20 @@ pub struct Shell {
     removing: Option<(usize, i64, i64)>,
     /// 群助手各账号的折叠状态。
     assistant: assistant::State,
+    /// 用户拖动后的会话列表宽度；`None` 时按窗口宽度自适应。
+    list_width: Option<f32>,
+    layout_loaded: bool,
+    layout_dirty: bool,
+}
+
+impl Shell {
+    fn load_layout(&mut self) {
+        if self.layout_loaded {
+            return;
+        }
+        self.layout_loaded = true;
+        self.list_width = layout::read_list_width(layout::state_directory().as_deref());
+    }
 }
 
 /// 账号菜单与快捷键共享的宿主状态：注销与锁定不属于聊天数据。
@@ -99,27 +114,66 @@ pub fn show(
         .children(|ui| {
             if !narrow || chat.shell.list_open {
                 let mut reset = false;
-                let mut remaining = width;
+                let mut remaining = width - shake.abs();
                 if has_rail {
                     reset = rail::show(ui, chat, shortcut, host);
                     remaining -= rail::WIDTH;
                 }
-                let side = if narrow {
-                    remaining
-                } else {
-                    (remaining * 0.29).clamp(264.0, 332.0)
-                };
-                ui.column()
-                    .w(side)
-                    .h_fill()
-                    .bg(colors.sidebar)
-                    .children(|ui| {
-                        sidebar(ui, chat, search, reset, has_rail, socket, host);
-                    });
                 if narrow {
+                    ui.column()
+                        .w(remaining)
+                        .h_fill()
+                        .bg(colors.sidebar)
+                        .children(|ui| {
+                            sidebar(ui, chat, search, reset, has_rail, socket, host);
+                        });
                     return;
                 }
-                ui.column().w(1).h_fill().bg(t.border);
+                chat.shell.load_layout();
+                let default_side = (remaining * 0.29).clamp(264.0, 332.0);
+                // 先把保存宽度收口到当前窗口可见范围，避免窄窗里只点一下分隔条就把较小的
+                // 显示宽度误当成用户的新选择写回；窗口变宽后仍恢复原保存宽度。
+                let available_max = (remaining - layout::DIVIDER - layout::CONVERSATION_MIN)
+                    .clamp(layout::LIST_MIN, layout::LIST_MAX);
+                let initial = chat
+                    .shell
+                    .list_width
+                    .unwrap_or(default_side)
+                    .clamp(layout::LIST_MIN, available_max);
+                let mut side = initial;
+                // 分栏控件只把用户拖动或键盘调整写回 side；窗口收窄时的显示收口不改保存值。
+                ui.resizable(&mut side)
+                    .min(layout::LIST_MIN)
+                    .max(layout::LIST_MAX)
+                    .min_rest(layout::CONVERSATION_MIN)
+                    .first(|ui| {
+                        ui.column().fill().bg(colors.sidebar).children(|ui| {
+                            sidebar(ui, chat, search, reset, has_rail, socket, host);
+                        });
+                    })
+                    .second(|ui| {
+                        ui.key("conversation", |ui| {
+                            ui.column().fill().children(|ui| {
+                                header(ui, chat, narrow);
+                                windows::body(ui, chat);
+                            });
+                        });
+                    });
+                if (side - initial).abs() > f32::EPSILON {
+                    chat.shell.list_width = Some(side);
+                    chat.shell.layout_dirty = true;
+                }
+                // 拖动过程中只更新内存，松开指针或键盘调整后再落盘一次。
+                if chat.shell.layout_dirty && !ui.input().down {
+                    chat.shell.layout_dirty = false;
+                    let saved = chat.shell.list_width.unwrap_or(side);
+                    if let Err(error) =
+                        layout::write_list_width(layout::state_directory().as_deref(), saved)
+                    {
+                        ui.toast(error).warning();
+                    }
+                }
+                return;
             }
             ui.key("conversation", |ui| {
                 ui.column().fill().children(|ui| {
@@ -268,7 +322,11 @@ pub fn status_line(ui: &mut Ui<'_>, chat: &Chat, index: usize) {
         let account = chat.rooms[index].account;
         let identity = bridge.account_label(account);
         let state = bridge.connection(account);
-        let label = format!("[{account}] {identity} · {state}");
+        let label = if identity.is_empty() {
+            state.to_owned()
+        } else {
+            format!("{identity} · {state}")
+        };
         ui.text(&label).text_sm().truncate().tooltip(&label);
     }
     if let Some(notice) = crate::chat::history::auto_fetch::notice(chat) {

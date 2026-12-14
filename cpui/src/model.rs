@@ -95,6 +95,8 @@ pub struct Message {
     pub file: Option<String>,
     pub pending_file: Option<PendingFile>,
     pub quote: Option<String>,
+    /// 被引用消息的原始发言人；渲染时与 `quote` 正文分开显示，`quote` 仍保留协议草稿使用的合并文本。
+    pub quote_author: Option<String>,
     pub quote_id: Option<String>,
     pub system: bool,
 }
@@ -594,18 +596,19 @@ impl Chat {
             message.color = 0x4760D9;
             message.author = "我".into();
             message.avatar = "我".into();
-            message.quote = room.reply.as_ref().map(|reply| {
+            if let Some(reply) = &room.reply {
                 let body = if reply.text.is_empty() {
                     reply.file.as_deref().unwrap_or("[图片]")
                 } else {
                     &reply.text
                 };
-                format!(
-                    "{}：{}",
-                    reply.author,
+                let author = reply.reply_author.as_deref().unwrap_or(&reply.author);
+                message.quote_author = Some(author.to_owned());
+                message.quote = Some(format!(
+                    "{author}：{}",
                     body.chars().take(80).collect::<String>()
-                )
-            });
+                ));
+            }
             room.activity_ms = message.timestamp_ms;
             room.messages.push(message);
         }

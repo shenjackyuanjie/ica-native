@@ -261,10 +261,11 @@ fn header(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
             };
             let badge = actions.group && !title.is_empty() && cap > reserved + 140.0;
             let available = (cap - reserved - if badge { 90.0 } else { 0.0 }).max(34.0);
+            let author_color = ui.theme().muted_foreground;
             ui.column().max_w(available).children(|ui| {
                 ui.text(&msg.author)
                     .text_size(13)
-                    .font_semibold()
+                    .text_color(author_color)
                     .truncate()
                     .tooltip(&msg.author);
             });
@@ -285,7 +286,16 @@ fn header(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
                     });
             }
         }
-        ui.text(stamp).text_size(12).tabular_nums(true).muted();
+        // 原版消息时间戳 10px；深色下比普通次要文字更亮。
+        let stamp_color = if ui.theme().is_dark() {
+            ui.theme().foreground.alpha(0.88)
+        } else {
+            ui.theme().muted_foreground
+        };
+        ui.text(stamp)
+            .text_size(10)
+            .tabular_nums(true)
+            .text_color(stamp_color);
         if !msg.mine {
             actions.more(ui);
         }
@@ -318,21 +328,48 @@ fn bubble(
         .shadow(3, 1, theme.shadow)
         .children_with_response(|ui| {
             if let Some(quote) = &msg.quote {
+                let (author, body) = quote_parts(msg.quote_author.as_deref(), quote);
+                let dark = theme.is_dark();
+                let reply_bg = Color::hex(0x000000).alpha(if dark { 0.18 } else { 0.08 });
+                let content_color = if dark {
+                    theme.foreground.alpha(0.84)
+                } else {
+                    theme.muted_foreground
+                };
+                let locatable = msg.quote_id.as_deref().is_some_and(|id| !id.is_empty());
                 let ((), target) = ui
-                    .row()
-                    .gap(8)
-                    .py(6)
-                    .px(8)
-                    .rounded(6)
-                    .bg(theme.accent.alpha(0.08))
+                    .column()
+                    .gap(2)
+                    .py(8)
+                    .px(10)
+                    .rounded(4)
+                    .bg(reply_bg)
                     .children_with_response(|ui| {
-                        ui.icon(IconName::Quote).size(15).text_color(theme.accent);
-                        ui.text(content::readable(quote))
-                            .text_sm()
-                            .muted()
+                        if author.is_some() || locatable {
+                            ui.row().w_fill().items_center().gap(4).children(|ui| {
+                                if let Some(author) = author {
+                                    ui.text(author)
+                                        .text_size(12)
+                                        .line_height(15)
+                                        .text_color(theme.foreground)
+                                        .truncate()
+                                        .w_fill();
+                                } else {
+                                    ui.spacer();
+                                }
+                                if locatable {
+                                    ui.icon(IconName::ArrowUp)
+                                        .size(15)
+                                        .text_color(theme.foreground);
+                                }
+                            });
+                        }
+                        ui.text(content::readable(body))
+                            .text_size(12)
+                            .text_color(content_color)
                             .line_clamp(2);
                     });
-                if msg.quote_id.as_deref().is_some_and(|id| !id.is_empty()) {
+                if locatable {
                     ui.tooltip(&target, "定位原消息");
                     if target.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
@@ -414,6 +451,15 @@ fn bubble(
         ui.tooltip(&card, at.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S"));
     }
     actions.context(ui, &card, None);
+}
+
+/// Electron 的回复卡片把被引用发言人单独放在第一行；`quote` 仍保留 `作者：正文` 供草稿与协议复用。
+fn quote_parts<'a>(author: Option<&'a str>, quote: &'a str) -> (Option<&'a str>, &'a str) {
+    if let Some(author) = author {
+        let prefix = format!("{author}：");
+        return (Some(author), quote.strip_prefix(&prefix).unwrap_or(quote));
+    }
+    (None, quote)
 }
 
 fn attachments_card(

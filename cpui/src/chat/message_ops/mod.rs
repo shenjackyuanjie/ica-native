@@ -147,6 +147,10 @@ pub fn tick(chat: &mut Chat) {
                 {
                     m.text = "消息已撤回".into();
                     m.system = true;
+                    m.quote = None;
+                    m.quote_author = None;
+                    m.quote_id = None;
+                    m.reply_files.clear();
                     m.images.clear();
                     m.downloads.clear();
                     m.forward = None;
