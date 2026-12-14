@@ -42,7 +42,7 @@
 
 ### Changed
 - Noticer 配置改为 per-bridge schema：`[noticer]` 只保留全局 `enabled/host/port/queue_capacity/send_timeout_seconds/retry_attempts/retry_delay_seconds/max_body_size_bytes/max_image_size_bytes/max_image_count/max_total_image_size_bytes/max_queued_image_bytes/idempotency_ttl_seconds/idempotency_max_entries`；令牌与房间迁移到启用中的 `[[bridges]]` 条目下 `[bridges.noticer] token/rooms`（`NoticerRoom` 只剩 `room_id/description`）。旧全局 `auth_token/direct_token/default_bridge/rooms` 与 `NoticerRoom.bridge` 不再解析也不会迁移，旧 TOML 中的未知字段自然忽略。`NoticerConfig::validate` 独立校验启用账号至少一个非空令牌、令牌去空白非空且不含控制字符、启用账号间唯一、房间只挂有令牌账号、房间名非空、`room_id != 0` 与启用账号标识唯一；令牌 `Debug` 脱敏。`IcaCfg::validate_private_keys` 不再因 Noticer 规则失败，配置错误、端口占用或任务异常只阻止 Noticer 并记录脱敏日志/状态，不退出、不挡主功能。CPUI 新增跨任务共享账号状态/代际句柄网关：按启用顺序维护账号标识、就绪、UIN 与完整已加入房间目录（`setAllRooms`/`updateRoom` 原始事件旁路），覆盖鉴权/在线/离线/设置/致命/断线失败事件；`Session.rotate` 与断开同步更新当前代际句柄，旧代际在途 oneshot 随发送任务中止及时失败；入站 `addMessage` 仅对身份已确认且实际处理（含等待重放）的消息非阻塞旁路，携带自发回显、reply 摘要与撤回/隐藏/系统标记。`ica-core` 发送并行化：`run_bridge` 不再内联等待发送命令，每连接一条有界有序发送通道/任务，同账号提交保序，发送阻塞期间连接事件与其他命令照常处理，队列满或断线时按原回执语义拒绝并清理在途与排队 oneshot，不改变协议/ACK。更新 README Noticer 章节与旧配置说明。
-- CPUI 使用仓库内 `vendor/cpui` 的光标闪烁补丁，并向 DEEIX-AI/cpui 提交上游 issue #474 与 PR #475；fork、补丁范围、同步与撤销 vendor 步骤留档在 `docs/cpui-fork.md`。上游合并前需由 `@shenjackyuanjie` 本人签署 CLA，PR 尚未合并，crates.io 版本仍未包含该修复。
+- CPUI 使用仓库内 `vendor/cpui` 的光标闪烁补丁，并向 DEEIX-AI/cpui 提交上游 issue #474 与 PR #475；fork、补丁范围、同步与撤销 vendor 步骤留档在 `docs/cpui-fork.md`。`@shenjackyuanjie` 已在 PR #475 评论签署 CLA 并由机器人确认通过；记录时 PR 仍为 OPEN / BLOCKED 尚未合并，crates.io 最新发布 0.3.0 仍未包含该修复，因此继续保留 vendor。
 - 清理阶段：根 `Cargo.toml` 虚拟 workspace 化（默认成员 `cpui`），CPUI 包名改为 `ica-native`、版本升至 0.3.0，默认 `cargo run`/`cargo test` 与产物 `target/<profile>/ica-native(.exe)` 均指向 CPUI；旧 `ica-cpui` 包名与二进制退役。`Cargo.lock` 经 cargo 重新解析，移除 eframe、egui、egui-system-fonts、egui_extras、wgpu、axum 等旧根依赖；`[patch.crates-io]` 仍让 `cpui` 0.3.0 唯一解析到 `vendor/cpui`，`cpui-test` 测试支持包通过它使用同一份 vendored 类型。账号指纹与锁定口令的派生域种子保持不变。
 - `face_data` 收归 `cpui/src/face_data` 自有并去除跨目录 `#[path]`，成员模型移至 `cpui/src/directory/member.rs`；内置表情资源迁至 `cpui/assets/face`、图标迁至 `cpui/assets/png`。运行时表情资源优先读取可执行文件旁 `assets/face`，开发态回退 `cpui/assets/face`。`ica_config::ConfigPaths::data_dir` 指向统一 `ica-native` 数据根。
 - 旧 egui-only 顶层配置（`screen.renderer`/`wgpu_backend`/`vsync`、无对应映射的 `ui_setting`/`custom_chat` 项、`cache_path`、图片缓存上限、`tokio_rt_work_thread`、`sticker_path`）保留解析与回写但不再生效；`sticker_path` 仅作为首次贴图迁移候选，运行时贴图根固定为 `<data-root>/stickers`。
@@ -62,6 +62,7 @@
 - `bridge/events.rs` 拆为 `bridge/events/{mod,apply,connection,rooms,messages}.rs`，其中 521 行的 `apply_event` 只保留身份识别、选中项与路由的前置计算和一层分发（53 行），事件判定顺序与原始事件暂存时机不变。
 - CPUI 生产代码不再出现 `super::` 内联路径，统一改用 `crate::` 绝对路径；默认标识色收敛为 `model::ACCENT_SELF`（本人发言与群聊）与 `model::ACCENT_OTHER`（他人发言与好友）。
 - 清理 `model.rs` 与 `bridge/mod.rs` 上失效的 `#[allow(dead_code)]`，为其余 lint 豁免补上适用理由。
+- 清理 CPUI 运行代码、测试与文档中的旧 egui/ica-cpui 命名和过期描述：内部线程名与测试临时目录改用 `ica-native` 前缀，更新视图、关系网、WAV、公告与旧配置字段注释，旧客户端贴图迁移根的内部访问器改名为 `legacy_client_data_root`。旧配置字段名、`ICA_CPUI_*` 环境变量、旧目录路径、账号指纹与锁定盐的派生域种子全部保持兼容不变。
 
 ### Removed
 - 删除旧 egui 客户端主体：根 `src/` 全部旧源码与测试（egui `app`、`image_loader`、旧 `noticer` HTTP 运行时、旧 `agent_context` 服务、`assets.rs`、`memory_probe`、`window_trace` 等）；移除旧 egui 专用资源 `assets/fonts`、`assets/svg`、`assets/webp` 与旧专项文档 `docs/testing/scroll-and-images.md`。旧 egui 测试不再编译运行。

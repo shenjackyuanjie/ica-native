@@ -15,7 +15,7 @@ use crate::storage::db;
 fn temp_dir(tag: &str) -> PathBuf {
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "ica-cpui-storage-{}-{}-{tag}",
+        "ica-native-storage-{}-{}-{tag}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));

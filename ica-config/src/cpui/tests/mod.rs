@@ -164,7 +164,7 @@ fn legacy_source_mapping_only_uses_explicit_fields() {
     assert_eq!(mapped.reading.sticker_sort, StickerSort::Default);
     assert!(mapped.reading.fetch_history_on_open);
     assert_eq!(mapped.relation_network.max_labels, 350);
-    // 旧 egui 完整段按显式字段映射全部对应项。
+    // 旧版客户端完整配置段按显式字段映射全部对应项。
     let full = toml::to_string_pretty(&cfg).unwrap();
     let mapped = settings_from_source(&cfg, &full);
     assert_eq!(mapped, settings_from_legacy(&cfg));

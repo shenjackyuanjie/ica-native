@@ -1550,7 +1550,7 @@ fn notify_modes_share_one_unread_and_mention_rule() {
 fn assistant_fold_state_is_stored_per_account_and_tolerates_bad_files() {
     use std::collections::BTreeMap;
 
-    let dir = std::env::temp_dir().join(format!("ica-cpui-assistant-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ica-native-assistant-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut saved = BTreeMap::new();
     saved.insert("key-account-a".to_owned(), true);
@@ -1568,7 +1568,7 @@ fn assistant_fold_state_is_stored_per_account_and_tolerates_bad_files() {
     );
 
     let blocked =
-        std::env::temp_dir().join(format!("ica-cpui-assistant-bad-{}", std::process::id()));
+        std::env::temp_dir().join(format!("ica-native-assistant-bad-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&blocked);
     std::fs::create_dir_all(blocked.join(super::assistant::STATE_FILE)).expect("占位目录");
     let result = super::assistant::write_state(Some(&blocked), &saved);

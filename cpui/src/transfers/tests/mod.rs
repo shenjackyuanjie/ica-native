@@ -76,7 +76,7 @@ fn source_and_save_avoid_overwriting_existing_files() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("ica-cpui-tx-{uniq}"));
+    let dir = std::env::temp_dir().join(format!("ica-native-tx-{uniq}"));
     fs::create_dir_all(&dir).unwrap();
 
     let first = save(&dir, "note.txt", b"hello").unwrap();

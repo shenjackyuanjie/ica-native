@@ -16,7 +16,7 @@ use crate::{
 
 // 使用独立的临时目录，不接触真实用户目录或配置。
 fn temp_root(case: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("ica-cpui-draft-{case}-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("ica-native-draft-{case}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     root

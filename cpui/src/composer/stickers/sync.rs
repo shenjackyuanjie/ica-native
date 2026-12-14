@@ -65,7 +65,7 @@ impl StickerHub {
             }
         }
         std::thread::Builder::new()
-            .name("ica-cpui-sticker-dl".into())
+            .name("ica-native-sticker-dl".into())
             .spawn(move || {
                 let res = (|| -> Result<Arc<[u8]>, String> {
                     let parsed =
@@ -325,7 +325,7 @@ fn start_bidirectional_sync(
     let base = base_url.trim_end_matches('/').to_owned();
     let tok = token.to_owned();
     std::thread::Builder::new()
-        .name("ica-cpui-sticker-sync".into())
+        .name("ica-native-sticker-sync".into())
         .spawn(move || {
             let res = (|| -> Result<String, String> {
                 let rt = tokio::runtime::Builder::new_current_thread()

@@ -203,7 +203,7 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 ### 基线后的连接进展（不回填基线分数）
 
-- **A01**：[启动入口](../cpui/src/startup.rs) 默认按 egui 规则定位配置并连接，显式 `--offline` 使用离线体验；读取或解析失败可重选和重试。初始等待时可以停止并返回，[连接监督](../cpui/src/bridge/transport.rs) 区分显式拒绝与短暂断线。未提供直连 QQ；启动页配置编辑器可直接编辑当前 TOML。
+- **A01**：[启动入口](../cpui/src/startup.rs) 默认沿用旧客户端的配置定位规则并连接，显式 `--offline` 使用离线体验；读取或解析失败可重选和重试。初始等待时可以停止并返回，[连接监督](../cpui/src/bridge/transport.rs) 区分显式拒绝与短暂断线。未提供直连 QQ；启动页配置编辑器可直接编辑当前 TOML。
 
 ### 基线后的会话与桌面进展（不回填基线分数）
 

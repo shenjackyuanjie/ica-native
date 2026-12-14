@@ -164,7 +164,7 @@ pub struct DataPaths {
     downloads_dir: PathBuf,
     images_temp_dir: PathBuf,
     legacy_cpui_root: Option<PathBuf>,
-    legacy_egui_data_root: PathBuf,
+    legacy_client_data_root: PathBuf,
     icalingua_stickers_dir: PathBuf,
     overrides: Overrides,
 }
@@ -235,9 +235,9 @@ impl DataPaths {
         self.legacy_cpui_root.as_deref()
     }
 
-    /// 旧 egui 数据根（\`ica-native\`），仅用于贴图回退目录候选。
-    pub fn legacy_egui_data_root(&self) -> &Path {
-        &self.legacy_egui_data_root
+    /// 旧版客户端的数据根（路径仍为 \`ica-native\`），仅用于贴图回退目录候选。
+    pub fn legacy_client_data_root(&self) -> &Path {
+        &self.legacy_client_data_root
     }
 
     /// Icalingua++ 共享贴图目录，仅用于迁移候选。
@@ -290,7 +290,7 @@ fn legacy_cpui_root(env: &dyn Environment, platform: Platform) -> Option<PathBuf
     }
 }
 
-fn legacy_egui_data_root(env: &dyn Environment, platform: Platform, temp: &Path) -> PathBuf {
+fn legacy_client_data_root(env: &dyn Environment, platform: Platform, temp: &Path) -> PathBuf {
     match platform {
         Platform::Windows => env_path(env, "APPDATA")
             .map(|base| base.join(DATA_ROOT_NAME))
@@ -338,7 +338,7 @@ fn default_downloads_dir(env: &dyn Environment, platform: Platform, temp: &Path)
 pub fn resolve(env: &dyn Environment, platform: Platform) -> DataPaths {
     let temp = env.temp_dir();
     let legacy_cpui_root = legacy_cpui_root(env, platform);
-    let legacy_egui_data_root = legacy_egui_data_root(env, platform, &temp);
+    let legacy_client_data_root = legacy_client_data_root(env, platform, &temp);
     let icalingua_stickers_dir = icalingua_stickers_dir(env, platform, &temp);
     let downloads_dir = env_path(env, DOWNLOADS_DIR_ENV)
         .or_else(|| env_path(env, LEGACY_DOWNLOADS_DIR_ENV))
@@ -359,7 +359,7 @@ pub fn resolve(env: &dyn Environment, platform: Platform) -> DataPaths {
             downloads_dir,
             images_temp_dir,
             legacy_cpui_root,
-            legacy_egui_data_root,
+            legacy_client_data_root,
             icalingua_stickers_dir,
             overrides: Overrides::default(),
         };
@@ -424,7 +424,7 @@ pub fn resolve(env: &dyn Environment, platform: Platform) -> DataPaths {
         downloads_dir,
         images_temp_dir,
         legacy_cpui_root,
-        legacy_egui_data_root,
+        legacy_client_data_root,
         icalingua_stickers_dir,
         overrides,
     }

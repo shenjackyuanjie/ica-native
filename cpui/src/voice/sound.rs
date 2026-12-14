@@ -37,7 +37,7 @@ impl Task {
         let (tx, events) = mpsc::channel();
         let (stop, mut cancel) = oneshot::channel();
         std::thread::Builder::new()
-            .name("ica-cpui-voice".into())
+            .name("ica-native-voice".into())
             .spawn(move || {
                 let result = match source {
                     Some(source) => play(source, volume, &tx, &mut cancel),

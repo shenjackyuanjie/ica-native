@@ -481,7 +481,7 @@ fn fetch_on_open_controls_select_and_refresh_first_screen_requests() {
 
 #[test]
 fn disabling_fetch_on_open_still_shows_read_only_local_first_screen() {
-    let dir = std::env::temp_dir().join(format!("ica-cpui-offline-first-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ica-native-offline-first-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (bridge, _commands) = Bridge::simulated(1);

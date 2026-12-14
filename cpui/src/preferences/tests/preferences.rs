@@ -1459,7 +1459,7 @@ fn saving_preferences_does_not_inject_missing_screen_geometry_or_drop_explicit_s
 
 #[allow(clippy::field_reassign_with_default)]
 #[test]
-fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
+fn legacy_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
     use ica_config::{IcaBridge, IcaCfg, ReEditDraftConflictMode};
 
     let dir = isolated_dir("legacy-toml");

@@ -249,7 +249,7 @@ fn sticker_hub_and_file_attachment_respect_categories_and_upload_bounds() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("ica-cpui-stickers-{uniq}"));
+    let dir = std::env::temp_dir().join(format!("ica-native-stickers-{uniq}"));
     let src = dir.join("src");
     std::fs::create_dir_all(&src).unwrap();
     let png = include_bytes!("../../demo/city.png");

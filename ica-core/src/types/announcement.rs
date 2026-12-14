@@ -134,7 +134,7 @@ impl GroupAnnouncementImage {
 
     /// 按声明的宽高比算出限定宽度下的显示高度。
     ///
-    /// 图片解码完成前 egui 不知道真实尺寸，先用这个值占位可以避免列表在
+    /// 图片解码完成前界面不知道真实尺寸，先用这个值占位可以避免列表在
     /// 图片陆续加载时反复跳动。宽高缺失时返回 None，交给调用方用默认高度。
     pub fn display_height(&self, display_width: f32) -> Option<f32> {
         let (width, height) = (self.width?, self.height?);

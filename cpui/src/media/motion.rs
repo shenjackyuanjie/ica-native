@@ -19,7 +19,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const MAX_FRAME_PIXELS: u64 = 1024 * 1024;
 const MAX_CLIP_PIXELS: u64 = 8 * 1024 * 1024;
-// RGBA 帧共用 64 MiB，与 egui 的动图缓存上限一致。
+// RGBA 帧共用 64 MiB（16M 像素 × 4 字节），沿用旧客户端的动图缓存上限。
 const MAX_CACHE_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_FRAMES: usize = 120;
 const MAX_ENTRIES: usize = 32;
