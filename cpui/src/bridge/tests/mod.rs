@@ -117,6 +117,29 @@ fn original_http_endpoints_keep_their_transport_and_api_prefix() {
         let error = rejected.err().expect("不能把非法地址交给传输层");
         assert!(!error.contains("private-marker"));
     }
+    let bad_key = source.replace(&"00".repeat(32), "00");
+    assert_eq!(config::parse(&bad_key).err(), Some("Bridge 私钥格式无效"));
+}
+
+#[test]
+fn window_geometry_prefers_explicit_screen_fields_and_keeps_cpui_defaults_when_missing() {
+    let fallback = config::WindowGeometry::default();
+    assert_eq!(
+        (fallback.width, fallback.height, fallback.centered),
+        (1180.0, 780.0, true)
+    );
+    assert_eq!(config::window_geometry("lang = \"zh-CN\"\n"), fallback);
+    let explicit =
+        config::window_geometry("[screen]\nwidth = 1024.0\nheight = 768.0\ncentered = false\n");
+    assert_eq!(
+        (explicit.width, explicit.height, explicit.centered),
+        (1024.0, 768.0, false)
+    );
+    let partial = config::window_geometry("[screen]\nwidth = 900\n");
+    assert_eq!(
+        (partial.width, partial.height, partial.centered),
+        (900.0, 780.0, true)
+    );
 }
 
 fn wire(id: &str, seconds: i64) -> Value {

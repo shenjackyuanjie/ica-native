@@ -5,7 +5,7 @@ mod chat;
 mod display;
 mod general;
 
-use crate::preferences::{Chat, DIALOG, Density, Font, Settings};
+use crate::preferences::{Chat, DIALOG, Density, DisplayUi, Font, FontUi, Settings, SettingsExt};
 use cpui::{IconName, Key, Options, Shortcut, Ui, Window};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]

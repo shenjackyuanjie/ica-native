@@ -2,32 +2,15 @@
 
 use crate::model::{Chat, Message, Room};
 use cpui::{Bitmap, Color, Gradient, Ui};
-use serde::{Deserialize, Serialize};
+pub use ica_config::cpui::AvatarShape;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AvatarShape {
-    #[default]
-    Circle,
-    Rounded,
+/// 依赖 CPUI 头像控件的形状绘制；纯数据类型与圆角半径计算位于 `ica_config::cpui`。
+pub trait AvatarShapeUi {
+    fn show(self, ui: &mut Ui<'_>, label: &str, color: u32, size: f32, picture: Option<&Bitmap>);
 }
 
-impl AvatarShape {
-    /// 与 [`show`](Self::show) 的绘制圆角一致，供外层描边和叠图复用。
-    pub fn radius(self, size: f32) -> f32 {
-        match self {
-            Self::Circle => size / 2.0,
-            Self::Rounded => size * 0.22,
-        }
-    }
-
-    pub fn show(
-        self,
-        ui: &mut Ui<'_>,
-        label: &str,
-        color: u32,
-        size: f32,
-        picture: Option<&Bitmap>,
-    ) {
+impl AvatarShapeUi for AvatarShape {
+    fn show(self, ui: &mut Ui<'_>, label: &str, color: u32, size: f32, picture: Option<&Bitmap>) {
         let radius = self.radius(size);
         if let Some(image) = picture {
             match self {

@@ -1,7 +1,7 @@
 //! 外观页：主题配色、字号密度与消息预览。
 
 use crate::preferences::dialog::Editor;
-use crate::preferences::{Density, Display, Font};
+use crate::preferences::{Density, Display, Font, FontUi};
 use cpui::{IconName, Ui};
 
 impl Editor {

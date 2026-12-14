@@ -47,6 +47,7 @@ use startup::Startup;
 use bridge::Bridge;
 use cpui::{AppControl, Appearance, Locale, Options, Ui, Window};
 use model::Chat;
+use preferences::DisplayUi as _;
 
 #[derive(Default)]
 struct App {
@@ -95,23 +96,35 @@ impl cpui::App for App {
         // 锁定期间除主窗外的窗口先隐藏，解锁后恢复，避免旧画面留在桌面。
         self.lock.sync_windows(app);
         if let Some(Startup::Pending(path)) = &self.connect {
+            let path = path.clone();
             let waker = app.waker();
-            // 快照在 Bridge 读取同一份配置前生成；连接成功后再确认磁盘未被改写。
-            let snapshot = account::snapshot(path);
-            match Bridge::connect(path, move || waker.wake()) {
-                Ok(bridge) => {
-                    self.account.bind_snapshot(path.clone(), snapshot);
-                    self.connect = None;
-                    *chat = Chat::new(Some(bridge));
-                    preferences::load(chat, true);
-                    // 只有真实连接才把 Bridge 数据镜像进本地历史库；失败只提示，不影响聊天。
-                    if let Err(error) = storage::enable(chat) {
-                        chat.status = format!("本地历史同步未启用：{error}");
+            // 只读取一次源文本：完整配置、账号快照与偏好存储来自同一份内容。
+            match bridge::config::load(&path) {
+                Ok(loaded) => {
+                    let snapshot = account::Snapshot::from_source(&loaded.source);
+                    let store = loaded.store.clone();
+                    let source = loaded.source.clone();
+                    match Bridge::connect_loaded(&loaded, move || waker.wake()) {
+                        Ok(bridge) => {
+                            // 绑定发生在偏好迁移/保存之前，后续同文件写入不影响注销。
+                            self.account.bind_snapshot(path.clone(), snapshot);
+                            self.connect = None;
+                            *chat = Chat::new(Some(bridge));
+                            preferences::load_connected(chat, store, source, true);
+                            // 只有真实连接才把 Bridge 数据镜像进本地历史库；失败只提示，不影响聊天。
+                            if let Err(error) = storage::enable(chat) {
+                                chat.status = format!("本地历史同步未启用：{error}");
+                            }
+                        }
+                        Err(error) => {
+                            self.account.unbind();
+                            self.connect = Some(Startup::Failed(path, error));
+                        }
                     }
                 }
                 Err(error) => {
                     self.account.unbind();
-                    self.connect = Some(Startup::Failed(path.clone(), error));
+                    self.connect = Some(Startup::Failed(path, error));
                 }
             }
         }
@@ -256,22 +269,35 @@ impl cpui::App for App {
     }
 }
 
-fn options() -> Options {
+fn options_with(geometry: bridge::config::WindowGeometry) -> Options {
     let mut options = Options::new("Icalingua · CPUI")
-        .size(1180, 780)
+        .size(geometry.width, geometry.height)
         .min_size(380, 480)
-        .centered()
         .appearance(Appearance::System)
         .locale(Locale::zh_cn())
         .themes(shell::theme(false), shell::theme(true));
+    if geometry.centered {
+        options = options.centered();
+    }
     options.icon = startup::icon();
     options
+}
+
+#[cfg(test)]
+fn options() -> Options {
+    options_with(bridge::config::WindowGeometry::default())
 }
 
 /// 启动首帧就按已保存的外观注册主题：高对比度不必等第一次 sync 才生效。
 fn startup_options(app: &App) -> Options {
     let (light, dark) = app.chat.preferences.display.themes();
-    options().themes(light, dark)
+    let geometry = match &app.connect {
+        Some(Startup::Pending(path) | Startup::Selected(path) | Startup::Failed(path, _)) => {
+            bridge::config::peek_window(path)
+        }
+        _ => app.chat.preferences.window_geometry,
+    };
+    options_with(geometry).themes(light, dark)
 }
 
 fn main() -> anyhow::Result<()> {

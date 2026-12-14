@@ -25,7 +25,9 @@ use room_row::room_row;
 use sidebar::sidebar;
 
 pub use actions::{event, mark_read, options};
-pub use avatar::{AvatarShape, contact_avatar, room_avatar, room_avatar_with_speaker};
+pub use avatar::{
+    AvatarShape, AvatarShapeUi, contact_avatar, room_avatar, room_avatar_with_speaker,
+};
 pub use palette::{ChatColors, high_contrast_theme, ica_theme, theme};
 
 #[derive(Default)]

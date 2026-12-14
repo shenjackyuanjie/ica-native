@@ -13,7 +13,7 @@ use crate::history::{
 use crate::{
     model::Message,
     preferences::{Density, Reading},
-    shell::AvatarShape,
+    shell::{AvatarShape, AvatarShapeUi as _},
 };
 
 pub struct Options {

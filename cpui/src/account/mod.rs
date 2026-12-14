@@ -63,7 +63,8 @@ fn enabled(entry: &toml::Value) -> bool {
 }
 
 impl Snapshot {
-    fn from_source(source: &str) -> Result<Self, &'static str> {
+    /// 从连接时同一份配置源文本生成快照，不再二次读取磁盘。
+    pub fn from_source(source: &str) -> Result<Self, &'static str> {
         const INVALID: &str = "Bridge 配置格式无效";
         let table: toml::Table = source.parse().map_err(|_| INVALID)?;
         let bridges = table
@@ -85,6 +86,7 @@ impl Snapshot {
 }
 
 /// 读取配置文件并生成连接快照；连接时与 Bridge 读到的同一份内容对应。
+#[cfg(test)]
 pub fn snapshot(path: &std::path::Path) -> Result<Snapshot, &'static str> {
     let source = fs::read_to_string(path).map_err(|_| "无法读取 Bridge 配置")?;
     Snapshot::from_source(&source)

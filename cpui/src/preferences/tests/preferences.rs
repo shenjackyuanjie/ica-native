@@ -1,7 +1,12 @@
-use super::{Alerts, SendKey, Settings, StickerPanelLayout, StickerSort, storage};
+use super::{
+    Alerts, DisplayUi, SendKey, Settings, SettingsExt, StickerPanelLayout, StickerSort, storage,
+};
 use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     App,
@@ -57,8 +62,19 @@ fn isolated_dir(case: &str) -> PathBuf {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../target")
         .join(format!("preferences-{case}-{}", std::process::id()));
-    fs::create_dir(&path).unwrap();
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).unwrap();
+    // 每个用例都以一份可读的 ica_native.toml 为基线；旧 JSON 迁移用例再追加 demo/bridge.json。
+    fs::write(path.join("ica_native.toml"), "lang = \"zh-CN\"\n").unwrap();
     path
+}
+
+fn cleanup(dir: &Path) {
+    let _ = fs::remove_dir_all(dir);
+}
+
+fn config_text(dir: &Path) -> String {
+    fs::read_to_string(dir.join("ica_native.toml")).unwrap()
 }
 
 #[test]
@@ -82,7 +98,12 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     h.settle();
     assert_eq!(h.ctx.zoom(), 1.0);
     assert!(!h.app.chat.preferences.hide_images);
-    assert!(dir.read_dir().unwrap().next().is_none());
+    assert_eq!(
+        config_text(&dir),
+        "lang = \"zh-CN\"\n",
+        "取消预览不能写盘，也不能生成 cpui 段或旧 JSON"
+    );
+    assert!(!dir.join("demo.json").exists());
 
     h.click(Role::Button, "偏好设置");
     h.settle();
@@ -113,8 +134,7 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     restarted.click(Role::Button, "恢复默认");
     restarted.click(Role::Button, "完成");
     assert_eq!(start(false).app.chat.send_key, SendKey::Enter);
-    fs::remove_file(dir.join("demo.json")).unwrap();
-    fs::remove_dir(dir).unwrap();
+    cleanup(&dir);
 }
 
 #[test]
@@ -156,8 +176,8 @@ fn language_override_survives_restart_and_can_follow_the_bridge_config_again() {
     h.click(Role::Button, "Clear");
     select(&mut h, "Interface language", "Follow config", "Done");
     assert_eq!(h.ctx.locale(), cpui::Locale::ja());
-    fs::remove_file(dir.join("bridge.json")).unwrap();
-    fs::remove_dir(dir).unwrap();
+    assert!(!dir.join("bridge.json").exists());
+    cleanup(&dir);
 }
 
 #[test]
@@ -224,8 +244,7 @@ fn download_folder_applies_only_after_done_and_survives_restart() {
         target
     );
     assert!(start().app.chat.preferences.download_dir.is_empty());
-    fs::remove_file(dir.join("demo.json")).unwrap();
-    fs::remove_dir_all(&dir).unwrap();
+    cleanup(&dir);
 }
 
 #[test]
@@ -239,37 +258,50 @@ fn overlong_download_folder_is_refused_without_writing_an_unreadable_file() {
     let mut h = start();
     h.app.chat.preferences.download_dir = format!("D:\\{}", "长".repeat(8_000));
     h.frame();
-    let path = dir.join("demo.json");
+    let path = dir.join("ica_native.toml");
+    let base = fs::read(&path).unwrap();
     assert!(
-        !path.exists(),
-        "超过上限的偏好不能落盘，否则下次启动会当作损坏文件"
+        fs::read(&path).unwrap() == base,
+        "超过上限的偏好不能落盘，原配置保持不变"
     );
     // 换回正常路径后保存照常工作，下次启动能读到。
     h.app.chat.preferences.download_dir = "D:\\下载".into();
     h.frame();
-    assert!(fs::read(&path).unwrap().len() <= 16_384);
+    let stored: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(
+        stored
+            .cpui
+            .demo
+            .as_ref()
+            .map(|settings| settings.download_dir.as_str()),
+        Some("D:\\下载")
+    );
     assert_eq!(start().app.chat.preferences.download_dir, "D:\\下载");
-    fs::remove_file(path).unwrap();
-    fs::remove_dir(&dir).unwrap();
+    cleanup(&dir);
 }
 
 #[test]
 fn corrupt_file_survives_edits_and_reset() {
     let dir = isolated_dir("damaged");
-    let path = dir.join("demo.json");
-    let broken = b"{unfinished";
+    let path = dir.join("ica_native.toml");
+    let broken = b"bridges = [\n";
     fs::write(&path, broken).unwrap();
     let mut app = App::default();
     storage::bind(&mut app.chat, Some(dir.clone()), false);
+    assert!(app.chat.preferences.store.warning.is_some());
     let mut h = Harness::with(Setup::new().size(920, 680), app);
     h.app.chat.send_key = SendKey::ShiftEnter;
     h.frame();
+    assert_eq!(
+        h.app.chat.send_key,
+        SendKey::ShiftEnter,
+        "运行态偏好不因保存失败丢失"
+    );
     h.click(Role::Button, "偏好设置");
     h.click(Role::Button, "恢复默认");
     h.click(Role::Button, "完成");
     assert_eq!(fs::read(&path).unwrap(), broken);
-    fs::remove_file(path).unwrap();
-    fs::remove_dir(dir).unwrap();
+    cleanup(&dir);
 }
 
 #[test]
@@ -439,7 +471,10 @@ fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_short
     assert!(h.ctx.theme().is_dark());
     let old_dark = h.ctx.theme().background;
     assert!(h.ctx.theme().font_size > 15.0);
-    assert!(h.app.chat.preferences.reading().density == super::Density::Compact);
+    assert_eq!(
+        h.app.chat.preferences.reading().density,
+        super::Density::Compact
+    );
     assert!(h.app.chat.preferences.reading().merge);
     assert!(!h.app.chat.preferences.reading().compact_avatars);
     h.shortcut(Shortcut::command(','));
@@ -498,8 +533,7 @@ fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_short
     assert_eq!(h.ctx.theme().font_size, 18.0);
     h.shortcut(Shortcut::command('0'));
     assert_eq!(start().ctx.text_scale(), cpui::TextScale::System);
-    fs::remove_file(path).unwrap();
-    fs::remove_dir(dir).unwrap();
+    cleanup(&dir);
 }
 
 #[test]
@@ -614,8 +648,9 @@ fn avatar_opt_out_survives_restart_and_does_not_disable_demo_pictures() {
             .avatars
             .enabled()
     );
-    assert!(
-        restarted.app.chat.preferences.reading().avatar_shape == crate::shell::AvatarShape::Rounded
+    assert_eq!(
+        restarted.app.chat.preferences.reading().avatar_shape,
+        crate::shell::AvatarShape::Rounded
     );
     let mut demo = Chat::default();
     storage::bind(&mut demo, Some(dir.clone()), false);
@@ -634,8 +669,7 @@ fn avatar_opt_out_survives_restart_and_does_not_disable_demo_pictures() {
     assert!(
         group != sender && demo.avatar(direct.account, direct.remote_id, false) == Some(sender)
     );
-    fs::remove_file(dir.join("bridge.json")).unwrap();
-    fs::remove_dir(dir).unwrap();
+    cleanup(&dir);
 }
 
 #[test]
@@ -964,8 +998,7 @@ fn history_loading_mode_and_startup_fetch_toggles_persist_from_the_dialog() {
         reading.fetch_history_on_open,
         "切换会话自动拉取默认保持开启"
     );
-    let _ = fs::remove_file(dir.join("demo.json"));
-    let _ = fs::remove_dir(dir);
+    cleanup(&dir);
 }
 
 #[test]
@@ -987,18 +1020,14 @@ fn high_contrast_uses_its_own_palette_and_still_follows_dark_mode() {
 
 #[test]
 fn legacy_newest_stickers_flag_migrates_to_sticker_sort_and_new_media_preferences_load() {
-    let dir = isolated_dir("sticker-sort");
-    let path = dir.join("demo.json");
     let load = |reading: &str| {
         let legacy = format!(
             r#"{{"display":{{"dark":null,"zoom":"Normal","font":"System","reduce_motion":false}},
             "send_key":"Enter","reading":{reading},"hide_previews":false,"hide_images":false,
             "hide_rail":false,"hide_badges":false,"alerts":"Off","quiet_nights":false}}"#
         );
-        fs::write(&path, legacy).unwrap();
-        let mut chat = Chat::default();
-        storage::bind(&mut chat, Some(dir.clone()), false);
-        chat.preferences.reading
+        let settings: Settings = serde_json::from_str(&legacy).unwrap();
+        settings.reading
     };
     // 旧布尔开关：true 迁到最新添加在前；false 保持旧的默认路径顺序。
     let newest = load(r#"{"newest_stickers":true}"#);
@@ -1019,8 +1048,6 @@ fn legacy_newest_stickers_flag_migrates_to_sticker_sort_and_new_media_preference
         load(r#"{"sticker_sort":"random"}"#).sticker_sort,
         StickerSort::Default
     );
-    fs::remove_file(path).unwrap();
-    fs::remove_dir(dir).unwrap();
 }
 
 #[test]
@@ -1071,6 +1098,318 @@ fn sticker_panel_sort_and_system_video_player_preferences_apply_and_persist() {
     assert_eq!(loaded.sticker_sort, StickerSort::Newest);
     assert_eq!(loaded.sticker_panel, StickerPanelLayout::Bottom);
     assert!(loaded.system_video_player);
-    fs::remove_file(dir.join("demo.json")).unwrap();
-    fs::remove_dir(dir).unwrap();
+    cleanup(&dir);
+}
+#[test]
+fn legacy_json_migrates_once_per_mode_and_saved_cpui_wins() {
+    let dir = isolated_dir("legacy-migration");
+    fs::write(
+        dir.join("demo.json"),
+        r#"{"hide_images":true,"send_key":"CtrlEnter"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("bridge.json"),
+        r#"{"hide_images":false,"send_key":"ShiftEnter"}"#,
+    )
+    .unwrap();
+
+    let mut demo = Chat::default();
+    storage::bind(&mut demo, Some(dir.clone()), false);
+    assert!(demo.preferences.hide_images);
+    assert_eq!(demo.send_key, SendKey::CtrlEnter);
+    let stored: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(stored.cpui.demo.as_ref().map(|s| s.hide_images), Some(true));
+    assert_eq!(stored.cpui.bridge, None, "只迁移当前模式，连接模式保持缺失");
+    let migrated = config_text(&dir);
+    assert_eq!(
+        fs::read_to_string(dir.join("demo.json")).unwrap(),
+        r#"{"hide_images":true,"send_key":"CtrlEnter"}"#,
+        "迁移不改写旧 JSON 文件"
+    );
+
+    let mut live = Chat::default();
+    storage::bind(&mut live, Some(dir.clone()), true);
+    assert!(!live.preferences.hide_images);
+    assert_eq!(live.send_key, SendKey::ShiftEnter);
+    let stored: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(stored.cpui.demo.as_ref().map(|s| s.hide_images), Some(true));
+    assert_eq!(
+        stored.cpui.bridge.as_ref().map(|s| s.hide_images),
+        Some(false)
+    );
+    let both = config_text(&dir);
+
+    // 已保存 [cpui] 后旧 JSON 即使损坏也不再读取，不会覆盖新设置，也不产生警告。
+    fs::write(dir.join("demo.json"), "{unfinished").unwrap();
+    fs::write(dir.join("bridge.json"), "{unfinished").unwrap();
+    let mut demo = Chat::default();
+    storage::bind(&mut demo, Some(dir.clone()), false);
+    assert!(demo.preferences.store.warning.is_none());
+    assert!(demo.preferences.hide_images);
+    assert_eq!(demo.send_key, SendKey::CtrlEnter);
+    let mut live = Chat::default();
+    storage::bind(&mut live, Some(dir.clone()), true);
+    assert!(live.preferences.store.warning.is_none());
+    assert!(!live.preferences.hide_images);
+    assert_eq!(live.send_key, SendKey::ShiftEnter);
+    assert_eq!(config_text(&dir), both, "重复启动不再改写 TOML");
+    assert!(migrated.contains("[cpui.demo]"));
+    cleanup(&dir);
+}
+
+#[allow(clippy::field_reassign_with_default)]
+#[test]
+fn old_egui_toml_maps_runtime_preferences_and_save_preserves_other_fields() {
+    use ica_config::{IcaBridge, IcaCfg, ReEditDraftConflictMode};
+
+    let dir = isolated_dir("legacy-toml");
+    let mut cfg = IcaCfg::default();
+    cfg.lang = Some("zh-CN".into());
+    cfg.bridges = vec![
+        IcaBridge {
+            name: "主账号".into(),
+            url: "wss://first.invalid/socket".into(),
+            private_key: "11".repeat(32),
+            enable: true,
+            allow_protocol_mismatch: true,
+        },
+        IcaBridge {
+            name: "停用".into(),
+            url: "wss://off.invalid/socket".into(),
+            private_key: String::new(),
+            enable: false,
+            allow_protocol_mismatch: false,
+        },
+    ];
+    cfg.screen.width = 1280.0;
+    cfg.screen.height = 800.0;
+    cfg.screen.vsync = false;
+    cfg.screen.renderer = ica_config::RendererBackend::Wgpu;
+    cfg.screen.wgpu_backend = ica_config::WgpuBackend::Vulkan;
+    cfg.screen.centered = true;
+    cfg.ui_setting.clear_search_on_room_select = false;
+    cfg.ui_setting.auto_fetch_history_on_room_select = false;
+    cfg.ui_setting.scroll_to_bottom_after_send = false;
+    cfg.ui_setting.reedit_draft_conflict_mode = ReEditDraftConflictMode::SkipIfNonEmpty;
+    cfg.ui_setting.relation_network.max_labels = 42;
+    cfg.ui_setting.relation_network.force_repulsion_strength = 1.25;
+    cfg.custom_chat.key_to_send_message = ica_config::appearance::MessageSendKey::ShiftEnter;
+    cfg.custom_chat.hide_chat_img = true;
+    cfg.custom_chat.hide_chat_video = true;
+    cfg.custom_chat.disable_super_face = true;
+    cfg.custom_chat.disable_img_swap_in_chat = true;
+    cfg.custom_chat.disable_chat_group = true;
+    cfg.custom_chat.disable_chat_group_dot = true;
+    cfg.custom_chat.disable_highlight_url = true;
+    cfg.custom_chat.sort_stickers_by_time = true;
+    cfg.custom_chat.disable_image_viewer_touch_gestures = true;
+    cfg.custom_chat.use_pangu_to_view_msg = true;
+    cfg.custom_chat.use_pangu_to_send_msg = true;
+    cfg.custom_chat.auto_read_on_select = false;
+    cfg.custom_chat.high_contrast_chat = true;
+    cfg.custom_chat.use_local_image_viewer = true;
+    cfg.custom_chat.disable_adaptive_single_panel_mode = false;
+    cfg.custom_chat.remove_emoji_in_group_name = true;
+    cfg.custom_chat.disable_file_type_selection = true;
+    cfg.custom_chat.enable_topic_button = false;
+    cfg.custom_chat.hide_group_member_avatar = true;
+    cfg.custom_chat.show_message_avatar = false;
+    cfg.sticker_path = Some("D:\\stickers".into());
+    cfg.cache_path = Some("D:\\cache".into());
+    cfg.image_cache_max_bytes = 12345;
+    cfg.disk_image_cache_max_bytes = 67890;
+    cfg.tokio_rt_work_thread = 7;
+    cfg.noticer.port = 10088;
+    cfg.noticer.default_bridge = "主账号".into();
+    cfg.noticer.auth_token = "noticer-secret-token".into();
+    cfg.agent_context.port = 10099;
+    cfg.agent_context.auth_token = "read-token".into();
+    cfg.agent_context.allowlist = vec![ica_config::Target {
+        bridge: "主账号".into(),
+        room_id: -7,
+    }];
+    let source = toml::to_string_pretty(&cfg).unwrap();
+    assert!(!source.contains("[cpui"));
+    fs::write(dir.join("ica_native.toml"), &source).unwrap();
+    let before: toml::Value = toml::from_str(&source).unwrap();
+
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "演示".into(),
+        ..Room::default()
+    }];
+    storage::bind(&mut app.chat, Some(dir.clone()), false);
+    let p = &app.chat.preferences;
+    assert_eq!(app.chat.send_key, SendKey::ShiftEnter);
+    assert!(p.hide_images);
+    assert!(p.display.high_contrast);
+    assert!(p.reading.hide_videos);
+    assert!(p.reading.disable_super_face);
+    assert!(p.reading.single_image);
+    assert!(p.reading.disable_links);
+    assert!(p.reading.disable_gestures);
+    assert!(p.reading.pangu_spacing && p.reading.pangu_send);
+    assert!(!p.reading.select_marks_read);
+    assert_eq!(p.reading.sticker_sort, StickerSort::Newest);
+    assert!(!p.reading.fetch_history_on_open);
+    assert!(app.chat.groups.hide_chat_group_sidebar && app.chat.groups.disable_chat_group_dot);
+
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.frame();
+    assert_eq!(config_text(&dir), source, "首次加载旧配置不应自动改写文件");
+
+    h.app.chat.preferences.hide_images = false;
+    h.app.chat.send_key = SendKey::CtrlEnter;
+    h.app.chat.preferences.reading.fetch_history_on_open = true;
+    h.app.chat.preferences.reading.select_marks_read = true;
+    h.app.chat.preferences.reading.hide_videos = false;
+    h.app.chat.preferences.display.high_contrast = false;
+    h.app.chat.groups.disable_chat_group = false;
+    h.app.chat.groups.hide_chat_group_sidebar = false;
+    h.frame();
+
+    let stored = config_text(&dir);
+    let after: toml::Value = toml::from_str(&stored).unwrap();
+    for key in [
+        "lang",
+        "bridges",
+        "screen",
+        "sticker_path",
+        "cache_path",
+        "image_cache_max_bytes",
+        "disk_image_cache_max_bytes",
+        "tokio_rt_work_thread",
+        "noticer",
+        "agent_context",
+    ] {
+        assert_eq!(after[key], before[key], "顶层字段 {key} 必须原样保留");
+    }
+    for key in [
+        "clear_search_on_room_select",
+        "scroll_to_bottom_after_send",
+        "reedit_draft_conflict_mode",
+        "relation_network",
+    ] {
+        assert_eq!(
+            after["ui_setting"][key], before["ui_setting"][key],
+            "未映射的 ui_setting.{key} 必须原样保留"
+        );
+    }
+    for key in [
+        "use_local_image_viewer",
+        "disable_adaptive_single_panel_mode",
+        "remove_emoji_in_group_name",
+        "disable_file_type_selection",
+        "enable_topic_button",
+        "hide_group_member_avatar",
+        "show_message_avatar",
+    ] {
+        assert_eq!(
+            after["custom_chat"][key], before["custom_chat"][key],
+            "未映射的 custom_chat.{key} 必须原样保留"
+        );
+    }
+    let flag = |value: &toml::Value| value.as_bool().unwrap();
+    assert_eq!(
+        after["custom_chat"]["key_to_send_message"].as_str(),
+        Some("CtrlEnter")
+    );
+    assert!(!flag(&after["custom_chat"]["hide_chat_img"]));
+    assert!(!flag(&after["custom_chat"]["hide_chat_video"]));
+    assert!(!flag(&after["custom_chat"]["disable_chat_group"]));
+    assert!(!flag(&after["custom_chat"]["hide_chat_group_sidebar"]));
+    assert!(flag(&after["custom_chat"]["auto_read_on_select"]));
+    assert!(!flag(&after["custom_chat"]["high_contrast_chat"]));
+    assert!(flag(
+        &after["ui_setting"]["auto_fetch_history_on_room_select"]
+    ));
+    assert!(!flag(&after["cpui"]["demo"]["hide_images"]));
+    assert_eq!(
+        after["cpui"]["demo"]["send_key"].as_str(),
+        Some("CtrlEnter")
+    );
+    assert!(flag(
+        &after["cpui"]["demo"]["reading"]["fetch_history_on_open"]
+    ));
+    assert!(flag(&after["cpui"]["demo"]["reading"]["select_marks_read"]));
+    assert!(!flag(&after["cpui"]["demo"]["display"]["high_contrast"]));
+    // 另一模式在同步旧字段前先固化旧配置映射，保持演示/连接偏好独立。
+    assert!(flag(&after["cpui"]["bridge"]["hide_images"]));
+    assert_eq!(
+        after["cpui"]["bridge"]["send_key"].as_str(),
+        Some("ShiftEnter")
+    );
+    assert!(!flag(
+        &after["cpui"]["bridge"]["reading"]["fetch_history_on_open"]
+    ));
+    cleanup(&dir);
+}
+
+#[test]
+fn corrupt_legacy_json_keeps_conservative_connected_preferences_and_untouched_files() {
+    let dir = isolated_dir("legacy-damaged");
+    let legacy = dir.join("bridge.json");
+    let broken = b"{unfinished";
+    fs::write(&legacy, broken).unwrap();
+    let base = fs::read(dir.join("ica_native.toml")).unwrap();
+    let (bridge, _commands) = Bridge::simulated(1);
+    let mut chat = Chat::new(Some(bridge));
+    chat.rooms[0].account = 1;
+    storage::bind(&mut chat, Some(dir.clone()), true);
+    assert!(chat.preferences.store.warning.is_some());
+    assert!(!chat.bridge.as_ref().unwrap().avatars.enabled());
+    assert!(chat.preferences.hide_avatars);
+    assert!(chat.preferences.reading.manual_images);
+    chat.send_key = SendKey::ShiftEnter;
+    let mut h = Harness::with(
+        Setup::new().size(920, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.frame();
+    assert_eq!(h.app.chat.send_key, SendKey::ShiftEnter);
+    assert_eq!(fs::read(&legacy).unwrap(), broken);
+    assert_eq!(fs::read(dir.join("ica_native.toml")).unwrap(), base);
+    cleanup(&dir);
+}
+
+#[test]
+fn external_config_edit_is_not_overwritten_and_runtime_preference_stays() {
+    let dir = isolated_dir("external");
+    let path = dir.join("ica_native.toml");
+    let mut app = App::default();
+    storage::bind(&mut app.chat, Some(dir.clone()), false);
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.frame();
+    let external = format!("{}# external edit\n", fs::read_to_string(&path).unwrap());
+    fs::write(&path, &external).unwrap();
+    h.app.chat.preferences.hide_images = true;
+    h.frame();
+    assert_eq!(fs::read_to_string(&path).unwrap(), external);
+    assert!(
+        h.app.chat.preferences.hide_images,
+        "保存失败不能回滚当前运行态偏好"
+    );
+    cleanup(&dir);
+}
+#[test]
+fn missing_config_keeps_offline_preferences_in_memory_without_creating_a_file() {
+    let dir = isolated_dir("missing");
+    let path = dir.join("ica_native.toml");
+    fs::remove_file(&path).unwrap();
+    let mut app = App::default();
+    storage::bind(&mut app.chat, Some(dir.clone()), false);
+    assert!(app.chat.preferences.store.warning.is_some());
+    assert!(!app.chat.rooms.is_empty(), "配置缺失时离线演示仍可使用");
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.frame();
+    h.app.chat.preferences.hide_images = true;
+    h.frame();
+    assert!(h.app.chat.preferences.hide_images);
+    assert!(!path.exists(), "降级模式不能自动创建或覆盖配置文件");
+    cleanup(&dir);
 }

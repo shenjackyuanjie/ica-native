@@ -7,12 +7,14 @@
 pub mod agent_context;
 pub mod appearance;
 pub mod chat_groups;
+pub mod cpui;
 pub mod noticer;
 mod store;
 
 pub use agent_context::{AgentContextConfig, Target};
 pub use appearance::ChatAppearanceSettings;
 pub use chat_groups::ChatGroups;
+pub use cpui::CpuiConfig;
 pub use noticer::{NoticerConfig, NoticerRoom};
 use serde::{Deserialize, Serialize};
 use std::{fmt::Display, path::PathBuf};
@@ -81,6 +83,9 @@ pub struct IcaCfg {
     /// 本机 Agent 聊天上下文读取服务，与 Noticer 的发送权限隔离。
     #[serde(default)]
     pub agent_context: crate::agent_context::AgentContextConfig,
+    /// CPUI 专属偏好；两段都未保存时序列化省略整个 `[cpui]` 段。
+    #[serde(default, skip_serializing_if = "CpuiConfig::is_empty")]
+    pub cpui: CpuiConfig,
 }
 
 /// `Display` 实现：把配置序列化为 TOML 文本，供日志与调试输出复用。
@@ -108,6 +113,7 @@ impl Default for IcaCfg {
             tokio_rt_work_thread: tokio_rt_work_thread_default(),
             noticer: NoticerConfig::default(),
             agent_context: crate::agent_context::AgentContextConfig::default(),
+            cpui: CpuiConfig::default(),
         }
     }
 }
