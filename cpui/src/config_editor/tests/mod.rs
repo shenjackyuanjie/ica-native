@@ -9,7 +9,7 @@ fn temp_dir() -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("ica-cpui-config-{stamp}"));
+    let dir = std::env::temp_dir().join(format!("ica-native-config-{stamp}"));
     fs::create_dir_all(&dir).unwrap();
     dir
 }

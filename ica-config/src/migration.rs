@@ -405,7 +405,7 @@ fn migrate_stickers(paths: &DataPaths, config_path: Option<&Path>, report: &mut 
         push(configured);
     }
     push(paths.icalingua_stickers_dir().to_path_buf());
-    push(paths.legacy_egui_data_root().join("stickers"));
+    push(paths.legacy_client_data_root().join("stickers"));
     if candidates.is_empty() {
         return;
     }

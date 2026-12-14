@@ -197,6 +197,7 @@ fn derive(password: &[u8], salt: &[u8], iterations: u32) -> [u8; HASH_BYTES] {
 
 fn random_salt() -> [u8; SALT_BYTES] {
     let mut seed = Sha256::new();
+    // 兼容旧版 ica-cpui 的盐派生域种子：不能随应用改名调整；随机性来自后面的时间、进程与随机状态。
     seed.update(b"ica-cpui lock salt");
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

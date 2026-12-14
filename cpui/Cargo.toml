@@ -56,7 +56,7 @@ unreadable_literal = "allow"
 doc_markdown = "allow"
 # 成对的坐标与尺寸字段名本身就是文档。
 similar_names = "allow"
-# egui 视图函数按界面顺序阅读，拆分只增加跳转。
+# CPUI 视图函数按界面顺序阅读，拆分只增加跳转。
 too_many_lines = "allow"
 # 像素、颜色与进度比例的量级由调用点保证，逐处装箱没有收益。
 cast_possible_truncation = "allow"

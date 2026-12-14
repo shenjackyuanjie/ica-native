@@ -290,7 +290,7 @@ fn stickers_import_from_all_sources_in_priority_order_and_never_revive_after_don
     let old_root = paths.legacy_cpui_root().unwrap().join("stickers");
     let config_stickers = base.join("config-stickers");
     let ic_stickers = paths.icalingua_stickers_dir().to_path_buf();
-    let egui_stickers = paths.legacy_egui_data_root().join("stickers");
+    let legacy_stickers = paths.legacy_client_data_root().join("stickers");
     let target = paths.stickers_dir().unwrap().to_path_buf();
 
     write_file(&old_root.join("same.png"), b"from-old-cpui");
@@ -307,8 +307,8 @@ fn stickers_import_from_all_sources_in_priority_order_and_never_revive_after_don
     write_file(&config_stickers.join("notes.txt"), b"ignored");
     write_file(&ic_stickers.join("same.png"), b"from-icalingua");
     write_file(&ic_stickers.join("ic.webp"), b"from-icalingua-webp");
-    write_file(&egui_stickers.join("same.png"), b"from-egui");
-    write_file(&egui_stickers.join("egui.gif"), b"from-egui-gif");
+    write_file(&legacy_stickers.join("same.png"), b"from-legacy");
+    write_file(&legacy_stickers.join("legacy.gif"), b"from-legacy-gif");
     let config_path = base.join("config/ica_native.toml");
     write_file(
         &config_path,
@@ -319,7 +319,7 @@ fn stickers_import_from_all_sources_in_priority_order_and_never_revive_after_don
     assert!(report.is_clean(), "{report:?}");
     assert_eq!(
         report.copied, 5,
-        "旧 CPUI 2 + 配置独有 1 + Icalingua 独有 1 + 旧 egui 独有 1: {report:?}"
+        "旧 CPUI 2 + 配置独有 1 + Icalingua 独有 1 + 旧客户端独有 1: {report:?}"
     );
     assert_eq!(read_file(&target.join("same.png")), b"from-old-cpui");
     assert_eq!(read_file(&target.join("cat/dup.png")), b"from-old-cpui-dup");
@@ -328,7 +328,7 @@ fn stickers_import_from_all_sources_in_priority_order_and_never_revive_after_don
         b"from-config-only"
     );
     assert_eq!(read_file(&target.join("ic.webp")), b"from-icalingua-webp");
-    assert_eq!(read_file(&target.join("egui.gif")), b"from-egui-gif");
+    assert_eq!(read_file(&target.join("legacy.gif")), b"from-legacy-gif");
     for skipped in [
         "cat/readme.txt",
         "cat/nested/deep.png",

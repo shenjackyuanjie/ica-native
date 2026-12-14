@@ -232,7 +232,7 @@ fn spawn_download(job: &mut TransferJob, ui: &Ui<'_>) {
     let (tx, rx) = mpsc::channel();
     job.rx = Some(rx);
     std::thread::Builder::new()
-        .name("ica-cpui-download".into())
+        .name("ica-native-download".into())
         .spawn(move || {
             let res = (|| -> Result<String> {
                 std::fs::create_dir_all(&folder).map_err(|_| "无法创建下载目录")?;
@@ -260,7 +260,7 @@ fn spawn_download_silent(job: &mut TransferJob) {
     let (tx, rx) = mpsc::channel();
     job.rx = Some(rx);
     std::thread::Builder::new()
-        .name("ica-cpui-autodl".into())
+        .name("ica-native-autodl".into())
         .spawn(move || {
             let res = (|| -> Result<String> {
                 std::fs::create_dir_all(&folder).map_err(|_| "无法创建下载目录")?;

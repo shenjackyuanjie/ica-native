@@ -37,7 +37,7 @@ fn platform_defaults_resolve_under_ica_native_data_root() {
         &PathBuf::from("C:\\Local").join("ica-cpui"),
     );
     assert_eq!(
-        paths.legacy_egui_data_root(),
+        paths.legacy_client_data_root(),
         PathBuf::from("C:\\Roaming").join("ica-native")
     );
     assert_eq!(
@@ -74,7 +74,10 @@ fn unix_roots_follow_xdg_home_with_platform_specific_legacy_candidates() {
         Path::new("/tmp/ica-native-downloads")
     );
     assert_eq!(linux.images_temp_dir(), Path::new("/tmp/ica-native-images"));
-    assert_eq!(linux.legacy_egui_data_root(), Path::new("/data/ica-native"));
+    assert_eq!(
+        linux.legacy_client_data_root(),
+        Path::new("/data/ica-native")
+    );
     assert_eq!(
         linux.icalingua_stickers_dir(),
         Path::new("/home/me/.config/icalingua/stickers")
@@ -97,7 +100,7 @@ fn unix_roots_follow_xdg_home_with_platform_specific_legacy_candidates() {
         Some(Path::new("/home/me/Library/Application Support/ica-native"))
     );
     assert_eq!(
-        mac.legacy_egui_data_root(),
+        mac.legacy_client_data_root(),
         Path::new("/home/me/Library/Application Support/ica-native")
     );
     assert_eq!(

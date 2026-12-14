@@ -47,6 +47,7 @@ fn fingerprint(entry: &toml::Value) -> Option<String> {
     let url = table.get("url")?.as_str()?;
     let key = table.get("private_key")?.as_str()?;
     let mut hasher = Sha256::new();
+    // 兼容旧版 ica-cpui 的派生域种子：改名会改变账号指纹，让既有绑定与本地记录失配，必须保持不变。
     hasher.update(b"ica-cpui-bridge-entry-v1");
     hasher.update((url.len() as u64).to_be_bytes());
     hasher.update(url.as_bytes());

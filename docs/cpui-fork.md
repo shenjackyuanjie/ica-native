@@ -17,10 +17,10 @@
 | Fork 分支 | `fix/blink-focused-caret`（基于上游 `dev` `e575cd0`） |
 | Fork 提交 | `e15a207` `fix: blink the focused input caret`（实现 + 测试）；`d912b2d` `docs(changelog): note blinking input caret`（`CHANGELOG.md` `[Unreleased]` → Fixed，带 `(#475)`） |
 | Issue | <https://github.com/DEEIX-AI/cpui/issues/474> — TextInput caret stays solid while focused instead of blinking（OPEN） |
-| Pull Request | <https://github.com/DEEIX-AI/cpui/pull/475> — `fix: blink the focused input caret` → `DEEIX-AI/cpui:dev`（OPEN，未标记 draft，GitHub 显示 MERGEABLE） |
+| Pull Request | <https://github.com/DEEIX-AI/cpui/pull/475> — `fix: blink the focused input caret` → `DEEIX-AI/cpui:dev`（OPEN，未标记 draft，GitHub 显示 MERGEABLE；`mergeStateStatus` 为 BLOCKED，尚未合并） |
 | 署名 | 两个提交的作者为 `shenjack <3695888@qq.com>`，末尾带 `Co-authored-by: deepseek-flash-1214 <deepseek-flash-1214@deepseek.com>` |
 | 上游贡献规则 | 标题/提交主题须匹配 `type(scope): subject`，scope 只允许 `[a-z0-9-]+`（下划线不合格），所以用的是无 scope 的 `fix: ...` / `docs(changelog): ...`；需更新 `CHANGELOG.md`，并需每个提交作者签署 CLA |
-| 当前阻塞 | 上游 CLA 机器人等待 `@shenjackyuanjie` 本人在 PR #475 评论：`I have read the CLA Document and I hereby sign the CLA`。这是账号持有人的法律签署，本次未代签；外部 fork 的 CI 还可能需维护者批准运行。未配置 GPG 签名密钥，提交为未签名（未改任何全局 git 配置）。 |
+| 当前状态（2026-12-15） | `@shenjackyuanjie` 已在 PR #475 评论签署 CLA，CLA 机器人确认所有提交作者均已签署。PR 仍为 OPEN，等待上游维护者审阅与合并；crates.io 最新发布仍为 `v0.3.0`（2026-12-12），未包含光标闪烁修复，因此继续保留 `vendor/cpui`。未配置 GPG 签名密钥，提交为未签名（未改任何全局 git 配置）。 |
 
 ## vendor 路径与补丁文件范围
 
@@ -60,7 +60,7 @@
 - `cargo test -p cpui --all-features`：通过（172 单元 + 4 i18n + 538 集成 + 6 zero-alloc + 1458 doctest，8 个 doctest ignored）。
 - `cargo test --workspace --all-features --exclude cpui-render`：通过的其余 crate 测试。
 - `cargo test --workspace --all-features`：在未改动的 `cpui-render` 单元测试 `text::glyphs::tests::emoji_sequences_are_composed_by_the_emoji_font` 失败（本机 emoji 字体字形数量 `2` vs `1`），与本补丁无关，已在 PR 说明。
-- 未运行会打开真实窗口的 `cargo run --release -p cpui-bench`；GPG 未签名原因见上表阻塞。
+- 未运行会打开真实窗口的 `cargo run --release -p cpui-bench`；GPG 未签名，未改任何全局 git 配置。
 
 ## 与上游同步 / 升级步骤
 

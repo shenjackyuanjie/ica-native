@@ -61,20 +61,19 @@ pub struct IcaCfg {
     /// 定制聊天界面选项
     #[serde(default)]
     pub custom_chat: ChatAppearanceSettings,
-    /// 旧 egui 收藏表情目录；仅作贴图一次性迁移候选，保留字段但运行时不再覆盖统一贴图根。
+    /// 旧版客户端的收藏表情目录；仅作贴图一次性迁移候选，保留字段但运行时不再覆盖统一贴图根。
     #[serde(default)]
     pub sticker_path: Option<String>,
-    /// 旧 egui 图片磁盘缓存路径；保留字段兼容，CPUI 不使用。
+    /// 旧版客户端的图片磁盘缓存路径；仅保留配置兼容，CPUI 不应用。
     #[serde(default)]
     pub cache_path: Option<String>,
-    /// 图片缓存最大内存（字节）
+    /// 旧客户端的图片内存缓存上限（字节）；仅保留配置兼容，CPUI 不应用。
     #[serde(default = "image_cache_max_bytes_default")]
     pub image_cache_max_bytes: u64,
-    /// 图片磁盘缓存最大字节数（默认 1GB）
+    /// 旧客户端的图片磁盘缓存上限（字节，默认 1GB）；仅保留配置兼容，CPUI 不应用。
     #[serde(default = "disk_image_cache_max_bytes_default")]
     pub disk_image_cache_max_bytes: u64,
-    /// 异步 runtime 工作线程数
-    /// tokio 运行线程数
+    /// 旧客户端的 Tokio 工作线程数；仅保留配置兼容，CPUI 使用固定 runtime 配置。
     #[serde(default = "tokio_rt_work_thread_default")]
     pub tokio_rt_work_thread: u32,
     /// Noticer 全局配置；令牌与房间按 bridge 配置在 `IcaBridge::noticer`。
@@ -210,13 +209,13 @@ pub struct Screen {
     /// 窗口初始高度（逻辑像素）。
     #[serde(default = "screen_height_default")]
     pub height: f32,
-    /// 是否启用垂直同步；关闭可降低延迟但可能提高功耗。
+    /// 旧客户端的垂直同步设置；仅保留配置兼容，CPUI 不应用。
     #[serde(default = "screen_vsync_default")]
     pub vsync: bool,
-    /// 渲染后端。
+    /// 旧客户端的渲染后端；仅保留配置兼容，CPUI 不应用。
     #[serde(default)]
     pub renderer: RendererBackend,
-    /// WGPU 使用的图形 API；仅在 renderer = "wgpu" 时生效。
+    /// 旧客户端的 WGPU 图形 API；仅保留配置兼容，CPUI 不应用。
     #[serde(default)]
     pub wgpu_backend: WgpuBackend,
     /// 初始化时是否窗口居中。
@@ -224,18 +223,18 @@ pub struct Screen {
     pub centered: bool,
 }
 
-/// 渲染后端选择。
+/// 旧客户端的渲染后端选择；仅保留解析与回写兼容，CPUI 不应用。
 #[derive(Debug, Default, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RendererBackend {
-    /// 低内存的 OpenGL 后端；部分 Windows/NVIDIA 组合在 VSync 下可能偶发闪屏。
+    /// 旧客户端低内存的 OpenGL 后端；保留为缺省值，保证缺失字段的旧配置解析结果不变。
     #[default]
     Glow,
-    /// WGPU 后端；使用 wgpu_backend 指定图形 API，避免回退到 OpenGL。
+    /// 旧客户端的 WGPU 后端。
     Wgpu,
 }
 
-/// WGPU 图形 API 选择；默认值按平台不同，Windows 上选 DX12 以规避 OpenGL 闪屏。
+/// 旧客户端的 WGPU 图形 API 选择；保留平台默认值，保证缺失字段的旧配置解析结果不变。
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum WgpuBackend {

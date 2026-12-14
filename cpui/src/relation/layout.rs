@@ -2,7 +2,7 @@
 //!
 //! 布局在“单位坐标系”中进行，再经 `RelationCanvasTransform` 映射到画布像素；
 //! 物理参数集中在 `RelationForceParameters`，全部来自用户配置并做安全钳制。
-//! 本模块不依赖 egui 或 CPUI 窗口状态，可在测试中直接驱动。
+//! 本模块不依赖 CPUI 绘制上下文或窗口状态，可在测试中直接驱动。
 
 use super::model::{
     RelationGraph, RelationGraphOptions, RelationLink, RelationNode, RelationNodeKind,
@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::{Add, AddAssign, Div, Mul, MulAssign, Neg, Sub, SubAssign};
 use std::time::{Duration, Instant};
 
-/// 布局与画布共用的二维向量/坐标。自行实现以脱离 egui 几何类型。
+/// 布局与画布共用的二维向量/坐标。自行实现以不绑定绘制框架的几何类型。
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Vec2 {
     pub x: f32,

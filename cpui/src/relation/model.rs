@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-/// 关系网输入的最小房间信息；由 CPUI 会话映射，不绑定旧 egui 房间类型。
+/// 关系网输入的最小房间信息；由 CPUI 会话映射，不绑定窗口或界面状态。
 #[derive(Debug, Clone)]
 pub struct RelationRoom {
     pub group: bool,

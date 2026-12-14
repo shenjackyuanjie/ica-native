@@ -527,7 +527,7 @@ pub enum Alerts {
     All,
 }
 
-/// 旧版 egui 顶层配置里有明确 CPUI 对应关系的字段映射为运行默认值。
+/// 旧版客户端顶层配置里有明确 CPUI 对应关系的字段映射为运行默认值。
 ///
 /// 不改写 `cfg`；没有明确等价映射或语义可能反转的字段（例如内置图片查看器、
 /// 单面板、移除群名表情、群聊消息头像等）保持默认，不在这里猜测。
@@ -571,7 +571,7 @@ pub fn settings_from_legacy(cfg: &IcaCfg) -> Settings {
 
 /// 按原始 TOML 中显式出现的旧字段映射运行默认值；缺失字段保持 CPUI 原有默认值。
 ///
-/// 旧版 egui 保存的配置通常包含完整 `[custom_chat]` / `[ui_setting]` 段；
+/// 旧版客户端保存的配置通常包含完整 `[custom_chat]` / `[ui_setting]` 段；
 /// 手写的最小配置只映射真正写出的字段，不会把 serde 默认值当成用户偏好。
 pub fn settings_from_source(cfg: &IcaCfg, source: &str) -> Settings {
     let Ok(table) = toml::from_str::<toml::Table>(source) else {
