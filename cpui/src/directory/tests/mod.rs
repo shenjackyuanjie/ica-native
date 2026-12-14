@@ -315,7 +315,7 @@ fn group_extras_handle_essence_honor_files_errors_and_csv_export_safety() {
     let index = app.chat.selected;
     let key = Key::of(app.chat.room());
 
-    extras::fetch_files(&mut app.chat, key);
+    files::fetch_files(&mut app.chat, key);
     match rx[0].try_recv().unwrap() {
         IcaCommand::FileManagerCall {
             gin,
@@ -351,7 +351,7 @@ fn group_extras_handle_essence_honor_files_errors_and_csv_export_safety() {
     );
     assert!(!app.chat.directory.extras.files[&key].loading);
 
-    extras::fetch_essence(&mut app.chat, key, 1);
+    essence::fetch_essence(&mut app.chat, key, 1);
     let _ = rx[0].try_recv().unwrap();
     assert!(app.chat.directory.extras.essence[&key].loading);
     inject(
@@ -362,7 +362,12 @@ fn group_extras_handle_essence_honor_files_errors_and_csv_export_safety() {
     );
     assert!(!app.chat.directory.extras.essence[&key].loading);
 
-    assert!(extras::set_essence(&mut app.chat, index, "msg-raw-1", true));
+    assert!(essence::set_essence(
+        &mut app.chat,
+        index,
+        "msg-raw-1",
+        true
+    ));
     let _ = rx[0].try_recv().unwrap();
     inject(
         &mut app,
@@ -419,13 +424,13 @@ fn group_extras_handle_essence_honor_files_errors_and_csv_export_safety() {
         }),
     );
     let rows = &app.chat.directory.contacts[&1].friends.rows;
-    extras::export_contacts_to(&csv_path, rows, false).unwrap();
+    export::export_contacts_to(&csv_path, rows, false).unwrap();
     let csv = std::fs::read_to_string(&csv_path).unwrap();
     assert!(csv.contains("'+1+1"));
     assert!(csv.contains("\"'@admin, \"\"quoted\"\"\""));
     let members_csv = tmp_dir.join("members.csv");
     let dangerous_member = Member::parse(&json!({"user_id": 10003, "nickname": "=CMD()"})).unwrap();
-    extras::export_members_to(&members_csv, &[dangerous_member]).unwrap();
+    export::export_members_to(&members_csv, &[dangerous_member]).unwrap();
     assert!(
         std::fs::read_to_string(&members_csv)
             .unwrap()

@@ -1,7 +1,11 @@
 //! 通讯录与群资料。查询结果属于账号和协议房间，不属于当前选中的列表下标。
 mod board;
 mod contacts;
-pub mod extras;
+pub mod essence;
+pub mod events;
+pub mod export;
+pub mod files;
+pub mod honor;
 mod manage;
 #[path = "../../src/app/state/member.rs"]
 mod original;
@@ -13,7 +17,7 @@ use crate::{
     ica::{BridgeEvent, IcaCommand},
     model::{Chat, Room},
 };
-pub use extras::set_essence;
+pub use essence::set_essence;
 use original::GroupMember;
 pub use panel::{GroupTab, details, open, open_tab, profile, show};
 use serde_json::{Value, json};
@@ -27,7 +31,7 @@ pub struct Directory {
     contacts: HashMap<usize, contacts::Book>,
     groups: HashMap<Key, Roster>,
     boards: HashMap<Key, board::Board>,
-    pub extras: extras::GroupExtras,
+    pub extras: GroupExtras,
     next: u64,
     panels: HashMap<cpui::Window, panel::Panel>,
 }
@@ -42,6 +46,34 @@ impl Directory {
     fn request(&mut self) -> u64 {
         self.next += 1;
         self.next
+    }
+}
+
+#[derive(Default)]
+pub struct GroupExtras {
+    pub files: HashMap<Key, files::GroupFilesState>,
+    pub essence: HashMap<Key, essence::EssenceState>,
+    pub honor: HashMap<Key, honor::HonorState>,
+    pub profiles: HashMap<(usize, i64), Value>,
+    pub pending_upload: Option<Key>,
+    pub pending_export_members: Option<Key>,
+    pub pending_export_contacts: Option<(usize, bool)>,
+    pub pending_save_avatar: Option<(String, i64, bool)>,
+    pub pending_essence_refresh: Option<Key>,
+}
+
+impl GroupExtras {
+    pub fn reset(&mut self, account: usize) {
+        self.files.retain(|k, _| k.account != account);
+        self.essence.retain(|k, _| k.account != account);
+        self.honor.retain(|k, _| k.account != account);
+        self.profiles.retain(|(acc, _), _| *acc != account);
+        if self
+            .pending_essence_refresh
+            .is_some_and(|k| k.account == account)
+        {
+            self.pending_essence_refresh = None;
+        }
     }
 }
 
@@ -64,6 +96,20 @@ impl Key {
     }
 }
 
+/// 头像地址：群使用群号，好友使用 QQ 号。
+pub fn avatar_url(remote_id: i64, group: bool) -> String {
+    let abs = remote_id.unsigned_abs();
+    if group {
+        format!("https://p.qlogo.cn/gh/{abs}/{abs}/0/")
+    } else {
+        format!("https://q1.qlogo.cn/g?b=qq&nk={abs}&s=0")
+    }
+}
+
+/// 群文件接口用正数群号，会话里保存的是负数协议房间号。
+pub fn group_gin(remote: i64) -> Option<i64> {
+    remote.checked_abs().filter(|&n| remote < 0 && n > 0)
+}
 /// 与原客户端共用身份、名片匹配、禁言和权限规则。
 pub struct Member {
     pub id: i64,
@@ -226,7 +272,7 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
             Some("uploadGroupFile" | "fileManagerCall" | "socketApiCall")
         ))
     {
-        extras::on_event(chat, account, name, data);
+        events::on_event(chat, account, name, data);
         if name != "commandFailed" {
             return;
         }

@@ -111,7 +111,7 @@ impl Actions<'_> {
             ui.toast("已复制 QQ 号");
         }
         if ui.menu_item("复制头像地址").clicked() {
-            ui.copy_text(directory::extras::avatar_url(msg.sender_id, false));
+            ui.copy_text(directory::avatar_url(msg.sender_id, false));
             ui.toast("已复制头像地址");
         }
     }
