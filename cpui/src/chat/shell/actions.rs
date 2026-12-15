@@ -281,6 +281,7 @@ fn menu_inner(
     let mut picked_priority = None;
     let mut picked_mode = None;
     let mut picked_group = None;
+    let mut picked_unread = false;
     let mut item = |ui: &mut Ui<'_>, label: &str, icon, action| {
         if ui.menu_item(label).icon(icon).clicked() {
             result = Some(action);
@@ -331,12 +332,18 @@ fn menu_inner(
         );
     }
     if room.unread > 0 && !room.manual_unread {
-        item(
-            ui,
-            "定位首条未读",
-            IconName::ArrowUp,
-            Action::UnreadPosition,
+        // 未读状态会随新消息或已读回执实时变化，独立身份键避免影响后续菜单项的编号。
+        let clicked = ui.key(
+            ("room-menu-unread", room.account, room.id, room.remote_id),
+            |ui| {
+                ui.menu_item("定位首条未读")
+                    .icon(IconName::ArrowUp)
+                    .clicked()
+            },
         );
+        if clicked {
+            picked_unread = true;
+        }
     }
     ui.menu_separator();
     item(
@@ -454,6 +461,9 @@ fn menu_inner(
     if let Some(mode) = picked_mode {
         result = Some(Action::NotifyMode(mode));
     }
+    if picked_unread {
+        result = Some(Action::UnreadPosition);
+    }
     if let Some(action) = picked_group {
         result = Some(action);
     }
@@ -473,6 +483,10 @@ fn execute(
     index: usize,
     action: Action,
 ) -> Result<(), &'static str> {
+    // 定位未读必须在选中/自动标为已读之前记录未读快照，否则 seek 会因计数清零而不创建。
+    if matches!(action, Action::UnreadPosition) {
+        lookup::unread(chat, index);
+    }
     let room = chat.rooms.get(index).ok_or("会话已失效")?;
     let connected = chat.bridge.is_some();
     match action {
@@ -490,7 +504,6 @@ fn execute(
             match action {
                 Action::Search => lookup::open(chat, index),
                 Action::Gallery => gallery::open(chat, index),
-                Action::UnreadPosition => lookup::unread(chat, index),
                 _ => {}
             }
         }
