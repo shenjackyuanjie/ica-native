@@ -23,6 +23,7 @@ pub enum Action {
     Profile(i64),
     Favorite(usize),
     SaveImage(usize),
+    LoadExternal(usize),
     CopyDraft,
     EditResend,
     PlusOne,
@@ -182,6 +183,18 @@ impl Actions<'_> {
                 self.pending = Some(Action::Favorite(slot));
             }
         }
+        if !self.hide_images
+            && let Some(slot) = slot.or_else(|| (msg.images.len() == 1).then_some(0))
+            && let Some(picture) = msg.images.get(slot)
+            && picture.remote.is_none()
+            && picture.external.is_some()
+            && ui
+                .menu_item("手动显示外链图片")
+                .icon(IconName::ExternalLink)
+                .clicked()
+        {
+            self.pending = Some(Action::LoadExternal(slot));
+        }
         if let Some(file) = &msg.file
             && ui.menu_item("复制文件名").icon(IconName::File).clicked()
         {
@@ -319,6 +332,38 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             composer::mention(chat, ui, msg.sender_id, &msg.author);
         }
         Action::Profile(user) => directory::profile(ui, chat, index, user),
+        Action::LoadExternal(slot) => {
+            if chat.bridge.is_none() {
+                ui.toast("当前未连接，无法加载外链图片").warning();
+                return;
+            }
+            let raw = chat.rooms[index]
+                .messages
+                .get(row)
+                .and_then(|message| message.images.get(slot))
+                .and_then(|picture| picture.external.clone());
+            let loaded = raw
+                .as_deref()
+                .and_then(crate::media::Remote::parse_external)
+                .is_some_and(|remote| {
+                    let Some(picture) = chat.rooms[index]
+                        .messages
+                        .get_mut(row)
+                        .and_then(|message| message.images.get_mut(slot))
+                    else {
+                        return false;
+                    };
+                    picture.remote = Some(remote);
+                    picture.error = None;
+                    picture.loading = false;
+                    true
+                });
+            if loaded {
+                chat.load_picture(index, msg.id, slot);
+            } else {
+                ui.toast("外链图片地址无效").warning();
+            }
+        }
         Action::Favorite(slot) => {
             if let Some(bytes) = msg.images.get(slot).and_then(|pic| pic.bytes.clone()) {
                 let account = chat.rooms[index].account;

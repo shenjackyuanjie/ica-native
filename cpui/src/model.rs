@@ -34,6 +34,8 @@ pub struct Picture {
     pub preview: Option<Arc<[u8]>>,
     pub gif: bool,
     pub remote: Option<crate::media::Remote>,
+    /// 被自动来源白名单拒绝、但可由用户右键手动加载的第三方外链。
+    pub external: Option<String>,
     pub loading: bool,
     pub error: Option<&'static str>,
 }

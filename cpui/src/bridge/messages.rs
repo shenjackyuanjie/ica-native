@@ -446,7 +446,11 @@ pub fn picture(url: &str, remaining: &mut usize) -> Picture {
         }
     } else {
         warn_rejected_source(url);
-        failed("不支持的图片来源")
+        let mut picture = failed("不支持的图片来源");
+        if let Some(remote) = Remote::parse_external(url) {
+            picture.external = Some(remote.source_url().to_owned());
+        }
+        picture
     }
 }
 
