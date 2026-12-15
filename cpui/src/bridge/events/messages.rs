@@ -3,7 +3,7 @@
 use crate::bridge::events::EventEffect;
 use crate::bridge::{Session, messages};
 use crate::ica::BridgeEventKind as Event;
-use crate::ica::types::message::Message as WireMessage;
+use crate::ica::types::message::{Message as WireMessage, parse_recall_info};
 use crate::model::Room;
 use serde::Deserialize;
 use serde_json::Value;
@@ -83,7 +83,14 @@ pub fn apply_redaction(
     } else {
         "消息已隐藏"
     };
-    session.redactions.remember(scope, id, reason);
+    let recall = if reason == "消息已撤回" {
+        parse_recall_info(data.get("recallInfo").or_else(|| data.get("recall_info")))
+    } else {
+        None
+    };
+    session
+        .redactions
+        .remember_recall(scope, id, reason, recall);
     let snapshot_room = scope.or_else(|| messages::legacy_room(id)).or_else(|| {
         rooms
             .iter()
@@ -134,7 +141,18 @@ pub fn apply_renewal(
         None
     };
     if let Some(reason) = reason {
-        session.redactions.remember(Some(remote), id, reason);
+        let recall = if reason == "消息已撤回" {
+            parse_recall_info(
+                update
+                    .get("recallInfo")
+                    .or_else(|| update.get("recall_info")),
+            )
+        } else {
+            None
+        };
+        session
+            .redactions
+            .remember_recall(Some(remote), id, reason, recall);
         *media_changed |= session.redactions.apply(remote, room);
     } else if let Some(index) = room
         .messages

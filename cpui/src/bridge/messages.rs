@@ -6,7 +6,7 @@ mod tests;
 
 use crate::ica::IcaCommand;
 use crate::ica::types::message::{
-    At, LastMessage, Message as WireMessage, ReplyMessage, SendMessage,
+    At, LastMessage, Message as WireMessage, RecallInfo, ReplyMessage, SendMessage,
 };
 use crate::media::Remote;
 use crate::model::{
@@ -19,40 +19,76 @@ use chrono::{Local, TimeZone};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone)]
+struct Redaction {
+    reason: &'static str,
+    recall: Option<RecallInfo>,
+}
+
 #[derive(Default)]
 pub struct Redactions {
     // 老协议单发消息 ID；携带房间号的载荷必须严格限定在原房间。
-    account: HashMap<String, &'static str>,
-    rooms: HashMap<i64, HashMap<String, &'static str>>,
+    account: HashMap<String, Redaction>,
+    rooms: HashMap<i64, HashMap<String, Redaction>>,
 }
 
 impl Redactions {
     pub fn remember(&mut self, room: Option<i64>, id: &str, reason: &'static str) {
+        self.remember_recall(room, id, reason, None);
+    }
+
+    pub fn remember_recall(
+        &mut self,
+        room: Option<i64>,
+        id: &str,
+        reason: &'static str,
+        recall: Option<RecallInfo>,
+    ) {
         let map = match room {
             Some(room) => self.rooms.entry(room).or_default(),
             None => &mut self.account,
         };
-        map.insert(id.to_owned(), reason);
+        let entry = map.entry(id.to_owned()).or_insert_with(|| Redaction {
+            reason,
+            recall: None,
+        });
+        entry.reason = reason;
+        // 先到的撤回事件可能不带操作者，后到的历史页/修正回执补全；不要用空信息覆盖已有撤回说明。
+        if reason == "消息已撤回" {
+            if recall.is_some() {
+                entry.recall = recall;
+            }
+        } else {
+            entry.recall = None;
+        }
     }
 
-    pub fn reason(&self, room: i64, id: &str) -> Option<&'static str> {
+    fn entry(&self, room: i64, id: &str) -> Option<&Redaction> {
         self.account
             .get(id)
             .or_else(|| self.rooms.get(&room)?.get(id))
-            .copied()
+    }
+
+    pub fn reason(&self, room: i64, id: &str) -> Option<&'static str> {
+        self.entry(room, id).map(|redaction| redaction.reason)
+    }
+
+    fn recall(&self, room: i64, id: &str) -> Option<RecallInfo> {
+        self.entry(room, id)
+            .and_then(|redaction| redaction.recall.clone())
     }
 
     pub fn record(&mut self, remote: i64, msg: &WireMessage) -> bool {
-        let reason = if msg.deleted {
-            "消息已撤回"
+        let (reason, recall) = if msg.deleted {
+            ("消息已撤回", msg.recall_info.clone())
         } else if msg.flash {
-            "闪照不支持查看"
+            ("闪照不支持查看", None)
         } else if msg.hide && !msg.reveal {
-            "消息已隐藏"
+            ("消息已隐藏", None)
         } else {
             return false;
         };
-        self.remember(Some(remote), &msg.msg_id, reason);
+        self.remember_recall(Some(remote), &msg.msg_id, reason, recall);
         true
     }
 
@@ -60,7 +96,12 @@ impl Redactions {
         let mut changed = false;
         for message in &mut room.messages {
             if let Some(reason) = self.reason(remote, &message.remote_id) {
-                redact(message, reason);
+                let recall = if reason == "消息已撤回" {
+                    self.recall(remote, &message.remote_id)
+                } else {
+                    None
+                };
+                redact(message, reason, recall);
                 changed = true;
             } else if let Some(id) = &message.quote_id
                 && self.reason(remote, id).is_some()
@@ -88,7 +129,6 @@ impl Redactions {
         changed
     }
 }
-
 /// 单行摘要：超级表情显示为 `[表情名]`，其余正文照旧截取前 96 个字符。
 fn preview_text(text: &str) -> String {
     crate::chat::superface::summary(text)
@@ -407,7 +447,8 @@ pub fn picture(url: &str, remaining: &mut usize) -> Picture {
     }
 }
 
-fn redact(message: &mut Message, placeholder: &str) {
+fn redact(message: &mut Message, placeholder: &str, recall: Option<RecallInfo>) {
+    let recalled = placeholder == "消息已撤回" && !message.system;
     message.text = placeholder.into();
     message.quote = None;
     message.quote_author = None;
@@ -422,7 +463,10 @@ fn redact(message: &mut Message, placeholder: &str) {
     message.button_rows.clear();
     message.reactions.clear();
     message.hidden = placeholder == "消息已隐藏";
+    message.recalled = recalled;
+    message.recall_info = if recalled { recall } else { None };
     message.file = None;
+    // 保留 system 供搜索、引用、转发与多选等既有安全过滤沿用；撤回气泡单独识别 recalled。
     message.system = true;
 }
 
@@ -563,7 +607,12 @@ fn convert(
     };
     msg.avatar = msg.author.chars().take(1).collect();
     if let Some(reason) = blocked.reason(remote, &msg.remote_id) {
-        redact(&mut msg, reason);
+        let recall = if reason == "消息已撤回" {
+            blocked.recall(remote, &msg.remote_id).or(wire.recall_info)
+        } else {
+            None
+        };
+        redact(&mut msg, reason, recall);
         return msg;
     }
     if let Some(reply) = wire.reply

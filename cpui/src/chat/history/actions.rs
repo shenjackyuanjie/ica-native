@@ -52,6 +52,10 @@ pub struct Actions<'a> {
     pub group: bool,
     pub hide_images: bool,
     pub preview: bool,
+    /// 群主/管理员可撤回非群主成员的群消息。
+    pub can_recall_other: bool,
+    /// 消息菜单展开且缺少群成员角色时置位，由历史页在布局结束后单次加载。
+    pub request_members: &'a mut bool,
     pub pending: Option<Action>,
 }
 
@@ -64,16 +68,13 @@ impl Actions<'_> {
         if self.preview {
             return;
         }
+        // 只画图标不启用 icon_only，避免聊天界面弹出悬停提示；可访问名称仍保留。
         let more = ui
-            .button("消息操作")
+            .button("")
             .small()
             .ghost()
             .icon(IconName::More)
-            .icon_only()
-            .tooltip(format_args!(
-                "{} · {} · 消息操作",
-                self.message.author, self.message.time
-            ))
+            .aria_label("消息操作")
             .response();
         ui.dropdown_menu(&more).children(|ui| self.menu(ui, None));
     }
@@ -125,19 +126,25 @@ impl Actions<'_> {
 
     fn menu(&mut self, ui: &mut Ui<'_>, slot: Option<usize>) {
         let msg = self.message;
-        if ui.menu_item("回复").icon(IconName::Undo).clicked() {
+        if self.group && !msg.mine && !msg.recalled && !msg.system {
+            *self.request_members = true;
+        }
+        if !msg.recalled && ui.menu_item("回复").icon(IconName::Undo).clicked() {
             self.pending = Some(Action::Reply);
         }
-        if ui.menu_item("+1").clicked() {
+        if !msg.recalled && ui.menu_item("+1").clicked() {
             self.pending = Some(Action::PlusOne);
         }
-        if ui.menu_item("转发").icon(IconName::Share).clicked() {
+        if !msg.recalled && ui.menu_item("转发").icon(IconName::Share).clicked() {
             self.pending = Some(Action::Forward);
         }
-        if ui.menu_item("表情回应").icon(IconName::Smile).clicked() {
+        if !msg.recalled && ui.menu_item("表情回应").icon(IconName::Smile).clicked() {
             self.pending = Some(Action::React);
         }
-        if copyable(msg) && ui.menu_item("复制到编辑区").icon(IconName::Edit).clicked() {
+        if !msg.recalled
+            && copyable(msg)
+            && ui.menu_item("复制到编辑区").icon(IconName::Edit).clicked()
+        {
             self.pending = Some(Action::CopyDraft);
         }
         if msg.mine && !msg.system && ui.menu_item("编辑重发").clicked() {
@@ -242,17 +249,21 @@ impl Actions<'_> {
         {
             self.pending = Some(Action::MarkUnread);
         }
-        if !msg.remote_id.is_empty() && ui.menu_item("重新获取").icon(IconName::Refresh).clicked()
+        if !msg.recalled
+            && !msg.remote_id.is_empty()
+            && ui.menu_item("重新获取").icon(IconName::Refresh).clicked()
         {
             self.pending = Some(Action::Renew);
         }
-        if self.group
+        if !msg.recalled
+            && self.group
             && !msg.remote_id.is_empty()
             && ui.menu_item("设为群精华").icon(IconName::Award).clicked()
         {
             self.pending = Some(Action::SetEssence(true));
         }
-        if (msg.code.is_some() || msg.raw_msg.is_some() || !msg.text.is_empty())
+        if !msg.recalled
+            && (msg.code.is_some() || msg.raw_msg.is_some() || !msg.text.is_empty())
             && ui.menu_item("查看源码").icon(IconName::Code).clicked()
         {
             self.pending = Some(Action::ViewSource);
@@ -260,10 +271,23 @@ impl Actions<'_> {
         if ui.menu_item("隐藏消息").icon(IconName::EyeOff).clicked() {
             self.pending = Some(Action::Hide);
         }
-        if msg.mine {
-            if ui.menu_item("撤回消息").icon(IconName::Undo).clicked() {
-                self.pending = Some(Action::Recall);
-            }
+        let own_recall = msg.mine && !msg.recalled && !msg.remote_id.is_empty();
+        let group_recall = !msg.mine
+            && self.can_recall_other
+            && !msg.recalled
+            && !msg.system
+            && msg.sender_id > 1
+            && !msg.remote_id.is_empty();
+        if (own_recall || group_recall)
+            && ui
+                .menu_item("撤回消息")
+                .icon(IconName::Undo)
+                .danger()
+                .clicked()
+        {
+            self.pending = Some(Action::Recall);
+        }
+        if own_recall {
             ui.submenu("延时撤回").icon(IconName::Timer).children(|ui| {
                 for (secs, label) in [
                     (10, "10 秒后撤回"),
@@ -284,7 +308,9 @@ impl Actions<'_> {
         {
             self.pending = Some(Action::Delete);
         }
-        self.selection.menu(ui, msg);
+        if !msg.recalled {
+            self.selection.menu(ui, msg);
+        }
     }
 }
 

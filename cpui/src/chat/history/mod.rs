@@ -238,8 +238,10 @@ fn continues(previous: &Message, current: &Message) -> bool {
         || previous.author != current.author
         || previous.hidden
         || previous.system
+        || previous.recalled
         || current.hidden
         || current.system
+        || current.recalled
         || current.quote.is_some()
         || current.quote_id.is_some()
         || previous.timestamp_ms <= 0
@@ -266,6 +268,7 @@ pub fn preview(
     let tr = crate::app::i18n::text(ui);
     let width = ui.available_width();
     let mut selection = crate::chat::message_ops::Selection::default();
+    let mut preview_members = false;
     for (i, text) in [
         tr.preferences_sample_one,
         tr.preferences_sample_two,
@@ -317,6 +320,8 @@ pub fn preview(
                 group: false,
                 hide_images: true,
                 preview: true,
+                can_recall_other: false,
+                request_members: &mut preview_members,
                 pending: None,
             },
         );
@@ -328,6 +333,20 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let Some(room_index) = windows::index(chat, ui.window()) else {
         return;
     };
+    let (self_rank, member_ranks) = {
+        let room = &chat.rooms[room_index];
+        let view = crate::directory::roster_view(chat, crate::directory::Key::of(room));
+        let ranks: HashMap<i64, u8> = view
+            .rows
+            .iter()
+            .map(|member| (member.id, member.role_rank()))
+            .collect();
+        let self_rank = chat
+            .account_uid(room.account)
+            .and_then(|uid| ranks.get(&uid).copied())
+            .unwrap_or(0);
+        (self_rank, ranks)
+    };
     let room = &mut chat.rooms[room_index];
     let reading = chat.preferences.reading();
     // 历史加载策略只认已保存的偏好，避免独立窗口里未保存的勾选就改变加载行为。
@@ -335,6 +354,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let colors = chat.preferences.colors(ui.theme());
     let mut load = false;
     let mut mark_read = false;
+    let mut request_members = false;
     let mut command = None;
     let mut requests = media::Requests::default();
     // 默认自动补图；偏好要求手动时只保留占位按钮，等用户点按。
@@ -377,6 +397,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 .row_key(|index| room.messages[index].id)
                 .show(|ui, index| {
                     let message = &room.messages[index];
+                    let can_recall_other = self_rank > 0
+                        && message.sender_id > 1
+                        && !message.role.eq_ignore_ascii_case("owner")
+                        && member_ranks.get(&message.sender_id).copied().unwrap_or(0) < 2;
                     let voice_stage =
                         active_voice.and_then(|(mid, stage)| (mid == message.id).then_some(stage));
                     let page_start = pos.page_starts.contains(&message.id);
@@ -386,17 +410,20 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         // 未读分隔线是一个新组的开始，不与更早的发言合并。
                         && unread_anchor != Some(message.id)
                         && continues(&room.messages[index - 1], message);
-                    let avatar =
-                        if reading.show_avatar() && !joined && !message.system && !message.hidden {
-                            crate::media::avatars::for_room(
-                                chat.bridge.as_ref(),
-                                &chat.preferences,
-                                room,
-                                Some(message.sender_id),
-                            )
-                        } else {
-                            None
-                        };
+                    let avatar = if reading.show_avatar()
+                        && !joined
+                        && (!message.system || message.recalled)
+                        && !message.hidden
+                    {
+                        crate::media::avatars::for_room(
+                            chat.bridge.as_ref(),
+                            &chat.preferences,
+                            room,
+                            Some(message.sender_id),
+                        )
+                    } else {
+                        None
+                    };
                     ui.column()
                         .w_fill()
                         .when(
@@ -404,13 +431,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                             |row| row.bg(highlight),
                         )
                         .children(|ui| {
-                            // 按钮属于首条消息。前插后以等高分界替代，消息正文不会上跳。
+                            // 分页说明只属于列表最上方；旧页边界保留等高占位以稳定前插锚点，但不再重复显示文字。
                             if page_start {
                                 ui.row().w_fill().h(44).center().children(|ui| {
-                                    if index == 0 && room.has_older && loading_mode.manual_older() {
+                                    if index > 0 {
+                                        return;
+                                    }
+                                    if room.has_older && loading_mode.manual_older() {
                                         load = older(ui, room.loading);
                                     } else {
-                                        let label = if index == 0 && !room.has_older {
+                                        let label = if !room.has_older {
                                             tr.history_start
                                         } else {
                                             tr.history_earlier
@@ -459,6 +489,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     group: room.group,
                                     hide_images: chat.preferences.hide_images
                                         || reading.density.text_only(),
+                                    can_recall_other,
+                                    request_members: &mut request_members,
                                     pending: None,
                                 },
                             ) {
@@ -479,6 +511,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if let Some(id) = crate::chat::topic::show(ui, room) {
         chat.history.jump_to_message(room.id, id);
         ui.request_repaint();
+    }
+    if request_members
+        && chat.is_live()
+        && let Some(room) = chat.rooms.get(room_index)
+        && room.group
+        && crate::directory::roster_view(chat, crate::directory::Key::of(room)).state
+            == crate::directory::RosterState::Missing
+    {
+        // 消息菜单真正展开时才请求群成员角色，避免仅打开会话就额外拉取成员列表。
+        let _ = crate::directory::load_members(chat, room_index, false);
     }
     if mark_read && let Err(error) = crate::chat::shell::mark_read(chat, room_index) {
         chat.status = error.into();
