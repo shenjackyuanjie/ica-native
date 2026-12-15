@@ -1,6 +1,6 @@
 //! 发送副本压图：只验证长边与编码结果，不动调用方语义。
 
-use super::{ImageQuality, command, preview_text, send_copy};
+use super::{ImageQuality, command, send_copy};
 use crate::ica::IcaCommand;
 use crate::model::{Message, Room};
 use image::ImageFormat;
@@ -19,7 +19,7 @@ fn jpeg_photo(width: u32, height: u32) -> Vec<u8> {
 }
 
 #[test]
-fn compressed_copy_caps_the_long_edge_and_shrinks_the_bytes() {
+fn send_copy_caps_long_edge_and_preserves_alpha_within_limit() {
     let source = jpeg_photo(4_000, 1_000);
     let (mime, standard) = send_copy(&source, ImageFormat::Jpeg, ImageQuality::Standard).unwrap();
     assert_eq!(mime, "image/jpeg");
@@ -32,19 +32,20 @@ fn compressed_copy_caps_the_long_edge_and_shrinks_the_bytes() {
     assert_eq!(decoded.width().max(decoded.height()), 2_048);
     // 高质量档留更多细节，体积必须大于标准档。
     assert!(high.len() > standard.len());
-}
 
-#[test]
-fn transparent_png_keeps_alpha_when_it_fits_the_edge_limit() {
+    // 未超边的透明 PNG 也必须保留 alpha，不能在转码时被拍平。
     let mut image = image::RgbaImage::new(600, 400);
     for (x, _, pixel) in image.enumerate_pixels_mut() {
         *pixel = image::Rgba([(x % 256) as u8, 40, 200, 128]);
     }
-    let mut source = Vec::new();
+    let mut transparent = Vec::new();
     image
-        .write_to(&mut std::io::Cursor::new(&mut source), ImageFormat::Png)
+        .write_to(
+            &mut std::io::Cursor::new(&mut transparent),
+            ImageFormat::Png,
+        )
         .unwrap();
-    let (mime, copy) = send_copy(&source, ImageFormat::Png, ImageQuality::Standard).unwrap();
+    let (mime, copy) = send_copy(&transparent, ImageFormat::Png, ImageQuality::Standard).unwrap();
     assert_eq!(mime, "image/png");
     let decoded = image::load_from_memory(&copy).unwrap();
     assert!(decoded.color().has_alpha());
@@ -52,7 +53,7 @@ fn transparent_png_keeps_alpha_when_it_fits_the_edge_limit() {
 }
 
 #[test]
-fn super_face_payload_reaches_bridge_only_when_the_panel_selected_it() {
+fn super_face_selection_and_typed_marker_choose_distinct_send_chains_while_keeping_quotes() {
     let room = Room::default();
     // 表情面板选中：真实 QLottie 文本照常走文本 SendMessage，由 Bridge 还原成表情元素。
     let chosen = Message {
@@ -88,18 +89,8 @@ fn super_face_payload_reaches_bridge_only_when_the_panel_selected_it() {
         panic!("句中夹带仍应走文本发送");
     };
     assert_eq!(outgoing.content, "看[QLottie: 13,114,3]");
-}
 
-#[test]
-fn subtitle_names_super_faces_and_keeps_other_text() {
-    let name = crate::chat::composer::faces::name(311).expect("311 是内置表情");
-    assert_eq!(preview_text("[QLottie: 1,311]"), format!("[{name}]"));
-    let long = "字".repeat(120);
-    assert_eq!(preview_text(&long).chars().count(), 96);
-}
-
-#[test]
-fn typed_marker_keeps_the_quote_in_the_raw_chain_while_selected_face_uses_text_send() {
+    // 带引用时两条链路都必须保留引用，且不会把引用带丢或把文字变成表情。
     let original = Message {
         id: 5,
         remote_id: "remote-5".into(),
@@ -107,17 +98,16 @@ fn typed_marker_keeps_the_quote_in_the_raw_chain_while_selected_face_uses_text_s
         text: "原话".into(),
         ..Default::default()
     };
-    let mut room = Room {
+    let mut quoted_room = Room {
         messages: vec![original.clone()],
         ..Default::default()
     };
-    room.reply = Some(original.as_reference());
-    // 手打同形文本走 raw 链，但引用元素与文字一起保留，不丢引用也不变成表情。
+    quoted_room.reply = Some(original.as_reference());
     let typed = Message {
         text: "[QLottie: 1,311]".into(),
         ..Default::default()
     };
-    let Ok(IcaCommand::SendRawMessage { content, .. }) = command(&room, -7, &typed) else {
+    let Ok(IcaCommand::SendRawMessage { content, .. }) = command(&quoted_room, -7, &typed) else {
         panic!("手打同形文本按普通文字发送");
     };
     assert_eq!(
@@ -127,13 +117,12 @@ fn typed_marker_keeps_the_quote_in_the_raw_chain_while_selected_face_uses_text_s
             {"type": "text", "data": {"text": "[QLottie: 1,311]"}}
         ])
     );
-    // 面板选中的超级表情仍走文本 SendMessage，真实内容与引用关系一起带给 Bridge。
     let chosen = Message {
         text: "[QLottie: 1,311]".into(),
         super_face: true,
         ..Default::default()
     };
-    let Ok(IcaCommand::SendMessage(outgoing)) = command(&room, -7, &chosen) else {
+    let Ok(IcaCommand::SendMessage(outgoing)) = command(&quoted_room, -7, &chosen) else {
         panic!("选中的超级表情走文本发送");
     };
     assert_eq!(outgoing.content, "[QLottie: 1,311]");

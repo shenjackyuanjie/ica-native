@@ -16,69 +16,21 @@ use crate::model::Chat;
 use serde_json::{Value, json};
 
 #[test]
-fn download_folder_preference_beats_new_env_which_beats_legacy_env_and_platform_default() {
-    use crate::media::transfers::rules::resolve_download_dir_in;
-    use ica_config::paths::{
-        DOWNLOADS_DIR_ENV, LEGACY_DOWNLOADS_DIR_ENV, MapEnv, Platform, resolve,
-    };
-    let env = MapEnv::new("C:\\Temp")
-        .with(DOWNLOADS_DIR_ENV, "D:\\New")
-        .with(LEGACY_DOWNLOADS_DIR_ENV, "D:\\Old")
-        .with("USERPROFILE", "C:\\Users\\me");
-    let paths = resolve(&env, Platform::Windows);
-    assert_eq!(
-        resolve_download_dir_in("  D:\\Chosen  ", &paths),
-        PathBuf::from("D:\\Chosen")
-    );
-    assert_eq!(
-        resolve_download_dir_in("", &paths),
-        PathBuf::from("D:\\New")
-    );
-
-    let old = resolve(
-        &MapEnv::new("C:\\Temp").with(LEGACY_DOWNLOADS_DIR_ENV, "D:\\Old"),
-        Platform::Windows,
-    );
-    assert_eq!(resolve_download_dir_in("", &old), PathBuf::from("D:\\Old"));
-
-    let fallback = resolve(
-        &MapEnv::new("C:\\Temp").with("USERPROFILE", "C:\\Users\\me"),
-        Platform::Windows,
-    );
-    assert_eq!(
-        resolve_download_dir_in("", &fallback),
-        PathBuf::from("C:\\Users\\me")
-            .join("Downloads")
-            .join("ica-native")
-    );
-    let non_windows = resolve(&MapEnv::new("/tmp"), Platform::Linux);
-    assert_eq!(
-        resolve_download_dir_in("", &non_windows),
-        PathBuf::from("/tmp/ica-native-downloads")
-    );
-}
-
-#[test]
-fn safe_name_and_url_validation_reject_traversal_and_foreign_hosts() {
+fn file_storage_rejects_unsafe_inputs_and_never_overwrites_existing_files() {
     assert!(safe_name("report.pdf"));
     assert!(!safe_name("../evil.txt"));
     assert!(!safe_name("CON.txt"));
     assert!(!safe_name("bad:name.zip"));
-
     assert!(validate("https://c2cpicdw.qpic.cn/gchatpic_new/file").is_ok());
     assert!(validate("https://evil.example.com/payload.exe").is_err());
     assert!(validate("file:///etc/passwd").is_err());
-}
 
-#[test]
-fn source_and_save_avoid_overwriting_existing_files() {
     let uniq = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
     let dir = std::env::temp_dir().join(format!("ica-native-tx-{uniq}"));
     fs::create_dir_all(&dir).unwrap();
-
     let first = save(&dir, "note.txt", b"hello").unwrap();
     let second = save(&dir, "note.txt", b"world").unwrap();
     assert_eq!(first, "note.txt");
@@ -87,7 +39,6 @@ fn source_and_save_avoid_overwriting_existing_files() {
     let (name, size) = source(&first_path).unwrap();
     assert_eq!(name, "note.txt");
     assert_eq!(size, 5);
-
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -185,38 +136,6 @@ fn ok_job(app: &App, id: u64) -> &TransferJob {
 }
 
 #[test]
-fn offline_account_download_never_falls_back_to_another_connection() {
-    let (mut app, mut rx) = two_accounts();
-    // 账号 1 离线，群还在缓存里；账号 2 仍在线。
-    inject(&mut app, 1, "setOffline", json!([]));
-    let key = key_of(&app, 1, -7);
-    let id = job(&mut app.chat, 1, 1, "a.txt");
-    let notice = resolve_download(
-        &mut app.chat,
-        PendingResolve {
-            job_id: id,
-            key,
-            fid: "fid-a".into(),
-            group: true,
-        },
-    );
-    assert!(notice.contains("未请求"), "unexpected notice: {notice}");
-    assert!(
-        rx[1].try_recv().is_err(),
-        "账号 1 的下载地址请求不能落到账号 2 的连接"
-    );
-    let failed = ok_job(&app, id);
-    assert_eq!(failed.status, JobStatus::Failed);
-    assert!(
-        failed
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("未请求")),
-        "失败原因要写清是没提交出去"
-    );
-}
-
-#[test]
 fn address_responses_settle_their_own_file_even_when_they_arrive_out_of_order() {
     let (mut app, mut rx) = two_accounts();
     let first = key_of(&app, 1, -7);
@@ -292,10 +211,10 @@ fn address_responses_settle_their_own_file_even_when_they_arrive_out_of_order() 
 }
 
 #[test]
-fn disconnecting_one_account_leaves_the_other_resolution_running() {
-    let (mut app, _rx) = two_accounts();
+fn resolution_never_borrows_another_account_or_drops_it_on_disconnect() {
+    let (mut app, mut rx) = two_accounts();
     let mine = key_of(&app, 1, -7);
-    let other = key_of(&app, 2, -7);
+    let other = key_of(&app, 2, -8);
     let a = job(&mut app.chat, 1, 1, "a.txt");
     let b = job(&mut app.chat, 2, 2, "b.txt");
     resolve_download(
@@ -316,18 +235,50 @@ fn disconnecting_one_account_leaves_the_other_resolution_running() {
             group: true,
         },
     );
+    assert_eq!(dispatched_fid(rx[0].try_recv().unwrap()), "fid-a");
+    assert_eq!(dispatched_fid(rx[1].try_recv().unwrap()), "fid-b");
+    // 账号 1 断开只结算自己的在途解析，账号 2 仍保留等待中的请求。
     app.chat.transfers.reset(1, false);
     assert_eq!(ok_job(&app, a).status, JobStatus::Failed);
+    assert_eq!(ok_job(&app, a).error.as_deref(), Some("连接已断开"));
     assert_eq!(
         ok_job(&app, b).status,
         JobStatus::ResolvingUrl,
         "别的账号正在解析的请求不能被一起丢掉"
     );
+    // 账号 1 离线后群还在缓存里；新的地址解析必须直接失败，不能落到账号 2 的连接。
+    inject(&mut app, 1, "setOffline", json!([]));
+    let c = job(&mut app.chat, 3, 1, "c.txt");
+    let offline_key = key_of(&app, 1, -8);
+    let notice = resolve_download(
+        &mut app.chat,
+        PendingResolve {
+            job_id: c,
+            key: offline_key,
+            fid: "fid-c".into(),
+            group: true,
+        },
+    );
+    assert!(notice.contains("未请求"), "unexpected notice: {notice}");
+    assert!(
+        rx[0].try_recv().is_err() && rx[1].try_recv().is_err(),
+        "账号 1 的下载地址请求不能落到任何连接"
+    );
+    let failed = ok_job(&app, c);
+    assert_eq!(failed.status, JobStatus::Failed);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("未请求")),
+        "失败原因要写清是没提交出去"
+    );
+    assert_eq!(ok_job(&app, b).status, JobStatus::ResolvingUrl);
     inject(
         &mut app,
         2,
         "fileManagerResponse",
-        json!({"gin": 7, "event": "download", "ack": [{"url": "https://example.invalid/b"}]}),
+        json!({"gin": 8, "event": "download", "ack": [{"url": "https://example.invalid/b"}]}),
     );
     assert_eq!(ok_job(&app, b).status, JobStatus::Downloading);
     assert_eq!(

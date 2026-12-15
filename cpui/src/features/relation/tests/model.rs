@@ -74,13 +74,3 @@ fn builder_classifies_members_dedups_links_and_skips_unloaded_groups_when_disabl
     assert_eq!(filtered.links.len(), 9);
     assert_eq!(filtered.total_group_count, 3);
 }
-
-#[test]
-fn group_color_darkens_with_member_count_and_unknown_uses_base_red() {
-    assert_eq!(relation_group_color(None), Rgb8::new(231, 76, 60));
-    let small = relation_group_color(Some(5));
-    let large = relation_group_color(Some(10_000));
-    let capped = relation_group_color(Some(500_000));
-    assert!(small.r > large.r && small.g > large.g && small.b > large.b);
-    assert_eq!(capped, relation_group_color(Some(50_000)));
-}

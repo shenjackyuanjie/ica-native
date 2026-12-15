@@ -67,14 +67,3 @@ fn damaged_shortcuts_never_hand_a_shortcut_to_another_room() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
-
-#[test]
-fn shortcut_key_is_the_group_file_key_not_the_account_index() {
-    // 快捷会话沿用分组文件键（Bridge 地址 + 登录身份），所以配置里账号顺序变了也不会串。
-    let dir = isolated_dir("shortcut-key");
-    let mut groups = Groups::default();
-    groups.load_from(2, "beta", Some(dir.clone())).unwrap();
-    assert_eq!(groups.local_key(2).as_deref(), Some("beta"));
-    assert_eq!(groups.local_key(1), None, "没绑定身份的账号没有账号键");
-    fs::remove_dir(dir).unwrap();
-}

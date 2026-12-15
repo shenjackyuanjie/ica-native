@@ -1,4 +1,5 @@
 use super::*;
+use cpui_test::Harness;
 use image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
 
 fn gif(count: usize) -> Vec<u8> {
@@ -103,21 +104,7 @@ fn viewer_can_pause_and_resume_a_synthetic_gif() {
 }
 
 #[test]
-fn bundled_animated_face_png_decodes_but_static_face_stays_still() {
-    // 仓库自带的表情资源是动画 PNG：按多帧解码，沿用的仍是 GIF 那套帧数与像素上限。
-    let animated = crate::chat::composer::faces::asset(114).expect("114 有表情资源");
-    let clip = Clip::decode(&animated).expect("114 是动画 PNG");
-    assert!(clip.frames.len() > 1);
-    let (_, delay) = clip.sample(Duration::ZERO);
-    assert!(delay > Duration::ZERO);
-    // 358 的资源只有一帧：不进入动图缓存，由调用方回退静态大图。
-    let still = crate::chat::composer::faces::asset(358).expect("358 有表情资源");
-    assert!(Clip::decode(&still).is_none());
-}
-
-#[test]
-fn shared_motion_cache_decodes_bundled_face_for_lightweight_renderers() {
-    use cpui_test::Harness;
+fn bundled_face_decodes_as_animation_through_the_shared_motion_cache() {
     struct Face {
         bytes: Arc<[u8]>,
         frames: usize,
@@ -134,8 +121,20 @@ fn shared_motion_cache_decodes_bundled_face_for_lightweight_renderers() {
             }
         }
     }
-    let bytes = crate::chat::composer::faces::asset(114).expect("114 有表情资源");
-    let mut h = Harness::new(Face { bytes, frames: 0 });
+
+    // 仓库自带的表情资源是动画 PNG：按多帧解码，沿用的仍是 GIF 那套帧数与像素上限。
+    let animated = crate::chat::composer::faces::asset(114).expect("114 有表情资源");
+    let clip = Clip::decode(&animated).expect("114 是动画 PNG");
+    assert!(clip.frames.len() > 1);
+    let (_, delay) = clip.sample(Duration::ZERO);
+    assert!(delay > Duration::ZERO);
+    // 358 的资源只有一帧：不进入动图缓存，由调用方回退静态大图。
+    let still = crate::chat::composer::faces::asset(358).expect("358 有表情资源");
+    assert!(Clip::decode(&still).is_none());
+    let mut h = Harness::new(Face {
+        bytes: animated,
+        frames: 0,
+    });
     let start = std::time::Instant::now();
     while h.app.frames == 0 && start.elapsed() < Duration::from_secs(3) {
         h.frame();

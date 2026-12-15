@@ -186,7 +186,8 @@ fn timeout_releases_permits_and_source_without_restarting_the_runtime() {
 }
 
 #[test]
-fn original_retry_keeps_preview_then_replaces_its_cache_entry() {
+fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_original() {
+    // 普通预览先到位，重试原图失败时保留预览；再次成功才用原图替换预览和缓存项。
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -228,13 +229,8 @@ fn original_retry_keeps_preview_then_replaces_its_cache_entry() {
     assert_eq!(pic.bytes.as_deref(), Some([8, 9].as_slice()));
     assert_eq!(loader.cached.len(), 1);
     assert_eq!(loader.cached[0].1, 2);
-}
 
-#[test]
-fn single_frame_gif_preview_is_flagged_and_upgraded_to_original() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
+    // QQ 720 规格会返回单帧 GIF 预览；Bridge 给的 type 仍是 image/jpeg。
     let mut loader = Loader::default();
     let mut rooms = [room(1)];
     let (tx, _) = mpsc::unbounded_channel();
@@ -252,7 +248,6 @@ fn single_frame_gif_preview_is_flagged_and_upgraded_to_original() {
             },
         )
         .unwrap();
-    // QQ 720 规格会返回单帧 GIF 预览；Bridge 给的 type 仍是 image/jpeg。
     deliver(
         &mut loader.pending[0],
         Ok((Arc::from(&b"GIF89a"[..]), Quality::Preview)),

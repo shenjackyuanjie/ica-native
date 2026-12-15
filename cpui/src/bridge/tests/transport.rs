@@ -4,7 +4,8 @@ use super::*;
 use serde_json::Value;
 
 #[tokio::test]
-async fn rejection_survives_the_following_disconnect_without_an_automatic_retry() {
+async fn connection_generation_stops_after_rejection_and_discards_stale_handles_on_reconnect() {
+    // 鉴权失败后的主动断开不能让旧任务自动重连；拒绝后只发布一条鉴权失败事件。
     let (out, mut events) = mpsc::unbounded_channel();
     let (handles, _published) = mpsc::unbounded_channel();
     let (_shutdown, mut stop) = oneshot::channel();
@@ -19,10 +20,8 @@ async fn rejection_survives_the_following_disconnect_without_an_automatic_retry(
     assert!(!retry);
     assert_eq!(events.try_recv().unwrap().name(), "authFailed");
     assert!(events.try_recv().is_err());
-}
 
-#[tokio::test]
-async fn reconnect_discards_old_commands_callbacks_and_cloned_handles() {
+    // 断线重连：旧命令通道、回调与克隆句柄全部失效，新代际只接收新命令。
     let (out, mut events) = mpsc::unbounded_channel();
     let (handles, mut published) = mpsc::unbounded_channel();
     let (_shutdown, mut stop) = oneshot::channel();

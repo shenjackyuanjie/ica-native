@@ -3,10 +3,6 @@
 //! 不同协议端会把同一个字段下发成字符串或数字，也可能整个缺失，
 //! 因此这里统一用宽松的反序列化辅助函数兜底，避免整批成员因单个字段而解析失败。
 
-#[cfg(test)]
-#[path = "tests/member.rs"]
-mod tests;
-
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
 

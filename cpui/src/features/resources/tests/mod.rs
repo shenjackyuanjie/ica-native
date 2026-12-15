@@ -64,7 +64,7 @@ fn fixture() -> (Chat, Vec<UnboundedReceiver<IcaCommand>>) {
 }
 
 #[test]
-fn snapshot_keeps_one_row_per_flag_newest_first_and_accepts_object_shape() {
+fn snapshot_keeps_newest_request_per_flag_and_failed_refresh_retains_loaded_rows() {
     let (mut chat, _commands) = fixture();
     inject(
         &mut chat,
@@ -101,6 +101,28 @@ fn snapshot_keeps_one_row_per_flag_newest_first_and_accepts_object_shape() {
     assert_eq!(inbox.list.len(), 1);
     assert_eq!(inbox.list[0].flag, "key-only");
     assert_eq!(inbox.list[0].kind, Kind::GroupApply);
+
+    // 同一业务规则的延续场景。
+    {
+        let (mut chat, _commands) = fixture();
+        chat.resources.requests.begin(1);
+        inject(
+            &mut chat,
+            1,
+            "handleRequest",
+            json!({"flag": "f1", "request_type": "friend", "user_id": 21, "nickname": "申请人", "time": 10}),
+        );
+        inject(
+            &mut chat,
+            1,
+            "commandFailed",
+            json!({"kind": "getSystemMsg"}),
+        );
+        let inbox = chat.resources.requests.inbox(1).expect("列表仍在");
+        assert_eq!(inbox.list.len(), 1);
+        assert!(!inbox.loading);
+        assert!(inbox.error.is_some());
+    }
 }
 
 #[test]
@@ -163,28 +185,6 @@ fn submission_targets_the_owning_account_and_failure_reopens_only_that_flag() {
 }
 
 #[test]
-fn failed_refresh_keeps_loaded_requests_and_reports_the_error() {
-    let (mut chat, _commands) = fixture();
-    chat.resources.requests.begin(1);
-    inject(
-        &mut chat,
-        1,
-        "handleRequest",
-        json!({"flag": "f1", "request_type": "friend", "user_id": 21, "nickname": "申请人", "time": 10}),
-    );
-    inject(
-        &mut chat,
-        1,
-        "commandFailed",
-        json!({"kind": "getSystemMsg"}),
-    );
-    let inbox = chat.resources.requests.inbox(1).expect("列表仍在");
-    assert_eq!(inbox.list.len(), 1);
-    assert!(!inbox.loading);
-    assert!(inbox.error.is_some());
-}
-
-#[test]
 fn deleted_favorites_are_hidden_and_a_repeated_page_stops_pagination() {
     let mut browser = Browser::default();
     let page = |result: Option<u32>| {
@@ -209,37 +209,6 @@ fn deleted_favorites_are_hidden_and_a_repeated_page_stops_pagination() {
     assert!(browser.note.is_some());
 }
 
-#[test]
-fn flash_resolve_trims_the_id_and_rejects_blank_input() {
-    let owner = Owner {
-        account: 1,
-        uin: 100,
-    };
-    let mut browser = Browser::default();
-    browser.rebind(Some(owner));
-
-    let (tx, rx) = oneshot::channel();
-    browser.begin(owner, Query::Resolve("abc".into()), rx);
-    tx.send(Ok(Value::String("  abc  ".into())))
-        .expect("回包通道存活");
-    let Some(Query::Directory { id, folders }) = browser.poll() else {
-        panic!("应继续列根目录");
-    };
-    assert_eq!(id, "abc");
-    assert!(folders.is_empty());
-
-    let (tx, rx) = oneshot::channel();
-    browser.begin(owner, Query::Resolve("  ".into()), rx);
-    tx.send(Ok(Value::String("   ".into())))
-        .expect("回包通道存活");
-    assert!(browser.poll().is_none());
-    assert!(browser.error.is_some());
-    assert_eq!(
-        browser.fileset.as_deref(),
-        Some("abc"),
-        "无效 ID 不能顶掉已打开的目录"
-    );
-}
 #[test]
 fn panel_asks_before_submitting_the_request() {
     let (mut chat, mut commands) = fixture();
@@ -352,7 +321,7 @@ fn favorite_search_and_type_filter_only_narrow_loaded_items() {
 }
 
 #[test]
-fn flash_urls_queue_what_has_addresses_and_report_the_rest() {
+fn flash_flow_trims_resolve_id_and_queues_only_addressed_urls() {
     let owner = Owner {
         account: 1,
         uin: 100,
@@ -410,9 +379,41 @@ fn flash_urls_queue_what_has_addresses_and_report_the_rest() {
             .is_some_and(|error| error.contains("没有可用下载地址"))
     );
     assert!(browser.take_downloads().is_empty());
+
+    // 同一业务规则的延续场景。
+    {
+        let owner = Owner {
+            account: 1,
+            uin: 100,
+        };
+        let mut browser = Browser::default();
+        browser.rebind(Some(owner));
+
+        let (tx, rx) = oneshot::channel();
+        browser.begin(owner, Query::Resolve("abc".into()), rx);
+        tx.send(Ok(Value::String("  abc  ".into())))
+            .expect("回包通道存活");
+        let Some(Query::Directory { id, folders }) = browser.poll() else {
+            panic!("应继续列根目录");
+        };
+        assert_eq!(id, "abc");
+        assert!(folders.is_empty());
+
+        let (tx, rx) = oneshot::channel();
+        browser.begin(owner, Query::Resolve("  ".into()), rx);
+        tx.send(Ok(Value::String("   ".into())))
+            .expect("回包通道存活");
+        assert!(browser.poll().is_none());
+        assert!(browser.error.is_some());
+        assert_eq!(
+            browser.fileset.as_deref(),
+            Some("abc"),
+            "无效 ID 不能顶掉已打开的目录"
+        );
+    }
 }
 #[test]
-fn flash_pending_is_cancelled_by_its_own_account_reset() {
+fn flash_download_targets_stay_bound_to_their_account_across_enqueue_and_reset() {
     let owner = Owner {
         account: 1,
         uin: 101,
@@ -454,39 +455,40 @@ fn flash_pending_is_cancelled_by_its_own_account_reset() {
             .is_some_and(|note| note.contains("已取消")),
         "作废要有可读提示，不能静默丢弃"
     );
+
+    // 同一业务规则的延续场景。
+    {
+        let (mut chat, _commands) = fixture();
+        let first = chat
+            .rooms
+            .iter()
+            .position(|room| room.account == 1)
+            .expect("账号 1 有会话");
+        let second = chat
+            .rooms
+            .iter()
+            .position(|room| room.account == 2)
+            .expect("账号 2 有会话");
+        let target = FlashTarget {
+            owner: Owner {
+                account: 1,
+                uin: 101,
+            },
+            folder: PathBuf::from("C:/tmp/flash"),
+        };
+
+        chat.select(first);
+        assert!(flash_guard(&chat, &target).is_ok());
+
+        // 切到另一个账号后，同一个目标必须被拒绝，不能把旧文件集塞进新账号。
+        chat.select(second);
+        assert_eq!(
+            flash_guard(&chat, &target),
+            Err("账号已变更，闪传下载已取消")
+        );
+    }
 }
 
-#[test]
-fn flash_enqueue_refuses_a_target_from_another_account() {
-    let (mut chat, _commands) = fixture();
-    let first = chat
-        .rooms
-        .iter()
-        .position(|room| room.account == 1)
-        .expect("账号 1 有会话");
-    let second = chat
-        .rooms
-        .iter()
-        .position(|room| room.account == 2)
-        .expect("账号 2 有会话");
-    let target = FlashTarget {
-        owner: Owner {
-            account: 1,
-            uin: 101,
-        },
-        folder: PathBuf::from("C:/tmp/flash"),
-    };
-
-    chat.select(first);
-    assert!(flash_guard(&chat, &target).is_ok());
-
-    // 切到另一个账号后，同一个目标必须被拒绝，不能把旧文件集塞进新账号。
-    chat.select(second);
-    assert_eq!(
-        flash_guard(&chat, &target),
-        Err("账号已变更，闪传下载已取消")
-    );
-}
 fn favorite_page(items: &[(&str, u32, &str)]) -> browse::FavoritePage {
     browse::FavoritePage {
         collection_list: items
@@ -655,7 +657,7 @@ fn favorite_delete_rolls_back_on_failed_receipt_and_refreshes_on_success() {
 }
 
 #[test]
-fn favorite_add_dispatches_request_and_selects_created_item_after_refresh() {
+fn favorite_add_lifecycle_keeps_draft_and_selects_created_item() {
     let (mut chat, mut commands) = fixture();
     let account = chat.rooms[chat.selected].account;
     let owner = Owner {
@@ -743,6 +745,99 @@ fn favorite_add_dispatches_request_and_selects_created_item_after_refresh() {
             .as_deref()
             .is_some_and(|error| error.contains("离线"))
     );
+
+    // 同一业务规则的延续场景。
+    {
+        let owner = Owner {
+            account: 1,
+            uin: 101,
+        };
+        let mut browser = Browser::default();
+        browser.rebind(Some(owner));
+        browser.open_composer();
+        browser.draft.text = "第一版".into();
+        let (tx, rx) = oneshot::channel();
+        browser.begin_add(owner, rx).expect("可发起新增");
+
+        // 提交后用户又改了文字：迟到的成功回执不能清掉新内容。
+        browser.draft.text = "第二版".into();
+        tx.send(Ok(json!({"cid": "new-1"}))).expect("回执通道存活");
+        assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
+        assert!(browser.composing, "草稿已变，表单保持打开");
+        assert_eq!(browser.draft.text, "第二版");
+        assert!(browser.form_error.is_none());
+
+        // 取消后重开并写了新草稿：同样不被在途回执覆盖。
+        browser.discard_draft();
+        browser.open_composer();
+        browser.draft.text = "提交中的一份".into();
+        let (tx, rx) = oneshot::channel();
+        browser.begin_add(owner, rx).expect("可再次发起新增");
+        browser.discard_draft();
+        browser.open_composer();
+        browser.draft.text = "重新写的".into();
+        tx.send(Ok(json!({"cid": "new-2"}))).expect("回执通道存活");
+        assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
+        assert!(browser.composing);
+        assert_eq!(browser.draft.text, "重新写的");
+
+        // 草稿仍是提交时的快照，成功后才收起表单并清空。
+        let (tx, rx) = oneshot::channel();
+        browser.begin_add(owner, rx).expect("可再次发起新增");
+        tx.send(Ok(json!({"cid": "new-3"}))).expect("回执通道存活");
+        assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
+        assert!(!browser.composing);
+        assert!(browser.draft.text.is_empty());
+    }
+
+    // 同一业务规则的延续场景。
+    {
+        let owner = Owner {
+            account: 1,
+            uin: 101,
+        };
+        let mut browser = Browser::default();
+        browser.rebind(Some(owner));
+        browser.open_composer();
+        browser.draft.text = "提交中的草稿".into();
+        let (tx, rx) = oneshot::channel();
+        browser.begin_add(owner, rx).expect("可发起新增");
+        // 表单被收起（例如窗口关闭或草稿被放弃）：失败原因仍要能在列表上方看到。
+        browser.discard_draft();
+        tx.send(Err("当前协议库不支持收藏管理".into()))
+            .expect("回执通道存活");
+        assert!(browser.poll().is_none());
+        assert!(!browser.composing);
+        assert!(
+            browser.form_error.is_none(),
+            "表单已收起，不能把原因写进看不见的表单"
+        );
+        assert!(
+            browser
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("不支持收藏管理"))
+        );
+
+        // 表单还开着但用户已经改了草稿：原因同样可见，且不动用户的新内容。
+        browser.open_composer();
+        browser.error = None;
+        browser.draft.text = "第一版".into();
+        let (tx, rx) = oneshot::channel();
+        browser.begin_add(owner, rx).expect("可再次发起新增");
+        browser.draft.text = "第二版".into();
+        tx.send(Err("ACK 等待超时".into())).expect("回执通道存活");
+        assert!(browser.poll().is_none());
+        assert!(browser.composing);
+        assert_eq!(browser.draft.text, "第二版");
+        assert!(browser.form_error.is_none());
+        assert!(
+            browser
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("ACK 等待超时"))
+        );
+    }
 }
 
 #[test]
@@ -840,96 +935,4 @@ fn favorite_delete_without_receipt_data_restores_and_reconciles_by_refresh() {
                 .is_some_and(|note| note.contains("核对"))
         );
     }
-}
-
-#[test]
-fn favorite_add_reply_keeps_a_draft_edited_after_submit() {
-    let owner = Owner {
-        account: 1,
-        uin: 101,
-    };
-    let mut browser = Browser::default();
-    browser.rebind(Some(owner));
-    browser.open_composer();
-    browser.draft.text = "第一版".into();
-    let (tx, rx) = oneshot::channel();
-    browser.begin_add(owner, rx).expect("可发起新增");
-
-    // 提交后用户又改了文字：迟到的成功回执不能清掉新内容。
-    browser.draft.text = "第二版".into();
-    tx.send(Ok(json!({"cid": "new-1"}))).expect("回执通道存活");
-    assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
-    assert!(browser.composing, "草稿已变，表单保持打开");
-    assert_eq!(browser.draft.text, "第二版");
-    assert!(browser.form_error.is_none());
-
-    // 取消后重开并写了新草稿：同样不被在途回执覆盖。
-    browser.discard_draft();
-    browser.open_composer();
-    browser.draft.text = "提交中的一份".into();
-    let (tx, rx) = oneshot::channel();
-    browser.begin_add(owner, rx).expect("可再次发起新增");
-    browser.discard_draft();
-    browser.open_composer();
-    browser.draft.text = "重新写的".into();
-    tx.send(Ok(json!({"cid": "new-2"}))).expect("回执通道存活");
-    assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
-    assert!(browser.composing);
-    assert_eq!(browser.draft.text, "重新写的");
-
-    // 草稿仍是提交时的快照，成功后才收起表单并清空。
-    let (tx, rx) = oneshot::channel();
-    browser.begin_add(owner, rx).expect("可再次发起新增");
-    tx.send(Ok(json!({"cid": "new-3"}))).expect("回执通道存活");
-    assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
-    assert!(!browser.composing);
-    assert!(browser.draft.text.is_empty());
-}
-#[test]
-fn favorite_add_failure_stays_visible_after_the_form_is_dismissed_or_edited() {
-    let owner = Owner {
-        account: 1,
-        uin: 101,
-    };
-    let mut browser = Browser::default();
-    browser.rebind(Some(owner));
-    browser.open_composer();
-    browser.draft.text = "提交中的草稿".into();
-    let (tx, rx) = oneshot::channel();
-    browser.begin_add(owner, rx).expect("可发起新增");
-    // 表单被收起（例如窗口关闭或草稿被放弃）：失败原因仍要能在列表上方看到。
-    browser.discard_draft();
-    tx.send(Err("当前协议库不支持收藏管理".into()))
-        .expect("回执通道存活");
-    assert!(browser.poll().is_none());
-    assert!(!browser.composing);
-    assert!(
-        browser.form_error.is_none(),
-        "表单已收起，不能把原因写进看不见的表单"
-    );
-    assert!(
-        browser
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("不支持收藏管理"))
-    );
-
-    // 表单还开着但用户已经改了草稿：原因同样可见，且不动用户的新内容。
-    browser.open_composer();
-    browser.error = None;
-    browser.draft.text = "第一版".into();
-    let (tx, rx) = oneshot::channel();
-    browser.begin_add(owner, rx).expect("可再次发起新增");
-    browser.draft.text = "第二版".into();
-    tx.send(Err("ACK 等待超时".into())).expect("回执通道存活");
-    assert!(browser.poll().is_none());
-    assert!(browser.composing);
-    assert_eq!(browser.draft.text, "第二版");
-    assert!(browser.form_error.is_none());
-    assert!(
-        browser
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("ACK 等待超时"))
-    );
 }

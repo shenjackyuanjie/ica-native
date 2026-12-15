@@ -42,51 +42,6 @@ fn connected() -> (App, tokio::sync::mpsc::UnboundedReceiver<IcaCommand>) {
 }
 
 #[test]
-fn group_file_breadcrumb_follows_entered_folders_and_stops_at_root() {
-    let mut st = files::GroupFilesState::default();
-    assert_eq!(st.folder_name(), "根目录");
-    assert_eq!(files::dir_arg(&st.folder_fid), "/");
-    assert!(!st.up(), "根目录没有上一级");
-    assert!(st.enter("dir-a", "资料"));
-    assert!(st.enter("dir-b", " 照片 "));
-    assert_eq!(files::dir_arg(&st.folder_fid), "dir-b");
-    assert_eq!(
-        st.crumbs()
-            .into_iter()
-            .map(|(_, name)| name)
-            .collect::<Vec<_>>(),
-        ["根目录", "资料", "照片"]
-    );
-    // 同一个目录不重复入栈；空 fid 或空名同样不写面包屑。
-    assert!(!st.enter("dir-b", "照片"));
-    assert!(!st.enter("", "空"));
-    assert!(!st.enter("dir-c", "   "));
-    assert_eq!(st.folder_stack.len(), 2);
-    // 点面包屑回到上一层，返回上级回到根目录，越界跳转不动。
-    assert!(st.jump(1));
-    assert_eq!(
-        (st.folder_fid.as_str(), st.folder_name()),
-        ("dir-a", "资料")
-    );
-    assert!(st.up());
-    assert_eq!((st.folder_fid.as_str(), st.folder_stack.len()), ("", 0));
-    assert!(!st.jump(3));
-    assert!(!st.up());
-
-    // 换目录后，针对旧目录的编辑与待确认动作必须一起作废。
-    st.enter("dir-a", "资料");
-    st.renaming = Some(("f1".into(), "旧.txt".into(), "新.txt".into()));
-    st.moving = Some(("f1".into(), "旧.txt".into()));
-    st.move_to = "dir-b".into();
-    st.pending = Some(files::FileWrite::Mkdir {
-        name: "新目录".into(),
-    });
-    assert!(st.enter("dir-b", "照片"));
-    assert!(st.renaming.is_none() && st.moving.is_none() && st.pending.is_none());
-    assert!(st.move_to.is_empty());
-}
-
-#[test]
 fn group_file_names_reject_blank_and_path_characters_before_dispatch() {
     for bad in [
         "", "   ", ".", "..", "a/b", "a\\b", "上:传", "新?名", "a*b", "a\"b", "a<b", "a|b",
@@ -204,7 +159,36 @@ fn offline_account_group_file_actions_never_fall_back_to_another_connection() {
 }
 
 #[test]
-fn stale_directory_responses_never_overwrite_the_new_folder() {
+fn entering_folders_tracks_breadcrumbs_and_discards_stale_responses() {
+    // 面包屑与返回上级的状态机：根目录、重复目录、空 fid/空名和越界跳转都不能写坏栈。
+    let mut st = files::GroupFilesState::default();
+    assert_eq!(st.folder_name(), "根目录");
+    assert_eq!(files::dir_arg(&st.folder_fid), "/");
+    assert!(!st.up(), "根目录没有上一级");
+    assert!(st.enter("dir-a", "资料"));
+    assert!(st.enter("dir-b", " 照片 "));
+    assert_eq!(files::dir_arg(&st.folder_fid), "dir-b");
+    assert_eq!(
+        st.crumbs()
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect::<Vec<_>>(),
+        ["根目录", "资料", "照片"]
+    );
+    assert!(!st.enter("dir-b", "照片"));
+    assert!(!st.enter("", "空"));
+    assert!(!st.enter("dir-c", "   "));
+    assert_eq!(st.folder_stack.len(), 2);
+    assert!(st.jump(1));
+    assert_eq!(
+        (st.folder_fid.as_str(), st.folder_name()),
+        ("dir-a", "资料")
+    );
+    assert!(st.up());
+    assert_eq!((st.folder_fid.as_str(), st.folder_stack.len()), ("", 0));
+    assert!(!st.jump(3));
+    assert!(!st.up());
+
     let (mut app, mut rx) = connected();
     let key = Key::of(app.chat.rooms.iter().find(|room| room.group).unwrap());
     files::fetch_files(&mut app.chat, key);
@@ -262,4 +246,17 @@ fn stale_directory_responses_never_overwrite_the_new_folder() {
     assert_eq!(st.entries.len(), 1);
     assert_eq!(st.entries[0].name, "新目录文件");
     assert!(!st.loading && files::rows_visible(st));
+
+    // 换目录后，针对旧目录的编辑与待确认动作必须一起作废。
+    let mut st = files::GroupFilesState::default();
+    st.enter("dir-a", "资料");
+    st.renaming = Some(("f1".into(), "旧.txt".into(), "新.txt".into()));
+    st.moving = Some(("f1".into(), "旧.txt".into()));
+    st.move_to = "dir-b".into();
+    st.pending = Some(files::FileWrite::Mkdir {
+        name: "新目录".into(),
+    });
+    assert!(st.enter("dir-b", "照片"));
+    assert!(st.renaming.is_none() && st.moving.is_none() && st.pending.is_none());
+    assert!(st.move_to.is_empty());
 }

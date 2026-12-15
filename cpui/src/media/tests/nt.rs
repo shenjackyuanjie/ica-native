@@ -5,12 +5,22 @@ use tokio::sync::mpsc;
 const URL: &str = "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=demo%2Bfile&rkey=old";
 
 #[test]
-fn message_cannot_supply_an_arbitrary_destination_or_ambiguous_identity() {
+fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
+    // NT 下载地址：只允许受信来源、单一路径与唯一身份字段。
     assert!(Remote::parse(&URL.replace("https:", "http:")).is_none());
     assert!(Remote::parse(&URL.replace("qq.com.cn", "qq.com.cn.invalid")).is_none());
     assert!(Remote::parse(&URL.replace("/download", "/other/../download")).is_none());
     assert!(Remote::parse(&URL.replace("1407", "1000")).is_none());
     assert!(Remote::parse(&format!("{URL}&fileid=another")).is_none());
+    // 经典图源：端口、用户信息、路径穿越、摘要格式与查询参数都不能被消息改写。
+    assert!(Remote::parse(&CLASSIC.replace("gchat.qpic.cn", "gchat.qpic.cn:8443")).is_none());
+    assert!(Remote::parse(&CLASSIC.replace("https://", "https://test@")).is_none());
+    assert!(Remote::parse(&CLASSIC.replace("11/", "11/../11/")).is_none());
+    assert!(Remote::parse(&CLASSIC.replace("22-33-", "22-abc-")).is_none());
+    assert!(Remote::parse(&CLASSIC.replace("abcdef", "abc")).is_none());
+    assert!(Remote::parse(&format!("{CLASSIC}?redirect=other")).is_none());
+    assert!(Remote::parse(&format!("{CLASSIC}?rkey=demo%0A")).is_none());
+    assert!(Remote::parse(&format!("{CLASSIC}?term=1&term=2")).is_none());
 }
 
 #[test]
@@ -25,47 +35,34 @@ fn small_encoded_file_cannot_bypass_decoder_dimension_limits() {
 const CLASSIC: &str =
     "https://gchat.qpic.cn/gchatpic_new/11/22-33-0123456789abcdef0123456789abcdef/0";
 
-#[test]
-fn classic_links_cannot_change_destination_or_smuggle_another_resource() {
-    assert!(Remote::parse(&CLASSIC.replace("gchat.qpic.cn", "gchat.qpic.cn:8443")).is_none());
-    assert!(Remote::parse(&CLASSIC.replace("https://", "https://test@")).is_none());
-    assert!(Remote::parse(&CLASSIC.replace("11/", "11/../11/")).is_none());
-    assert!(Remote::parse(&CLASSIC.replace("22-33-", "22-abc-")).is_none());
-    assert!(Remote::parse(&CLASSIC.replace("abcdef", "abc")).is_none());
-    assert!(Remote::parse(&format!("{CLASSIC}?redirect=other")).is_none());
-    assert!(Remote::parse(&format!("{CLASSIC}?rkey=demo%0A")).is_none());
-    assert!(Remote::parse(&format!("{CLASSIC}?term=1&term=2")).is_none());
-}
-
 #[tokio::test]
-async fn classic_group_query_is_preserved_without_nt_fallback() {
+async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once() {
+    // 经典图源：允许全零模板和大写摘要，预览缺失时按原查询串取原图，不发送 NT 刷新命令。
     assert!(
         Remote::parse(
             "https://gchat.qpic.cn/gchatpic_new/0/0-0-0123456789ABCDEF0123456789ABCDEF/0"
         )
         .is_some()
     );
-    let url = format!("{CLASSIC}?term=2&is_origin=0&rkey=demo%2Bvalue%3D");
-    let remote = Remote::parse(&url).unwrap();
-    assert!(Remote::parse(&url.replace("/0?", "/720?")).is_some());
+    let classic = format!("{CLASSIC}?term=2&is_origin=0&rkey=demo%2Bvalue%3D");
+    let remote = Remote::parse(&classic).unwrap();
+    assert!(Remote::parse(&classic.replace("/0?", "/720?")).is_some());
     let (tx, mut rx) = mpsc::unbounded_channel();
     let handle = BridgeHandle::new("1".into(), tx);
     let result = remote
         .recover(&handle, Quality::Preview, |actual| {
-            if actual.as_str() == url.replace("/0?", "/720?") {
+            if actual.as_str() == classic.replace("/0?", "/720?") {
                 return ready(Ok(None));
             }
-            assert_eq!(actual.as_str(), url);
+            assert_eq!(actual.as_str(), classic);
             ready(Ok(Some(vec![1])))
         })
         .await
         .unwrap();
     assert_eq!(result, (vec![1], Quality::Original));
     assert!(rx.try_recv().is_err());
-}
 
-#[tokio::test]
-async fn preview_preserves_encoded_fields_and_does_not_retry_transport_errors() {
+    // NT 地址：规格字段原地改写，其它已编码参数逐字保留；传输错误不自动重试。
     let remote = Remote::parse(&format!("{URL}&Spec=198&spec=0&x=a%20b")).unwrap();
     let (tx, _) = mpsc::unbounded_channel();
     let handle = BridgeHandle::new("1".into(), tx);
@@ -78,10 +75,8 @@ async fn preview_preserves_encoded_fields_and_does_not_retry_transport_errors() 
         })
         .await;
     assert!(result.is_err() && calls == 1);
-}
 
-#[tokio::test]
-async fn expired_link_can_only_refresh_the_original_picture_once() {
+    // 过期地址：只按原图身份刷新一次，刷新后的地址仍须属于同一文件且不同于旧地址。
     let remote = Remote::parse(URL).unwrap();
     let new = "https://gchat.qpic.cn/download?fileid=demo%2Bfile&rkey=new";
     let (tx, mut rx) = mpsc::unbounded_channel();

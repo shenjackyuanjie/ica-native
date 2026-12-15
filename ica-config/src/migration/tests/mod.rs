@@ -352,41 +352,43 @@ fn stickers_import_from_all_sources_in_priority_order_and_never_revive_after_don
     assert_eq!(again.copied, 0, "{again:?}");
     assert!(!target.join("same.png").exists(), "已删除目标不得复活");
     assert!(!target.join("late.png").exists(), "完成后的新文件不得补入");
-}
 
-#[test]
-fn sticker_candidates_deduplicate_and_unreadable_sticker_path_only_skips_that_source() {
-    let base = sandbox("sticker-dedupe");
-    let env = windows_env(&base);
-    let paths = resolve(&env, Platform::Windows);
-    let old_stickers = paths.legacy_cpui_root().unwrap().join("stickers");
-    write_file(&old_stickers.join("a.png"), b"a");
-    write_file(&old_stickers.join("cat/b.png"), b"b");
-    let config_path = base.join("ica_native.toml");
+    // 同一贴图目录可能同时经旧 CPUI 根与 TOML 配置命中，只复制一次。
+    let dedupe_base = sandbox("sticker-dedupe");
+    let dedupe_env = windows_env(&dedupe_base);
+    let dedupe_paths = resolve(&dedupe_env, Platform::Windows);
+    let dedupe_stickers = dedupe_paths.legacy_cpui_root().unwrap().join("stickers");
+    write_file(&dedupe_stickers.join("a.png"), b"a");
+    write_file(&dedupe_stickers.join("cat/b.png"), b"b");
+    let dedupe_config = dedupe_base.join("ica_native.toml");
     write_file(
-        &config_path,
-        format!("sticker_path = '{}'\n", old_stickers.display()).as_bytes(),
+        &dedupe_config,
+        format!("sticker_path = '{}'\n", dedupe_stickers.display()).as_bytes(),
     );
-    let report = migrate(&paths, Some(&config_path));
-    assert!(report.is_clean(), "{report:?}");
+    let dedupe_report = migrate(&dedupe_paths, Some(&dedupe_config));
+    assert!(dedupe_report.is_clean(), "{dedupe_report:?}");
     assert_eq!(
-        report.copied, 2,
-        "同一来源经旧根与 TOML 重复命中只复制一次: {report:?}"
+        dedupe_report.copied, 2,
+        "同一来源经旧根与 TOML 重复命中只复制一次: {dedupe_report:?}"
     );
 
-    let base_two = sandbox("sticker-bad-config");
-    let env_two = windows_env(&base_two);
-    let paths_two = resolve(&env_two, Platform::Windows);
+    // sticker_path 无法解析时只跳过该配置来源，旧根贴图仍正常导入。
+    let broken_base = sandbox("sticker-bad-config");
+    let broken_env = windows_env(&broken_base);
+    let broken_paths = resolve(&broken_env, Platform::Windows);
     write_file(
-        &paths_two.legacy_cpui_root().unwrap().join("stickers/c.png"),
+        &broken_paths
+            .legacy_cpui_root()
+            .unwrap()
+            .join("stickers/c.png"),
         b"c",
     );
-    let broken_config = base_two.join("ica_native.toml");
+    let broken_config = broken_base.join("ica_native.toml");
     write_file(&broken_config, b"sticker_path = [ broken");
-    let report = migrate(&paths_two, Some(&broken_config));
-    assert!(report.is_clean(), "{report:?}");
+    let broken_report = migrate(&broken_paths, Some(&broken_config));
+    assert!(broken_report.is_clean(), "{broken_report:?}");
     assert_eq!(
-        read_file(&paths_two.stickers_dir().unwrap().join("c.png")),
+        read_file(&broken_paths.stickers_dir().unwrap().join("c.png")),
         b"c"
     );
 }

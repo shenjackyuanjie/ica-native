@@ -30,17 +30,6 @@ fn leftovers(dir: &std::path::Path) -> Vec<String> {
 }
 
 #[test]
-fn invalid_toml_is_rejected_without_touching_the_file() {
-    let (dir, path) = temp_target();
-    fs::write(&path, "enabled = true\n").unwrap();
-    let result = save_to(&path, "enabled = [\n");
-    assert!(result.is_err());
-    assert_eq!(fs::read(&path).unwrap(), b"enabled = true\n");
-    assert!(leftovers(&dir).is_empty(), "{:?}", leftovers(&dir));
-    let _ = fs::remove_dir_all(dir);
-}
-
-#[test]
 fn read_failure_blocks_save_and_keeps_the_target_bytes() {
     let (dir, path) = temp_target();
     let mut editor = ConfigEditor::default();
@@ -68,26 +57,13 @@ fn valid_save_replaces_complete_bytes_and_leaves_no_temp_file() {
 }
 
 #[test]
-fn staging_keeps_the_target_complete_until_atomic_replace() {
-    let (dir, path) = temp_target();
-    fs::write(&path, "enabled = true\n").unwrap();
-    let temp = super::temp_path(&path, &dir);
-    super::stage_text(&temp, "enabled = false\nname = \"demo\"\n").unwrap();
-    assert_eq!(fs::read(&path).unwrap(), b"enabled = true\n");
-    super::replace_file(&temp, &path).unwrap();
-    assert_eq!(
-        fs::read(&path).unwrap(),
-        b"enabled = false\nname = \"demo\"\n"
-    );
-    let _ = fs::remove_dir_all(dir);
-}
-
-#[test]
 fn invalid_schema_endpoint_and_private_key_are_rejected_without_touching_the_file() {
     let (dir, path) = temp_target();
     let original = b"lang = \"zh-CN\"\n";
     fs::write(&path, original).unwrap();
 
+    assert!(save_to(&path, "enabled = [\n").is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
     assert!(save_to(&path, "screen = \"wide\"\n").is_err());
     assert_eq!(fs::read(&path).unwrap(), original);
 

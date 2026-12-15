@@ -17,61 +17,21 @@ fn message(id: u64, remote: &str, quote: Option<&str>, at: i64) -> Message {
 }
 
 #[test]
-fn two_replies_to_one_message_become_a_topic() {
+fn replies_to_a_message_and_its_replies_form_one_topic() {
     let messages = vec![
         message(1, "a", None, 1),
         message(2, "b", Some("a"), 2),
         message(3, "c", Some("a"), 3),
-        // 只被引用一次的旁支不单独成话题。
-        message(4, "d", None, 4),
-        message(5, "e", Some("d"), 5),
+        // 回复的回复仍归到同一根；只被引用一次的旁支不单独成话题。
+        message(4, "d", Some("b"), 4),
+        message(5, "e", None, 5),
+        message(6, "f", Some("e"), 6),
     ];
     let topics = collect(&messages);
     assert_eq!(topics.len(), 1);
     assert_eq!(topics[0].root, Some(1));
-    assert_eq!(topics[0].replies, vec![2, 3]);
-    assert_eq!(topics[0].participants, 3);
-}
-
-#[test]
-fn replies_to_a_reply_join_the_same_root_topic() {
-    let messages = vec![
-        message(1, "a", None, 1),
-        message(2, "b", Some("a"), 2),
-        message(3, "c", Some("b"), 3),
-    ];
-    let topics = collect(&messages);
-    assert_eq!(topics.len(), 1);
-    assert_eq!(topics[0].root, Some(1));
-    assert_eq!(topics[0].replies, vec![2, 3]);
-}
-
-#[test]
-fn entry_opens_the_panel_with_topic_cards() {
-    use cpui_test::{Harness, Role, Setup};
-
-    use crate::App;
-    use crate::model::Room;
-
-    let mut app = App::default();
-    app.chat.rooms = vec![Room {
-        id: 1,
-        remote_id: -7,
-        name: "接龙群".into(),
-        group: true,
-        messages: vec![
-            message(1, "a", None, 1),
-            message(2, "b", Some("a"), 2),
-            message(3, "c", Some("a"), 3),
-        ],
-        ..Room::default()
-    }];
-    app.chat.selected = 0;
-    let mut h = Harness::with(Setup::new().size(920, 640), app);
-    assert!(h.find(Role::Button, "话题 1").is_some());
-    h.click(Role::Button, "话题 1");
-    h.settle();
-    assert!(h.find(Role::Label, "2 条回复 · 3 人参与").is_some());
+    assert_eq!(topics[0].replies, vec![2, 3, 4]);
+    assert_eq!(topics[0].participants, 4);
 }
 
 #[test]

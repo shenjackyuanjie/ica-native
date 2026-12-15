@@ -4,8 +4,21 @@ fn path_is(actual: Option<&Path>, expected: &Path) {
     assert_eq!(actual, Some(expected));
 }
 
+fn all_components() -> [Component; 8] {
+    [
+        Component::Groups,
+        Component::Shortcuts,
+        Component::Assistant,
+        Component::Lock,
+        Component::RoomDownloads,
+        Component::Drafts,
+        Component::Databases,
+        Component::Stickers,
+    ]
+}
+
 #[test]
-fn platform_defaults_resolve_under_ica_native_data_root() {
+fn platform_defaults_resolve_roots_and_legacy_candidates() {
     let temp = PathBuf::from("C:\\Temp");
     let env = MapEnv::new(temp.clone())
         .with("LOCALAPPDATA", "C:\\Local")
@@ -46,22 +59,18 @@ fn platform_defaults_resolve_under_ica_native_data_root() {
             .join("icalingua")
             .join("stickers")
     );
-    for component in [
-        Component::Groups,
-        Component::Shortcuts,
-        Component::Assistant,
-        Component::Lock,
-        Component::RoomDownloads,
-        Component::Drafts,
-        Component::Databases,
-        Component::Stickers,
-    ] {
+    for component in all_components() {
         assert!(!paths.is_explicit(component));
     }
-}
 
-#[test]
-fn unix_roots_follow_xdg_home_with_platform_specific_legacy_candidates() {
+    // 没有 USERPROFILE 的 Windows 环境退回临时目录下的下载输出目录。
+    let fallback = resolve(&MapEnv::new("C:\\Temp"), Platform::Windows);
+    assert_eq!(
+        fallback.downloads_dir(),
+        Path::new("C:\\Temp\\ica-native-downloads")
+    );
+
+    // Unix 根遵循 XDG，下载与图片临时目录则落在系统临时目录。
     let temp = PathBuf::from("/tmp");
     let env = MapEnv::new(temp.clone())
         .with("HOME", "/home/me")
@@ -83,7 +92,7 @@ fn unix_roots_follow_xdg_home_with_platform_specific_legacy_candidates() {
         Path::new("/home/me/.config/icalingua/stickers")
     );
 
-    let env = MapEnv::new(temp.clone()).with("HOME", "/home/me");
+    let env = MapEnv::new(temp).with("HOME", "/home/me");
     let linux = resolve(&env, Platform::Linux);
     assert_eq!(
         linux.root(),
@@ -135,17 +144,9 @@ fn explicit_data_root_wins_over_every_legacy_override_and_marks_them_explicit() 
         paths.room_downloads_file(),
         &root.join("room_downloads.json"),
     );
+    // 下载目录优先级：新变量优先于旧变量。
     assert_eq!(paths.downloads_dir(), Path::new("D:\\NewDownloads"));
-    for component in [
-        Component::Groups,
-        Component::Shortcuts,
-        Component::Assistant,
-        Component::Lock,
-        Component::RoomDownloads,
-        Component::Drafts,
-        Component::Databases,
-        Component::Stickers,
-    ] {
+    for component in all_components() {
         assert!(paths.is_explicit(component));
     }
 }
@@ -175,17 +176,9 @@ fn legacy_module_overrides_keep_their_old_locations_without_moving_other_modules
         paths.room_downloads_file(),
         Path::new("D:\\Prefs\\room_downloads.json"),
     );
+    // 未设置新变量时，旧下载目录变量继续生效。
     assert_eq!(paths.downloads_dir(), Path::new("D:\\Downloads"));
-    for component in [
-        Component::Groups,
-        Component::Shortcuts,
-        Component::Assistant,
-        Component::Lock,
-        Component::RoomDownloads,
-        Component::Drafts,
-        Component::Databases,
-        Component::Stickers,
-    ] {
+    for component in all_components() {
         assert!(paths.is_explicit(component));
     }
 
@@ -199,45 +192,4 @@ fn legacy_module_overrides_keep_their_old_locations_without_moving_other_modules
     path_is(paths.lock_dir(), Path::new("D:\\Locks"));
     path_is(paths.groups_dir(), &root.join("groups"));
     path_is(paths.data_dir(), &root.join("data"));
-}
-
-#[test]
-fn downloads_prefer_new_env_then_legacy_env_then_platform_default() {
-    let new = resolve(
-        &MapEnv::new("C:\\Temp")
-            .with(DOWNLOADS_DIR_ENV, "D:\\New")
-            .with(LEGACY_DOWNLOADS_DIR_ENV, "D:\\Old"),
-        Platform::Windows,
-    );
-    assert_eq!(new.downloads_dir(), Path::new("D:\\New"));
-
-    let old = resolve(
-        &MapEnv::new("C:\\Temp").with(LEGACY_DOWNLOADS_DIR_ENV, "D:\\Old"),
-        Platform::Windows,
-    );
-    assert_eq!(old.downloads_dir(), Path::new("D:\\Old"));
-
-    let windows_default = resolve(
-        &MapEnv::new("C:\\Temp").with("USERPROFILE", "C:\\Users\\me"),
-        Platform::Windows,
-    );
-    assert_eq!(
-        windows_default.downloads_dir(),
-        Path::new("C:\\Users\\me\\Downloads\\ica-native")
-    );
-
-    let windows_fallback = resolve(&MapEnv::new("C:\\Temp"), Platform::Windows);
-    assert_eq!(
-        windows_fallback.downloads_dir(),
-        Path::new("C:\\Temp\\ica-native-downloads")
-    );
-
-    let unix_default = resolve(
-        &MapEnv::new("/tmp").with("HOME", "/home/me"),
-        Platform::Linux,
-    );
-    assert_eq!(
-        unix_default.downloads_dir(),
-        Path::new("/tmp/ica-native-downloads")
-    );
 }

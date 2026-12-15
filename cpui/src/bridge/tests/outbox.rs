@@ -204,7 +204,7 @@ fn plain_text_echo_still_settles_and_image_copies_do_not_block_it() {
 }
 
 #[test]
-fn image_echo_binds_candidate_and_settles_only_on_identical_original_bytes() {
+fn image_echo_binding_is_sequential_and_settles_only_on_identical_original_bytes() {
     let (mut chat, mut commands) = connected();
     let city = Picture::local(include_bytes!("../../app/demo/city.png").as_slice());
     let lake = Picture::local(include_bytes!("../../app/demo/lake.png").as_slice());
@@ -267,10 +267,8 @@ fn image_echo_binds_candidate_and_settles_only_on_identical_original_bytes() {
     pending.verify(room);
     assert_eq!(pending.entries.len(), 1);
     assert!(matches!(pending.entries[0].echo, Echo::Differ));
-}
 
-#[test]
-fn consecutive_image_sends_are_bound_one_by_one() {
+    // 一张接一张：每个回显只绑定最旧一份还没候选的副本，漏发的那份继续待核实。
     let (mut chat, _commands) = connected();
     let city = Picture::local(include_bytes!("../../app/demo/city.png").as_slice());
     let lake = Picture::local(include_bytes!("../../app/demo/lake.png").as_slice());
@@ -284,7 +282,6 @@ fn consecutive_image_sends_are_bound_one_by_one() {
         images: vec![lake],
         ..Default::default()
     }));
-    // 一张接一张：每个回显只绑定最旧一份还没候选的副本，漏发的那份继续待核实。
     emit(&mut chat, 1, "addMessage", own_echo("第一张", "看图", 1));
     assert_eq!(bound(&mut chat), [true, false]);
     assert_eq!(state(&mut chat).unconfirmed(), 1);

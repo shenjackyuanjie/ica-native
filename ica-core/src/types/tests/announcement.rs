@@ -52,7 +52,7 @@ fn real_world_feed() -> GroupAnnouncement {
 }
 
 #[test]
-fn real_feed_text_keeps_crlf_written_as_cr_plus_entity_as_a_single_break() {
+fn real_feed_text_decodes_entities_newlines_and_strips_control_markers() {
     let feed = real_world_feed();
 
     // 正文换行写作 &#10;，其中一处前面还带一个裸 \r。实体必须先解开，
@@ -76,10 +76,35 @@ fn real_feed_text_keeps_crlf_written_as_cr_plus_entity_as_a_single_break() {
     assert_eq!(feed.read_count, Some(67));
     assert!(!feed.confirm_required);
     assert!(!feed.pinned);
+
+    // 另一条线上真实公告：空格写作 &nbsp;，正文还带普通 ~~ 字符。
+    let announcements = parse_announcement_list(&json!({
+        "ec": 0,
+        "feeds": [{
+            "fid": "c4957b3500000000732ede69fab40800",
+            "type": 6,
+            "pubt": 1776168563,
+            "read_num": 38,
+            "u": 3695888,
+            "msg": {
+                "title": "群公告",
+                "text": "~~高考结束啦~~&#10;大学生活开始了.png&#10;flag2:&nbsp;大家记得监督&nbsp;msdn"
+            }
+        }]
+    }))
+    .expect("应解析成功");
+
+    let feed = &announcements[0];
+    assert_eq!(
+        feed.text,
+        "~~高考结束啦~~\n大学生活开始了.png\nflag2: 大家记得监督 msdn"
+    );
+    assert_eq!(feed.text.lines().count(), 3);
+    assert_eq!(feed.read_count, Some(38));
 }
 
 #[test]
-fn image_urls_follow_the_h5_gdynamic_template() {
+fn image_urls_follow_h5_template_and_unusable_sizes_are_rejected() {
     let feed = real_world_feed();
     let [image] = feed.images.as_slice() else {
         panic!("真实样本应有且仅有一张配图");
@@ -98,10 +123,8 @@ fn image_urls_follow_the_h5_gdynamic_template() {
     // 1086x654 的图按 300 宽展示时的占位高度。
     let height = image.display_height(300.0).expect("宽高齐全应能算出高度");
     assert!((height - 300.0 * 654.0 / 1086.0).abs() < f32::EPSILON);
-}
 
-#[test]
-fn images_without_usable_size_fall_back_to_the_caller_default() {
+    // 缺宽高或宽度为 0（会导致除零）时不提供占位高度，由调用方使用默认高度。
     let missing = GroupAnnouncementImage {
         id: "x".to_string(),
         width: None,
@@ -172,14 +195,17 @@ fn publish_form_encodes_text_settings_and_picks_endpoint_by_kind() {
 }
 
 #[test]
-fn pinned_and_new_member_announcements_come_from_separate_response_arrays() {
+fn pinned_and_new_member_announcements_come_from_separate_arrays_and_type_twenty_marks_new_members()
+{
     // 老接口 get_t_list 只返回 feeds，既没有 pinned 也没有 inst；
     // 换成 list_announce 之后，置顶靠 feeds[].pinned，发给新成员的公告在 inst 里。
     let announcements = parse_announcement_list(&json!({
         "ec": 0,
         "feeds": [
             { "fid": "普通", "type": 6, "msg": { "text": "普通公告" } },
-            { "fid": "置顶", "type": 6, "pinned": 1, "msg": { "text": "置顶公告" } }
+            { "fid": "置顶", "type": 6, "pinned": 1, "msg": { "text": "置顶公告" } },
+            // H5 的判定是 type === 20，即便这条公告出现在 feeds 里也算发给新成员。
+            { "fid": "群内新成员", "type": 20, "msg": { "text": "群内欢迎" } }
         ],
         "inst": [
             { "fid": "新成员", "type": 20, "msg": { "text": "欢迎新同学" } }
@@ -196,48 +222,10 @@ fn pinned_and_new_member_announcements_come_from_separate_response_arrays() {
         [
             ("新成员", false, true),
             ("普通", false, false),
-            ("置顶", true, false)
+            ("置顶", true, false),
+            ("群内新成员", false, true)
         ]
     );
-}
-
-#[test]
-fn type_twenty_marks_new_member_announcement_even_inside_feeds() {
-    // H5 的判定是 tonew = (type === 20)，即便这条公告出现在 feeds 里也算。
-    let announcements = parse_announcement_list(&json!({
-        "ec": 0,
-        "feeds": [{ "fid": "1", "type": 20, "msg": { "text": "x" } }]
-    }))
-    .expect("应解析成功");
-    assert!(announcements[0].to_new);
-}
-
-#[test]
-fn real_pinned_feed_text_restores_nbsp_and_entity_newlines() {
-    // 线上真实公告：换行写作 &#10;，空格写作 &nbsp;，正文里还带 ~~ 之类的普通字符。
-    let announcements = parse_announcement_list(&json!({
-        "ec": 0,
-        "feeds": [{
-            "fid": "c4957b3500000000732ede69fab40800",
-            "type": 6,
-            "pubt": 1776168563,
-            "read_num": 38,
-            "u": 3695888,
-            "msg": {
-                "title": "群公告",
-                "text": "~~高考结束啦~~&#10;大学生活开始了.png&#10;flag2:&nbsp;大家记得监督&nbsp;msdn"
-            }
-        }]
-    }))
-    .expect("应解析成功");
-
-    let feed = &announcements[0];
-    assert_eq!(
-        feed.text,
-        "~~高考结束啦~~\n大学生活开始了.png\nflag2: 大家记得监督 msdn"
-    );
-    assert_eq!(feed.text.lines().count(), 3);
-    assert_eq!(feed.read_count, Some(38));
 }
 
 #[test]
@@ -253,15 +241,13 @@ fn bkn_derivation_keeps_oicq_32_bit_truncation_semantics() {
 }
 
 #[test]
-fn skey_lookup_ignores_p_skey_with_the_same_suffix() {
+fn cookie_skey_lookup_ignores_p_skey_and_bkn_falls_back_only_without_online_value() {
     // QQ 的 Cookie 同时带 skey 和 p_skey，子串匹配会取错值并算出错误 bkn。
     let cookie = "uin=o10001; p_uin=o10001; p_skey=WRONGVALUE; skey=RIGHTVALUE;";
     assert_eq!(skey_from_cookie(cookie), Some("RIGHTVALUE"));
     assert_eq!(skey_from_cookie("uin=o10001; p_skey=WRONGVALUE;"), None);
-}
 
-#[test]
-fn bkn_falls_back_to_cookie_only_when_online_data_has_none() {
+    // onlineData 已下发 bkn 时直接使用；缺失（0 或 -1）才用 Cookie 的 skey 现算。
     let cookie = "uin=o10001; skey=AbCd1234ef;";
     assert_eq!(resolve_bkn(1234, cookie), Some(1234));
     assert_eq!(resolve_bkn(0, cookie), Some(820830020));
@@ -286,7 +272,7 @@ fn non_zero_error_code_becomes_error_even_though_http_status_is_ok() {
 }
 
 #[test]
-fn feed_parsing_tolerates_string_numbers_and_missing_fields() {
+fn feed_parsing_tolerates_string_numbers_missing_fields_and_text_face_fallback() {
     // CGI 会把部分数值字段以字符串下发，缺字段的历史公告也要能列出来。
     let announcements = parse_announcement_list(&json!({
         "ec": 0,
@@ -304,12 +290,14 @@ fn feed_parsing_tolerates_string_numbers_and_missing_fields() {
                     "pics": [{ "id": "pic-1", "w": "800", "h": "600" }, { "w": "1", "h": "1" }]
                 }
             },
-            { "fid": "onlyfid" }
+            { "fid": "onlyfid" },
+            { "fid": "face-fallback", "msg": { "text": "", "text_face": "只有 text_face" } },
+            { "fid": "plain-wins", "msg": { "text": "纯文本", "text_face": "带表情" } }
         ]
     }))
     .expect("ec 为 0 应解析成功");
 
-    assert_eq!(announcements.len(), 2);
+    assert_eq!(announcements.len(), 4);
     let first = &announcements[0];
     assert_eq!(first.sender_id, 10001);
     assert_eq!(first.read_count, Some(12));
@@ -334,6 +322,10 @@ fn feed_parsing_tolerates_string_numbers_and_missing_fields() {
     assert!(!second.confirm_required);
     assert!(!second.pinned);
     assert!(second.text.is_empty());
+
+    // 纯文本为空时才回退 text_face；有纯文本时优先展示纯文本。
+    assert_eq!(announcements[2].text, "只有 text_face");
+    assert_eq!(announcements[3].text, "纯文本");
 }
 
 #[test]
@@ -348,18 +340,4 @@ fn text_decoding_unescapes_one_layer_and_keeps_unknown_entities() {
         "no semicolon &amp"
     );
     assert_eq!(decode_announcement_text("&#65;&#x42;&#39;"), "AB'");
-}
-
-#[test]
-fn text_face_is_only_used_when_plain_text_is_absent() {
-    let announcements = parse_announcement_list(&json!({
-        "ec": 0,
-        "feeds": [
-            { "fid": "1", "msg": { "text": "纯文本", "text_face": "带表情" } },
-            { "fid": "2", "msg": { "text": "", "text_face": "只有 text_face" } }
-        ]
-    }))
-    .expect("应解析成功");
-    assert_eq!(announcements[0].text, "纯文本");
-    assert_eq!(announcements[1].text, "只有 text_face");
 }

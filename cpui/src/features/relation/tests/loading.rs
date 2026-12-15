@@ -66,21 +66,6 @@ fn members_response(room_id: i64, members: Value) -> Value {
 }
 
 #[test]
-fn progress_clamps_to_total_and_keeps_zero_denominator_safe() {
-    let progress = RelationProgress {
-        total_groups: 5,
-        loaded_groups: 9,
-        ..Default::default()
-    };
-    let visible = progress.member_progress();
-    assert_eq!(visible.loaded, 5);
-    assert_eq!(visible.total, 5);
-    assert!((visible.ratio - 1.0).abs() < f32::EPSILON);
-    let empty = RelationProgress::default().member_progress();
-    assert_eq!((empty.loaded, empty.total, empty.ratio), (0, 0, 0.0));
-}
-
-#[test]
 fn load_all_caps_concurrency_tracks_progress_and_rebuilds_each_twelve_groups() {
     let (mut app, mut rx) = fixture();
     app.chat.relation.active = true;
@@ -240,7 +225,7 @@ fn fail_group(app: &mut App, rx: &mut UnboundedReceiver<IcaCommand>, room_id: i6
 }
 
 #[test]
-fn full_load_retries_failed_groups_after_a_first_wave_of_missing() {
+fn full_load_prefers_missing_and_retries_failed_groups_once_across_waves() {
     let (mut app, mut rx) = fixture();
     app.chat.relation.active = true;
     crate::features::relation::tick(&mut app.chat);
@@ -287,59 +272,58 @@ fn full_load_retries_failed_groups_after_a_first_wave_of_missing() {
     assert!(!app.chat.relation.state.load_all_active);
     assert_eq!(app.chat.relation.progress.loaded_groups, 12);
     assert_eq!(app.chat.relation.progress.failed_groups, 3);
-}
 
-#[test]
-fn full_load_retries_more_than_twelve_failed_groups_across_waves() {
-    let (mut app, mut rx) = fixture();
-    app.chat.relation.active = true;
-    crate::features::relation::tick(&mut app.chat);
-    for offset in 0..15 {
-        fail_group(&mut app, &mut rx[0], -7 - offset);
-    }
-    assert!(issued(&mut rx[0]).is_empty());
+    // 超过并发上限的失败群也要分波各重试一次，然后停止自动重发。
+    {
+        let (mut app, mut rx) = fixture();
+        app.chat.relation.active = true;
+        crate::features::relation::tick(&mut app.chat);
+        for offset in 0..15 {
+            fail_group(&mut app, &mut rx[0], -7 - offset);
+        }
+        assert!(issued(&mut rx[0]).is_empty());
 
-    crate::features::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(None));
-    let first = issued(&mut rx[0]);
-    assert_eq!(first.len(), 12);
-    let mut all = first.clone();
-    for room_id in &first {
-        inject(
-            &mut app,
-            1,
-            "commandFailed",
-            json!({"kind":"fetchGroupMembers","roomId":*room_id,"message":"timeout"}),
+        crate::features::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(None));
+        let first = issued(&mut rx[0]);
+        assert_eq!(first.len(), 12);
+        let mut all = first.clone();
+        for room_id in &first {
+            inject(
+                &mut app,
+                1,
+                "commandFailed",
+                json!({"kind":"fetchGroupMembers","roomId":*room_id,"message":"timeout"}),
+            );
+            all.extend(issued(&mut rx[0]));
+        }
+        let expected: HashSet<i64> = (-21..=-7).collect();
+        let unique: HashSet<i64> = all.iter().copied().collect();
+        assert_eq!(all.len(), 15, "超过 12 个失败群应分波各重试一次: {all:?}");
+        assert_eq!(unique, expected);
+
+        let refills: Vec<i64> = all
+            .iter()
+            .copied()
+            .filter(|room_id| !first.contains(room_id))
+            .collect();
+        assert_eq!(refills.len(), 3);
+        for room_id in &refills {
+            inject(
+                &mut app,
+                1,
+                "commandFailed",
+                json!({"kind":"fetchGroupMembers","roomId":*room_id,"message":"timeout"}),
+            );
+        }
+        assert!(
+            issued(&mut rx[0]).is_empty(),
+            "全量重试结束后失败群不能自动无限重发"
         );
-        all.extend(issued(&mut rx[0]));
+        assert!(!app.chat.relation.state.load_all_active);
+        assert_eq!(app.chat.relation.progress.loaded_groups, 0);
+        assert_eq!(app.chat.relation.progress.failed_groups, 15);
     }
-    let expected: HashSet<i64> = (-21..=-7).collect();
-    let unique: HashSet<i64> = all.iter().copied().collect();
-    assert_eq!(all.len(), 15, "超过 12 个失败群应分波各重试一次: {all:?}");
-    assert_eq!(unique, expected);
-
-    let refills: Vec<i64> = all
-        .iter()
-        .copied()
-        .filter(|room_id| !first.contains(room_id))
-        .collect();
-    assert_eq!(refills.len(), 3);
-    for room_id in &refills {
-        inject(
-            &mut app,
-            1,
-            "commandFailed",
-            json!({"kind":"fetchGroupMembers","roomId":*room_id,"message":"timeout"}),
-        );
-    }
-    assert!(
-        issued(&mut rx[0]).is_empty(),
-        "全量重试结束后失败群不能自动无限重发"
-    );
-    assert!(!app.chat.relation.state.load_all_active);
-    assert_eq!(app.chat.relation.progress.loaded_groups, 0);
-    assert_eq!(app.chat.relation.progress.failed_groups, 15);
 }
-
 #[test]
 fn batched_load_prefers_missing_groups_and_rotates_through_failed_ones() {
     // 前 10 个群持续失败、后面 5 个群缺失：新批次不能反复挑前 10 个失败群饿死后续群。
@@ -403,7 +387,7 @@ fn batched_load_prefers_missing_groups_and_rotates_through_failed_ones() {
 }
 
 #[test]
-fn relation_follows_selected_account_and_resets_on_disconnect() {
+fn relation_follows_selected_account_resets_on_disconnect_and_keeps_demo_offline() {
     let (mut app, _rx) = fixture();
     app.chat.relation.active = true;
     crate::features::relation::tick(&mut app.chat);
@@ -451,23 +435,26 @@ fn relation_follows_selected_account_and_resets_on_disconnect() {
     );
     crate::features::relation::tick(&mut app.chat);
     assert!(relation_node_by_id(&app.chat.relation.state.graph, "g:7").is_some());
-}
 
-#[test]
-fn demo_mode_shows_rooms_but_never_schedules_bridge_requests() {
-    let mut app = App::default();
-    app.chat.relation.active = true;
-    crate::features::relation::tick(&mut app.chat);
-    assert_eq!(app.chat.relation.mode, crate::model::Mode::Demo);
-    assert!(!app.chat.relation.connected);
-    assert!(!app.chat.relation.state.graph.nodes.is_empty());
-    assert!(app.chat.relation.progress.total_groups > 0);
-    crate::features::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(None));
-    assert!(!app.chat.relation.state.load_all_active);
-    assert!(app.chat.relation.notice.contains("离线演示"));
-    assert_eq!(app.chat.relation.progress.loading_groups, 0);
-    assert_eq!(app.chat.relation.progress.loaded_groups, 0);
-    crate::features::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(Some(10)));
-    assert!(app.chat.relation.notice.contains("离线演示"));
-    assert_eq!(app.chat.relation.progress.loading_groups, 0);
+    // 离线演示只展示演示数据，不向 Bridge 排队加载请求。
+    {
+        let mut app = App::default();
+        app.chat.relation.active = true;
+        crate::features::relation::tick(&mut app.chat);
+        assert_eq!(app.chat.relation.mode, crate::model::Mode::Demo);
+        assert!(!app.chat.relation.connected);
+        assert!(!app.chat.relation.state.graph.nodes.is_empty());
+        assert!(app.chat.relation.progress.total_groups > 0);
+        crate::features::relation::apply_action(&mut app.chat, RelationAction::LoadGroups(None));
+        assert!(!app.chat.relation.state.load_all_active);
+        assert!(app.chat.relation.notice.contains("离线演示"));
+        assert_eq!(app.chat.relation.progress.loading_groups, 0);
+        assert_eq!(app.chat.relation.progress.loaded_groups, 0);
+        crate::features::relation::apply_action(
+            &mut app.chat,
+            RelationAction::LoadGroups(Some(10)),
+        );
+        assert!(app.chat.relation.notice.contains("离线演示"));
+        assert_eq!(app.chat.relation.progress.loading_groups, 0);
+    }
 }

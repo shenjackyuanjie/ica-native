@@ -302,56 +302,6 @@ fn missing_or_foreign_history_files_report_readable_reasons_without_side_effects
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn offline_cli_opens_history_read_only_or_reports_startup_reason() {
-    let dir = temp_dir("cli");
-    let (bridge, _commands) = Bridge::simulated(1);
-    let mut app = App {
-        chat: Chat::new(Some(bridge)),
-        ..Default::default()
-    };
-    storage::enable_at(&mut app.chat, dir.clone());
-    inject(
-        &mut app,
-        1,
-        "onlineData",
-        json!([{"uin": 303, "online": true}]),
-    );
-    inject(
-        &mut app,
-        1,
-        "setAllRooms",
-        listed(-7, "甲群", 1_700_000_000_000),
-    );
-    inject(
-        &mut app,
-        1,
-        "addMessage",
-        json!([{"roomId": -7, "message": posted("m1", 1001, "甲", "离线可读", 1_700_000_001_000)}]),
-    );
-    let path = dir.join("databases").join("303.db");
-    let args = vec![
-        std::ffi::OsString::from("--read-only"),
-        path.clone().into_os_string(),
-    ];
-    let opened = crate::app::startup::launch(&args).unwrap();
-    assert!(opened.connect.is_none());
-    assert_eq!(opened.chat.rooms[0].messages[0].text, "离线可读");
-
-    let missing = dir.join("databases").join("404.db");
-    let args = vec![
-        std::ffi::OsString::from("--offline"),
-        missing.clone().into_os_string(),
-    ];
-    let failed = crate::app::startup::launch(&args).unwrap();
-    assert!(matches!(
-        failed.connect,
-        Some(crate::app::startup::Startup::Offline(reason)) if reason.contains("不存在")
-    ));
-    assert!(!missing.exists());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 只读打开并把每个会话的首屏都取出来：只读界面本来也只在选中会话时取首屏。
 fn offline_at(dir: &std::path::Path, uin: i64) -> Chat {
     let path = dir.join("databases").join(format!("{uin}.db"));

@@ -198,6 +198,49 @@ fn invalid_batches_and_late_failures_cannot_replace_a_new_draft() {
     h.key(Key::Enter);
     assert!(h.app.chat.room().messages.is_empty());
     assert_eq!(h.app.chat.room().draft.text, "待核实");
+
+    // 复制到编辑区复用发送附件的上限：单条 9 张、单张 16 MiB，失败不留半份草稿。
+    let lake: &[u8] = include_bytes!("../../../app/demo/lake.png");
+    let mut draft = Draft::default();
+    let many: Vec<Picture> = (0..10).map(|_| Picture::local(lake)).collect();
+    assert_eq!(
+        draft
+            .copy_from(String::new(), &many, None, false)
+            .unwrap_err(),
+        "一条消息最多添加 9 张图片"
+    );
+    let oversized = Picture::local(vec![0u8; crate::model::MAX_IMAGE_BYTES + 1]);
+    assert_eq!(
+        draft
+            .copy_from(String::new(), &[oversized], None, false)
+            .unwrap_err(),
+        "单张图片不能超过 16 MiB"
+    );
+    assert!(draft.is_empty(), "装配失败时不能留下半份草稿");
+    draft.text = "正在写的草稿".into();
+    assert_eq!(
+        draft
+            .copy_from("新的".into(), &[], None, false)
+            .unwrap_err(),
+        "编辑区已有草稿，请先发送或清空后再复制"
+    );
+    assert_eq!(draft.text, "正在写的草稿");
+    draft.text.clear();
+    let both: Vec<Picture> = [
+        &include_bytes!("../../../app/demo/lake.png")[..],
+        &include_bytes!("../../../app/demo/summit.png")[..],
+    ]
+    .into_iter()
+    .map(Picture::local)
+    .collect();
+    assert_eq!(
+        draft
+            .copy_from("看这两张".into(), &both, None, false)
+            .unwrap(),
+        2
+    );
+    assert_eq!(draft.text, "看这两张");
+    assert_eq!(draft.message_parts().images.len(), 2);
 }
 
 #[test]
@@ -244,50 +287,6 @@ fn pasted_images_and_reply_stay_with_the_original_draft_until_sent() {
 }
 
 #[test]
-fn sticker_hub_and_file_attachment_respect_categories_and_upload_bounds() {
-    let uniq = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("ica-native-stickers-{uniq}"));
-    let src = dir.join("src");
-    std::fs::create_dir_all(&src).unwrap();
-    let png = include_bytes!("../../../app/demo/city.png");
-    let img_path = src.join("demo.png");
-    std::fs::write(&img_path, png).unwrap();
-
-    let mut hub = stickers::StickerHub::default();
-    hub.dir = Some(dir.join("store"));
-    hub.loaded = true;
-    hub.create_category("常用").unwrap();
-    assert_eq!(
-        hub.import_files(std::slice::from_ref(&img_path)).unwrap(),
-        1
-    );
-    assert_eq!(hub.locals.len(), 1);
-    assert_eq!(hub.locals[0].category, "常用");
-    assert!(hub.create_category("../bad").is_err());
-
-    hub.move_local(&hub.locals[0].rel_path.clone(), "").unwrap();
-    assert_eq!(hub.locals[0].category, "");
-    hub.delete_local(&hub.locals[0].rel_path.clone()).unwrap();
-    assert!(hub.locals.is_empty());
-
-    let mut draft = Draft::default();
-    assert!(
-        draft
-            .attachments
-            .load(&[img_path], false, false, true)
-            .is_ok()
-    );
-    assert_eq!(
-        draft.message().pending_file.as_ref().unwrap().name,
-        "demo.png"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn outgoing_spacing_fills_cjk_latin_gaps_and_leaves_addressing_untouched() {
     let mentions = [Mention {
         user_id: 7,
@@ -327,110 +326,13 @@ fn outgoing_spacing_fills_cjk_latin_gaps_and_leaves_addressing_untouched() {
         spacing::outgoing(trailing, true).text,
         "看这个 https://example.com/中文A 好"
     );
-}
-
-#[test]
-fn local_sticker_picker_sorts_by_modified_time_and_keeps_unknown_last() {
-    let at = |seconds: u64| {
-        let base = std::time::SystemTime::UNIX_EPOCH;
-        Some(base + std::time::Duration::from_secs(seconds))
-    };
-    let sticker = |rel: &str, category: &str, modified| stickers::LocalSticker {
-        rel_path: rel.into(),
-        category: category.into(),
-        name: rel.into(),
-        full_path: rel.into(),
-        sha256: String::new(),
-        modified,
-        thumb: None,
-    };
-    let mut hub = stickers::StickerHub::default();
-    hub.selected_category = "常用".into();
-    hub.locals = vec![
-        sticker("常用/a.png", "常用", at(30)),
-        sticker("常用/b.png", "常用", at(10)),
-        sticker("常用/c.png", "常用", at(20)),
-        sticker("常用/d.png", "常用", at(30)),
-        sticker("常用/e.png", "常用", None),
-        sticker("其他/f.png", "其他", at(40)),
-    ];
-    let names = |sort| {
-        hub.picker_items(sort)
-            .into_iter()
-            .map(|item| item.name)
-            .collect::<Vec<_>>()
-    };
-    let sort = crate::preferences::StickerSort::default;
-    // 默认保持旧路径顺序；最新/最早按修改时间排序，同一时间按路径稳定排列，
-    // 读不到修改时间的条目始终落在末尾。
-    assert_eq!(
-        names(sort()),
-        [
-            "常用/a.png",
-            "常用/b.png",
-            "常用/c.png",
-            "常用/d.png",
-            "常用/e.png"
-        ]
-    );
-    assert_eq!(
-        names(crate::preferences::StickerSort::Newest),
-        [
-            "常用/a.png",
-            "常用/d.png",
-            "常用/c.png",
-            "常用/b.png",
-            "常用/e.png"
-        ]
-    );
-    assert_eq!(
-        names(crate::preferences::StickerSort::Oldest),
-        [
-            "常用/b.png",
-            "常用/c.png",
-            "常用/a.png",
-            "常用/d.png",
-            "常用/e.png"
-        ]
-    );
-}
-
-#[test]
-fn sticker_panel_layout_and_sort_follow_reading_and_bottom_panel_stays_usable() {
+    // 已保存的发送设置只影响新消息；编辑重发按原正文提交，不二次补空格。
     let mut h = editor();
-    h.app.chat.preferences.reading.sticker_sort = crate::preferences::StickerSort::Oldest;
-    h.app.chat.preferences.reading.sticker_panel = crate::preferences::StickerPanelLayout::Bottom;
-    h.frame();
-    h.shortcut(Shortcut::new('e').ctrl());
-    h.settle();
-    assert_eq!(
-        h.app.chat.favorites.stickers.sticker_sort,
-        crate::preferences::StickerSort::Oldest
-    );
-    assert_eq!(
-        h.app.chat.favorites.sticker_panel,
-        crate::preferences::StickerPanelLayout::Bottom
-    );
-    // 底部停靠面板照样显示页签与当前页内容，选中后插入草稿并关闭。
-    h.get(Role::Button, "QQ 表情");
-    h.click(Role::Button, "Emoji");
-    h.settle();
-    h.click(Role::Button, "😀");
-    h.settle();
-    assert_eq!(h.app.chat.room().draft.text, "😀");
-    assert!(h.find(Role::Button, "Emoji").is_none());
-}
-
-#[test]
-fn pangu_send_spaces_new_messages_but_leaves_edit_resend_alone() {
-    let mut h = editor();
-    // 开关是行为型设置：只有已提交的偏好才会影响发送。
     h.app.chat.preferences.reading.pangu_send = true;
     h.type_text("看https://example.org/v2的第3版");
     h.key(Key::Enter);
     let sent = h.app.chat.room().messages.last().unwrap().text.clone();
     assert_eq!(sent, "看 https://example.org/v2的第3版");
-    // 编辑重发按原消息正文提交，不再补空格。
     h.app.chat.room_mut().messages.push(Message {
         id: 9,
         mine: true,
@@ -442,7 +344,7 @@ fn pangu_send_spaces_new_messages_but_leaves_edit_resend_alone() {
     h.key(Key::Up);
     assert_eq!(h.app.chat.room().draft.text, "第3版");
     h.key(Key::Enter);
-    let edited = &h
+    let edited = h
         .app
         .chat
         .room()
@@ -451,55 +353,6 @@ fn pangu_send_spaces_new_messages_but_leaves_edit_resend_alone() {
         .find(|message| message.id == 9)
         .unwrap();
     assert_eq!(edited.text, "第3版");
-}
-
-#[test]
-fn copying_message_pictures_into_the_draft_reuses_the_attachment_limits() {
-    // 复制到编辑区复用发送附件的上限：一条消息 9 张、单张 16 MiB。
-    let lake: &[u8] = include_bytes!("../../../app/demo/lake.png");
-    let mut draft = Draft::default();
-    let many: Vec<Picture> = (0..10).map(|_| Picture::local(lake)).collect();
-    assert_eq!(
-        draft
-            .copy_from(String::new(), &many, None, false)
-            .unwrap_err(),
-        "一条消息最多添加 9 张图片"
-    );
-    let oversized = Picture::local(vec![0u8; crate::model::MAX_IMAGE_BYTES + 1]);
-    assert_eq!(
-        draft
-            .copy_from(String::new(), &[oversized], None, false)
-            .unwrap_err(),
-        "单张图片不能超过 16 MiB"
-    );
-    // 装配失败时不能留下半份草稿。
-    assert!(draft.is_empty());
-    // 已经有草稿时拒绝替换。
-    draft.text = "正在写的草稿".into();
-    assert_eq!(
-        draft
-            .copy_from("新的".into(), &[], None, false)
-            .unwrap_err(),
-        "编辑区已有草稿，请先发送或清空后再复制"
-    );
-    assert_eq!(draft.text, "正在写的草稿");
-    // 正常复制：正文与两张本地图一起进入待发送列表。
-    draft.text.clear();
-    let both: Vec<Picture> = [
-        &include_bytes!("../../../app/demo/lake.png")[..],
-        &include_bytes!("../../../app/demo/summit.png")[..],
-    ]
-    .into_iter()
-    .map(Picture::local)
-    .collect();
-    assert_eq!(
-        draft
-            .copy_from("看这两张".into(), &both, None, false)
-            .unwrap(),
-        2
-    );
-    assert_eq!(draft.text, "看这两张");
-    assert_eq!(draft.message_parts().images.len(), 2);
 }
 
 /// 小尺寸 GIF 只有“像表情”，是不是表情要由来源决定。

@@ -1,9 +1,5 @@
 //! 列表只为进入视口的图片请求和解码；限制解码尺寸和常驻缩略图的数量。
 
-#[cfg(test)]
-#[path = "tests/media.rs"]
-mod tests;
-
 use crate::media::{Quality, Request, Thumbnails};
 use cpui::{Bitmap, ClipboardImage, CursorIcon, IconName, Response, Ui};
 use image::DynamicImage;

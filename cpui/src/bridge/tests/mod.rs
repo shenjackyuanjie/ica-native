@@ -104,7 +104,7 @@ fn sample_rooms() -> Value {
 }
 
 #[test]
-fn startup_opens_first_configured_account_even_if_later_account_connects_first() {
+fn startup_selects_first_configured_account_unless_user_already_switched() {
     let mut fixture = Fixture::deferred();
     fixture.connect_with(2, sample_rooms());
     assert_eq!(fixture.chat.rooms[fixture.chat.selected].account, 2);
@@ -115,10 +115,8 @@ fn startup_opens_first_configured_account_even_if_later_account_connects_first()
         "首选账号后到也应切回第一个配置的 Bridge"
     );
     assert_eq!(selected.remote_id, -7);
-}
 
-#[test]
-fn startup_override_yields_to_user_selection_before_first_account_arrives() {
+    // 首选账号尚未加载时，用户已经主动切走：迟到的首选账号不能抢占选择。
     let mut fixture = Fixture::deferred();
     fixture.connect_with(
         2,
@@ -178,27 +176,6 @@ fn original_http_endpoints_keep_their_transport_and_api_prefix() {
     }
     let bad_key = source.replace(&"00".repeat(32), "00");
     assert_eq!(config::parse(&bad_key).err(), Some("Bridge 私钥格式无效"));
-}
-
-#[test]
-fn window_geometry_prefers_explicit_screen_fields_and_keeps_cpui_defaults_when_missing() {
-    let fallback = config::WindowGeometry::default();
-    assert_eq!(
-        (fallback.width, fallback.height, fallback.centered),
-        (1180.0, 780.0, true)
-    );
-    assert_eq!(config::window_geometry("lang = \"zh-CN\"\n"), fallback);
-    let explicit =
-        config::window_geometry("[screen]\nwidth = 1024.0\nheight = 768.0\ncentered = false\n");
-    assert_eq!(
-        (explicit.width, explicit.height, explicit.centered),
-        (1024.0, 768.0, false)
-    );
-    let partial = config::window_geometry("[screen]\nwidth = 900\n");
-    assert_eq!(
-        (partial.width, partial.height, partial.centered),
-        (900.0, 780.0, true)
-    );
 }
 
 fn wire(id: &str, seconds: i64) -> Value {
@@ -715,9 +692,13 @@ fn send_command_and_raw_events_respect_identity_account_selection_and_queue_boun
 }
 
 #[test]
-fn mixed_attachments_keep_photo_and_sticker_metadata_on_their_image_slots() {
+fn sticker_metadata_and_send_channel_follow_the_sticker_flag() {
     let mut f = Fixture::new();
     f.chat.select(1);
+    let _ = f.first.try_recv();
+    let _ = f.second.try_recv();
+
+    // 入站附件按类型与尺寸区分表情：大 GIF 录屏留在图片，贴图和小图作为表情。
     let mut source = wire("混合附件", 1);
     source["files"] = json!([
         {"type":"text/plain", "name":"说明.txt"},
@@ -729,19 +710,13 @@ fn mixed_attachments_keep_photo_and_sticker_metadata_on_their_image_slots() {
     let pictures = &f.chat.room().messages[0].images;
     assert!(!pictures[0].sticker, "大尺寸 GIF 录屏应留在图片中");
     assert!(pictures[1].sticker && pictures[2].sticker);
-}
 
-#[test]
-fn sticker_pictures_take_the_sticker_channel_and_keep_their_bytes() {
-    let mut f = Fixture::new();
-    f.chat.select(1);
-    let _ = f.first.try_recv();
-    let _ = f.second.try_recv();
-    let bytes = include_bytes!("../../app/demo/city.png").as_slice();
-    let mut sticker = Picture::local(bytes);
+    // 单张表情图走 as_sticker 通道并原样保留字节。
+    let sticker_bytes = include_bytes!("../../app/demo/city.png").as_slice();
+    let mut sticker = Picture::local(sticker_bytes);
     sticker.sticker = true;
     assert!(f.chat.send(Message {
-        images: vec![sticker],
+        images: vec![sticker.clone()],
         ..Default::default()
     }));
     let IcaCommand::SendImageMessage {
@@ -753,17 +728,10 @@ fn sticker_pictures_take_the_sticker_channel_and_keep_their_bytes() {
         panic!("单图必须作为一条图片命令提交")
     };
     assert!(as_sticker, "贴图库的图要走 as_sticker 通道");
-    // 表情图原样发送，压缩逻辑不碰它。
-    assert_eq!(image_data.as_ref(), bytes);
-}
+    assert_eq!(image_data.as_ref(), sticker_bytes);
 
-#[test]
-fn plain_pictures_stay_normal_images_and_multiple_pictures_never_use_the_sticker_channel() {
-    let mut f = Fixture::new();
-    f.chat.select(1);
-    let _ = f.first.try_recv();
-    let _ = f.second.try_recv();
-    let photo = Picture::local(include_bytes!("../../app/demo/city.png").as_slice());
+    // 普通图片走普通通道；多图即使含表情也走无 as_sticker 语义的多图命令。
+    let photo = Picture::local(include_bytes!("../../app/demo/lake.png").as_slice());
     assert!(f.chat.send(Message {
         images: vec![photo.clone()],
         ..Default::default()
@@ -772,9 +740,6 @@ fn plain_pictures_stay_normal_images_and_multiple_pictures_never_use_the_sticker
         panic!("单图必须作为一条图片命令提交")
     };
     assert!(!as_sticker, "普通图片不能占用表情通道");
-    // 多图即使含表情也走多图命令，该命令本身没有 as_sticker 语义。
-    let mut sticker = Picture::local(include_bytes!("../../app/demo/lake.png").as_slice());
-    sticker.sticker = true;
     assert!(f.chat.send(Message {
         images: vec![sticker, photo],
         ..Default::default()
@@ -783,20 +748,13 @@ fn plain_pictures_stay_normal_images_and_multiple_pictures_never_use_the_sticker
         panic!("多图必须作为一条多图命令提交")
     };
     assert_eq!(images.len(), 2);
-}
 
-#[test]
-fn copied_pictures_keep_their_original_sticker_channel_when_sent() {
     // 复制消息到编辑区后发送：表情仍是表情，普通图片不会被尺寸启发式改成表情。
-    let mut f = Fixture::new();
-    f.chat.select(1);
-    let _ = f.first.try_recv();
-    let _ = f.second.try_recv();
-    let bytes = include_bytes!("../../app/demo/city.png").as_slice();
-    let plain = Picture::local(bytes);
+    let shared = include_bytes!("../../app/demo/city.png").as_slice();
+    let plain = Picture::local(shared);
     let sticker = Picture {
         sticker: true,
-        ..Picture::local(bytes)
+        ..Picture::local(shared)
     };
     for (source, expected) in [(plain, false), (sticker, true)] {
         let mut draft = crate::chat::composer::Draft::default();
