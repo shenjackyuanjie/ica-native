@@ -9,7 +9,6 @@ use crate::{
     chat::lookup,
     chat::message_ops,
     directory,
-    ica::IcaCommand,
     media::transfers,
     media::voice,
     model::{Chat, Message},
@@ -347,30 +346,7 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         }
         Action::Profile(user) => directory::profile(ui, chat, index, user),
         Action::RevealRecall => {
-            let msg = chat.rooms[index].messages[row].clone();
-            if chat.is_live() {
-                if msg.remote_id.is_empty() {
-                    ui.toast("该消息缺少远端 ID，无法显示").warning();
-                    return;
-                }
-                let room_id = chat.rooms[index].remote_id;
-                let account_uid = chat.account_uid(chat.rooms[index].account);
-                if !chat.send_command(
-                    account_uid,
-                    IcaCommand::RevealMessage {
-                        room_id,
-                        message_id: msg.remote_id.clone(),
-                    },
-                ) {
-                    ui.toast("显示请求发送失败").warning();
-                    return;
-                }
-            }
-            if let Some(message) = chat.rooms[index].messages.get_mut(row)
-                && message.show_recalled()
-            {
-                chat.rooms[index].lookup.invalidate();
-            }
+            message_ops::reveal_recalled(ui, chat, index, row);
         }
         Action::LoadExternal(slot) => {
             let available = chat.rooms[index]
@@ -534,11 +510,16 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         }
         Action::Renew => {
             if chat.bridge.is_some() && !msg.remote_id.is_empty() {
+                let Some(message) = msg.wire.as_deref().cloned() else {
+                    ui.toast("该消息缺少完整的协议数据，无法重新获取").warning();
+                    return;
+                };
                 let remote_id = msg.remote_id.clone();
                 if chat
                     .dispatch(index, |room_id| crate::ica::IcaCommand::RenewMessage {
                         room_id,
                         message_id: remote_id,
+                        message,
                     })
                     .is_ok()
                 {

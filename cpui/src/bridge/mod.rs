@@ -12,6 +12,7 @@ mod transport;
 
 use self::gateway::Gateway;
 use crate::chat::groups::Groups;
+use crate::ica::types::message::RecallInfo;
 use crate::ica::{BridgeEvent, BridgeHandle, IcaCommand};
 use crate::media::{Loader, Quality, Request};
 #[cfg(test)]
@@ -344,6 +345,49 @@ impl Bridge {
         self.sessions
             .get(&account)
             .map_or(0, |session| session.generation)
+    }
+
+    /// 本地乐观隐藏：先登记遮蔽墓碑再应用到已加载房间，后续历史/回推也不能复活原文。
+    pub fn hide_local_redaction(
+        &mut self,
+        account: usize,
+        remote_room: i64,
+        id: &str,
+        room: &mut Room,
+    ) -> bool {
+        let Some(session) = self.sessions.get_mut(&account) else {
+            return false;
+        };
+        session
+            .redactions
+            .remember_recall(Some(remote_room), id, "消息已隐藏", None);
+        session.redactions.apply(remote_room, room);
+        true
+    }
+
+    pub fn forget_local_redaction(&mut self, account: usize, remote_room: i64, id: &str) -> bool {
+        let Some(session) = self.sessions.get_mut(&account) else {
+            return false;
+        };
+        session.redactions.forget(remote_room, id);
+        true
+    }
+
+    pub fn remember_local_redaction(
+        &mut self,
+        account: usize,
+        remote_room: i64,
+        id: &str,
+        reason: &'static str,
+        recall: Option<RecallInfo>,
+    ) -> bool {
+        let Some(session) = self.sessions.get_mut(&account) else {
+            return false;
+        };
+        session
+            .redactions
+            .remember_recall(Some(remote_room), id, reason, recall);
+        true
     }
 
     /// Noticer 当前运行状态；用于界面状态行与测试观察。

@@ -17,7 +17,7 @@ pub use interact::{open_reaction, send_dice, send_poke, send_rps, send_shake, to
 pub use menu::show;
 pub use recall::{
     execute_delete_ids, plus_one, recall_one, request_delete_one, request_recall_one,
-    schedule_recall, set_hidden,
+    reveal_recalled, schedule_recall, set_hidden,
 };
 pub use share::{open_forward, open_raw_card, open_source};
 

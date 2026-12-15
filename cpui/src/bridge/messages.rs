@@ -19,6 +19,7 @@ use chrono::{Local, TimeZone};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 #[derive(Clone)]
 struct Redaction {
@@ -172,7 +173,7 @@ fn message_preview(message: &Message) -> String {
     }
 }
 
-fn has_payload(message: &Message) -> bool {
+pub fn has_payload(message: &Message) -> bool {
     message.recall_text.is_some()
         || !message.images.is_empty()
         || !message.downloads.is_empty()
@@ -184,6 +185,35 @@ fn has_payload(message: &Message) -> bool {
             && message.text != "消息已撤回"
             && message.text != "消息已隐藏"
             && message.text != "闪照不支持查看")
+}
+
+/// 本地隐藏/恢复后同步会话列表摘要，保持隐藏消息的摘要遮挡。
+pub fn sync_subtitle(room: &mut Room) {
+    update_subtitle(room);
+}
+
+/// 受保护隐藏时正文已被清空；显式恢复后用定点拉回的原协议消息重建本地内容。
+pub fn restore_from_wire(
+    room: &mut Room,
+    mut wire: WireMessage,
+    mine: Option<i64>,
+    remote: i64,
+) -> bool {
+    wire.hide = false;
+    wire.reveal = true;
+    let Some(index) = room
+        .messages
+        .iter()
+        .position(|message| message.remote_id == wire.msg_id)
+    else {
+        return false;
+    };
+    let id = room.messages[index].id;
+    let restored = convert(wire, mine, id, remote, &Redactions::default());
+    room.messages[index] = restored;
+    prune_snapshot(room);
+    revised(room, index);
+    true
 }
 
 /// 摘要正文的宽松上限：只挡大段重复，给 <IcaAt qq=…>名字</IcaAt> 这类标记留足空间。
@@ -551,6 +581,7 @@ fn redact(message: &mut Message, placeholder: &str, recall: Option<RecallInfo>) 
     message.downloads.clear();
     message.forward = None;
     message.raw_msg = None;
+    message.wire = None;
     message.code = None;
     message.markdown = false;
     message.button_rows.clear();
@@ -672,6 +703,7 @@ fn convert(
         wire.content
     };
     let raw_msg = wire.raw_msg.as_deref().cloned();
+    let wire_payload = wire.wire.map(|raw| Arc::new(*raw));
     let code = (!wire.code.is_null()).then_some(wire.code);
     let mut msg = Message {
         id,
@@ -696,6 +728,7 @@ fn convert(
         text,
         forward,
         raw_msg,
+        wire: wire_payload,
         code,
         recalled: wire.deleted && !wire.reveal,
         recall_revealed: reveal_recall,

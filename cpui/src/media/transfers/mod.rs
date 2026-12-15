@@ -88,6 +88,10 @@ pub struct VideoPreview {
     pub remote_msg_id: String,
     pub file: MessageFile,
     pub opening: bool,
+    /// 在途的 getMsgNewURL 请求关联号；存在时界面显示刷新中并拒绝重复发送。
+    pub refresh_request: Option<u64>,
+    /// 发送刷新请求时的连接代际，用于旧桥无 requestId 回包的兜底校验。
+    pub refresh_generation: u64,
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -101,6 +105,8 @@ pub struct Transfers {
     open: bool,
     opening: bool,
     next_id: u64,
+    /// 远端刷新请求的递增关联号。
+    pub next_request: u64,
     pub jobs: Vec<TransferJob>,
     /// 每个 (账号, 目标) 一条队列，队首是已经派发、正在等回包的那一条。
     pub resolving: HashMap<(usize, ResolveTarget), Vec<PendingResolve>>,

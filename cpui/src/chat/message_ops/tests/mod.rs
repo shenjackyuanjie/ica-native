@@ -156,6 +156,9 @@ fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
             local: 1,
             action: Action::Reveal,
             edit: String::new(),
+            rollback: None,
+            needs_fetch: false,
+            fetching: false,
         },
     );
     assert!(h.app.chat.rooms[0].selection.revealing("m1"));

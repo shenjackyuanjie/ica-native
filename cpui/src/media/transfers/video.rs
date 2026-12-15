@@ -35,6 +35,8 @@ pub fn open_video(chat: &mut Chat, index: usize, msg_id: u64, file: MessageFile)
         remote_msg_id,
         file,
         opening: true,
+        refresh_request: None,
+        refresh_generation: 0,
     });
 }
 
@@ -92,9 +94,19 @@ pub fn show_video_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
                         ui.copy_text(&video.file.url);
                         ui.toast("已复制视频地址");
                     }
+                    let refreshing = video.refresh_request.is_some();
                     if chat.bridge.is_some()
                         && !video.remote_msg_id.is_empty()
-                        && ui.button("刷新地址").outline().small().clicked()
+                        && ui
+                            .button(if refreshing {
+                                "刷新中…"
+                            } else {
+                                "刷新地址"
+                            })
+                            .outline()
+                            .small()
+                            .disabled(refreshing)
+                            .clicked()
                     {
                         refresh_url = true;
                     }
@@ -121,24 +133,37 @@ pub fn show_video_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
         );
     }
     if refresh_url && let Some(idx) = room_idx {
-        let uid = chat.account_uid(video.account);
-        let _ = chat.send_command(
-            uid,
-            IcaCommand::RenewMessage {
-                room_id: video.remote_room,
-                message_id: video.remote_msg_id.clone(),
-            },
-        );
-        let _ = chat.send_command(
-            uid,
-            IcaCommand::SocketApiCall {
-                event: "getMsgNewURL".into(),
-                args: vec![json!(video.remote_msg_id)],
-                expect_ack: true,
-            },
-        );
-        let _ = idx;
-        ui.toast("已请求刷新视频地址");
+        let target_matches = chat.rooms.get(idx).is_some_and(|room| {
+            room.account == video.account
+                && room.id == video.room_id
+                && room.remote_id == video.remote_room
+        });
+        let generation = chat
+            .bridge
+            .as_ref()
+            .map_or(0, |bridge| bridge.generation(video.account));
+        let request_id = {
+            let seq = &mut chat.transfers.next_request;
+            *seq = seq.wrapping_add(1).max(1);
+            *seq
+        };
+        let message_id = video.remote_msg_id.clone();
+        let sent = target_matches
+            && chat
+                .dispatch(idx, move |_| IcaCommand::SocketApiCallTracked {
+                    event: "getMsgNewURL".into(),
+                    args: vec![json!(message_id)],
+                    expect_ack: true,
+                    request_id,
+                })
+                .is_ok();
+        if sent {
+            video.refresh_request = Some(request_id);
+            video.refresh_generation = generation;
+            ui.toast("已请求刷新视频地址");
+        } else {
+            ui.toast("刷新视频地址请求发送失败").warning();
+        }
     }
 
     if close || !ui.is_dialog_open(VIDEO_DIALOG) {

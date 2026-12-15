@@ -356,7 +356,8 @@ pub async fn handle_command(
         IcaCommand::RenewMessage {
             room_id,
             message_id,
-        } => message_commands::renew_message(ctx, room_id, message_id).await,
+            message,
+        } => message_commands::renew_message(ctx, room_id, message_id, message).await,
         IcaCommand::DeleteMessage(message) => message_commands::delete_message(ctx, message).await,
         IcaCommand::AddChatGroup {
             name,

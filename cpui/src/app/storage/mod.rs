@@ -107,6 +107,16 @@ pub fn on_removed(chat: &mut Chat, uin: i64, ids: &[String]) {
     sync::on_removed(chat, uin, ids);
 }
 
+/// 本地隐藏/恢复/撤回标记同步到镜像库；失败写入状态栏，不回滚 Bridge 操作。
+pub fn mark_local(chat: &mut Chat, account: usize, id: &str, event: &str) {
+    let Some(uin) = chat.account_uid(account) else {
+        return;
+    };
+    if let Err(error) = sync::on_local_mark(chat, uin, id, event) {
+        chat.status = format!("本地历史同步失败：{error}");
+    }
+}
+
 /// 每帧在事件分发后同步房间与分组快照。
 pub fn sync(chat: &mut Chat) {
     sync::sync(chat);
