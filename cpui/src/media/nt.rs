@@ -24,6 +24,7 @@ pub struct Remote(Arc<Source>);
 struct Source {
     url: Url,
     nt: Option<NtIdentity>,
+    pinned: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -44,6 +45,28 @@ impl Stamp {
     pub fn expired(&self) -> bool {
         self.0.strong_count() == 0
     }
+}
+
+// QQ 商城表情的固定资源：只接受官方 gxh 主机下严格的前缀/摘要/raw 尺寸路径，无查询串。
+fn market_face(raw: &str) -> Option<Url> {
+    let path = raw.strip_prefix("https://gxh.vip.qq.com/club/item/parcel/item/")?;
+    let (prefix, rest) = path.split_once('/')?;
+    let (digest, file) = rest.split_once('/')?;
+    let (size, ext) = file.strip_prefix("raw")?.split_once('.')?;
+    if prefix.len() != 2
+        || digest.len() != 32
+        || !prefix.bytes().all(|b| b.is_ascii_hexdigit())
+        || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+        || !prefix.eq_ignore_ascii_case(&digest[..2])
+        || !(1..=4).contains(&size.len())
+        || !size.bytes().all(|b| b.is_ascii_digit())
+        || size.parse::<u32>().ok().is_none_or(|n| n == 0 || n > 4096)
+        || !matches!(ext.to_ascii_lowercase().as_str(), "gif" | "png" | "webp")
+    {
+        return None;
+    }
+    let url = Url::parse(raw).ok()?;
+    (url.query().is_none()).then_some(url)
 }
 
 // 兼容 Bridge 的全零模板和群图的数字段。原版 qqImageUrl 仅识别这三种末尾规格。
@@ -122,6 +145,14 @@ impl Remote {
             return Some(Self(Arc::new(Source {
                 url: Url::parse(raw).ok()?,
                 nt: None,
+                pinned: false,
+            })));
+        }
+        if let Some(url) = market_face(raw) {
+            return Some(Self(Arc::new(Source {
+                url,
+                nt: None,
+                pinned: true,
             })));
         }
         let (origin, query) = raw.split_once("/download?")?;
@@ -166,6 +197,7 @@ impl Remote {
         Some(Self(Arc::new(Source {
             url,
             nt: Some(NtIdentity { file, app }),
+            pinned: false,
         })))
     }
 
@@ -175,6 +207,9 @@ impl Remote {
 
     // 仅在已验证的 URL 上切换规格，签名及其他参数逐字保留，不经过表单重编码。
     fn url(&self, quality: Quality) -> Url {
+        if self.0.pinned {
+            return self.0.url.clone();
+        }
         let spec = match quality {
             Quality::Preview => "720",
             Quality::Original => "0",
@@ -255,6 +290,13 @@ impl Remote {
         Fut: Future<Output = Result<Option<Vec<u8>>, &'static str>>,
     {
         // 只在服务明确没有预览时回落；超限、重定向或传输失败直接返回。
+        // QQ 商城表情是固定的原始地址，不套用预览/原图规格，也不能刷新成其他资源。
+        if self.0.pinned {
+            return fetch(self.0.url.clone())
+                .await?
+                .map(|bytes| (bytes, Quality::Original))
+                .ok_or("图片不可用");
+        }
         if quality == Quality::Preview
             && let Some(bytes) = fetch(self.url(Quality::Preview)).await?
         {

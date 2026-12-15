@@ -3,6 +3,8 @@ use std::future::ready;
 use tokio::sync::mpsc;
 
 const URL: &str = "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=demo%2Bfile&rkey=old";
+const FACE: &str =
+    "https://gxh.vip.qq.com/club/item/parcel/item/fa/fa4307862258e3223211b27e0d609620/raw300.gif";
 
 #[test]
 fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
@@ -21,6 +23,19 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
     assert!(Remote::parse(&format!("{CLASSIC}?redirect=other")).is_none());
     assert!(Remote::parse(&format!("{CLASSIC}?rkey=demo%0A")).is_none());
     assert!(Remote::parse(&format!("{CLASSIC}?term=1&term=2")).is_none());
+}
+
+#[test]
+fn market_face_sources_reject_foreign_hosts_paths_queries_and_sizes() {
+    assert!(Remote::parse(FACE).is_some());
+    assert!(Remote::parse(&FACE.replace("https:", "http:")).is_none());
+    assert!(Remote::parse(&FACE.replace("gxh.vip.qq.com", "gxh.vip.qq.com.invalid")).is_none());
+    assert!(Remote::parse(&FACE.replace("/fa/", "/fb/")).is_none());
+    assert!(Remote::parse(&FACE.replace("raw300.gif", "raw300.gif?redirect=1")).is_none());
+    assert!(Remote::parse(&FACE.replace("raw300.gif", "raw300.exe")).is_none());
+    assert!(Remote::parse(&FACE.replace("raw300.gif", "raw0.gif")).is_none());
+    assert!(Remote::parse(&FACE.replace("raw300.gif", "raw99999.gif")).is_none());
+    assert!(Remote::parse(&FACE.replace("raw300.gif", "../raw300.gif")).is_none());
 }
 
 #[test]
@@ -61,6 +76,21 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
         .unwrap();
     assert_eq!(result, (vec![1], Quality::Original));
     assert!(rx.try_recv().is_err());
+
+    // 商城表情固定地址：任意质量都只取同一次原始资源，不套规格也不触发刷新。
+    let face = Remote::parse(FACE).unwrap();
+    assert_eq!(face.url(Quality::Preview), face.url(Quality::Original));
+    let mut face_calls = 0;
+    let result = face
+        .recover(&handle, Quality::Preview, |url| {
+            face_calls += 1;
+            assert_eq!(url.as_str(), FACE);
+            ready(Ok(Some(vec![1])))
+        })
+        .await
+        .unwrap();
+    assert_eq!(result, (vec![1], Quality::Original));
+    assert_eq!(face_calls, 1);
 
     // NT 地址：规格字段原地改写，其它已编码参数逐字保留；传输错误不自动重试。
     let remote = Remote::parse(&format!("{URL}&Spec=198&spec=0&x=a%20b")).unwrap();
