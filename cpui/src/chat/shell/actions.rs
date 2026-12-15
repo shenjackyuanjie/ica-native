@@ -55,6 +55,7 @@ pub fn is_quick(chat: &Chat, room: &Room) -> bool {
 }
 
 pub fn options(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
+    chat.shell.navigation.ensure_loaded(&chat.groups);
     let tr = crate::app::i18n::text(ui);
     if chat.rooms[index].group && inline_tools(ui) {
         for (label, icon, action) in group_tools(tr) {

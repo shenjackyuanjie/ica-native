@@ -53,6 +53,10 @@ pub struct Shell {
 }
 
 impl Shell {
+    pub fn reset_account(&mut self, account: usize) {
+        self.navigation.reset_account(account);
+    }
+
     fn load_layout(&mut self) {
         if self.layout_loaded {
             return;
@@ -98,6 +102,9 @@ pub fn show(
         return;
     }
     manage::reconcile(chat);
+    // 会话列表右键与聊天头部会话选项都会读取快捷会话状态，进入界面绘制前统一加载一次，
+    // 避免未展开管理菜单时把已保存的快捷会话误判成未加入。
+    chat.shell.navigation.ensure_loaded(&chat.groups);
     // 清理/同步的等待有截止时间：没有新的输入时也要在超时点唤醒界面结算回滚。
     if let Some(delay) = manage::next_wake(chat) {
         ui.request_repaint_after(delay);

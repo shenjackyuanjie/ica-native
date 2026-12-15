@@ -758,6 +758,47 @@ fn quick_shortcuts_restore_by_account_and_protocol_room_id_not_by_index() {
 }
 
 #[test]
+fn restored_quick_shortcut_loads_before_room_menu_and_removes_from_disk() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target")
+        .join(format!("shortcut-load-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let key = "demo";
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "甲".into(),
+        remote_id: -7,
+        group: true,
+        ..Room::default()
+    }];
+    app.chat.selected = 0;
+    app.chat
+        .groups
+        .bind_shortcuts_for_test(0, key, &dir, &[(key.to_owned(), -7)]);
+    let mut h = Harness::with(Setup::new().size(920, 620), app);
+    assert!(
+        h.app.chat.shell.navigation.quick(key, -7),
+        "进入聊天界面即已加载已保存的快捷会话"
+    );
+    // 不先展开会话管理，直接右键会话也要显示真实状态，不能把“移出”错写成“加入”。
+    h.secondary_click(Role::Button, "甲");
+    assert!(h.find(Role::MenuItem, "移出快捷会话").is_some());
+    assert!(h.find(Role::MenuItem, "加入快捷会话").is_none());
+    h.click(Role::MenuItem, "移出快捷会话");
+    h.settle();
+    assert!(!h.app.chat.shell.navigation.quick(key, -7));
+    let stored: Vec<(String, i64)> = serde_json::from_slice(
+        &std::fs::read(dir.join("shortcuts.json")).expect("移出应写回快捷会话文件"),
+    )
+    .unwrap();
+    assert!(stored.is_empty());
+    h.secondary_click(Role::Button, "甲");
+    assert!(h.find(Role::MenuItem, "加入快捷会话").is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn shortcuts_stored_under_another_account_key_never_open_a_same_numbered_room() {
     // 两个账号都有群 -7；旧快捷项属于账号 1，账号 2 还另有一个 -8。
     // 从账号 2 的 -8 起步按 Alt+1，选中的（账号, 房间号）必须一点不动。
