@@ -232,7 +232,7 @@ fn recall_label(msg: &Message) -> String {
     }
 }
 
-fn timestamp(msg: &Message) -> String {
+pub fn timestamp(msg: &Message) -> String {
     let Some(time) =
         chrono::DateTime::from_timestamp_millis(msg.timestamp_ms).filter(|_| msg.timestamp_ms > 0)
     else {
@@ -240,13 +240,12 @@ fn timestamp(msg: &Message) -> String {
     };
     let local = time.with_timezone(&Local);
     let now = Local::now();
-    if now.date_naive() == local.date_naive() && !msg.time.is_empty() {
-        return msg.time.clone();
-    }
-    let format = if now.year() == local.year() {
-        "%m/%d %H:%M"
+    let format = if now.year() != local.year() {
+        "%Y/%m/%d %H:%M:%S"
+    } else if now.date_naive() == local.date_naive() {
+        "%H:%M:%S"
     } else {
-        "%Y/%m/%d %H:%M"
+        "%m/%d %H:%M:%S"
     };
     local.format(format).to_string()
 }
@@ -254,7 +253,7 @@ fn timestamp(msg: &Message) -> String {
 fn header(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
     let msg = actions.message;
     let stamp = timestamp(msg);
-    let reserved = if stamp.len() > 11 {
+    let reserved = if stamp.len() > 14 {
         172.0
     } else if stamp.len() > 8 {
         130.0
