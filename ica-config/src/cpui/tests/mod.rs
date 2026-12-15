@@ -55,7 +55,7 @@ fn legacy_config() -> IcaCfg {
 }
 
 #[test]
-fn legacy_fields_map_to_cpui_defaults_and_sync_back_only_known_fields() {
+fn legacy_mapping_uses_only_explicit_fields_and_syncs_back_known_fields() {
     let mut cfg = legacy_config();
     let mapped = settings_from_legacy(&cfg);
     assert_eq!(mapped.send_key, SendKey::ShiftEnter);
@@ -118,6 +118,25 @@ fn legacy_fields_map_to_cpui_defaults_and_sync_back_only_known_fields() {
     assert_eq!(cfg.noticer.port, 12345);
     assert_eq!(cfg.bridges[0].noticer.token, "legacy-noticer-token");
     assert_eq!(cfg.lang.as_deref(), Some("ja-JP"));
+
+    // 只有显式写出的旧字段才算用户偏好，serde 默认值不进入 CPUI。
+    let source_cfg = legacy_config();
+    // 只有 lang 的最小配置不应把旧 serde 默认值当成用户偏好。
+    assert_eq!(
+        settings_from_source(&source_cfg, "lang = \"zh-CN\"\n"),
+        Settings::default()
+    );
+    let source = "[custom_chat]\nhide_chat_img = true\n";
+    let mapped = settings_from_source(&source_cfg, source);
+    assert!(mapped.hide_images);
+    assert_eq!(mapped.send_key, SendKey::Enter);
+    assert_eq!(mapped.reading.sticker_sort, StickerSort::Default);
+    assert!(mapped.reading.fetch_history_on_open);
+    assert_eq!(mapped.relation_network.max_labels, 350);
+    // 旧版客户端完整配置段按显式字段映射全部对应项。
+    let full = toml::to_string_pretty(&source_cfg).unwrap();
+    let mapped = settings_from_source(&source_cfg, &full);
+    assert_eq!(mapped, settings_from_legacy(&source_cfg));
 }
 
 #[test]
@@ -147,25 +166,4 @@ fn cpui_section_presence_distinguishes_missing_from_saved_defaults() {
     settings.reading.notify_level = 0;
     settings.normalize();
     assert_eq!(settings.reading.notify_level, 1);
-}
-
-#[test]
-fn legacy_source_mapping_only_uses_explicit_fields() {
-    let cfg = legacy_config();
-    // 只有 lang 的最小配置不应把旧 serde 默认值当成用户偏好。
-    assert_eq!(
-        settings_from_source(&cfg, "lang = \"zh-CN\"\n"),
-        Settings::default()
-    );
-    let source = "[custom_chat]\nhide_chat_img = true\n";
-    let mapped = settings_from_source(&cfg, source);
-    assert!(mapped.hide_images);
-    assert_eq!(mapped.send_key, SendKey::Enter);
-    assert_eq!(mapped.reading.sticker_sort, StickerSort::Default);
-    assert!(mapped.reading.fetch_history_on_open);
-    assert_eq!(mapped.relation_network.max_labels, 350);
-    // 旧版客户端完整配置段按显式字段映射全部对应项。
-    let full = toml::to_string_pretty(&cfg).unwrap();
-    let mapped = settings_from_source(&cfg, &full);
-    assert_eq!(mapped, settings_from_legacy(&cfg));
 }

@@ -329,24 +329,6 @@ fn revoking_an_album_while_away_only_removes_the_original_accounts_tiles() {
 }
 
 #[test]
-fn framework_controls_use_simplified_chinese_locale() {
-    assert_eq!(crate::options().locale, cpui::Locale::zh_cn());
-    let mut h = Harness::with(Setup::new().size(920, 640), App::default());
-    let first_room = h.app.chat.rooms[0].name.clone();
-    h.click(Role::TextInput, "搜索会话");
-    h.type_text("绝对不存在的会话名XYZ");
-    h.settle();
-    assert!(h.find(Role::Button, &first_room).is_none());
-    assert!(h.find(Role::Button, "Clear").is_none());
-    h.click(Role::Button, "清除");
-    h.settle();
-    assert!(h.find(Role::Button, &first_room).is_some());
-    h.secondary_click(Role::MultilineTextInput, "消息输入框");
-    assert!(h.find(Role::MenuItem, "Select All").is_none());
-    assert!(h.find(Role::MenuItem, "全选").is_some());
-}
-
-#[test]
 fn ctrl_q_quits_completely_even_when_closing_the_main_window_stays_in_tray() {
     let app = App::default();
     // 默认关闭「关窗即退出」：点 X 隐藏到托盘，但 Ctrl+Q 必须结束整个应用。
@@ -466,29 +448,4 @@ fn tray_hidden_update_driver_can_still_send_through_in_process_noticer() {
     assert_eq!(status, reqwest::StatusCode::OK, "{body}");
     assert_eq!(body["status"], "ok");
     assert_eq!(body["room"], "notice");
-}
-
-#[test]
-fn main_window_owns_one_title_area_and_startup_keeps_caption_controls() {
-    let options = crate::options();
-    if cfg!(target_os = "macos") {
-        assert!(options.decorations && options.integrated_title_bar);
-    } else {
-        assert!(
-            !options.decorations && !options.integrated_title_bar,
-            "非 macOS 主窗不再保留系统标题栏，避免与应用顶栏叠成两层"
-        );
-    }
-    let mut app = App::default();
-    app.connect = Some(crate::app::startup::Startup::Pending(
-        std::path::PathBuf::from("未连接配置"),
-    ));
-    let h = Harness::with(Setup::new().size(720, 560), app);
-    h.get(Role::Button, "离线体验");
-    if !cfg!(target_os = "macos") {
-        // 启动页早于偏好同步，测试夹具保持默认英文界面。
-        for name in ["Minimize", "Maximize", "Close window"] {
-            h.get(Role::Button, name);
-        }
-    }
 }

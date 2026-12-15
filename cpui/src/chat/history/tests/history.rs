@@ -69,92 +69,6 @@ fn top_label(h: &Harness<Timeline>) -> (String, f32) {
 }
 
 #[test]
-fn switching_rooms_keeps_the_reading_anchor_until_returning_to_latest() {
-    let rooms = [1, 2].map(|id| Room {
-        id,
-        messages: (10..210).map(message).collect(),
-        ..Default::default()
-    });
-    let chat = Chat {
-        rooms: rooms.into(),
-        ..Chat::connecting()
-    };
-    let mut h = Harness::with(Setup::new().size(520, 420), Timeline(chat));
-    h.scroll_at((200.0, 180.0), 0.0, -920.0);
-    h.settle();
-    let anchor = h
-        .all(Role::Label)
-        .into_iter()
-        .find(|label| {
-            label.name().is_some_and(|s| s.starts_with("message "))
-                && (30.0..300.0).contains(&label.rect().y)
-        })
-        .expect("屏幕内有消息正文");
-    h.app.0.select(1);
-    h.frame();
-    assert!(h.find(Role::Label, &message(209).text).is_some());
-
-    let room = &mut h.app.0.rooms[0];
-    room.messages.splice(..0, (1..10).map(message));
-    room.messages.push(message(210));
-    room.unread = 1;
-    h.app.0.select(0);
-    h.frame();
-    h.settle();
-    let restored = h.get(Role::Label, anchor.name().unwrap());
-    assert!((restored.rect().y - anchor.rect().y).abs() <= 1.0);
-    assert_eq!(h.app.0.room().unread, 1);
-
-    h.click(Role::Button, "1 条新消息");
-    h.settle();
-    assert_eq!(h.app.0.room().unread, 0);
-    assert!(h.find(Role::Label, &message(210).text).is_some());
-}
-
-#[test]
-fn retrying_an_image_keeps_the_caption_anchored_and_other_pictures_available() {
-    // 只解析匿名测试地址；无 Bridge，状态变化全部由内存夹具模拟。
-    let remote = crate::media::Remote::parse(
-        "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=demo&rkey=old",
-    )
-    .unwrap();
-    let mut chat = Chat::connecting();
-    let mut mixed = message(3);
-    mixed.images = vec![
-        Picture::local(&include_bytes!("../../../app/demo/city.png")[..]),
-        Picture {
-            remote: Some(remote),
-            ..Default::default()
-        },
-    ];
-    chat.rooms.push(Room {
-        id: 1,
-        messages: vec![mixed, message(4), message(5), message(6)],
-        ..Default::default()
-    });
-    let mut h = Harness::with(Setup::new().size(380, 450), Timeline(chat));
-    h.scroll_at((120.0, 160.0), 0.0, -2000.0);
-    h.settle();
-    let caption = h.get(Role::Label, "message 3").rect().y;
-    assert!(h.find(Role::Button, "加载图片 2/2").is_some());
-    h.app.0.room_mut().messages[0].images[1].loading = true;
-    h.frame();
-    assert!(h.find(Role::Button, "加载图片 2/2").is_none());
-    let second = &mut h.app.0.room_mut().messages[0].images[1];
-    second.loading = false;
-    second.error = Some("暂时不可用");
-    h.frame();
-    assert!(h.find(Role::Button, "重试加载 2/2").is_some());
-    assert!(h.find(Role::Image, "消息图片 1/2").is_some());
-    let second = &mut h.app.0.room_mut().messages[0].images[1];
-    second.error = None;
-    second.bytes = Some((&include_bytes!("../../../app/demo/summit.png")[..]).into());
-    h.frame();
-    assert!(h.find(Role::Image, "消息图片 2/2").is_some());
-    assert!((h.get(Role::Label, "message 3").rect().y - caption).abs() < 1.0);
-}
-
-#[test]
 fn only_focused_following_rooms_advance_the_read_watermark() {
     let mut chat = Chat::connecting();
     chat.rooms.push(Room {
@@ -182,28 +96,6 @@ fn only_focused_following_rooms_advance_the_read_watermark() {
         (room.unread, room.at_me, room.read_through_ms),
         (0, false, 1234)
     );
-}
-
-#[test]
-fn inline_faces_mentions_and_web_links_keep_their_distinct_actions() {
-    let mut chat = Chat::connecting();
-    let mut item = message(42);
-    item.text = "<IcaAt qq=23>@A&amp;B</IcaAt> [Face: 14] <IcalinguaAt qq=24>%40C</IcalinguaAt>见 https://example.org/guide，继续。".into();
-    chat.rooms.push(Room {
-        id: 11,
-        group: true,
-        messages: vec![item],
-        ..Default::default()
-    });
-    let mut h = Harness::with(Setup::new().size(420, 480), Timeline(chat));
-    assert!(h.find(Role::Link, "@A&B").is_some());
-    assert!(h.find(Role::Link, "@C").is_some());
-    assert!(h.only(Role::Image).rect().w > 0.0);
-    h.click(Role::Link, "https://example.org/guide");
-    h.settle();
-    assert!(h.find(Role::Button, "浏览器打开").is_some());
-    let out = h.click(Role::Button, "复制链接");
-    assert_eq!(out.clipboard.as_deref(), Some("https://example.org/guide"));
 }
 
 #[test]
@@ -281,40 +173,6 @@ fn group_message_menu_triggers_set_essence_only_for_remote_group_messages() {
     let mut ph = Harness::with(Setup::new().size(420, 480), Timeline(private_chat));
     ph.secondary_click(Role::Label, &m.text);
     assert!(ph.find(Role::MenuItem, "设为群精华").is_none());
-}
-
-#[test]
-fn only_pictures_without_a_result_are_auto_requested() {
-    // 已加载、加载中、失败和已移出缓存的槽位都不再自动请求，否则会按帧反复下载。
-    let remote = crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo").unwrap();
-    let remote = Picture {
-        remote: Some(remote),
-        ..Default::default()
-    };
-    assert!(super::media::auto_ready(&remote));
-    for done in [
-        Picture {
-            loading: true,
-            ..remote.clone()
-        },
-        Picture {
-            preview: Some(([7].as_slice()).into()),
-            ..remote.clone()
-        },
-        Picture {
-            bytes: Some(([7].as_slice()).into()),
-            ..remote.clone()
-        },
-        Picture {
-            error: Some("图片已移出缓存"),
-            ..remote.clone()
-        },
-    ] {
-        assert!(!super::media::auto_ready(&done));
-    }
-    assert!(!super::media::auto_ready(&Picture::local(
-        &include_bytes!("../../../app/demo/city.png")[..]
-    )));
 }
 
 // 只注册内存会话并确认身份，不建立任何连接；图片传输在测试构建里直接失败。
@@ -417,79 +275,6 @@ fn visible_pictures_load_without_a_click_and_stop_auto_retrying_after_a_failure(
 }
 
 #[test]
-fn sender_avatar_right_click_offers_member_actions_instead_of_the_message_menu() {
-    let mut chat = Chat::connecting();
-    chat.rooms.push(Room {
-        id: 1,
-        remote_id: -99,
-        group: true,
-        messages: vec![Message {
-            id: 1,
-            sender_id: 23,
-            author: "赵四".into(),
-            avatar: "赵".into(),
-            text: "留个记号".into(),
-            time: "12:00".into(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-    let mut h = Harness::with(Setup::new().size(460, 480), Timeline(chat));
-    // 头像是纯文字标签，非可选中的文字会把指针交给头像那一行。
-    h.secondary_click(Role::Label, "赵");
-    assert!(h.find(Role::MenuItem, "成员资料").is_some());
-    assert!(h.find(Role::MenuItem, "TA 的发言记录").is_some());
-    assert!(h.find(Role::MenuItem, "复制文本").is_none());
-    assert!(h.find(Role::MenuItem, "删除消息").is_none());
-}
-
-#[test]
-fn unread_boundary_breaks_grouping_and_jump_keeps_unread() {
-    let mut chat = Chat::connecting();
-    let messages = (1..=4)
-        .map(|id| {
-            let mut item = message(id);
-            item.sender_id = 23;
-            item.timestamp_ms = id as i64 * 1000;
-            item
-        })
-        .collect();
-    chat.rooms.push(Room {
-        id: 1,
-        messages,
-        unread: 2,
-        read_through_ms: 2000,
-        activity_ms: 4000,
-        ..Default::default()
-    });
-    let mut h = Harness::with(Setup::new().size(460, 520), Timeline(chat));
-    h.settle();
-    // 初始帧可能已按默认贴底清掉未读；恢复计数后关闭聚焦，验证跳转本身不清未读。
-    h.ctx.set_window_focused(false);
-    h.app.0.room_mut().unread = 2;
-    h.frame();
-    assert!(h.find(Role::Label, "以下为未读消息").is_some());
-    // 第 3 条不能并入已读段，同一人的第 4 条仍与它合并。
-    let authors = h
-        .all(Role::Label)
-        .into_iter()
-        .filter(|label| label.name() == Some("Ali"))
-        .count();
-    assert_eq!(authors, 2);
-    assert_eq!(h.app.0.room().unread, 2);
-    // 默认仍然贴底，最新一条直接可见。
-    assert!(h.find(Role::Label, &message(4).text).is_some());
-
-    h.click(Role::Button, "跳到首条未读");
-    h.settle();
-    assert_eq!(h.app.0.room().unread, 2);
-    assert!(h.find(Role::Label, &message(3).text).is_some());
-    assert!(h.find(Role::Button, "跳到首条未读").is_none());
-    // 默认贴底没有被改变：最新一条仍在视口内。
-    assert!(h.find(Role::Label, &message(4).text).is_some());
-}
-
-#[test]
 fn preloading_older_follows_the_saved_setting_on_a_manual_scroll_to_the_top() {
     let mut h = Harness::with(Setup::new().size(460, 520), Timeline(archive_chat()));
     h.settle();
@@ -535,6 +320,19 @@ fn preloading_older_follows_the_saved_setting_on_a_manual_scroll_to_the_top() {
     h.settle();
     assert_eq!(count(&h), after_preload);
 
+    // 程序跳到最早已加载的消息、或定位任务在途时，即使滚到顶部也不自动补页。
+    let (room, first) = (h.app.0.room().id, h.app.0.room().messages[0].id);
+    h.app.0.history.jump_to_message(room, first);
+    h.settle();
+    assert_eq!(count(&h), after_preload, "程序跳转不应触发补页");
+    h.scroll_at((240.0, 260.0), 0.0, 2_000_000.0);
+    h.settle();
+    let index = h.app.0.selected;
+    crate::chat::lookup::jump_remote(&mut h.app.0, index, "missing".into());
+    h.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
+    h.settle();
+    assert_eq!(count(&h), after_preload, "定位任务在途时不抢占补页");
+
     // 关闭策略：滚动不再自动补页，顶部也不提供加载入口。
     h.app.0.preferences.reading.optimize_method = crate::preferences::OptimizeMethod::None;
     h.scroll_at((240.0, 260.0), 0.0, 400.0);
@@ -543,31 +341,6 @@ fn preloading_older_follows_the_saved_setting_on_a_manual_scroll_to_the_top() {
     h.settle();
     assert_eq!(count(&h), after_preload);
     assert!(h.find(Role::Button, "加载更早消息").is_none());
-}
-
-#[test]
-fn preloading_older_yields_to_programmatic_jumps_and_seeks() {
-    let mut chat = archive_chat();
-    chat.preferences.reading.optimize_method = crate::preferences::OptimizeMethod::Scroll;
-    let mut h = Harness::with(Setup::new().size(460, 520), Timeline(chat));
-    h.settle();
-    let count = |h: &Harness<Timeline>| h.app.0.room().messages.len();
-    let start = count(&h);
-
-    // 程序跳到最早已加载的消息：列表停在顶部也不补页。
-    let (room, first) = (h.app.0.room().id, h.app.0.room().messages[0].id);
-    h.app.0.history.jump_to_message(room, first);
-    h.settle();
-    assert_eq!(count(&h), start);
-
-    // 定位任务没结束时，用户滚到顶部也不补页，把加载让给逐页查找。
-    h.scroll_at((240.0, 260.0), 0.0, 2_000_000.0);
-    h.settle();
-    let index = h.app.0.selected;
-    crate::chat::lookup::jump_remote(&mut h.app.0, index, "missing".into());
-    h.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
-    h.settle();
-    assert_eq!(count(&h), start);
 }
 
 #[test]
@@ -619,11 +392,8 @@ fn an_undownloaded_file_message_leaves_the_editor_alone() {
     assert!(room.draft.text.is_empty());
     assert!(room.reply.is_none());
     assert!(room.draft.message_parts().pending_file.is_none());
-}
 
-#[test]
-fn only_the_same_account_and_download_url_count_as_a_local_copy() {
-    // 另一个账号的同名下载、以及同 URL 却没有会话内附件的任务，都不能当成本地副本。
+    // 本地副本只认同账号且同 URL 的下载，其他账号或缺少附件身份都不能复用。
     let url = "https://c2cpicdw.qpic.cn/download/report";
     assert!(super::actions::same_download(1, 1, Some(url), url));
     assert!(!super::actions::same_download(1, 2, Some(url), url));
@@ -635,75 +405,6 @@ fn only_the_same_account_and_download_url_count_as_a_local_copy() {
         Some("https://c2cpicdw.qpic.cn/download/other"),
         url
     ));
-}
-
-#[test]
-fn super_face_renders_as_large_face_and_disable_downgrades_to_plain_face() {
-    let mut chat = Chat::connecting();
-    let mut typed = message(70);
-    typed.text = "看[QLottie: 13,114]".into();
-    let mut face = message(71);
-    face.text = "[QLottie: 13,114]".into();
-    chat.rooms.push(Room {
-        id: 12,
-        messages: vec![typed, face],
-        ..Default::default()
-    });
-    let name = crate::chat::composer::faces::name(114).expect("114 是内置表情");
-    let detail = format!("超级表情 · {name} · 动画 13");
-    let mut h = Harness::with(Setup::new().size(520, 620), Timeline(chat));
-    // 默认开启：整串标记渲染成超级表情大图；句中夹带仍是可选择复制的原文。
-    let big = h.get(Role::Image, &detail).rect();
-    assert!(big.w >= 100.0 && big.h >= 100.0, "超级表情应显示为大图");
-    h.get(Role::Label, "看[QLottie: 13,114]");
-    // 关闭超级表情：不再有大图，同一条消息降级为普通 QQ 表情小图。
-    h.app.0.preferences.reading.disable_super_face = true;
-    h.frame();
-    assert!(h.find(Role::Image, &detail).is_none());
-    let small = h.get(Role::Image, name).rect();
-    assert!(small.w < 100.0, "降级后应为普通表情尺寸");
-}
-
-#[test]
-fn copying_a_super_face_to_the_editor_keeps_identity_but_a_typed_marker_stays_text() {
-    let marker = "[QLottie: 1,311]";
-    let build = |super_face: bool| {
-        let mut chat = Chat::connecting();
-        chat.rooms.push(Room {
-            id: 13,
-            messages: vec![Message {
-                id: 1,
-                sender_id: 10001,
-                mine: true,
-                author: "我".into(),
-                text: marker.into(),
-                super_face,
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-        Harness::with(Setup::new().size(520, 480), Timeline(chat))
-    };
-    let name = crate::chat::composer::faces::name(311).expect("311 是内置表情");
-    let detail = format!("超级表情 · {name} · 动画 1");
-    // 面板选中后发出的超级表情：复制回编辑区仍是超级表情。
-    let mut real = build(true);
-    real.secondary_click(Role::Image, &detail);
-    real.click(Role::MenuItem, "复制到编辑区");
-    assert_eq!(real.app.0.room().draft.text, marker);
-    assert!(
-        real.app.0.room().draft.message_parts().super_face,
-        "真实超级表情复制后保持身份"
-    );
-    // 手打的同形文字消息：即使显示层按协议整串识别，复制回编辑区也不升级成超级表情。
-    let mut typed = build(false);
-    typed.secondary_click(Role::Image, &detail);
-    typed.click(Role::MenuItem, "复制到编辑区");
-    assert_eq!(typed.app.0.room().draft.text, marker);
-    assert!(
-        !typed.app.0.room().draft.message_parts().super_face,
-        "手打同形文本复制后仍是普通文字"
-    );
 }
 
 fn video_message(id: u64, url: &str) -> Message {

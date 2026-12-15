@@ -9,22 +9,6 @@ use super::*;
 use crate::ica::IcaCommand;
 use crate::model::Room;
 
-#[test]
-fn wav_encode_and_rodio_decode_roundtrip_respect_bounds() {
-    assert!(wav::encode(&[0.0; 100], 24_000).is_err());
-    assert!(wav::encode(&[0.0; 24_000], 1000).is_err());
-
-    let samples: Vec<f32> = (0..24_000)
-        .map(|i| ((i as f32) * 0.05).sin() * 0.3)
-        .collect();
-    let encoded = wav::encode(&samples, 24_000).unwrap();
-    assert_eq!(&encoded[0..4], b"RIFF");
-    assert_eq!(&encoded[8..12], b"WAVE");
-
-    let decoded = decode(Arc::from(encoded)).unwrap();
-    assert!(rodio::Source::total_duration(&decoded).is_some());
-}
-
 fn tone(rate: u32, hz: f32, millis: usize) -> Vec<f32> {
     (0..rate as usize * millis / 1000)
         .map(|i| (std::f32::consts::TAU * hz * i as f32 / rate as f32).sin())
@@ -45,7 +29,11 @@ fn pcm(encoded: &[u8]) -> Vec<i16> {
 }
 
 #[test]
-fn downsampling_filters_out_tones_above_the_output_nyquist_instead_of_aliasing_them() {
+fn wav_encode_and_resample_preserve_audio_and_reject_invalid_inputs() {
+    // 录音边界：过短或采样率不支持时拒绝，不产出损坏的 WAV。
+    assert!(wav::encode(&[0.0; 100], 24_000).is_err());
+    assert!(wav::encode(&[0.0; 24_000], 1000).is_err());
+
     // 48 kHz 录音里的 18 kHz 高于 24 kHz 输出的奈奎斯特（12 kHz）：线性插值会把它折成 6 kHz 的
     // 可听哨音（RMS 约 0.7），抗混叠低通必须把它压到几乎听不见。
     let rejected = crate::ica::wav::resample(&tone(48_000, 18_000.0, 100), 48_000);
@@ -59,32 +47,25 @@ fn downsampling_filters_out_tones_above_the_output_nyquist_instead_of_aliasing_t
         "含边界的整体残留 {} 过大",
         rms(&rejected)
     );
-
-    // 通带里的 1 kHz 原样保留（正弦 RMS = 1/√2），振幅偏差不超过 1%。
+    // 通带里的 1 kHz 原样保留（正弦 RMS = 1/√2），振幅偏差不超过 1%；直流增益为 1。
     let passed = crate::ica::wav::resample(&tone(48_000, 1_000.0, 100), 48_000);
     assert!((rms(&passed) - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01);
-    // 直流增益为 1，边界补点不引入起伏。
     let flat = crate::ica::wav::resample(&vec![0.5; 4_800], 48_000);
     assert!(flat.iter().all(|s| (s - 0.5).abs() < 1e-4));
-}
 
-#[test]
-fn resampling_keeps_lengths_and_passband_for_common_microphone_rates() {
-    // 44.1 kHz → 24 kHz：长度按四舍五入，通带音调不被低通削掉。
-    let music = tone(44_100, 1_000.0, 100);
-    let output = crate::ica::wav::resample(&music, 44_100);
-    assert_eq!(output.len(), 2_400);
-    assert!((rms(&output) - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01);
-    // 16 kHz → 24 kHz 升采样：15 kHz 输出奈奎斯特之外没有内容，音调与长度都保持。
-    let speech = tone(16_000, 1_000.0, 100);
-    let output = crate::ica::wav::resample(&speech, 16_000);
-    assert_eq!(output.len(), 2_400);
-    assert!((rms(&output) - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01);
-    // 已经是 24 kHz 时不重采样，WAV 样本只做量化。
+    // 44.1 kHz 与 16 kHz 麦克风：长度按四舍五入到 24 kHz，通带音调不被削掉。
+    for rate in [44_100, 16_000] {
+        let output = crate::ica::wav::resample(&tone(rate, 1_000.0, 100), rate);
+        assert_eq!(output.len(), 2_400);
+        assert!((rms(&output) - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01);
+    }
+    // 已经是 24 kHz 时不重采样，WAV 样本只做 16 位量化，编码结果可被真实音频解码器读回。
     let direct: Vec<f32> = (0..24_000)
         .map(|i| ((i as f32) * 0.05).sin() * 0.3)
         .collect();
     let encoded = wav::encode(&direct, 24_000).unwrap();
+    assert_eq!(&encoded[0..4], b"RIFF");
+    assert_eq!(&encoded[8..12], b"WAVE");
     let samples = pcm(&encoded);
     assert_eq!(samples.len(), 24_000);
     assert_eq!(encoded.len(), 44 + 24_000 * 2);
@@ -92,6 +73,8 @@ fn resampling_keeps_lengths_and_passband_for_common_microphone_rates() {
         let expected = (value * if *value < 0.0 { 32768.0 } else { 32767.0 }) as i16;
         assert_eq!(*sample, expected);
     }
+    let decoded = decode(Arc::from(encoded)).unwrap();
+    assert!(rodio::Source::total_duration(&decoded).is_some());
     // 48 kHz 录满 0.2 秒也能编码出对应长度的 24 kHz PCM。
     let encoded = wav::encode(&vec![0.0; 9_600], 48_000).unwrap();
     assert_eq!(pcm(&encoded).len(), 4_800);
@@ -169,7 +152,8 @@ fn bind_recording(chat: &mut Chat, room_index: usize, audio: Arc<[u8]>) {
 }
 
 #[test]
-fn sending_a_voice_message_targets_the_recordings_account_and_room_not_the_selected_one() {
+fn voice_sending_stays_with_the_recordings_origin_account_and_room() {
+    // 两个账号都在线：当前窗口停在账号 1 的会话，录音却属于账号 2 的会话。
     let (mut chat, mut commands) = online_chat(&[1, 2]);
     let origin = chat
         .rooms
@@ -181,11 +165,16 @@ fn sending_a_voice_message_targets_the_recordings_account_and_room_not_the_selec
         .iter()
         .position(|room| room.account == 1)
         .expect("账号 1 的会话");
-    // 当前窗口停在账号 1 的会话，录音却属于账号 2 的会话。
     chat.selected = other;
     let audio = ready_wav();
     bind_recording(&mut chat, origin, audio.clone());
     assert_eq!(recorded_room(&chat), Ok(origin));
+    // 另一个窗口想打开录音面板，也不能把已有录音重绑过去。
+    assert!(open_recorder(&mut chat, other).is_err());
+    assert_eq!(
+        (chat.voice.recorder.account, chat.voice.recorder.room_id),
+        (2, chat.rooms[origin].id)
+    );
     // 会话建立时的拉取命令先清掉，只看发送语音这一步派发到了哪个账号。
     drain(&mut commands);
     send_recording(&mut chat).unwrap();
@@ -209,11 +198,8 @@ fn sending_a_voice_message_targets_the_recordings_account_and_room_not_the_selec
     // 已在发送中就绪后重复点击不会再发一条。
     assert!(send_recording(&mut chat).is_err());
     assert!(commands[1].try_recv().is_err());
-}
 
-#[test]
-fn an_unconfirmed_origin_account_never_falls_back_to_another_online_account() {
-    // 只有账号 1 在线；账号 2 的会话还留着录音。
+    // 只有账号 1 在线；账号 2 的缓存会话里还留着录音。
     let (mut chat, mut commands) = online_chat(&[1]);
     let online = chat
         .rooms
@@ -230,7 +216,6 @@ fn an_unconfirmed_origin_account_never_falls_back_to_another_online_account() {
     chat.selected = online;
     let audio = ready_wav();
     bind_recording(&mut chat, origin, audio.clone());
-    // 另一个窗口想打开录音面板，也不能把已有录音重绑过去。
     assert!(open_recorder(&mut chat, online).is_err());
     assert_eq!(
         (chat.voice.recorder.account, chat.voice.recorder.room_id),

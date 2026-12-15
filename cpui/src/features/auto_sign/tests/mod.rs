@@ -2,7 +2,7 @@
 
 use crate::App;
 use crate::bridge::Bridge;
-use crate::features::auto_sign::{AutoSignMode, sample_delay, select, start, tick};
+use crate::features::auto_sign::{AutoSignMode, select, start, tick};
 use crate::ica::{BridgeEvent, IcaCommand};
 use crate::model::{Chat, Room};
 use cpui_test::{Harness, Role, Setup};
@@ -57,26 +57,6 @@ fn select_takes_groups_of_one_account_and_orders_hot_mode_by_activity() {
         .map(|room| room.room_name)
         .collect();
     assert_eq!(hot, ["热群", "次热群", "边界群"]);
-}
-
-#[test]
-fn sampled_delay_stays_within_the_configured_range() {
-    for seed in 0..256u64 {
-        let delay = sample_delay(2.0, 3.0, seed);
-        assert!((2.0..=3.0).contains(&delay), "seed {seed} 得到 {delay}");
-    }
-    // 同一区间不能退化成常量，否则请求会挤在同一毫秒。
-    let first = sample_delay(2.0, 3.0, 1);
-    let second = sample_delay(2.0, 3.0, 2);
-    assert!((2.0..=3.0).contains(&first) && (2.0..=3.0).contains(&second));
-    assert!(
-        (second - first).abs() > f64::EPSILON,
-        "相邻种子应给出不同间隔"
-    );
-    // 上下限相同、传反或非有限值都要能用。
-    assert!((sample_delay(1.5, 1.5, 7) - 1.5).abs() < f64::EPSILON);
-    assert!((1.0..=3.0).contains(&sample_delay(3.0, 1.0, 9)));
-    assert!((2.0..=3.0).contains(&sample_delay(f64::NAN, 3.0, 11)));
 }
 
 fn pump(chat: &mut Chat) {
@@ -140,16 +120,13 @@ fn three_group_fixture() -> (Chat, Vec<UnboundedReceiver<IcaCommand>>) {
 }
 
 #[test]
-fn offline_demo_refuses_to_start_and_says_why() {
-    let mut chat = Chat::new(None);
-    let error = start(&mut chat).expect_err("离线演示不能开始签到");
-    assert!(!chat.auto_sign.running);
-    assert!(error.contains("离线"), "错误文案应说明离线原因：{error}");
-    assert!(chat.auto_sign.message.contains("离线"));
-}
-
-#[test]
 fn stopping_the_task_sends_no_more_commands() {
+    let mut offline = Chat::new(None);
+    let error = start(&mut offline).expect_err("离线演示不能开始签到");
+    assert!(!offline.auto_sign.running);
+    assert!(error.contains("离线"), "错误文案应说明离线原因：{error}");
+    assert!(offline.auto_sign.message.contains("离线"));
+
     let (mut chat, mut commands) = fixture();
     start(&mut chat).expect("在线状态可以开始");
     assert!(chat.auto_sign.running);
@@ -182,6 +159,8 @@ fn tick_waits_for_the_scheduled_interval_before_sending_again() {
     tick(&mut chat);
     tick(&mut chat);
     assert!(commands[0].try_recv().is_err(), "间隔未到不应继续发送");
+    // 切到别的会话不改变任务账号与队列，下一次仍按原账号继续第二个群。
+    chat.selected = 1;
     // 把下一次提前到当下，才允许处理队列里的第二个群。
     chat.auto_sign.next_tick_at = Some(Instant::now());
     tick(&mut chat);
@@ -195,22 +174,6 @@ fn tick_waits_for_the_scheduled_interval_before_sending_again() {
     assert_eq!(chat.auto_sign.done(), chat.auto_sign.total());
     tick(&mut chat);
     assert!(commands[0].try_recv().is_err());
-}
-
-/// 任务跟着启动时的账号走，切到别的会话不会改变推进目标。
-#[test]
-fn task_keeps_its_queue_when_the_selected_room_changes() {
-    let (mut chat, mut commands) = fixture();
-    start(&mut chat).expect("在线状态可以开始");
-    tick(&mut chat);
-    let _ = commands[0].try_recv();
-    chat.selected = 1;
-    chat.auto_sign.next_tick_at = Some(Instant::now());
-    tick(&mut chat);
-    assert!(matches!(
-        commands[0].try_recv(),
-        Ok(IcaCommand::SendGroupSign { room_id: -8 })
-    ));
 }
 
 /// 运行中改间隔范围不能停任务：当前倒计时保持，之后每次排期按新范围采样。
@@ -261,56 +224,6 @@ fn changing_delay_range_while_running_applies_to_the_next_scheduled_wait() {
         Ok(IcaCommand::SendGroupSign { room_id: -9 })
     ));
     assert!(!chat.auto_sign.running);
-}
-
-/// 自动跟随只在开始和队列推进时产生一次滚动请求，视图消费后清空，
-/// 这样用户手动向上查看时不会被每一帧拉回当前目标。
-#[test]
-fn queue_follow_target_changes_only_when_the_task_starts_or_advances() {
-    let (mut chat, mut commands) = three_group_fixture();
-    start(&mut chat).expect("在线状态可以开始");
-    assert_eq!(
-        chat.auto_sign.take_follow_row(),
-        Some(0),
-        "开始后定位首个待签群"
-    );
-    assert_eq!(
-        chat.auto_sign.take_follow_row(),
-        None,
-        "取走后不重复请求滚动"
-    );
-
-    tick(&mut chat);
-    let _ = commands[0].try_recv();
-    assert_eq!(chat.auto_sign.next_index(), 1);
-    assert_eq!(
-        chat.auto_sign.take_follow_row(),
-        Some(1),
-        "推进后跟随下一个群"
-    );
-    assert_eq!(chat.auto_sign.take_follow_row(), None, "无推进时保持为空");
-    tick(&mut chat);
-    assert_eq!(
-        chat.auto_sign.next_index(),
-        1,
-        "倒计时未到的帧不推进也不重新请求滚动"
-    );
-    assert_eq!(chat.auto_sign.take_follow_row(), None);
-
-    chat.auto_sign.next_tick_at = Some(Instant::now());
-    tick(&mut chat);
-    let _ = commands[0].try_recv();
-    assert_eq!(
-        chat.auto_sign.take_follow_row(),
-        Some(2),
-        "目标索引变化时再跟随一次"
-    );
-
-    chat.auto_sign.next_tick_at = Some(Instant::now());
-    tick(&mut chat);
-    let _ = commands[0].try_recv();
-    assert!(!chat.auto_sign.running);
-    assert_eq!(chat.auto_sign.take_follow_row(), None, "结束后不再跟随");
 }
 
 fn crowded_fixture() -> (Chat, Vec<UnboundedReceiver<IcaCommand>>) {

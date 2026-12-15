@@ -128,11 +128,8 @@ fn notice_body_follows_preview_privacy_and_placeholders() {
     let expected = crate::chat::superface::preview(marker).expect("整串标记应解析为超级表情");
     assert_eq!(summary, expected);
     assert!(!summary.contains("QLottie"));
-}
 
-/// 标题与正文按字符截断并加省略号，未超限时原样保留。
-#[test]
-fn notice_text_clips_overlong_titles_and_bodies() {
+    // 标题与正文按字符截断并加省略号，未超限时原样保留。
     assert_eq!(clip("短标题", 28), "短标题");
     let long = "长".repeat(30);
     assert_eq!(clip(&long, 28), format!("{}…", "长".repeat(28)));

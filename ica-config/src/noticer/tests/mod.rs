@@ -22,33 +22,35 @@ fn enabled() -> NoticerConfig {
     }
 }
 
-#[test]
-fn noticer_requires_a_token_on_at_least_one_enabled_account() {
-    let error = enabled().validate(&[bridge("main", "")]).unwrap_err();
-    assert!(error.to_string().contains("至少需要"));
-    enabled().validate(&[bridge("main", "token-main")]).unwrap();
-    // 关闭时完全忽略 Noticer 字段。
-    NoticerConfig::default()
-        .validate(&[bridge("main", "")])
-        .unwrap();
+fn room(room_id: i64) -> NoticerRoom {
+    NoticerRoom {
+        room_id,
+        description: String::new(),
+    }
 }
 
 #[test]
-fn noticer_tokens_are_unique_and_have_no_whitespace() {
-    let mut duplicated = bridge("main", "same");
-    duplicated.enable = true;
+fn noticer_token_rules_require_enabled_token_unique_and_without_whitespace() {
+    // 启用后至少需要一个带令牌的启用账号；关闭时完全忽略 Noticer 字段。
+    let error = enabled().validate(&[bridge("main", "")]).unwrap_err();
+    assert!(error.to_string().contains("至少需要"));
+    enabled().validate(&[bridge("main", "token-main")]).unwrap();
+    NoticerConfig::default()
+        .validate(&[bridge("main", "")])
+        .unwrap();
+
+    // 启用账号之间令牌不得重复；停用账号不参与冲突判断。
     let error = enabled()
-        .validate(&[duplicated, bridge("second", "same")])
+        .validate(&[bridge("main", "same"), bridge("second", "same")])
         .unwrap_err();
     assert!(error.to_string().contains("重复"));
-
-    // 停用的账号不参与令牌冲突。
     let mut disabled = bridge("second", "same");
     disabled.enable = false;
     enabled()
         .validate(&[bridge("main", "same"), disabled])
         .unwrap();
 
+    // 令牌不得包含控制字符或仅由空白组成。
     let error = enabled()
         .validate(&[bridge("main", "bad\ntoken")])
         .unwrap_err();
@@ -58,56 +60,31 @@ fn noticer_tokens_are_unique_and_have_no_whitespace() {
 }
 
 #[test]
-fn noticer_rooms_belong_to_a_token_holding_account() {
+fn noticer_rooms_require_valid_id_name_and_an_owning_token() {
     let mut main = bridge("main", "token-main");
-    main.noticer.rooms.insert(
-        "notice".to_string(),
-        NoticerRoom {
-            room_id: -100,
-            description: String::new(),
-        },
-    );
+    main.noticer.rooms.insert("notice".to_string(), room(-100));
     enabled().validate(&[main.clone()]).unwrap();
 
+    // 房间必须挂在持有令牌的账号下。
     main.noticer.token.clear();
     let error = enabled().validate(&[main]).unwrap_err();
     assert!(error.to_string().contains("配置了房间但未配置 token"));
 
     // 未配置令牌且没有房间的账号不参与 Noticer，不影响其他账号启动。
-    let second = bridge("second", "");
     enabled()
-        .validate(&[bridge("main", "token-main"), second])
+        .validate(&[bridge("main", "token-main"), bridge("second", "")])
         .unwrap();
-}
 
-#[test]
-fn noticer_rejects_zero_room_id_and_blank_names() {
-    let mut main = bridge("main", "token-main");
-    main.noticer.rooms.insert(
-        "zero".to_string(),
-        NoticerRoom {
-            room_id: 0,
-            description: String::new(),
-        },
-    );
-    assert!(enabled().validate(&[main.clone()]).is_err());
-    main.noticer.rooms.clear();
-    main.noticer.rooms.insert(
-        " padded ".to_string(),
-        NoticerRoom {
-            room_id: -1,
-            description: String::new(),
-        },
-    );
-    assert!(enabled().validate(&[main]).is_err());
-}
-
-#[test]
-fn noticer_token_debug_is_redacted() {
-    let config = bridge("main", "secret-token-value").noticer;
-    let rendered = format!("{config:?}");
-    assert!(!rendered.contains("secret-token-value"));
-    assert!(rendered.contains("<redacted>"));
+    // room_id 不能为 0，房间名不能带首尾空白。
+    let mut zero_room = bridge("main", "token-main");
+    zero_room.noticer.rooms.insert("zero".to_string(), room(0));
+    assert!(enabled().validate(&[zero_room]).is_err());
+    let mut padded_name = bridge("main", "token-main");
+    padded_name
+        .noticer
+        .rooms
+        .insert(" padded ".to_string(), room(-1));
+    assert!(enabled().validate(&[padded_name]).is_err());
 }
 
 #[test]
@@ -136,8 +113,12 @@ fn noticer_validation_is_independent_and_old_global_token_config_is_not_migrated
     cfg.validate_private_keys().unwrap();
     cfg.noticer.validate(&cfg.bridges).unwrap();
     assert_eq!(cfg.bridges[0].noticer.rooms["notice"].room_id, -1);
+    // 调试输出绝不能泄露令牌明文。
     let rendered = format!("{:?}", cfg.bridges);
     assert!(!rendered.contains("token-main"));
+    let rendered_noticer = format!("{:?}", cfg.bridges[0].noticer);
+    assert!(!rendered_noticer.contains("token-main"));
+    assert!(rendered_noticer.contains("<redacted>"));
 
     // 私钥错误仍只由主配置校验拦截。
     let mut broken = cfg;

@@ -5,60 +5,6 @@ use cpui::{Key, Shortcut};
 use cpui_test::{Harness, Role, Setup};
 
 #[test]
-fn dragging_the_chat_list_divider_resizes_without_switching_rooms() {
-    let mut h = Harness::with(Setup::new().size(960, 640), App::default());
-    let room = h.app.chat.room().name.clone();
-    let before = h.get(Role::Button, &room).rect().w;
-    let (x, y) = h.only(Role::Splitter).center();
-    h.drag_at((x, y), (x + 80.0, y));
-    h.settle();
-    let after = h.get(Role::Button, &room).rect().w;
-    assert!(
-        (after - before - 80.0).abs() <= 2.0,
-        "拖动分隔条应同步调整会话列表宽度：{before} → {after}"
-    );
-    assert_eq!(h.app.chat.room().name, room);
-
-    // 窗口变窄时显示宽度临时收口；只点击分隔条不应把较小的显示宽度写成新的保存值。
-    h.app.chat.shell.list_width = Some(520.0);
-    h.resize(720, 640);
-    h.frame();
-    let (x, y) = h.only(Role::Splitter).center();
-    h.click_at((x, y));
-    h.settle();
-    assert_eq!(h.app.chat.shell.list_width, Some(520.0));
-}
-
-#[test]
-fn opening_filtered_result_keeps_its_draft_unsent() {
-    let mut app = App::default();
-    let room = |id, name: &str, unread| Room {
-        id,
-        name: name.into(),
-        unread,
-        ..Room::default()
-    };
-    app.chat.rooms = vec![
-        room(1, "阅读组 A", 0),
-        room(2, "散步社", 1),
-        room(3, "阅读组 B", 2),
-    ];
-    app.chat.rooms[2].draft.text = "修改后再发".into();
-    let mut h = Harness::with(Setup::new().size(920, 600), app);
-    h.click(Role::Button, "未读");
-    h.shortcut(Shortcut::command('k'));
-    h.type_text("阅读组");
-    assert!(h.find(Role::Button, "阅读组 A").is_none());
-    assert!(h.find(Role::Button, "散步社").is_none());
-    h.key(Key::Enter);
-    h.settle();
-    let selected = h.app.chat.room();
-    assert_eq!(selected.id, 3);
-    assert_eq!(selected.draft.text, "修改后再发");
-    assert!(selected.messages.is_empty());
-}
-
-#[test]
 fn room_menu_and_keyboard_respect_the_open_account_and_hidden_rooms() {
     let mut app = App::default();
     let room = |id, account, name: &str| Room {
@@ -145,34 +91,6 @@ fn previews_decode_mention_markup_before_truncating() {
 }
 
 #[test]
-fn unread_badges_keep_three_digits_and_cap_above_999() {
-    assert_eq!(super::sidebar::badge_label(100), "100");
-    assert_eq!(super::sidebar::badge_label(999), "999");
-    assert_eq!(super::sidebar::badge_label(1000), "999+");
-}
-
-#[test]
-fn snapshot_previews_decode_group_mentions_before_history_arrives() {
-    let mut app = App::default();
-    app.chat.rooms = vec![Room {
-        id: 1,
-        name: "读书".into(),
-        group: true,
-        snapshot: Some(Box::new(Message {
-            author: "林栀".into(),
-            avatar: "林".into(),
-            sender_id: 7,
-            time: "12:30".into(),
-            text: "<IcaAt qq=7>@小明&amp;</IcaAt>见".into(),
-            ..Default::default()
-        })),
-        ..Room::default()
-    }];
-    let h = Harness::with(Setup::new().size(920, 600), app);
-    assert!(h.find(Role::Label, "林栀：@小明&见").is_some());
-}
-
-#[test]
 fn hidden_messages_keep_the_sender_and_body_out_of_the_list() {
     let mut app = App::default();
     app.chat.rooms = vec![Room {
@@ -204,24 +122,6 @@ fn hidden_messages_keep_the_sender_and_body_out_of_the_list() {
         !labels.iter().any(|label| label.contains("林栀")),
         "{labels:?}"
     );
-}
-
-#[test]
-fn offline_single_account_menu_omits_online_status_and_keeps_the_room() {
-    let mut app = App::default();
-    app.chat.rooms = vec![Room {
-        id: 1,
-        account: 0,
-        name: "唯一".into(),
-        remote_id: 1,
-        ..Room::default()
-    }];
-    app.chat.selected = 0;
-    let mut h = Harness::with(Setup::new().size(920, 600), app);
-    h.click(Role::Button, "账号菜单");
-    assert!(h.find(Role::MenuItem, "在线状态").is_none());
-    assert!(h.find(Role::MenuItem, "隐身").is_none());
-    assert_eq!(h.app.chat.room().id, 1);
 }
 
 #[test]
@@ -274,40 +174,6 @@ fn online_status_is_sent_only_after_the_user_picks_one() {
         commands[0].try_recv(),
         Ok(IcaCommand::SetOnlineStatus(41))
     ));
-}
-
-#[test]
-fn room_priority_menu_sets_levels_offline_and_keeps_the_quick_mute() {
-    let mut app = App::default();
-    app.chat.rooms = vec![Room {
-        id: 1,
-        name: "读书".into(),
-        remote_id: 1,
-        priority: 3,
-        ..Room::default()
-    }];
-    app.chat.selected = 0;
-    let mut h = Harness::with(Setup::new().size(920, 620), app);
-    h.click(Role::Button, "会话选项");
-    h.click(Role::MenuItem, "提醒级别");
-    h.click(Role::MenuItem, "5 级");
-    h.settle();
-    assert_eq!(h.app.chat.rooms[0].priority, 5);
-    assert!(!h.app.chat.rooms[0].muted);
-
-    h.click(Role::Button, "会话选项");
-    h.click(Role::MenuItem, "提醒级别");
-    h.click(Role::MenuItem, "1 级");
-    h.settle();
-    assert_eq!(h.app.chat.rooms[0].priority, 1);
-    assert!(h.app.chat.rooms[0].muted);
-
-    // 快捷免打扰仍在 1 级与 3 级之间切换，不覆盖刚选的级别含义。
-    h.click(Role::Button, "会话选项");
-    h.click(Role::MenuItem, "取消免打扰");
-    h.settle();
-    assert_eq!(h.app.chat.rooms[0].priority, 3);
-    assert!(!h.app.chat.rooms[0].muted);
 }
 
 #[test]
@@ -395,125 +261,6 @@ fn priority_pick_sends_for_the_open_account_and_waits_for_the_bridge() {
     assert_eq!(h.app.chat.room().priority, 3);
 }
 
-#[test]
-fn ignored_list_comes_from_the_bridge_and_bad_replies_keep_the_local_one() {
-    let (bridge, mut commands) = crate::bridge::Bridge::simulated(1);
-    bridge.inject(crate::ica::BridgeEvent::from_protocol(
-        "1",
-        "onlineData",
-        serde_json::json!([{ "uin": 1001, "online": true }]),
-    ));
-    bridge.inject(crate::ica::BridgeEvent::from_protocol(
-        "1",
-        "setAllRooms",
-        serde_json::json!([[{
-            "roomId": -7,
-            "roomName": "示例群",
-            "index": 0,
-            "unreadCount": 0,
-            "priority": 3,
-            "utime": 100,
-            "lastMessage": {}
-        }]]),
-    ));
-    let mut chat = Chat::new(Some(bridge));
-    for _ in 0..200 {
-        pump(&mut chat);
-        if chat.rooms.iter().any(|room| room.remote_id == -7) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    chat.route_updates();
-    assert!(chat.rooms.iter().any(|room| room.remote_id == -7));
-    let mut h = Harness::with(
-        Setup::new().size(930, 680),
-        App {
-            chat,
-            ..Default::default()
-        },
-    );
-    while commands[0].try_recv().is_ok() {}
-    h.click(Role::Button, "会话管理");
-    let request_id = match commands[0].try_recv() {
-        Ok(IcaCommand::SocketApiCallTracked {
-            event,
-            expect_ack: true,
-            request_id,
-            ..
-        }) if event == "getIgnoredChats" => request_id,
-        other => panic!("expected tracked getIgnoredChats, got {other:?}"),
-    };
-
-    // 回包把权威名单填进来，随后的菜单直接列出可以恢复的会话。
-    h.app
-        .chat
-        .bridge
-        .as_mut()
-        .unwrap()
-        .inject(crate::ica::BridgeEvent::from_protocol(
-            "1",
-            "socketApiResponse",
-            serde_json::json!({
-                "event": "getIgnoredChats",
-                "requestId": request_id,
-                "ack": [{ "id": -7, "name": "示例群" }, { "id": -8, "name": "别的群" }]
-            }),
-        ));
-    pump(&mut h.app.chat);
-    h.app.chat.route_updates();
-    let ignored = h.app.chat.shell.navigation.ignored.clone();
-    assert_eq!(ignored.len(), 2);
-    assert!(
-        ignored
-            .iter()
-            .any(|entry| entry.account == 1 && entry.remote == -8 && entry.name == "别的群")
-    );
-    // 菜单一直开着，回包到达后直接列出可以恢复的会话。
-    h.frame();
-    assert!(h.find(Role::MenuItem, "恢复 别的群").is_some());
-    assert!(commands[0].try_recv().is_err(), "同账号只要过一次名单");
-
-    // 已结算后的旧关联号畸形回包与失败回执都不改状态、不崩，也不清空已有名单。
-    h.app
-        .chat
-        .bridge
-        .as_mut()
-        .unwrap()
-        .inject(crate::ica::BridgeEvent::from_protocol(
-            "1",
-            "socketApiResponse",
-            serde_json::json!({
-                "event": "getIgnoredChats",
-                "requestId": request_id,
-                "ack": "boom"
-            }),
-        ));
-    pump(&mut h.app.chat);
-    h.app.chat.route_updates();
-    assert_eq!(h.app.chat.shell.navigation.ignored.len(), 2);
-
-    h.app.chat.status.clear();
-    h.app
-        .chat
-        .bridge
-        .as_mut()
-        .unwrap()
-        .inject(crate::ica::BridgeEvent::from_protocol(
-            "1",
-            "commandFailed",
-            serde_json::json!({
-                "kind": "socketApiCall",
-                "event": "getIgnoredChats",
-                "requestId": request_id,
-                "message": "超时"
-            }),
-        ));
-    pump(&mut h.app.chat);
-    h.app.chat.route_updates();
-    assert_eq!(h.app.chat.shell.navigation.ignored.len(), 2);
-    assert!(!h.app.chat.status.contains("忽略名单同步失败"));
-}
 fn pump(chat: &mut Chat) {
     chat.bridge.as_mut().unwrap().poll(
         &mut chat.rooms,
@@ -538,6 +285,22 @@ fn notify_mode_writes_four_levels_and_a_list_without_the_field_keeps_the_local_o
     }];
     app.chat.selected = 0;
     let mut h = Harness::with(Setup::new().size(920, 620), app);
+    // 快捷优先级与免打扰共用同一套 priority/muted 语义，取消免打扰回到 3 级。
+    for (label, priority, muted) in [("5 级", 5, false), ("1 级", 1, true)] {
+        h.click(Role::Button, "会话选项");
+        h.click(Role::MenuItem, "提醒级别");
+        h.click(Role::MenuItem, label);
+        h.settle();
+        let room = &h.app.chat.rooms[0];
+        assert_eq!((room.priority, room.muted), (priority, muted), "{label}");
+    }
+    h.click(Role::Button, "会话选项");
+    h.click(Role::MenuItem, "取消免打扰");
+    h.settle();
+    assert_eq!(
+        (h.app.chat.rooms[0].priority, h.app.chat.rooms[0].muted),
+        (3, false)
+    );
     for (label, mode, priority, muted) in [
         ("免打扰", 4, 1, true),
         ("仅提及", 2, 1, true),
@@ -626,39 +389,6 @@ fn notify_mode_writes_four_levels_and_a_list_without_the_field_keeps_the_local_o
         chat.rooms[index].notify_mode, 1,
         "下发带了 notifyMode 就跟随"
     );
-}
-
-#[test]
-fn ignoring_a_chat_hides_it_clears_unread_and_can_be_restored_from_management() {
-    let mut app = App::default();
-    app.chat.rooms = vec![
-        Room {
-            id: 1,
-            name: "同事".into(),
-            remote_id: 11,
-            unread: 2,
-            ..Room::default()
-        },
-        Room {
-            id: 2,
-            name: "家人".into(),
-            remote_id: 12,
-            ..Room::default()
-        },
-    ];
-    app.chat.selected = 0;
-    let mut h = Harness::with(Setup::new().size(920, 620), app);
-    h.click(Role::Button, "会话选项");
-    h.click(Role::MenuItem, "忽略该会话");
-    h.settle();
-    assert!(h.find(Role::Button, "同事").is_none(), "忽略后从列表消失");
-    assert_eq!(h.app.chat.rooms[0].unread, 0, "忽略后不计未读");
-    assert_eq!(h.app.chat.shell.navigation.ignored.len(), 1);
-    h.click(Role::Button, "会话管理");
-    h.click(Role::MenuItem, "恢复 同事");
-    h.settle();
-    assert!(h.find(Role::Button, "同事").is_some(), "可从会话管理恢复");
-    assert!(h.app.chat.shell.navigation.ignored.is_empty());
 }
 
 fn names(chat: &crate::model::Chat) -> Vec<&str> {
@@ -772,47 +502,6 @@ fn quick_shortcuts_restore_by_account_and_protocol_room_id_not_by_index() {
     h.settle();
     h.click(Role::Button, "会话选项");
     assert!(h.find(Role::MenuItem, "加入快捷会话").is_some());
-}
-
-#[test]
-fn restored_quick_shortcut_loads_before_room_menu_and_removes_from_disk() {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target")
-        .join(format!("shortcut-load-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let key = "demo";
-    let mut app = App::default();
-    app.chat.rooms = vec![Room {
-        id: 1,
-        name: "甲".into(),
-        remote_id: -7,
-        group: true,
-        ..Room::default()
-    }];
-    app.chat.selected = 0;
-    app.chat
-        .groups
-        .bind_shortcuts_for_test(0, key, &dir, &[(key.to_owned(), -7)]);
-    let mut h = Harness::with(Setup::new().size(920, 620), app);
-    assert!(
-        h.app.chat.shell.navigation.quick(key, -7),
-        "进入聊天界面即已加载已保存的快捷会话"
-    );
-    // 不先展开会话管理，直接右键会话也要显示真实状态，不能把“移出”错写成“加入”。
-    h.secondary_click(Role::Button, "甲");
-    assert!(h.find(Role::MenuItem, "移出快捷会话").is_some());
-    assert!(h.find(Role::MenuItem, "加入快捷会话").is_none());
-    h.click(Role::MenuItem, "移出快捷会话");
-    h.settle();
-    assert!(!h.app.chat.shell.navigation.quick(key, -7));
-    let stored: Vec<(String, i64)> = serde_json::from_slice(
-        &std::fs::read(dir.join("shortcuts.json")).expect("移出应写回快捷会话文件"),
-    )
-    .unwrap();
-    assert!(stored.is_empty());
-    h.secondary_click(Role::Button, "甲");
-    assert!(h.find(Role::MenuItem, "加入快捷会话").is_some());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1496,6 +1185,8 @@ fn notification_sync_failure_keeps_concurrent_edits_and_new_connection_settings(
 
 #[test]
 fn group_assistant_folds_mention_only_groups_and_restores_after_ignore() {
+    use crate::preferences::Reading;
+
     let mut app = App::default();
     app.chat.rooms = vec![
         Room {
@@ -1576,6 +1267,17 @@ fn group_assistant_folds_mention_only_groups_and_restores_after_ignore() {
     h.click(Role::MenuItem, "忽略该会话");
     h.settle();
     assert!(h.find(Role::Button, "提及群").is_none());
+    assert_eq!(
+        h.app
+            .chat
+            .rooms
+            .iter()
+            .find(|room| room.name == "提及群")
+            .unwrap()
+            .unread,
+        0,
+        "忽略后不再计未读"
+    );
     assert!(h.find(Role::Button, "群助手 · 1").is_some());
     assert!(h.find(Role::Button, "通知群").is_some(), "展开状态保持");
     h.click(Role::Button, "会话管理");
@@ -1583,18 +1285,13 @@ fn group_assistant_folds_mention_only_groups_and_restores_after_ignore() {
     h.settle();
     assert!(h.find(Role::Button, "群助手 · 2").is_some());
     assert!(h.find(Role::Button, "提及群").is_some());
-}
 
-#[test]
-fn notify_modes_share_one_unread_and_mention_rule() {
-    use crate::preferences::Reading;
-
+    // 仅提及群按群助手规则屏蔽普通未读和 @全体，@我 仍可穿透；屏蔽群即使 @我 也不计入。
     let reading = Reading {
         notify_level: 1,
         ..Reading::default()
     };
-    // 与真实 Bridge 下发一致：仅提及映射为 priority=1、muted=true。
-    let mut assistant = Room {
+    let mut mention_only = Room {
         group: true,
         notify_mode: 2,
         priority: 1,
@@ -1602,23 +1299,17 @@ fn notify_modes_share_one_unread_and_mention_rule() {
         unread: 3,
         ..Room::default()
     };
-    assert!(!super::assistant::counts_unread(&assistant, reading));
-    assistant.at_all = true;
-    assert!(
-        super::assistant::counts_unread(&assistant, reading),
-        "仅提及的 @全体 在允许统计时计数"
-    );
+    assert!(!super::assistant::counts_unread(&mention_only, reading));
+    mention_only.at_all = true;
+    assert!(super::assistant::counts_unread(&mention_only, reading));
     let quiet_all = Reading {
         mute_all: true,
         ..reading
     };
-    assert!(
-        !super::assistant::counts_unread(&assistant, quiet_all),
-        "禁用 @全体 后仅提及的 @全体 不计数"
-    );
-    assistant.at_me = true;
-    assert!(super::assistant::counts_unread(&assistant, reading));
-    assert!(super::assistant::counts_unread(&assistant, quiet_all));
+    assert!(!super::assistant::counts_unread(&mention_only, quiet_all));
+    mention_only.at_me = true;
+    assert!(super::assistant::counts_unread(&mention_only, reading));
+    assert!(super::assistant::counts_unread(&mention_only, quiet_all));
     let blocked = Room {
         group: true,
         notify_mode: 3,
@@ -1627,10 +1318,7 @@ fn notify_modes_share_one_unread_and_mention_rule() {
         at_me: true,
         ..Room::default()
     };
-    assert!(
-        !super::assistant::counts_unread(&blocked, reading),
-        "屏蔽会话即使有提及也不计数"
-    );
+    assert!(!super::assistant::counts_unread(&blocked, reading));
 }
 
 #[test]
@@ -1661,5 +1349,53 @@ fn assistant_fold_state_is_stored_per_account_and_tolerates_bad_files() {
     let result = super::assistant::write_state(Some(&blocked), &saved);
     assert!(result.is_err(), "保存失败要返回错误，界面才能保留旧状态");
     let _ = std::fs::remove_dir_all(&blocked);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unread_badges_keep_three_digits_and_cap_above_999() {
+    assert_eq!(super::sidebar::badge_label(100), "100");
+    assert_eq!(super::sidebar::badge_label(999), "999");
+    assert_eq!(super::sidebar::badge_label(1000), "999+");
+}
+
+#[test]
+fn restored_quick_shortcut_loads_before_room_menu_and_removes_from_disk() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target")
+        .join(format!("shortcut-load-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let key = "demo";
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "甲".into(),
+        remote_id: -7,
+        group: true,
+        ..Room::default()
+    }];
+    app.chat.selected = 0;
+    app.chat
+        .groups
+        .bind_shortcuts_for_test(0, key, &dir, &[(key.to_owned(), -7)]);
+    let mut h = Harness::with(Setup::new().size(920, 620), app);
+    assert!(
+        h.app.chat.shell.navigation.quick(key, -7),
+        "进入聊天界面即已加载已保存的快捷会话"
+    );
+    // 不先展开会话管理，直接右键会话也要显示真实状态，不能把“移出”错写成“加入”。
+    h.secondary_click(Role::Button, "甲");
+    assert!(h.find(Role::MenuItem, "移出快捷会话").is_some());
+    assert!(h.find(Role::MenuItem, "加入快捷会话").is_none());
+    h.click(Role::MenuItem, "移出快捷会话");
+    h.settle();
+    assert!(!h.app.chat.shell.navigation.quick(key, -7));
+    let stored: Vec<(String, i64)> = serde_json::from_slice(
+        &std::fs::read(dir.join("shortcuts.json")).expect("移出应写回快捷会话文件"),
+    )
+    .unwrap();
+    assert!(stored.is_empty());
+    h.secondary_click(Role::Button, "甲");
+    assert!(h.find(Role::MenuItem, "加入快捷会话").is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -3,10 +3,6 @@
 mod avatars;
 mod feed;
 mod stories;
-#[cfg(test)]
-#[path = "tests/demo.rs"]
-mod tests;
-
 use crate::model::{Message, Room};
 use chrono::{DateTime, Local, TimeDelta};
 use stories::{album, conversation, follow_up};

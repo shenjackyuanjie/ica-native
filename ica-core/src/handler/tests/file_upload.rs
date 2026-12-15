@@ -6,7 +6,7 @@ fn payload(value: JsonValue) -> Payload {
 }
 
 #[tokio::test]
-async fn uploaded_offsets_are_skipped_and_remaining_chunks_keep_order() {
+async fn resume_skips_uploaded_chunks_and_complete_upload_sends_none() {
     let data = vec![7_u8; CHUNK_SIZE * 2 + 1];
     let calls = Arc::new(Mutex::new(Vec::new()));
     let hash = upload_file_with("fixture.bin", &data, {
@@ -37,25 +37,24 @@ async fn uploaded_offsets_are_skipped_and_remaining_chunks_keep_order() {
             ("uploadFile".into(), Some(CHUNK_SIZE * 2)),
         ]
     );
-}
 
-#[tokio::test]
-async fn complete_upload_does_not_resend_chunks() {
-    let calls = Arc::new(Mutex::new(Vec::new()));
+    // Bridge 报告全部就绪时不再重传任何分片。
+    let complete_calls = Arc::new(Mutex::new(Vec::new()));
     upload_file_with("fixture.bin", b"already uploaded", {
-        let calls = calls.clone();
+        let complete_calls = complete_calls.clone();
         move |event, _, _| {
-            calls.lock().unwrap().push(event.to_string());
+            complete_calls.lock().unwrap().push(event.to_string());
             std::future::ready(Ok(payload(json!({"allSuccess": true, "uploaded": []}))))
         }
     })
     .await
     .unwrap();
-    assert_eq!(*calls.lock().unwrap(), ["requestUpload"]);
+    assert_eq!(*complete_calls.lock().unwrap(), ["requestUpload"]);
 }
 
 #[tokio::test]
-async fn rejected_chunk_retries_three_times_then_prevents_file_reference() {
+async fn chunk_failures_retry_three_times_and_never_report_success() {
+    // Bridge 明确拒绝分片：重试 3 次后失败，错误里带上失败的偏移量。
     let calls = Arc::new(Mutex::new(Vec::new()));
     let error = upload_file_with("fixture.bin", b"new file", {
         let calls = calls.clone();
@@ -80,10 +79,8 @@ async fn rejected_chunk_retries_three_times_then_prevents_file_reference() {
             .count(),
         3
     );
-}
 
-#[tokio::test]
-async fn transport_errors_are_retried_but_never_report_false_success() {
+    // 传输层超时同样重试 3 次，最终返回超时错误而不是伪造成功。
     let attempts = Arc::new(Mutex::new(0));
     let error = upload_file_with("fixture.bin", b"new file", {
         let attempts = attempts.clone();

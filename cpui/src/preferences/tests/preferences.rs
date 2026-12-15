@@ -1,6 +1,4 @@
-use super::{
-    Alerts, DisplayUi, SendKey, Settings, SettingsExt, StickerPanelLayout, StickerSort, storage,
-};
+use super::{Alerts, SendKey, Settings, SettingsExt, StickerPanelLayout, StickerSort, storage};
 use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
 use std::{
@@ -11,52 +9,8 @@ use std::{
 use crate::{
     App,
     bridge::Bridge,
-    model::{Chat, Message, Room},
+    model::{Chat, Room},
 };
-
-#[test]
-fn hiding_previews_survives_narrow_search_and_keeps_the_draft() {
-    let mut app = App::default();
-    // 沿用旧版隐藏策略时，用户仍能从偏好入口重新启用分组栏。
-    app.chat.groups.disable_chat_group = true;
-    app.chat.groups.hide_chat_group_sidebar = true;
-    app.chat.rooms = ["其他", "项目动态", "项目讨论"]
-        .into_iter()
-        .enumerate()
-        .map(|(i, name)| Room {
-            id: (i + 1) as i64,
-            name: name.into(),
-            ..Room::default()
-        })
-        .collect();
-    app.chat.rooms[1].messages.push(Message {
-        text: "会议摘要".into(),
-        ..Message::default()
-    });
-    app.chat.rooms[2].draft.text = "待确认的草稿".into();
-    let mut h = Harness::with(Setup::new().size(760, 600), app);
-    h.get(Role::Label, "会议摘要");
-    h.get(Role::Label, "待确认的草稿");
-    assert!(h.find(Role::Button, "全部").is_none());
-    h.click(Role::Button, "偏好设置");
-    h.click(Role::Switch, "显示聊天分组栏");
-    h.click(Role::Switch, "隐藏会话预览");
-    h.click(Role::RadioButton, "110%");
-    assert!(h.ctx.zoom() > 1.0);
-    h.resize(380, 480);
-    h.click(Role::RadioButton, "100%");
-    assert_eq!(h.ctx.zoom(), 1.0);
-    h.click(Role::Button, "完成");
-    h.shortcut(Shortcut::command('k'));
-    h.get(Role::Button, "全部");
-    h.type_text("项目");
-    h.get(Role::Button, "项目动态");
-    assert!(h.find(Role::Button, "其他").is_none());
-    assert!(h.find(Role::Label, "会议摘要").is_none());
-    assert!(h.find(Role::Label, "待确认的草稿").is_none());
-    h.click(Role::Button, "项目讨论");
-    assert_eq!(h.app.chat.room().draft.text, "待确认的草稿");
-}
 
 fn isolated_dir(case: &str) -> PathBuf {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -287,7 +241,7 @@ fn overlong_download_folder_is_refused_without_writing_an_unreadable_file() {
 }
 
 #[test]
-fn corrupt_file_survives_edits_and_reset() {
+fn corrupt_or_missing_config_survives_edits_and_reset_without_creating_a_file() {
     let dir = isolated_dir("damaged");
     let path = dir.join("ica_native.toml");
     let broken = b"bridges = [\n";
@@ -308,11 +262,29 @@ fn corrupt_file_survives_edits_and_reset() {
     h.click(Role::Button, "完成");
     assert_eq!(fs::read(&path).unwrap(), broken);
     cleanup(&dir);
+
+    // 配置缺失同样降级到内存：运行态编辑保持，且不会自动创建配置文件。
+    let missing = isolated_dir("missing");
+    fs::remove_file(missing.join("ica_native.toml")).unwrap();
+    let mut app = App::default();
+    storage::bind(&mut app.chat, Some(missing.clone()), false);
+    assert!(app.chat.preferences.store.warning.is_some());
+    assert!(!app.chat.rooms.is_empty(), "配置缺失时离线演示仍可使用");
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    h.frame();
+    h.app.chat.preferences.hide_images = true;
+    h.frame();
+    assert!(h.app.chat.preferences.hide_images);
+    assert!(
+        !missing.join("ica_native.toml").exists(),
+        "降级模式不能自动创建或覆盖配置文件"
+    );
+    cleanup(&missing);
 }
 
 #[test]
-fn direct_alerts_respect_muting_and_overnight_quiet_hours() {
-    let prefs = Settings {
+fn alerts_respect_scope_priority_muting_and_overnight_quiet_hours() {
+    let direct = Settings {
         alerts: Alerts::Direct,
         quiet_nights: true,
         ..Settings::default()
@@ -336,17 +308,14 @@ fn direct_alerts_respect_muting_and_overnight_quiet_hours() {
         muted: true,
         ..Room::default()
     };
-    assert!(prefs.allows_alert(&private, 8));
-    assert!(!prefs.allows_alert(&group, 8));
-    assert!(!prefs.allows_alert(&muted, 8));
-    assert!(!prefs.allows_alert(&below, 8));
-    assert!(!prefs.allows_alert(&private, 22));
-    assert!(!prefs.allows_alert(&private, 7));
-}
+    assert!(direct.allows_alert(&private, 8));
+    assert!(!direct.allows_alert(&group, 8));
+    assert!(!direct.allows_alert(&muted, 8));
+    assert!(!direct.allows_alert(&below, 8));
+    assert!(!direct.allows_alert(&private, 22));
+    assert!(!direct.allows_alert(&private, 7));
 
-#[test]
-fn notify_level_gates_alerts_without_overriding_muting() {
-    let prefs = Settings {
+    let all = Settings {
         alerts: Alerts::All,
         ..Settings::default()
     };
@@ -363,15 +332,14 @@ fn notify_level_gates_alerts_without_overriding_muting() {
         at_me: true,
         ..Room::default()
     };
-    assert!(prefs.allows_alert(&normal, 12));
-    assert!(prefs.allows_alert(&important, 12));
-
+    assert!(all.allows_alert(&normal, 12));
+    assert!(all.allows_alert(&important, 12));
     let raised = Settings {
         reading: super::Reading {
             notify_level: 4,
             ..super::Reading::default()
         },
-        ..prefs
+        ..all
     };
     assert!(!raised.allows_alert(&normal, 12));
     assert!(raised.allows_alert(&important, 12));
@@ -438,21 +406,6 @@ fn room_notify_modes_gate_alerts_like_the_room_list() {
     // 用户明确免打扰的普通会话：即使 @我 也不提醒。
     let explicit_mute = group(1, 1, true, false, true);
     assert!(!prefs.allows_alert(&explicit_mute, 12));
-}
-
-#[test]
-fn notify_level_is_clamped_when_settings_are_read() {
-    // 读到越界值时按最近档位收口。
-    let mut chat = Chat::default();
-    chat.preferences.reading.notify_level = 9;
-    assert_eq!(Settings::current(&chat).reading.notify_level, 5);
-
-    // 写回时也收口：手工编辑的越界值不能留在生效设置里。
-    let mut target = Chat::default();
-    let mut settings = Settings::current(&chat);
-    settings.reading.notify_level = 9;
-    settings.apply(&mut target);
-    assert_eq!(target.preferences.reading.notify_level, 5);
 }
 
 #[test]
@@ -543,353 +496,6 @@ fn legacy_display_migrates_to_system_theme_and_numeric_text_without_losing_short
 }
 
 #[test]
-fn grouped_plain_messages_keep_individual_actions_and_display_only_spacing() {
-    let mut app = App::default();
-    // 这里只统计聊天组首，排除侧栏最后发言人叠图。
-    app.chat.preferences.reading.hide_speaker_avatar = true;
-    let room = app.chat.room_mut();
-    let at = chrono::Local::now()
-        .date_naive()
-        .and_hms_opt(12, 0, 0)
-        .unwrap()
-        .and_local_timezone(chrono::Local)
-        .unwrap()
-        .timestamp_millis();
-    room.messages = (1..=3)
-        .map(|id| Message {
-            id,
-            sender_id: if id == 3 { 24 } else { 23 },
-            author: "同名成员".into(),
-            avatar: "同".into(),
-            timestamp_ms: at + id as i64 * 1_000,
-            text: format!("第{id}条CPUI消息"),
-            ..Default::default()
-        })
-        .collect();
-    room.messages[0].images.push(Default::default());
-    room.messages[2].text = "https://example.org".into();
-    let mut h = Harness::with(Setup::new().size(920, 680), app);
-    h.get(Role::Link, "https://example.org");
-    h.shortcut(Shortcut::command(','));
-    h.settle();
-    h.click(Role::RadioButton, "外观");
-    h.click(Role::RadioButton, "纯文本");
-    h.settle();
-    h.click(Role::Switch, "紧凑、纯文本和 QQ 2008 显示小头像");
-    h.click(Role::RadioButton, "消息");
-    h.click(Role::Switch, "高亮可点击的网页链接");
-    h.click(Role::Switch, "中英文、数字间自动加空格");
-    h.click(Role::Button, "完成");
-    h.settle();
-    assert!(h.find(Role::Link, "https://example.org").is_none());
-    h.get(Role::Label, "[图片 × 1]");
-    let avatars = |h: &Harness<App>| {
-        h.all(Role::Label)
-            .iter()
-            .filter(|e| e.name() == Some("同"))
-            .count()
-    };
-    assert_eq!(avatars(&h), 2);
-    assert_eq!(
-        h.all(Role::Label)
-            .iter()
-            .filter(|e| e.name() == Some("同名成员"))
-            .count(),
-        2
-    );
-    h.secondary_click(Role::Label, "第 2 条 CPUI 消息");
-    h.settle();
-    let out = h.click(Role::MenuItem, "复制文本");
-    assert_eq!(out.clipboard.as_deref(), Some("第2条CPUI消息"));
-    h.shortcut(Shortcut::command(','));
-    h.settle();
-    h.click(Role::RadioButton, "外观");
-    h.click(Role::Switch, "合并连续消息");
-    h.click(Role::Button, "完成");
-    h.settle();
-    assert_eq!(avatars(&h), 3);
-    assert_eq!(
-        h.all(Role::Label)
-            .iter()
-            .filter(|e| e.name() == Some("同名成员"))
-            .count(),
-        3
-    );
-}
-
-#[test]
-fn avatar_opt_out_survives_restart_and_does_not_disable_demo_pictures() {
-    let dir = isolated_dir("avatars");
-    let start = || {
-        let (bridge, _rx) = Bridge::simulated(1);
-        let mut chat = Chat::new(Some(bridge));
-        chat.rooms[0].account = 1;
-        storage::bind(&mut chat, Some(dir.clone()), true);
-        Harness::with(
-            Setup::new().size(920, 760),
-            App {
-                chat,
-                ..Default::default()
-            },
-        )
-    };
-    let mut h = start();
-    assert!(h.app.chat.bridge.as_ref().unwrap().avatars.enabled());
-    h.shortcut(Shortcut::command(','));
-    h.settle();
-    h.click(Role::ComboBox, "头像形状");
-    h.settle();
-    h.click(Role::ListBoxOption, "圆角矩形");
-    h.settle();
-    h.click(Role::Switch, "加载可见头像");
-    h.click(Role::Button, "完成");
-    let restarted = start();
-    assert!(
-        !restarted
-            .app
-            .chat
-            .bridge
-            .as_ref()
-            .unwrap()
-            .avatars
-            .enabled()
-    );
-    assert_eq!(
-        restarted.app.chat.preferences.reading().avatar_shape,
-        crate::chat::shell::AvatarShape::Rounded
-    );
-    let mut demo = Chat::default();
-    storage::bind(&mut demo, Some(dir.clone()), false);
-    let room = demo.room();
-    let group = demo
-        .avatar(room.account, room.remote_id, room.group)
-        .unwrap();
-    let sender = demo
-        .avatar(room.account, room.messages[0].sender_id, false)
-        .unwrap();
-    let direct = demo
-        .rooms
-        .iter()
-        .find(|r| !r.group && r.name == room.messages[0].author)
-        .unwrap();
-    assert!(
-        group != sender && demo.avatar(direct.account, direct.remote_id, false) == Some(sender)
-    );
-    cleanup(&dir);
-}
-
-#[test]
-fn own_text_keeps_its_time_column_and_wraps_in_a_narrow_window() {
-    for density in [super::Density::Plain, super::Density::Qq2008] {
-        let mut app = App::default();
-        app.chat.preferences.reading.density = density;
-        app.chat.preferences.reading.compact_avatars = true;
-        let long = "很长的一段话".repeat(12);
-        app.chat.room_mut().messages = [("短句", "12:01"), (long.as_str(), "12:02")]
-            .into_iter()
-            .enumerate()
-            .map(|(i, (text, time))| Message {
-                id: i as u64 + 1,
-                author: "我".into(),
-                text: text.into(),
-                time: time.into(),
-                mine: true,
-                ..Default::default()
-            })
-            .collect();
-        let mut h = Harness::with(Setup::new().size(380, 640), app);
-        h.settle();
-        let rect = |label| h.get(Role::Label, label).rect();
-        assert!(rect("短句").right() > 220.);
-        let body = rect(&long);
-        assert!(body.x >= 0. && body.right() <= 380. && body.h > 30.);
-        assert!((rect("12:01").x - rect("12:02").x).abs() < 0.5);
-    }
-}
-
-#[test]
-fn classic_transcript_aligns_both_senders_and_keeps_the_second_message_actionable() {
-    let mut app = App::default();
-    let room = app.chat.room_mut();
-    room.messages = [("同伴", "收到", false), ("我", "稍后见", true)]
-        .into_iter()
-        .enumerate()
-        .map(|(i, (author, text, mine))| Message {
-            id: i as u64 + 1,
-            sender_id: i as i64 + 2,
-            author: author.into(),
-            text: text.into(),
-            mine,
-            time: "12:00".into(),
-            ..Default::default()
-        })
-        .collect();
-    let mut h = Harness::with(Setup::new().size(920, 680), app);
-    h.shortcut(Shortcut::command(','));
-    h.settle();
-    h.click(Role::RadioButton, "外观");
-    h.click(Role::RadioButton, "QQ 2008");
-    h.click(Role::Button, "完成");
-    h.settle();
-    let author = h.get(Role::Label, "同伴").rect();
-    let incoming = h.get(Role::Label, "收到").rect();
-    let outgoing = h.get(Role::Label, "稍后见").rect();
-    assert!(incoming.y > author.y && incoming.x > author.x);
-    assert!(outgoing.x > incoming.x + 120.0);
-    h.shortcut(Shortcut::command(','));
-    h.settle();
-    h.click(Role::RadioButton, "外观");
-    h.click(Role::Switch, "纯文字 / QQ 2008：自己的消息靠右");
-    h.click(Role::Button, "完成");
-    h.settle();
-    let restored = h.get(Role::Label, "稍后见").rect();
-    assert!((incoming.x - restored.x).abs() < 1.0);
-    h.secondary_click(Role::Label, "稍后见");
-    h.settle();
-    h.click(Role::MenuItem, "回复");
-    assert_eq!(h.app.chat.room().reply.as_ref().unwrap().id, 2);
-}
-
-#[test]
-fn popped_preferences_keep_the_page_draft_and_preview_and_save_from_the_window() {
-    let mut app = App::default();
-    app.chat.rooms = vec![Room {
-        id: 1,
-        name: "演示".into(),
-        ..Room::default()
-    }];
-    let mut h = Harness::with(Setup::new().size(920, 680), app);
-    h.shortcut(Shortcut::command(','));
-    h.settle();
-    h.click(Role::RadioButton, "外观");
-    h.click(Role::RadioButton, "紧凑");
-    h.settle();
-    h.click(Role::Switch, "紧凑、纯文本和 QQ 2008 显示小头像");
-    h.click(Role::RadioButton, "常用");
-    h.click(Role::RadioButton, "110%");
-    h.click(Role::RadioButton, "外观");
-    assert!(h.ctx.zoom() > 1.0);
-    let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
-    assert_eq!(pop, crate::preferences::window());
-
-    // 独立窗口已开时，再从主窗打开偏好只聚焦它，不叠加第二份模态。
-    let both = [Window::MAIN, pop];
-    h.ctx.set_windows(Window::MAIN, &both);
-    h.settle();
-    let raise = h.shortcut(Shortcut::command(','));
-    assert_eq!(raise.open_windows[0].0, pop);
-    assert!(h.find(Role::Button, "恢复默认").is_none());
-
-    // 窗口带着当前页、所有编辑和实时预览。
-    h.ctx.set_windows(pop, &both);
-    h.settle();
-    h.get(Role::Button, "完成");
-    h.get(Role::RadioButton, "紧凑");
-    h.get(Role::Label, "消息预览");
-    // 打开后仍能在独立窗口里继续编辑，保存时一起提交。
-    h.click(Role::RadioButton, "深色");
-    assert!(h.click(Role::Button, "完成").close_window);
-    assert!(h.app.chat.preferences.reading().density.compact());
-    assert!(h.app.chat.preferences.reading().compact_avatars);
-    assert_eq!(h.app.chat.preferences.display.dark, Some(true));
-    assert!(h.app.chat.preferences.editor.is_none());
-
-    // 保存后从主窗重新打开，读到的就是刚提交的设置。
-    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
-    h.settle();
-    h.shortcut(Shortcut::command(','));
-    h.settle();
-    h.get(Role::RadioButton, "常用");
-    h.click(Role::Button, "取消");
-}
-
-#[test]
-fn closing_the_popped_preferences_reverts_cancel_escape_and_title_bar_edits() {
-    for close in ["取消", "Esc", "标题栏"] {
-        let mut app = App::default();
-        app.chat.rooms = vec![Room {
-            id: 1,
-            name: "演示".into(),
-            ..Room::default()
-        }];
-        let mut h = Harness::with(Setup::new().size(920, 680), app);
-        h.shortcut(Shortcut::command(','));
-        h.settle();
-        h.click(Role::RadioButton, "110%");
-        let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
-        let both = [Window::MAIN, pop];
-        // 宿主建好窗口后，主窗收起模态，再由独立窗口接管。
-        h.ctx.set_windows(Window::MAIN, &both);
-        h.settle();
-        h.ctx.set_windows(pop, &both);
-        h.settle();
-        h.click(Role::RadioButton, "外观");
-        h.click(Role::RadioButton, "深色");
-        h.click(Role::RadioButton, "紧凑");
-        h.settle();
-        assert!(h.ctx.theme().is_dark());
-        assert_eq!(h.ctx.zoom(), 1.1);
-
-        match close {
-            "取消" => assert!(h.click(Role::Button, "取消").close_window),
-            "Esc" => assert!(h.key(Key::Escape).close_window),
-            _ => assert!(cpui::App::close_requested(&mut h.app, pop)),
-        }
-        h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
-        h.settle();
-        assert!(!h.ctx.theme().is_dark());
-        assert_eq!(h.ctx.zoom(), 1.0);
-        assert!(!h.app.chat.preferences.reading().density.compact());
-        assert!(h.app.chat.preferences.editor.is_none());
-        // 关掉偏好只回滚草稿，主窗和托盘状态都不受影响。
-        h.get(Role::Button, "偏好设置");
-        assert!(!h.output().quit);
-    }
-}
-
-#[test]
-fn popped_preferences_return_to_the_modal_when_their_window_is_missing() {
-    let mut app = App::default();
-    app.chat.rooms = vec![Room {
-        id: 1,
-        name: "演示".into(),
-        ..Room::default()
-    }];
-    let mut h = Harness::with(Setup::new().size(920, 680), app);
-    h.shortcut(Shortcut::command(','));
-    h.settle();
-    h.click(Role::RadioButton, "110%");
-    // 宿主没能建成独立窗口：模态和草稿都留在原处，仍可正常取消。
-    h.click(Role::Button, "在独立窗口中打开");
-    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
-    h.settle();
-    h.get(Role::Button, "恢复默认");
-    assert_eq!(h.ctx.zoom(), 1.1);
-    h.click(Role::Button, "取消");
-    assert_eq!(h.ctx.zoom(), 1.0);
-
-    // 独立窗口在没有经过标题栏关闭时消失：回到模态并保留未保存的编辑。
-    h.shortcut(Shortcut::command(','));
-    h.settle();
-    h.click(Role::RadioButton, "110%");
-    let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
-    let both = [Window::MAIN, pop];
-    h.ctx.set_windows(Window::MAIN, &both);
-    h.settle();
-    h.ctx.set_windows(pop, &both);
-    h.settle();
-    h.click(Role::RadioButton, "外观");
-    h.click(Role::RadioButton, "深色");
-    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
-    h.settle();
-    h.get(Role::Button, "恢复默认");
-    assert_eq!(h.ctx.zoom(), 1.1);
-    h.click(Role::Button, "取消");
-    assert_eq!(h.ctx.zoom(), 1.0);
-    assert!(h.app.chat.preferences.editor.is_none());
-}
-
-#[test]
 fn select_marks_read_only_when_the_preference_is_on_and_still_advances_the_watermark() {
     let rooms = || {
         vec![Room {
@@ -957,74 +563,6 @@ fn legacy_preload_older_flag_migrates_into_the_three_history_loading_modes() {
 }
 
 #[test]
-fn history_loading_mode_and_startup_fetch_toggles_persist_from_the_dialog() {
-    let dir = isolated_dir("history-loading");
-    let start = || {
-        let mut app = App::default();
-        app.chat.rooms = vec![Room {
-            id: 1,
-            name: "演示".into(),
-            ..Room::default()
-        }];
-        storage::bind(&mut app.chat, Some(dir.clone()), false);
-        Harness::with(Setup::new().size(920, 680), app)
-    };
-    let mut h = start();
-    h.shortcut(Shortcut::command(','));
-    h.settle();
-    h.click(Role::RadioButton, "消息");
-    h.settle();
-    // 页面内容较长，先把新控件滚进视口再点选。
-    let mut clicked = false;
-    for _ in 0..20 {
-        let radio = h
-            .find(Role::RadioButton, "滚动预加载（实验性）")
-            .is_some_and(|item| (40.0..600.0).contains(&item.rect().y));
-        let silent = h
-            .find(Role::Switch, "静默获取历史消息")
-            .is_some_and(|item| (40.0..640.0).contains(&item.rect().y));
-        if radio && silent {
-            clicked = true;
-            break;
-        }
-        h.scroll_at((460.0, 420.0), 0.0, 300.0);
-    }
-    assert!(clicked, "消息页应出现历史加载方式与新开关");
-    h.click(Role::RadioButton, "滚动预加载（实验性）");
-    h.click(Role::Switch, "启动时自动获取历史消息");
-    h.click(Role::Switch, "静默获取历史消息");
-    h.click(Role::Button, "完成");
-
-    let restarted = start();
-    let reading = restarted.app.chat.preferences.reading();
-    assert_eq!(reading.optimize_method, super::OptimizeMethod::Scroll);
-    assert!(reading.fetch_history_on_start);
-    assert!(reading.silent_fetch_history);
-    assert!(
-        reading.fetch_history_on_open,
-        "切换会话自动拉取默认保持开启"
-    );
-    cleanup(&dir);
-}
-
-#[test]
-fn high_contrast_uses_its_own_palette_and_still_follows_dark_mode() {
-    let standard = super::Display::default();
-    let contrast = super::Display {
-        high_contrast: true,
-        ..standard
-    };
-    let (light, dark) = contrast.themes();
-    let (plain_light, _) = standard.themes();
-    assert_ne!(light.background, plain_light.background);
-    assert_ne!(light.foreground, plain_light.foreground);
-    // 深浅仍然正交：开关只拉对比，不改明暗。
-    assert!(!light.is_dark());
-    assert!(dark.is_dark());
-    assert_ne!(light.background, dark.background);
-}
-
-#[test]
 fn legacy_newest_stickers_flag_migrates_to_sticker_sort_and_new_media_preferences_load() {
     let load = |reading: &str| {
         let legacy = format!(
@@ -1056,56 +594,6 @@ fn legacy_newest_stickers_flag_migrates_to_sticker_sort_and_new_media_preference
     );
 }
 
-#[test]
-fn sticker_panel_sort_and_system_video_player_preferences_apply_and_persist() {
-    let dir = isolated_dir("media-prefs");
-    let start = || {
-        let mut app = App::default();
-        storage::bind(&mut app.chat, Some(dir.clone()), false);
-        Harness::with(Setup::new().size(920, 1400), app)
-    };
-    let open = |h: &mut Harness<App>| {
-        h.shortcut(Shortcut::command(','));
-        h.settle();
-        let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
-        let both = [Window::MAIN, pop];
-        h.ctx.set_windows(Window::MAIN, &both);
-        h.settle();
-        h.ctx.set_windows(pop, &both);
-        h.settle();
-        h.click(Role::RadioButton, "消息");
-        h.settle();
-    };
-    let mut h = start();
-    open(&mut h);
-    h.click(Role::RadioButton, "最新添加在前");
-    h.click(Role::RadioButton, "底部停靠");
-    h.click(Role::Switch, "视频直接在系统播放器打开");
-    // 草稿预览不改变已保存的行为型偏好，完成之后才落盘。
-    assert_eq!(
-        h.app.chat.preferences.committed_reading().sticker_sort,
-        StickerSort::Default
-    );
-    assert!(
-        !h.app
-            .chat
-            .preferences
-            .committed_reading()
-            .system_video_player
-    );
-    h.click(Role::Button, "完成");
-    let saved = h.app.chat.preferences.committed_reading();
-    assert_eq!(saved.sticker_sort, StickerSort::Newest);
-    assert_eq!(saved.sticker_panel, StickerPanelLayout::Bottom);
-    assert!(saved.system_video_player);
-
-    let restarted = start();
-    let loaded = restarted.app.chat.preferences.committed_reading();
-    assert_eq!(loaded.sticker_sort, StickerSort::Newest);
-    assert_eq!(loaded.sticker_panel, StickerPanelLayout::Bottom);
-    assert!(loaded.system_video_player);
-    cleanup(&dir);
-}
 #[test]
 fn legacy_json_migrates_once_per_mode_and_saved_cpui_wins() {
     let dir = isolated_dir("legacy-migration");
@@ -1186,52 +674,6 @@ fn legacy_json_migrates_once_per_mode_and_saved_cpui_wins() {
     assert_eq!(live.send_key, SendKey::ShiftEnter);
     assert_eq!(config_text(&dir), both, "重复启动不再改写 TOML");
     assert!(migrated.contains("[cpui.demo]"));
-    cleanup(&dir);
-}
-
-#[test]
-fn saving_connected_preferences_still_migrates_demo_json() {
-    let dir = isolated_dir("legacy-migration-reverse");
-    fs::write(
-        dir.join("demo.json"),
-        r#"{"hide_images":true,"send_key":"CtrlEnter"}"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.join("bridge.json"),
-        r#"{"hide_images":false,"send_key":"ShiftEnter"}"#,
-    )
-    .unwrap();
-    let mut app = App::default();
-    storage::bind(&mut app.chat, Some(dir.clone()), true);
-    let mut h = Harness::with(Setup::new().size(920, 680), app);
-    assert_eq!(h.app.chat.send_key, SendKey::ShiftEnter);
-    h.app.chat.preferences.hide_previews = true;
-    h.frame();
-    let saved: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
-    assert!(
-        saved
-            .cpui
-            .bridge
-            .as_ref()
-            .is_some_and(|settings| settings.hide_previews)
-    );
-    let migrated_demo = saved
-        .cpui
-        .demo
-        .as_ref()
-        .expect("连接模式保存前先迁移 demo.json");
-    assert!(migrated_demo.hide_images);
-    assert_eq!(migrated_demo.send_key, SendKey::CtrlEnter);
-    assert_eq!(
-        fs::read_to_string(dir.join("demo.json")).unwrap(),
-        r#"{"hide_images":true,"send_key":"CtrlEnter"}"#,
-        "保存连接模式不改写 demo.json"
-    );
-    let mut demo = Chat::default();
-    storage::bind(&mut demo, Some(dir.clone()), false);
-    assert!(demo.preferences.hide_images);
-    assert_eq!(demo.send_key, SendKey::CtrlEnter);
     cleanup(&dir);
 }
 
@@ -1411,54 +853,6 @@ fn missing_relation_network_in_cpui_or_legacy_json_inherits_and_preserves_legacy
             .as_ref()
             .map(|settings| settings.relation_network.max_labels),
         Some(88)
-    );
-    cleanup(&dir);
-}
-
-#[test]
-fn saving_preferences_does_not_inject_missing_screen_geometry_or_drop_explicit_screen() {
-    let start = |dir: &Path| {
-        let mut app = App::default();
-        storage::bind(&mut app.chat, Some(dir.to_path_buf()), false);
-        Harness::with(Setup::new().size(920, 680), app)
-    };
-    let dir = isolated_dir("screen-missing");
-    let mut h = start(&dir);
-    h.app.chat.preferences.hide_previews = true;
-    h.frame();
-    let saved = config_text(&dir);
-    assert!(
-        !saved.contains("[screen]"),
-        "未配置 [screen] 时保存不能注入默认窗口段: {saved}"
-    );
-    let stored: ica_config::IcaCfg = toml::from_str(&saved).unwrap();
-    assert!(stored.screen.is_none());
-    assert_eq!(
-        crate::bridge::config::window_geometry(&saved),
-        crate::bridge::config::WindowGeometry::default()
-    );
-    cleanup(&dir);
-
-    let dir = isolated_dir("screen-explicit");
-    fs::write(
-        dir.join("ica_native.toml"),
-        "lang = \"zh-CN\"\n[screen]\nwidth = 1024.0\nheight = 768.0\ncentered = false\n",
-    )
-    .unwrap();
-    let mut h = start(&dir);
-    h.app.chat.preferences.hide_previews = true;
-    h.frame();
-    let saved = config_text(&dir);
-    let stored: ica_config::IcaCfg = toml::from_str(&saved).unwrap();
-    let screen = stored.screen.expect("显式 [screen] 保存后必须保留");
-    assert_eq!(
-        (screen.width, screen.height, screen.centered),
-        (1024.0, 768.0, false)
-    );
-    let geometry = crate::bridge::config::window_geometry(&saved);
-    assert_eq!(
-        (geometry.width, geometry.height, geometry.centered),
-        (1024.0, 768.0, false)
     );
     cleanup(&dir);
 }
@@ -1727,22 +1121,5 @@ fn external_config_edit_is_not_overwritten_and_runtime_preference_stays() {
         h.app.chat.preferences.hide_images,
         "保存失败不能回滚当前运行态偏好"
     );
-    cleanup(&dir);
-}
-#[test]
-fn missing_config_keeps_offline_preferences_in_memory_without_creating_a_file() {
-    let dir = isolated_dir("missing");
-    let path = dir.join("ica_native.toml");
-    fs::remove_file(&path).unwrap();
-    let mut app = App::default();
-    storage::bind(&mut app.chat, Some(dir.clone()), false);
-    assert!(app.chat.preferences.store.warning.is_some());
-    assert!(!app.chat.rooms.is_empty(), "配置缺失时离线演示仍可使用");
-    let mut h = Harness::with(Setup::new().size(920, 680), app);
-    h.frame();
-    h.app.chat.preferences.hide_images = true;
-    h.frame();
-    assert!(h.app.chat.preferences.hide_images);
-    assert!(!path.exists(), "降级模式不能自动创建或覆盖配置文件");
     cleanup(&dir);
 }

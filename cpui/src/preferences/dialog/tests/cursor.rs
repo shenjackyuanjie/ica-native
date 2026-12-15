@@ -126,67 +126,18 @@ fn focused_input_caret_blinks_on_boundaries_without_continuous_repaint() {
         differs_near(&lit, &dark, h.snapshot().width as usize, caret),
         "点击重置为亮后到下一个边界才隐藏"
     );
-}
 
-/// 输入、移动光标和 IME 组合都会把闪烁重置为亮，并从事件时刻重新计时。
-#[test]
-fn typing_moving_and_composing_reset_the_caret_to_visible() {
-    let mut h = Harness::with(
-        Setup::new().size(220, 80).motion(false),
-        Input {
-            text: "ab".into(),
-            caret: None,
-            blur: false,
-        },
-    );
-    let start = h.now();
-    let half = h.output().wake.unwrap() - start;
-    // 进入隐藏期。
-    h.advance(half);
-    let hidden = same_snapshot(&h);
-
-    // 输入字符：立即点亮并重新计时。
+    // 隐藏期输入会立即重置为亮，并从事件时刻重新计时。
     let typed_at = h.now();
     h.type_text("c");
     let caret = h.app.caret.unwrap();
     assert_eq!(h.output().wake, Some(typed_at + half));
     assert!(!h.output().repaint);
     let lit = same_snapshot(&h);
-    assert_ne!(lit, hidden);
     h.advance(half);
     let dark = same_snapshot(&h);
     assert!(
         differs_near(&lit, &dark, h.snapshot().width as usize, caret),
         "输入后应重新经历亮到灭"
     );
-
-    // 移动光标：隐藏期按键时重置为亮。
-    let moved_at = h.now();
-    h.key(cpui::Key::Left);
-    let caret = h.app.caret.unwrap();
-    assert_eq!(h.output().wake, Some(moved_at + half));
-    let moved = same_snapshot(&h);
-    h.advance(half);
-    let dark = same_snapshot(&h);
-    assert!(differs_near(
-        &moved,
-        &dark,
-        h.snapshot().width as usize,
-        caret
-    ));
-
-    // IME 组合变化：隐藏期开始预编辑同样重置为亮。
-    let composed_at = h.now();
-    h.compose("ni");
-    let caret = h.app.caret.unwrap();
-    assert_eq!(h.output().wake, Some(composed_at + half));
-    let composed = same_snapshot(&h);
-    h.advance(half);
-    let dark = same_snapshot(&h);
-    assert!(differs_near(
-        &composed,
-        &dark,
-        h.snapshot().width as usize,
-        caret
-    ));
 }

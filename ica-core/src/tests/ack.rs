@@ -7,22 +7,25 @@ fn text(value: JsonValue) -> Payload {
 }
 
 #[tokio::test]
-async fn immediate_and_duplicate_ack_complete_exactly_once() {
-    let pending = start_with("fixture", Duration::from_secs(1), |completion| async move {
-        assert!(completion.complete(text(json!("first"))));
-        assert!(!completion.complete(text(json!("second"))));
-        Ok(())
-    })
+async fn acks_complete_exactly_once_and_out_of_order_without_crosstalk() {
+    // 重复回调只有第一次能投递。
+    let pending = start_with(
+        "duplicate",
+        Duration::from_secs(1),
+        |completion| async move {
+            assert!(completion.complete(text(json!("first"))));
+            assert!(!completion.complete(text(json!("second"))));
+            Ok(())
+        },
+    )
     .await
     .unwrap();
     assert_eq!(
         payload_first(&pending.receive().await.unwrap()),
         Some(json!("first"))
     );
-}
 
-#[tokio::test]
-async fn independent_requests_can_complete_out_of_order_without_crosstalk() {
+    // 多个独立请求按各自回调乱序完成，互不串话。
     let slots = Arc::new(Mutex::new(Vec::new()));
     let first = start_with("first", Duration::from_secs(1), {
         let slots = slots.clone();
@@ -56,7 +59,7 @@ async fn independent_requests_can_complete_out_of_order_without_crosstalk() {
 }
 
 #[tokio::test]
-async fn send_failure_emit_timeout_closed_callback_and_ack_timeout_are_distinct() {
+async fn ack_failures_are_distinct_and_late_callbacks_are_invalidated() {
     let send = match start_with("send", Duration::from_secs(1), |_| async { Err(()) }).await {
         Err(error) => error,
         Ok(_) => panic!("发送失败不能创建待等待 ACK"),
@@ -86,6 +89,7 @@ async fn send_failure_emit_timeout_closed_callback_and_ack_timeout_are_distinct(
     .unwrap_err();
     assert_eq!(closed.failure, AckFailure::Closed);
 
+    // 等待超时后，迟到的回调无法再写入已关闭的接收端。
     let slot = Arc::new(Mutex::new(None));
     let pending = start_with("late", Duration::from_millis(15), {
         let slot = slot.clone();
@@ -106,23 +110,21 @@ async fn send_failure_emit_timeout_closed_callback_and_ack_timeout_are_distinct(
             .unwrap()
             .complete(text(json!("late")))
     );
-}
 
-#[tokio::test]
-async fn dropping_waiter_invalidates_late_callback() {
-    let slot = Arc::new(Mutex::new(None));
-    let pending = start_with("cancelled", Duration::from_secs(1), {
-        let slot = slot.clone();
+    // 等待方被取消后，迟到回调同样无处可投。
+    let dropped_slot = Arc::new(Mutex::new(None));
+    let dropped = start_with("cancelled", Duration::from_secs(1), {
+        let dropped_slot = dropped_slot.clone();
         move |completion| async move {
-            *slot.lock().unwrap() = Some(completion);
+            *dropped_slot.lock().unwrap() = Some(completion);
             Ok(())
         }
     })
     .await
     .unwrap();
-    drop(pending);
+    drop(dropped);
     assert!(
-        !slot
+        !dropped_slot
             .lock()
             .unwrap()
             .take()

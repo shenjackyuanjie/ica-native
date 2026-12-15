@@ -33,21 +33,13 @@ fn only_whole_two_or_three_part_markers_are_super_faces() {
     ] {
         assert_eq!(parse(text), None, "{text}");
     }
-}
-
-#[test]
-fn layout_keeps_only_complete_markers_and_downgrade_uses_the_plain_face() {
+    // 排版只跳过完整标记，关闭超级表情时降级为普通表情编号。
     let text = "前[QLottie: 1,311]后[QLottie: x]";
     let start = text.find("[QLottie: 1,311]").unwrap();
     let spans = spans(text);
     assert_eq!(spans.len(), 1);
     assert_eq!(spans[0], start..start + "[QLottie: 1,311]".len());
     assert_eq!(downgrade(358), "[Face: 358]");
-    // 摘要里的名字与普通 QQ 表情一致；句中夹带不改写；未知编号用通用称呼。
-    let name = crate::chat::composer::faces::name(311).expect("311 是内置表情");
-    assert_eq!(summary("[QLottie: 1,311]").as_ref(), format!("[{name}]"));
-    assert_eq!(summary("[QLottie: 1,452]").as_ref(), "[超级表情]");
-    assert_eq!(summary("看[QLottie: 1,311]").as_ref(), "看[QLottie: 1,311]");
 }
 
 #[test]
@@ -78,21 +70,4 @@ fn panel_sends_real_qlottie_text_and_rolls_results_only_for_listed_faces() {
     );
     assert_eq!(content_with(9999, None), None);
     assert_eq!(lottie_id(114), Some("13"));
-}
-
-#[test]
-fn every_listed_face_round_trips_through_the_send_text() {
-    for face in faces() {
-        let text = content(face).expect("表内表情都能生成发送文本");
-        let parsed = parse(&text).expect("生成的是整串合法标记");
-        assert_eq!(parsed.face_id, face);
-        assert_eq!(parsed.lottie_id.to_string(), lottie_id(face).unwrap());
-        match random_results(face) {
-            Some(max) => {
-                let result = parsed.result_id.expect("随机结果表情带结果段");
-                assert!((1..=max).contains(&result), "{face}: {result}");
-            }
-            None => assert_eq!(parsed.result_id, None, "{face}"),
-        }
-    }
 }

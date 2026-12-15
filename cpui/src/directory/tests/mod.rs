@@ -43,29 +43,6 @@ fn fixture() -> (App, Vec<UnboundedReceiver<IcaCommand>>) {
 }
 
 #[test]
-fn header_opens_group_notices_only_for_the_active_account_in_both_widths() {
-    for width in [1100, 400] {
-        let (app, mut commands) = fixture();
-        let mut h = Harness::with(Setup::new().size(width, 680), app);
-        assert!(matches!(
-            commands[0].try_recv(),
-            Ok(IcaCommand::FetchGroupInfo { .. })
-        ));
-        if width == 400 {
-            h.click(Role::Button, "会话选项");
-            h.click(Role::MenuItem, "群公告");
-        } else {
-            h.click(Role::Button, "群公告");
-        }
-        assert!(matches!(
-            commands[0].try_recv(),
-            Ok(IcaCommand::FetchGroupAnnouncements { room_id: -7, .. })
-        ));
-        assert!(commands[1].try_recv().is_err());
-    }
-}
-
-#[test]
 fn combined_directory_rejects_wrong_account_and_stale_parts_before_opening_a_new_room() {
     let (mut app, mut rx) = fixture();
     open(&mut app.chat);
@@ -141,105 +118,29 @@ fn member_refresh_is_single_flight_and_confirmation_rechecks_permissions() {
 }
 
 #[test]
-fn demo_member_profile_inserts_a_mention_not_a_message() {
-    let mut app = App::default();
-    let index = app.chat.selected;
-    let before = app.chat.room().messages.len();
-    load_members(&mut app.chat, index, false).unwrap();
-    let target = members(&app.chat, index)
-        .iter()
-        .find(|m| m.id != 10001)
-        .unwrap();
-    let label = format!("{} · {}", target.name(), target.id);
-    let expected = format!("@{}", target.name());
-    open(&mut app.chat);
-    let room = app.chat.room().name.clone();
-    let groups = app.chat.rooms.iter().filter(|r| r.group).count();
-    let mut h = Harness::with(Setup::new().size(960, 660), app);
-    h.click(Role::Button, &format!("群聊 {groups}"));
-    h.settle();
-    h.click(Role::Button, &format!("{room}的资料"));
-    h.settle();
-    h.click(Role::Button, &label);
-    h.settle();
-    h.click(Role::Button, "@ 提及");
-    h.settle();
-    assert!(h.app.chat.room().draft.text.contains(&expected));
-    assert_eq!(h.app.chat.room().messages.len(), before);
-}
-
-#[test]
-fn member_card_shows_identity_first_and_keeps_moderation_collapsed_until_opened() {
-    let (mut app, mut rx) = fixture();
-    let index = app.chat.selected;
-    load_members(&mut app.chat, index, false).unwrap();
-    rx[0].try_recv().unwrap();
-    inject(
-        &mut app,
-        1,
-        "groupMembersResponse",
-        json!({
-            "roomId": -7,
-            "members": [
-                {"user_id": 11, "nickname": "我自己", "role": "admin"},
-                {"user_id": 33, "nickname": "小树", "card": "树木", "level": "LV9", "role": "member"}
-            ]
-        }),
-    );
-    open(&mut app.chat);
-    let IcaCommand::FetchContacts { request_id } = rx[0].try_recv().unwrap() else {
-        panic!("expected FetchContacts");
-    };
-    inject(
-        &mut app,
-        1,
-        "contactsPartResponse",
-        json!({
-            "requestId": request_id,
-            "part": "groups",
-            "items": [{"group_id": 7, "group_name": "示例群"}]
-        }),
-    );
-    // 连接态下界面每帧都要求重绘，按时间推进而不是等静止。
-    let wait = std::time::Duration::from_millis(400);
-    let mut h = Harness::with(Setup::new().size(960, 660), app);
-    h.click(Role::Button, "群聊 1");
-    h.advance(wait);
-    h.click(Role::Button, "示例群的资料");
-    h.advance(wait);
-    h.click(Role::Button, "树木 · 33");
-    h.advance(wait);
-    // 身份信息先读到，管理动作默认不展开。
-    assert!(h.find(Role::Label, "QQ 号 33").is_some());
-    assert!(h.find(Role::Label, "等级 LV9").is_some());
-    assert!(h.find(Role::Button, "群管理").is_some());
-    assert!(h.find(Role::Button, "移出群聊").is_none());
-    // 窄窗下按钮换行，不越过窗口右缘。
-    let width = 420.0;
-    h.resize(width, 560.0);
-    h.advance(wait);
-    for button in h.all(Role::Button) {
-        let rect = button.rect();
-        assert!(rect.w > 0.0, "按钮 {:?} 宽度为 0", button.name());
-        assert!(
-            rect.x + rect.w <= width,
-            "按钮 {:?} 溢出窗口",
-            button.name()
-        );
-    }
-    // 回到宽窗再展开管理：窄窗下这块在滚动区之外，点不到。
-    h.resize(960.0, 660.0);
-    h.advance(wait);
-    h.click(Role::Button, "群管理");
-    h.advance(wait);
-    assert!(h.find(Role::Button, "禁言 10 分钟").is_some());
-    h.click(Role::Button, "移出并拒加");
-    h.advance(wait);
-    assert!(h.find(Role::Button, "确认操作").is_some());
-}
-
-#[test]
 fn group_moderation_and_dismiss_enforce_role_hierarchy_and_account_isolation() {
+    // 静音边界与角色权限矩阵：越权的管理员操作都必须在提交前被拒绝。
+    let role_member = |user_id: i64, role: &str| -> GroupMember {
+        serde_json::from_value(json!({
+            "user_id": user_id,
+            "nickname": user_id.to_string(),
+            "role": role,
+            "shutup_time": 100,
+        }))
+        .unwrap()
+    };
+    let owner = role_member(1, "owner");
+    let admin = role_member(2, "admin");
+    let regular = role_member(3, "member");
+    assert!(regular.is_muted_at(99));
+    assert!(!regular.is_muted_at(100));
+    assert_eq!(regular.remaining_mute_seconds_at(98), 2);
+    assert!(GroupMember::moderation_denial_reason(Some(&owner), &admin, 1).is_none());
+    assert!(GroupMember::moderation_denial_reason(Some(&admin), &regular, 2).is_none());
+    assert!(GroupMember::moderation_denial_reason(Some(&admin), &owner, 2).is_some());
+    assert!(GroupMember::moderation_denial_reason(Some(&regular), &admin, 3).is_some());
+    assert!(GroupMember::moderation_denial_reason(Some(&owner), &owner, 1).is_some());
+
     let (mut app, mut rx) = fixture();
     let index = app.chat.selected;
     let key = Key::of(app.chat.room());

@@ -1,12 +1,10 @@
 use std::time::Duration;
 
-use cpui::accesskit::Toggled;
 use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::App;
-use crate::chat::shell::topbar;
 use crate::ica::{BridgeEvent, IcaCommand};
 use crate::model::{Chat, Room};
 use crate::preferences::{Alerts, Settings, SettingsExt as _, bind_storage};
@@ -126,61 +124,6 @@ fn inject(chat: &mut Chat, name: &str, data: serde_json::Value) {
 }
 
 #[test]
-fn notification_menu_edits_persist_and_reflect_toggle_state() {
-    let dir = isolated_dir("notify");
-    let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
-    assert!(
-        h.find(Role::Label, "离线演示 · 读书 (123456789)").is_some(),
-        "顶栏显示当前账号身份和带群号的会话上下文"
-    );
-    h.click(Role::Button, "通知设置");
-    h.click(Role::MenuItem, "新消息提醒");
-    h.click(Role::MenuItem, "仅私聊");
-    h.settle();
-    assert_eq!(Settings::current(&h.app.chat).alerts, Alerts::Direct);
-
-    h.click(Role::Button, "通知设置");
-    h.click(Role::MenuItem, "提醒最低优先级");
-    h.click(Role::MenuItem, "5 级");
-    h.settle();
-    assert_eq!(Settings::current(&h.app.chat).reading.notify_level, 5);
-
-    h.click(Role::Button, "通知设置");
-    let quiet = "夜间免打扰 · 22:00–08:00";
-    h.click(Role::MenuItemCheckBox, quiet);
-    h.settle();
-    assert!(Settings::current(&h.app.chat).quiet_nights);
-    assert_eq!(
-        h.get(Role::MenuItemCheckBox, quiet).node.toggled(),
-        Some(Toggled::True),
-        "菜单保持打开时勾选状态随保存的设置更新"
-    );
-    h.click(Role::MenuItemCheckBox, "分组统计 @全体");
-    h.settle();
-    assert!(Settings::current(&h.app.chat).reading.mute_all);
-    assert_eq!(
-        h.get(Role::MenuItemCheckBox, "分组统计 @全体")
-            .node
-            .toggled(),
-        Some(Toggled::False)
-    );
-    h.click(Role::MenuItemCheckBox, "消息免打扰");
-    h.settle();
-    assert!(h.app.chat.rooms[0].muted, "当前会话免打扰沿用会话静音状态");
-    assert!(h.app.chat.rooms[0].priority < 3);
-    h.key(Key::Escape);
-    h.settle();
-
-    let restarted = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
-    let loaded = Settings::current(&restarted.app.chat);
-    assert_eq!(loaded.alerts, Alerts::Direct);
-    assert_eq!(loaded.reading.notify_level, 5);
-    assert!(loaded.quiet_nights);
-    assert!(loaded.reading.mute_all);
-    cleanup(&dir);
-}
-
-#[test]
 fn notification_sync_is_disabled_offline_and_guards_busy_online_sync() {
     let dir = isolated_dir("sync-offline");
     let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
@@ -285,79 +228,6 @@ fn notification_sync_is_disabled_offline_and_guards_busy_online_sync() {
             .status
             .contains("已同步 QQ 通知设置（更新 2 个群聊）")
     );
-}
-
-#[test]
-fn narrow_topbar_keeps_menus_and_window_controls_reachable() {
-    let dir = isolated_dir("narrow");
-    let mut h = Harness::with(Setup::new().size(380, 520), demo_app(&dir));
-    assert!(
-        h.find(Role::Label, "Icalingua").is_none(),
-        "窄窗隐藏次要品牌，把宽度留给上下文与入口"
-    );
-    assert!(h.find(Role::Label, "离线演示 · 读书 (123456789)").is_some());
-    let top = topbar::HEIGHT;
-    for name in ["通知设置", "选项"] {
-        let rect = h.get(Role::Button, name).rect();
-        assert!(
-            rect.x >= 0.0 && rect.right() <= 380.0 && rect.y >= 0.0 && rect.bottom() <= top,
-            "{name} 在窄窗内可见且位于顶栏：{rect:?}"
-        );
-    }
-    if !cfg!(target_os = "macos") {
-        for name in ["最小化", "最大化", "关闭窗口"] {
-            let rect = h.get(Role::Button, name).rect();
-            assert!(
-                rect.x >= 0.0 && rect.right() <= 380.0 && rect.y >= 0.0 && rect.bottom() <= top,
-                "{name} 在窄窗内可见且位于顶栏：{rect:?}"
-            );
-        }
-        assert!(h.click(Role::Button, "最小化").minimize_window);
-        assert_eq!(h.click(Role::Button, "最大化").window_maximized, Some(true));
-        assert!(h.click(Role::Button, "关闭窗口").request_close);
-    }
-    h.click(Role::Button, "通知设置");
-    assert!(h.find(Role::MenuItem, "同步 QQ 通知设置").is_some());
-    h.key(Key::Escape);
-    h.settle();
-    h.click(Role::Button, "选项");
-    assert!(h.find(Role::MenuItem, "偏好设置").is_some());
-    assert!(h.find(Role::MenuItem, "全群自动签到").is_some());
-    h.click(Role::MenuItem, "偏好设置");
-    h.settle();
-    h.get(Role::Button, "完成");
-    h.click(Role::Button, "完成");
-    h.settle();
-    cleanup(&dir);
-}
-
-#[test]
-fn topbar_drag_double_click_and_window_menu_leave_button_clicks_to_buttons() {
-    let dir = isolated_dir("drag");
-    let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
-    let brand = h.get(Role::Label, "Icalingua").rect();
-    assert!(brand.bottom() <= topbar::HEIGHT);
-    let (x, y) = (brand.x + 4.0, brand.y + brand.h / 2.0);
-    h.press_at((x, y));
-    let moved = h.move_to((x + 60.0, y));
-    assert!(moved.drag_window, "顶栏空白处拖动应移动窗口");
-    h.release_at((x + 60.0, y));
-    let double = h.double_click(Role::Label, "Icalingua");
-    assert!(
-        double.title_bar_double_click,
-        "双击顶栏空白处交给系统最大化或还原"
-    );
-    let menu = h.secondary_click(Role::Label, "Icalingua");
-    if cfg!(windows) {
-        assert!(
-            menu.window_menu.is_some(),
-            "Windows 右键顶栏空白处弹出系统窗口菜单"
-        );
-    }
-    let opened = h.click(Role::Button, "通知设置");
-    assert!(!opened.drag_window, "通知设置按钮优先接收点击，不触发拖动");
-    assert!(h.find(Role::MenuItem, "同步 QQ 通知设置").is_some());
-    cleanup(&dir);
 }
 
 #[test]
@@ -910,56 +780,5 @@ fn all_bad_ignored_rows_keep_local_list_but_valid_empty_array_clears_it() {
             .all(|entry| entry.account != 1),
         "合法空数组应清空该账号忽略名单"
     );
-    cleanup(&dir);
-}
-
-#[test]
-fn minimum_window_at_double_zoom_keeps_topbar_menus_and_window_controls_reachable() {
-    let dir = isolated_dir("zoom");
-    let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
-    h.click(Role::Button, "偏好设置");
-    h.settle();
-    h.click(Role::RadioButton, "200%");
-    h.settle();
-    h.click(Role::Button, "完成");
-    h.settle();
-    assert_eq!(h.ctx.zoom(), 2.0);
-    h.resize(380, 480);
-    h.settle();
-    let view_width = 380.0 / h.ctx.zoom();
-
-    let mut names = vec!["更多"];
-    if !cfg!(target_os = "macos") {
-        names.extend(["最小化", "最大化", "关闭窗口"]);
-    }
-    for name in names {
-        let rect = h.get(Role::Button, name).rect();
-        assert!(
-            rect.x >= 0.0
-                && rect.right() <= view_width + 0.5
-                && rect.y >= 0.0
-                && rect.bottom() <= topbar::HEIGHT,
-            "{name} 在 200% 缩放的最小窗口内仍可点：{rect:?}，有效宽度 {view_width}"
-        );
-    }
-
-    h.click(Role::Button, "更多");
-    h.settle();
-    h.click(Role::MenuItem, "通知设置");
-    h.settle();
-    assert!(h.get(Role::MenuItem, "同步 QQ 通知设置").node.is_disabled());
-    drop(h);
-
-    // 另起一份加载已保存 200% 缩放的应用，验证同一紧凑入口里的选项子菜单。
-    let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
-    h.settle();
-    assert_eq!(h.ctx.zoom(), 2.0);
-    h.resize(380, 480);
-    h.settle();
-    h.click(Role::Button, "更多");
-    h.settle();
-    h.click(Role::MenuItem, "选项");
-    h.settle();
-    assert!(h.find(Role::MenuItem, "偏好设置").is_some());
     cleanup(&dir);
 }

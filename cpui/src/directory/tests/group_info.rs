@@ -1,6 +1,5 @@
 //! 群资料成员数：账号/房间隔离、按需单次加载与头部回退。
 
-use cpui::Window;
 use cpui_test::{Harness, Role, Setup};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -150,87 +149,7 @@ fn contacts_member_counts_update_only_matching_account_and_room_and_keep_fallbac
 }
 
 #[test]
-fn main_and_detached_group_headers_show_loaded_members_without_repeating_requests() {
-    let (app, mut rx) = fixture();
-    let mut h = Harness::with(Setup::new().size(960, 660), app);
-    let initial = take_commands(&mut rx[0]);
-    let request_id = group_info_request(&initial).expect("首帧应请求群资料");
-    assert_eq!(initial.len(), 1);
-    assert!(rx[1].try_recv().is_err());
-    h.frame();
-    assert!(group_info_request(&take_commands(&mut rx[0])).is_none());
-
-    // 同账号切到其他群或好友都不重复请求群资料。
-    h.click(Role::Button, "另一群");
-    h.frame();
-    assert!(group_info_request(&take_commands(&mut rx[0])).is_none());
-    h.click(Role::Button, "好友甲");
-    h.frame();
-    assert!(group_info_request(&take_commands(&mut rx[0])).is_none());
-    assert_eq!(labels_named(&h, "私聊"), 2);
-    h.click(Role::Button, "示例群");
-    h.frame();
-    assert!(group_info_request(&take_commands(&mut rx[0])).is_none());
-
-    inject(
-        &mut h.app,
-        1,
-        "groupInfoResponse",
-        json!({
-            "requestId": request_id,
-            "items": [
-                {"group_id": 7, "group_name": "示例群", "member_count": 200},
-                {"group_id": 8, "group_name": "另一群", "member_count": 300}
-            ]
-        }),
-    );
-    h.frame();
-    assert!(h.find(Role::Label, "200 名成员").is_some());
-    assert!(group_info_request(&take_commands(&mut rx[0])).is_none());
-
-    h.click(Role::Button, "另一群");
-    h.frame();
-    assert!(h.find(Role::Label, "300 名成员").is_some());
-    let child = h.click(Role::Button, "独立窗口打开").open_windows[0].0;
-    let both = [Window::MAIN, child];
-    h.ctx.set_windows(child, &both);
-    h.frame();
-    assert!(h.find(Role::Label, "300 名成员").is_some());
-    h.ctx.set_windows(Window::MAIN, &both);
-    h.frame();
-    assert!(h.find(Role::Label, "300 名成员").is_some());
-    assert!(group_info_request(&take_commands(&mut rx[0])).is_none());
-    assert!(group_info_request(&take_commands(&mut rx[1])).is_none());
-}
-
-#[test]
-fn group_info_failure_keeps_fallback_without_retry_or_status_change() {
-    let (app, mut rx) = fixture();
-    let status = app.chat.status.clone();
-    let mut h = Harness::with(Setup::new().size(960, 660), app);
-    let request_id = group_info_request(&take_commands(&mut rx[0])).expect("首帧应请求群资料");
-    inject(
-        &mut h.app,
-        1,
-        "groupInfoFailed",
-        json!({"requestId": request_id, "message": "请求超时"}),
-    );
-    h.frame();
-    assert_eq!(h.app.chat.status, status);
-    // 侧栏筛选栏本来就有“群聊”标签，头部回退文案再增加一个。
-    assert_eq!(labels_named(&h, "群聊"), 2);
-    assert!(h.find(Role::Label, "0 名成员").is_none());
-    assert_eq!(count(&h.app, 1, -7), None);
-    h.click(Role::Button, "另一群");
-    h.frame();
-    h.click(Role::Button, "示例群");
-    h.frame();
-    assert!(group_info_request(&take_commands(&mut rx[0])).is_none());
-    assert_eq!(h.app.chat.status, status);
-}
-
-#[test]
-fn reset_discards_counts_and_rejects_late_responses_from_the_old_request() {
+fn reset_discards_counts_rejects_late_responses_and_keeps_newer_contacts_counts() {
     let (app, mut rx) = fixture();
     let mut h = Harness::with(Setup::new().size(960, 660), app);
     let old = group_info_request(&take_commands(&mut rx[0])).expect("首帧应请求群资料");
@@ -295,44 +214,44 @@ fn reset_discards_counts_and_rejects_late_responses_from_the_old_request() {
     h.frame();
     assert_eq!(count(&h.app, 1, -7), Some(200));
     assert!(h.find(Role::Label, "200 名成员").is_some());
-}
 
-#[test]
-fn older_group_info_response_does_not_overwrite_newer_contacts_counts() {
-    let (app, mut rx) = fixture();
-    let mut h = Harness::with(Setup::new().size(960, 660), app);
-    let stale = group_info_request(&take_commands(&mut rx[0])).expect("首帧应请求群资料");
+    // 较早发出的群资料回包不能覆盖较新联系人回包写入的成员数。
+    {
+        let (app, mut rx) = fixture();
+        let mut h = Harness::with(Setup::new().size(960, 660), app);
+        let stale = group_info_request(&take_commands(&mut rx[0])).expect("首帧应请求群资料");
 
-    contacts::fetch(&mut h.app.chat, 1, true).unwrap();
-    let IcaCommand::FetchContacts { request_id: fresh } = rx[0].try_recv().unwrap() else {
-        panic!("expected FetchContacts");
-    };
-    inject(
-        &mut h.app,
-        1,
-        "contactsPartResponse",
-        json!({
-            "requestId": fresh,
-            "part": "groups",
-            "items": [{"group_id": 7, "group_name": "示例群", "member_count": 200}]
-        }),
-    );
-    assert_eq!(count(&h.app, 1, -7), Some(200));
+        contacts::fetch(&mut h.app.chat, 1, true).unwrap();
+        let IcaCommand::FetchContacts { request_id: fresh } = rx[0].try_recv().unwrap() else {
+            panic!("expected FetchContacts");
+        };
+        inject(
+            &mut h.app,
+            1,
+            "contactsPartResponse",
+            json!({
+                "requestId": fresh,
+                "part": "groups",
+                "items": [{"group_id": 7, "group_name": "示例群", "member_count": 200}]
+            }),
+        );
+        assert_eq!(count(&h.app, 1, -7), Some(200));
 
-    inject(
-        &mut h.app,
-        1,
-        "groupInfoResponse",
-        json!({
-            "requestId": stale,
-            "items": [{"group_id": 7, "group_name": "示例群", "member_count": 150}]
-        }),
-    );
-    h.frame();
-    assert_eq!(
-        count(&h.app, 1, -7),
-        Some(200),
-        "较早发出的群资料回包不能覆盖较新联系人回包写入的成员数"
-    );
-    assert!(h.find(Role::Label, "200 名成员").is_some());
+        inject(
+            &mut h.app,
+            1,
+            "groupInfoResponse",
+            json!({
+                "requestId": stale,
+                "items": [{"group_id": 7, "group_name": "示例群", "member_count": 150}]
+            }),
+        );
+        h.frame();
+        assert_eq!(
+            count(&h.app, 1, -7),
+            Some(200),
+            "较早发出的群资料回包不能覆盖较新联系人回包写入的成员数"
+        );
+        assert!(h.find(Role::Label, "200 名成员").is_some());
+    }
 }

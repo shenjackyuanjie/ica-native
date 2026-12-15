@@ -2,7 +2,7 @@ use super::{BridgeEvent, BridgeEventKind};
 use serde_json::json;
 
 #[test]
-fn known_wire_event_becomes_typed_variant() {
+fn wire_events_map_known_variants_and_preserve_unknown_payloads() {
     let event = BridgeEvent::from_wire_value(json!({
         "bridge": "primary",
         "event": "setAllRooms",
@@ -11,10 +11,8 @@ fn known_wire_event_becomes_typed_variant() {
     .unwrap();
     assert_eq!(event.bridge_key, "primary");
     assert!(matches!(event.kind, BridgeEventKind::SetAllRooms(_)));
-}
 
-#[test]
-fn unknown_wire_event_keeps_name_and_payload() {
+    // 未登记的协议事件保留原名与完整载荷，供 Bridge 升级后继续兼容。
     let payload = json!({"future": true});
     let event = BridgeEvent::from_protocol("primary", "futureEvent", payload.clone());
     assert!(matches!(

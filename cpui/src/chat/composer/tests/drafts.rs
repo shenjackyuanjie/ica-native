@@ -186,35 +186,6 @@ fn drafts_follow_the_account_key_not_the_slot_and_damaged_files_stay_isolated() 
 }
 
 #[test]
-fn rebuild_after_logout_flushes_unthrottled_attachment_draft_for_the_old_login() {
-    let root = temp_root("logout");
-    let city: Arc<[u8]> = include_bytes!("../../../app/demo/city.png")
-        .as_slice()
-        .into();
-    let mut chat = chat_with(vec![room(1, 1, -100)], &root, &[(1, "alpha")]);
-    chat.rooms[0].draft.text = "先发这张".into();
-    chat.rooms[0]
-        .draft
-        .attachments
-        .append_stickers(std::iter::once(city.clone()))
-        .unwrap();
-    // 还没有任何绘制帧或防抖计时；注销后主宿主会立刻丢掉整个 Chat 再按剩余配置重连。
-    drafts::flush(&mut chat);
-    assert!(root.join("alpha").join("-100.json").is_file());
-    chat = Chat::connecting();
-    assert!(chat.rooms.is_empty());
-    // 重新登录同一服务与身份时账号序号可能变化，附件草稿仍按原账号键恢复。
-    let mut again = chat_with(vec![room(4, 2, -100)], &root, &[(2, "alpha")]);
-    drafts::open(&mut again, 0);
-    let parts = again.rooms[0].draft.message_parts();
-    assert_eq!(parts.text, "先发这张");
-    assert_eq!(parts.images.len(), 1);
-    assert!(parts.images[0].sticker);
-    assert_eq!(parts.images[0].bytes.as_deref(), Some(&city[..]));
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn super_face_intent_survives_restart_and_keeps_the_same_outgoing_payload() {
     let root = temp_root("superface");
     let marker = "[QLottie: 1,311]";

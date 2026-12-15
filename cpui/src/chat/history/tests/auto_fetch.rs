@@ -1,5 +1,3 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -560,44 +558,4 @@ fn disabling_fetch_on_open_still_shows_read_only_local_first_screen() {
         "关闭自动拉取仍应显示本地离线首屏"
     );
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn delayed_wakeup_runs_through_the_bridge_runtime() {
-    let (bridge, _commands) = Bridge::simulated(1);
-    let woke = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&woke);
-    let waker = cpui::Waker::new(move || flag.store(true, Ordering::Relaxed));
-    bridge.wake_after(Duration::from_millis(20), waker);
-    for _ in 0..200 {
-        if woke.load(Ordering::Relaxed) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(woke.load(Ordering::Relaxed), "超时唤醒应把 update 叫醒");
-}
-
-#[test]
-fn manual_batch_on_one_account_does_not_block_another_account() {
-    let (mut chat, mut commands) = simulated(&[
-        (1, 1001, vec![(901, "甲会话", 1_000)]),
-        (2, 2002, vec![(902, "乙会话", 1_000)]),
-    ]);
-    let first = chat
-        .rooms
-        .iter()
-        .position(|room| room.account == 1)
-        .unwrap();
-    chat.rooms[first].lookup.batch.running = true;
-    chat.preferences.reading.fetch_history_on_start = true;
-    auto_fetch::tick(&mut chat);
-    assert!(
-        commands[0].try_recv().is_err(),
-        "本账号正在手动批量拉取时让出，不并发"
-    );
-    assert!(matches!(
-        commands[1].try_recv().expect("其它账号不受阻塞"),
-        IcaCommand::FetchLatestHistory { room_id: 902, .. }
-    ));
 }

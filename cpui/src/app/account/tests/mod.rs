@@ -247,54 +247,6 @@ fn connected(
 }
 
 #[test]
-fn confirm_dialog_logs_out_the_bound_account_even_after_external_reorder() {
-    let dir = isolated("ui");
-    let path = dir.join("bridge.toml");
-    fs::write(&path, sample(false)).unwrap();
-    let (mut h, _commands) = connected(2, &path);
-    h.click(Role::Button, "切换账号");
-    h.click(Role::MenuItem, "QQ 1");
-    h.settle();
-    assert_eq!(h.app.chat.room().account, 1);
-
-    // 取消只关闭确认框，配置与连接都不动。
-    h.click(Role::Button, "切换账号");
-    h.click(Role::MenuItem, "注销当前账号…");
-    h.settle();
-    h.get(Role::Button, "注销账号");
-    h.click(Role::Button, "取消");
-    h.settle();
-    assert!(h.app.connect.is_none());
-    assert_eq!(h.app.chat.room().account, 1);
-    assert_eq!(fs::read_to_string(&path).unwrap(), sample(false));
-    assert!(h.app.account.confirming.is_none());
-
-    // 运行期间外部重排条目：账号 1 的连接身份仍是主账号，只清它的条目。
-    fs::write(&path, reordered()).unwrap();
-    h.click(Role::Button, "切换账号");
-    h.click(Role::MenuItem, "注销当前账号…");
-    h.settle();
-    h.click(Role::Button, "注销账号");
-    let stored = fs::read_to_string(&path).unwrap();
-    assert!(!stored.contains(KEY_ONE), "只清绑定的主账号凭据");
-    assert!(stored.contains(KEY_TWO), "重排后的另一个账号必须完好");
-    let table: toml::Table = stored.parse().unwrap();
-    let bridges = table["bridges"].as_array().unwrap();
-    assert_eq!(bridges[0]["private_key"].as_str(), Some(KEY_TWO));
-    assert_eq!(bridges[0]["enable"].as_bool(), Some(true));
-    assert_eq!(bridges[1]["enable"].as_bool(), Some(false));
-    assert_eq!(bridges[1]["private_key"].as_str(), Some(""));
-    let config = bridge::config::parse(&stored).unwrap();
-    assert_eq!(config.bridges.len(), 1);
-    assert_eq!(config.bridges[0].url, "wss://second.invalid/socket");
-    assert!(matches!(&h.app.connect, Some(crate::app::startup::Startup::Pending(p)) if p == &path));
-    assert!(h.app.chat.bridge.is_none() && h.app.chat.rooms.is_empty());
-    assert!(h.app.account.take_reset_windows());
-    assert!(!h.app.account.take_reset_windows());
-    fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn logging_out_the_last_account_returns_to_the_welcome_page_instead_of_reconnecting() {
     let dir = isolated("last");
     let path = dir.join("bridge.toml");

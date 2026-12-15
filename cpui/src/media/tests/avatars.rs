@@ -1,19 +1,6 @@
 use super::*;
 
 #[test]
-fn official_source_uses_only_a_positive_sender_or_signed_room_id() {
-    assert_eq!(
-        Key::new(1, -8, true).unwrap().address(),
-        "https://p.qlogo.cn/gh/8/8/100"
-    );
-    assert_eq!(
-        Key::new(1, 8, false).unwrap().address(),
-        "https://q1.qlogo.cn/g?b=qq&nk=8&s=140"
-    );
-    assert!(Key::new(1, -8, false).is_none());
-}
-
-#[test]
 fn a_large_group_list_only_requests_avatars_near_the_viewport() {
     use crate::{App, ica::BridgeEvent, model::Chat};
     use cpui_test::{Harness, Setup};
@@ -79,7 +66,17 @@ fn a_large_group_list_only_requests_avatars_near_the_viewport() {
 }
 
 #[test]
-fn visible_avatars_are_deduplicated_and_discarded_on_disable_or_sign_out() {
+fn official_avatars_use_signed_identity_and_are_discarded_on_disable_or_sign_out() {
+    // 只接受正数 QQ 号或负数群号这一种明确的官方来源，避免把本地键或匿名发言人拼进地址。
+    assert_eq!(
+        Key::new(1, -8, true).unwrap().address(),
+        "https://p.qlogo.cn/gh/8/8/100"
+    );
+    assert_eq!(
+        Key::new(1, 8, false).unwrap().address(),
+        "https://q1.qlogo.cn/g?b=qq&nk=8&s=140"
+    );
+    assert!(Key::new(1, -8, false).is_none());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()

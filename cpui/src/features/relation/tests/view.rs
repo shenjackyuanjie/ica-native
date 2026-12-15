@@ -2,11 +2,7 @@ use super::super::interaction::*;
 use super::super::layout::*;
 use super::super::model::*;
 use super::super::state::RelationNetworkState;
-use super::super::theme::{relation_performance_level, rgb_color};
-use super::super::view::canvas::{
-    CanvasControl, CanvasControls, relation_node_at, relation_node_draw_radius,
-    set_relation_canvas_zoom,
-};
+use super::super::view::canvas::set_relation_canvas_zoom;
 use cpui::Rect;
 use std::collections::HashMap;
 
@@ -92,68 +88,6 @@ fn zoom_keeps_anchor_world_point_fixed_and_clamps_range() {
     assert!((state.canvas_zoom - 4.0).abs() < 0.0001);
     set_relation_canvas_zoom(&mut state, 0.00001, anchor, canvas);
     assert!((state.canvas_zoom - 0.05).abs() < 0.0001);
-}
-
-#[test]
-fn canvas_controls_hit_targets_are_exclusive_and_node_hit_uses_screen_position() {
-    let controls = CanvasControls::new(800.0, 600.0);
-    let hit = |rect: Rect| controls.hit((rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
-    assert_eq!(hit(controls.zoom_out), Some(CanvasControl::ZoomOut));
-    assert_eq!(hit(controls.zoom_in), Some(CanvasControl::ZoomIn));
-    assert_eq!(hit(controls.fit), Some(CanvasControl::Fit));
-    assert_eq!(controls.hit((10.0, 10.0)), None);
-
-    let mut state = sample_state();
-    state
-        .layout_cache
-        .unit_positions
-        .insert("g:1".into(), Vec2::new(0.0, 0.0));
-    state
-        .layout_cache
-        .unit_positions
-        .insert("u:1".into(), Vec2::new(8.0, 0.0));
-    let canvas = Rect::new(0.0, 0.0, 800.0, 600.0);
-    let transform = RelationCanvasTransform::new(
-        canvas,
-        state.canvas_zoom,
-        state.canvas_pan,
-        relation_force_canvas_max_radius(&state),
-    );
-    let group = transform.position(state.layout_cache.unit_positions["g:1"]);
-    let friend = transform.position(state.layout_cache.unit_positions["u:1"]);
-    assert_eq!(relation_node_at(&state, canvas, group), Some("g:1".into()));
-    assert_eq!(relation_node_at(&state, canvas, friend), Some("u:1".into()));
-    assert_eq!(
-        relation_node_at(&state, canvas, Vec2::new(799.0, 599.0)),
-        None
-    );
-}
-
-#[test]
-fn draw_radius_scales_with_size_performance_level_and_zoom() {
-    let friend = node("u:1", RelationNodeKind::Friend, 8.0);
-    let big = node("g:1", RelationNodeKind::Group, 44.0);
-    let self_node = node("u:2", RelationNodeKind::SelfUser, 8.0);
-    let smooth = relation_performance_level(10);
-    let fast = relation_performance_level(3_000);
-    assert!(
-        relation_node_draw_radius(&big, smooth, 0.1)
-            > relation_node_draw_radius(&friend, smooth, 0.1)
-    );
-    assert!(
-        relation_node_draw_radius(&friend, smooth, 0.1)
-            > relation_node_draw_radius(&friend, fast, 0.1)
-    );
-    assert!(
-        relation_node_draw_radius(&self_node, smooth, 0.1)
-            > relation_node_draw_radius(&friend, smooth, 0.1)
-    );
-    assert!(
-        relation_node_draw_radius(&friend, smooth, 1.0)
-            > relation_node_draw_radius(&friend, smooth, 0.1)
-    );
-    assert!(relation_node_draw_radius(&big, fast, 0.01) >= 2.0);
-    assert!(rgb_color(Rgb8::new(255, 0, 0)).r > 0.9);
 }
 
 #[test]

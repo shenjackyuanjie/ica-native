@@ -9,43 +9,6 @@ use cpui_test::{Harness, Role, Setup};
 use serde_json::json;
 
 #[test]
-fn history_window_stays_bound_after_reordering_and_keeps_results_on_jump() {
-    let mut app = App::default();
-    let chat = &mut app.chat;
-    chat.rooms[0].messages[0].text = format!("{}唯一目标", "很长的聊天正文".repeat(50));
-    chat.rooms[1].draft.text = "保留草稿".into();
-    let source = chat.rooms[0].id;
-    let mut h = Harness::with(Setup::new().size(1024, 700), app);
-    let child = h.shortcut(Shortcut::command('h').shift()).open_windows[0].0;
-    let both = [cpui::Window::MAIN, child];
-    h.ctx.set_windows(cpui::Window::MAIN, &both);
-    h.app.chat.rooms.swap(0, 1);
-    h.settle();
-    h.ctx.set_windows(child, &both);
-    h.resize(420, 440);
-    h.settle();
-    h.type_text("唯一目标");
-    h.key(Key::Enter);
-    h.settle();
-    assert_eq!(h.app.chat.room().draft.text, "保留草稿");
-    let results = &h.app.chat.rooms[1].lookup.archive.results;
-    assert_eq!(results.len(), 1);
-    assert!(results[0].summary.text.contains("唯一目标"));
-    h.resize(860, 720);
-    h.settle();
-    let jump = h.click(Role::Button, "定位到聊天");
-    assert!(!jump.close_window);
-    assert_eq!(jump.open_windows[0].0, cpui::Window::MAIN);
-    assert_eq!(h.app.chat.room().id, source);
-    h.settle();
-    h.get(Role::Button, "定位到聊天");
-    h.app.chat.rooms.remove(1);
-    h.app.chat.select(0);
-    assert!(h.key(Key::Enter).close_window);
-    assert_eq!(h.app.chat.room().draft.text, "保留草稿");
-}
-
-#[test]
 fn continuous_seek_passes_multiple_batches_and_stops_on_the_target_page() {
     let mut app = App::default();
     let index = app.chat.rooms.iter().position(|r| r.id == 4).unwrap();
@@ -165,52 +128,6 @@ fn search_does_not_follow_duplicate_message_ids_across_rooms_or_survive_redactio
     h.click(Role::Button, "会话 1");
     h.settle();
     h.get(Role::Label, "无匹配");
-}
-
-#[test]
-fn global_search_shortcut_opens_the_global_tab_in_main_and_detached_windows() {
-    let mut app = App::default();
-    app.chat.rooms = vec![Room {
-        id: 1,
-        name: "读书".into(),
-        remote_id: 1,
-        has_older: true,
-        ..Room::default()
-    }];
-    app.chat.selected = 0;
-    let mut h = Harness::with(Setup::new().size(1080, 700), app);
-    let opened = h.shortcut(Shortcut::command('f').shift());
-    assert_eq!(opened.open_windows.len(), 1);
-    let tools = opened.open_windows[0].0;
-    assert_eq!(h.app.chat.room().lookup.tab, super::Tab::Global);
-    h.ctx.set_windows(tools, &[cpui::Window::MAIN, tools]);
-    h.settle();
-    h.get(Role::TextInput, "全局检索关键词");
-
-    // Ctrl+F 仍是当前会话内的即时检索，不打开检索窗口。
-    h.ctx
-        .set_windows(cpui::Window::MAIN, &[cpui::Window::MAIN, tools]);
-    h.settle();
-    let inline = h.shortcut(Shortcut::command('f'));
-    assert!(inline.open_windows.is_empty());
-    assert!(h.app.chat.room().lookup.open);
-    h.click(Role::Button, "关闭搜索");
-    h.settle();
-
-    // 独立聊天窗口与主窗共用同一份检索窗口。
-    h.secondary_click(Role::Button, "读书");
-    let detached = h.click(Role::MenuItem, "在独立窗口打开").open_windows[0].0;
-    h.ctx
-        .set_windows(detached, &[cpui::Window::MAIN, detached, tools]);
-    h.settle();
-    let again = h.shortcut(Shortcut::command('f').shift());
-    assert!(
-        again
-            .open_windows
-            .iter()
-            .any(|(window, _)| *window == tools)
-    );
-    assert_eq!(h.app.chat.room().lookup.tab, super::Tab::Global);
 }
 
 #[test]

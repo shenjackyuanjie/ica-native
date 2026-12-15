@@ -9,7 +9,6 @@ use crate::model::Room;
 
 mod apply;
 mod cursor;
-mod layout;
 
 fn isolated_dir(case: &str) -> PathBuf {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

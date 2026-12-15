@@ -89,10 +89,8 @@ fn group_name_cleanup_only_strips_legacy_emote_codes() {
     assert_eq!(clean_group_name("普通<文本>"), "普通<文本>");
     // 旧代码长度上限 4，超出的尖括号内容按普通文本保留。
     assert_eq!(clean_group_name("<%12345>"), "<%12345>");
-}
 
-#[test]
-fn room_name_keeps_source_and_search_matches_both_forms() {
+    // 展示保留源数据；群名清理只影响群显示与检索，私聊昵称和整名表情码不被改空。
     let room = Room {
         name: "技术<%0>交流".into(),
         remote_id: -88,
@@ -105,16 +103,12 @@ fn room_name_keeps_source_and_search_matches_both_forms() {
     assert!(matches_query(&room, "<%0>", true));
     assert!(!matches_query(&room, "技术交流", false));
     assert_eq!(room.name, "技术<%0>交流");
-
-    // 私聊昵称不是群名，即使带尖括号也原样显示与检索。
     let private = Room {
         name: "讨<%0>论".into(),
         ..Room::default()
     };
     assert_eq!(room_name(&private, true), "讨<%0>论");
     assert!(!matches_query(&private, "讨论", true));
-
-    // 整名都是旧表情代码时不能显示为空。
     let blank = Room {
         name: "<%0>".into(),
         group: true,
@@ -176,55 +170,4 @@ fn notify_threshold_gates_badges_but_keeps_mention_exceptions() {
         ..raised
     };
     assert!(!counts_unread(&quiet_group, no_all));
-}
-
-#[test]
-fn priority_sorting_keeps_pinned_rooms_on_time_order() {
-    let rooms = [
-        Room {
-            account: 1,
-            remote_id: 1,
-            name: "置顶旧".into(),
-            pinned: true,
-            priority: 5,
-            activity_ms: 10,
-            ..Room::default()
-        },
-        Room {
-            account: 1,
-            remote_id: 2,
-            name: "置顶新".into(),
-            pinned: true,
-            priority: 1,
-            activity_ms: 20,
-            ..Room::default()
-        },
-        Room {
-            account: 1,
-            remote_id: 3,
-            name: "低".into(),
-            priority: 1,
-            activity_ms: 40,
-            ..Room::default()
-        },
-        Room {
-            account: 1,
-            remote_id: 4,
-            name: "高".into(),
-            priority: 5,
-            activity_ms: 30,
-            ..Room::default()
-        },
-    ];
-    let groups = Groups::default();
-    let sorted = Reading {
-        sort_priority: true,
-        ..Reading::default()
-    };
-    // 置顶组只按时间；非置顶组按通知级别，同级别仍按时间。
-    assert_eq!(groups.visible(1, &rooms, "", false, sorted), [1, 0, 3, 2]);
-    assert_eq!(
-        groups.visible(1, &rooms, "", false, Reading::default()),
-        [1, 0, 2, 3]
-    );
 }

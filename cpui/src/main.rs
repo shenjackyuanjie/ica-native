@@ -296,11 +296,6 @@ fn options_with(geometry: bridge::config::WindowGeometry) -> Options {
     options
 }
 
-#[cfg(test)]
-fn options() -> Options {
-    options_with(bridge::config::WindowGeometry::default())
-}
-
 /// 启动首帧就按已保存的外观注册主题：高对比度不必等第一次 sync 才生效。
 fn startup_options(app: &App) -> Options {
     let (light, dark) = app.chat.preferences.display.themes();

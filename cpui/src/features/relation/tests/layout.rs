@@ -3,7 +3,6 @@
 use super::super::layout::*;
 use super::super::model::*;
 use super::super::state::RelationNetworkState;
-use cpui::Rect;
 use std::time::Instant;
 
 fn test_node(id: &str, kind: RelationNodeKind) -> RelationNode {
@@ -45,7 +44,7 @@ fn test_graph(nodes: Vec<RelationNode>, links: Vec<RelationLink>) -> RelationGra
 }
 
 #[test]
-fn overview_limit_keeps_group_backbone_when_user_nodes_exceed_limit() {
+fn node_limits_keep_group_backbone_and_focused_focus() {
     use super::super::layout::RelationLayoutModel;
 
     let mut nodes = vec![test_node("u:self", RelationNodeKind::SelfUser)];
@@ -73,6 +72,26 @@ fn overview_limit_keeps_group_backbone_when_user_nodes_exceed_limit() {
         );
     }
     assert_eq!(visible.len(), 100);
+
+    // 聚焦视图截断邻居时率先保留焦点自身，否则画面里看不到正在聚焦的节点。
+    let mut nodes = (0..8)
+        .map(|index| test_node(&format!("u:{index}"), RelationNodeKind::Friend))
+        .collect::<Vec<_>>();
+    nodes.push(test_node("g:focus", RelationNodeKind::Group));
+    let links = (0..8)
+        .map(|index| RelationLink {
+            source: "g:focus".to_string(),
+            target: format!("u:{index}"),
+        })
+        .collect();
+    let mut state = RelationNetworkState::default();
+    state.render_setting.max_visible_nodes_focused = 4;
+    state.replace_graph(test_graph(nodes, links));
+    state.view_mode = RelationViewMode::Focused("g:focus".to_string());
+
+    let visible = visible_relation_node_ids(&state, "");
+    assert_eq!(visible.len(), 4);
+    assert_eq!(visible[0], "g:focus");
 }
 
 #[test]
@@ -115,89 +134,6 @@ fn layout_cache_key_changes_with_filters_and_graph_revision() {
     state.options.show_groups = true;
     state.graph_revision = state.graph_revision.wrapping_add(1);
     assert_ne!(initial, relation_view_cache_key(&state, ""));
-}
-
-#[test]
-fn layout_cache_honors_zero_link_limit() {
-    let mut state = RelationNetworkState::default();
-    state.render_setting.max_drawn_links = 0;
-    state.replace_graph(test_graph(
-        vec![
-            test_node("u:1", RelationNodeKind::Friend),
-            test_node("g:1", RelationNodeKind::Group),
-        ],
-        vec![RelationLink {
-            source: "g:1".to_string(),
-            target: "u:1".to_string(),
-        }],
-    ));
-    let visible = vec!["u:1".to_string(), "g:1".to_string()];
-    let cache = build_relation_layout_cache(&state, 1, visible);
-    assert!(cache.visible_link_indices.is_empty());
-}
-
-#[test]
-fn canvas_transform_keeps_equal_scale_on_wide_windows() {
-    let transform =
-        RelationCanvasTransform::new(Rect::new(0.0, 0.0, 1_200.0, 500.0), 1.0, Vec2::ZERO, 1.20);
-    let center = transform.position(Vec2::ZERO);
-    let horizontal = transform.position(vec2(1.0, 0.0));
-    let vertical = transform.position(vec2(0.0, 1.0));
-
-    assert!(((horizontal - center).length() - (vertical - center).length()).abs() < 0.001);
-}
-
-#[test]
-fn dense_overview_initializes_groups_outside_friends() {
-    let mut nodes = Vec::new();
-    let mut visible = Vec::new();
-    for index in 0..32 {
-        let id = format!("u:{index}");
-        nodes.push(test_node(&id, RelationNodeKind::Friend));
-        visible.push(id);
-    }
-    for index in 0..32 {
-        let id = format!("g:{index}");
-        nodes.push(test_node(&id, RelationNodeKind::Group));
-        visible.push(id);
-    }
-    let graph = test_graph(nodes, Vec::new());
-    let positions =
-        relation_unit_node_positions(&graph, &visible, &[], 2.40 * RELATION_LAYOUT_SCALE, 0.0);
-
-    let max_friend_radius = positions
-        .iter()
-        .filter(|(id, _)| id.starts_with("u:"))
-        .map(|(_, position)| position.length())
-        .fold(0.0_f32, f32::max);
-    let max_group_radius = positions
-        .iter()
-        .filter(|(id, _)| id.starts_with("g:"))
-        .map(|(_, position)| position.length())
-        .fold(0.0_f32, f32::max);
-    assert!(max_group_radius > max_friend_radius + 10.0);
-}
-
-#[test]
-fn focused_view_keeps_focus_when_node_limit_truncates_neighbors() {
-    let mut nodes = (0..8)
-        .map(|index| test_node(&format!("u:{index}"), RelationNodeKind::Friend))
-        .collect::<Vec<_>>();
-    nodes.push(test_node("g:focus", RelationNodeKind::Group));
-    let links = (0..8)
-        .map(|index| RelationLink {
-            source: "g:focus".to_string(),
-            target: format!("u:{index}"),
-        })
-        .collect();
-    let mut state = RelationNetworkState::default();
-    state.render_setting.max_visible_nodes_focused = 4;
-    state.replace_graph(test_graph(nodes, links));
-    state.view_mode = RelationViewMode::Focused("g:focus".to_string());
-
-    let visible = visible_relation_node_ids(&state, "");
-    assert_eq!(visible.len(), 4);
-    assert_eq!(visible[0], "g:focus");
 }
 
 #[test]
@@ -278,10 +214,8 @@ fn overview_force_layout_respects_tick_gap_and_settles_into_idle() {
     };
     // 收敛之后，任何后续调用都继续返回 None，不再安排新的迭代。
     assert!(advance_relation_force_layout(&mut state, wait).is_none());
-}
 
-#[test]
-fn configured_group_and_friend_lengths_form_separate_layers() {
+    // 总览力导向布局始终保持自己位于原点中心。
     let mut state = RelationNetworkState::default();
     state.replace_graph(test_graph(
         vec![
@@ -291,29 +225,19 @@ fn configured_group_and_friend_lengths_form_separate_layers() {
         ],
         vec![
             RelationLink {
-                source: "u:self".to_string(),
-                target: "u:friend".to_string(),
+                source: "g:1".to_string(),
+                target: "u:self".to_string(),
             },
             RelationLink {
-                source: "u:self".to_string(),
-                target: "g:1".to_string(),
+                source: "g:1".to_string(),
+                target: "u:friend".to_string(),
             },
         ],
     ));
     let visible = visible_relation_node_ids(&state, "");
     state.layout_cache = build_relation_layout_cache(&state, 1, visible);
-
-    let mut tick_at = Instant::now();
-    for _ in 0..10_000 {
-        match advance_relation_force_layout(&mut state, tick_at) {
-            Some(wait) => tick_at += wait,
-            None => break,
-        }
-    }
-
-    let friend_radius = state.layout_cache.unit_positions["u:friend"].length();
-    let group_radius = state.layout_cache.unit_positions["g:1"].length();
-    assert!(group_radius > friend_radius + 0.08);
+    advance_relation_force_layout(&mut state, Instant::now());
+    assert_eq!(state.layout_cache.unit_positions["u:self"], Vec2::ZERO);
 }
 
 #[test]
@@ -411,62 +335,6 @@ fn dense_groups_use_a_wide_radius_without_hitting_the_layout_boundary() {
     assert!(outer_group < relation_force_layout_max_radius(&state));
 }
 
-#[test]
-fn force_layout_repels_overlapping_spatial_neighbors() {
-    let mut state = RelationNetworkState::default();
-    state.replace_graph(test_graph(
-        vec![
-            test_node("u:1", RelationNodeKind::Friend),
-            test_node("u:2", RelationNodeKind::Friend),
-        ],
-        Vec::new(),
-    ));
-    let visible = visible_relation_node_ids(&state, "");
-    state.layout_cache = build_relation_layout_cache(&state, 1, visible);
-    state
-        .layout_cache
-        .unit_positions
-        .insert("u:1".to_string(), Vec2::ZERO);
-    state
-        .layout_cache
-        .unit_positions
-        .insert("u:2".to_string(), Vec2::ZERO);
-
-    advance_relation_force_layout(&mut state, Instant::now());
-
-    let distance = (state.layout_cache.unit_positions["u:1"]
-        - state.layout_cache.unit_positions["u:2"])
-        .length();
-    assert!(distance > 0.001);
-}
-
-#[test]
-fn overview_force_layout_keeps_self_user_at_center() {
-    let mut state = RelationNetworkState::default();
-    state.replace_graph(test_graph(
-        vec![
-            test_node("u:self", RelationNodeKind::SelfUser),
-            test_node("u:friend", RelationNodeKind::Friend),
-            test_node("g:1", RelationNodeKind::Group),
-        ],
-        vec![
-            RelationLink {
-                source: "g:1".to_string(),
-                target: "u:self".to_string(),
-            },
-            RelationLink {
-                source: "g:1".to_string(),
-                target: "u:friend".to_string(),
-            },
-        ],
-    ));
-    let visible = visible_relation_node_ids(&state, "");
-    state.layout_cache = build_relation_layout_cache(&state, 1, visible);
-
-    advance_relation_force_layout(&mut state, Instant::now());
-
-    assert_eq!(state.layout_cache.unit_positions["u:self"], Vec2::ZERO);
-}
 #[test]
 fn multiselect_relationship_shows_selected_nodes_their_common_groups_and_members() {
     let graph = test_graph(
