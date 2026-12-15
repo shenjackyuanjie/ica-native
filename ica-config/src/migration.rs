@@ -368,8 +368,9 @@ fn copy_databases(source: &Path, target: &Path) -> io::Result<Step> {
 fn configured_sticker_path(config_path: Option<&Path>) -> Option<PathBuf> {
     let config_path = config_path?;
     let text = fs::read_to_string(config_path).ok()?;
-    let config: crate::IcaCfg = toml::from_str(&text).ok()?;
-    let raw = config.sticker_path?;
+    // 贴图迁移只读取旧配置遗留的 `sticker_path`；它已不属于 IcaCfg，不参与常规加载。
+    let table: toml::Table = toml::from_str(&text).ok()?;
+    let raw = table.get("sticker_path")?.as_str()?;
     let trimmed = raw.trim();
     (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
 }
