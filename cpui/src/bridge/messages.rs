@@ -448,7 +448,9 @@ pub fn picture(url: &str, remaining: &mut usize) -> Picture {
 }
 
 fn redact(message: &mut Message, placeholder: &str, recall: Option<RecallInfo>) {
-    let recalled = placeholder == "消息已撤回" && !message.system;
+    // 同一撤回可能先由 deleteMessage 标记，再由 renewMessage/历史回包补全详情；
+    // redact 会先把 system 置真，不能因此把后续补全误降级成普通系统提示。
+    let recalled = placeholder == "消息已撤回";
     message.text = placeholder.into();
     message.quote = None;
     message.quote_author = None;
