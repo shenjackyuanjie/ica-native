@@ -69,9 +69,11 @@ fn market_face(raw: &str) -> Option<Url> {
     (url.query().is_none()).then_some(url)
 }
 
-// QQ 小程序与分享卡片的固定预览图：仅接受 qq.ugcimg.cn 下 /v1/<资源标识>/<文件标识>，无查询串。
+// QQ 小程序与分享卡片的固定预览图：仅接受 qq.ugcimg.cn 下 /v1 或 /fg/v1 的两段标识，无查询串。
 fn ugc_image(raw: &str) -> Option<Url> {
-    let path = raw.strip_prefix("https://qq.ugcimg.cn/v1/")?;
+    let path = raw.strip_prefix("https://qq.ugcimg.cn/")?;
+    let path = path.strip_prefix("fg/").unwrap_or(path);
+    let path = path.strip_prefix("v1/")?;
     let (token, id) = path.split_once('/')?;
     let valid = |part: &str, min: usize, max: usize| {
         (min..=max).contains(&part.len())
@@ -84,6 +86,53 @@ fn ugc_image(raw: &str) -> Option<Url> {
     }
     let url = Url::parse(raw).ok()?;
     (url.query().is_none()).then_some(url)
+}
+
+// 经镜像库统计确认的腾讯官方图片与静态资源 CDN；仅接受 HTTPS 无端口/用户信息，拒绝其他第三方域名。
+fn official_image(raw: &str) -> Option<Url> {
+    let url = Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || url.port().is_some()
+        || url.username() != ""
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let host = url.host_str()?;
+    let ftn = host
+        .strip_suffix("-download.ftn.qq.com")
+        .is_some_and(|prefix| {
+            (2..=4).contains(&prefix.len())
+                && prefix
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        });
+    let allowed = matches!(
+        host,
+        "q.qlogo.cn"
+            | "1.url.cn"
+            | "year.gamecenter.qq.com"
+            | "y.qq.com"
+            | "img.gamecenter.qq.com"
+            | "image.qqchess.qq.com"
+            | "hlddz.huanle.qq.com"
+            | "static-res.qq.com"
+            | "qq-ecommerce.cdn-go.cn"
+            | "ctdown.moe.qq.com"
+            | "tangram-1251316161.file.myqcloud.com"
+            | "group-digest-pi-1251316161.file.myqcloud.com"
+    ) || (host.ends_with(".qpic.cn") && host != "gchat.qpic.cn")
+        || (host.ends_with(".ugcimg.cn") && host != "qq.ugcimg.cn")
+        || host.ends_with(".gtimg.cn")
+        || host.ends_with(".gtimg.com")
+        || host.ends_with(".idqqimg.com")
+        || host.ends_with(".qlogo.cn")
+        || host.ends_with(".photo.store.qq.com")
+        || ftn;
+    if !allowed || (ftn && !url.path().starts_with("/ftn_handler/")) {
+        return None;
+    }
+    Some(url)
 }
 
 // 兼容 Bridge 的全零模板和群图的数字段。原版 qqImageUrl 仅识别这三种末尾规格。
@@ -173,6 +222,13 @@ impl Remote {
             })));
         }
         if let Some(url) = ugc_image(raw) {
+            return Some(Self(Arc::new(Source {
+                url,
+                nt: None,
+                pinned: true,
+            })));
+        }
+        if let Some(url) = official_image(raw) {
             return Some(Self(Arc::new(Source {
                 url,
                 nt: None,
