@@ -62,6 +62,7 @@ pub fn recall_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
         .messages
         .iter()
         .find(|m| m.id == message_id && !m.system)
+        .filter(|m| !m.recalled)
         .cloned()
     else {
         return;
@@ -78,6 +79,11 @@ pub fn recall_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
         {
             m.text = "消息已撤回".into();
             m.system = true;
+            m.recalled = true;
+            m.recall_info = Some(crate::ica::types::message::RecallInfo {
+                time: Some(chrono::Utc::now().timestamp_millis()),
+                operator: "我".into(),
+            });
             m.quote = None;
             m.quote_author = None;
             m.quote_id = None;

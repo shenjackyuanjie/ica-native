@@ -192,6 +192,48 @@ export default interface Message {
     subid?: number
     head_img?: string
 }*/
+/// 撤回事件附带的时间与操作者（`recallInfo` 可能是 JSON 字符串或对象）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecallInfo {
+    /// 撤回时间（毫秒时间戳）。
+    pub time: Option<i64>,
+    /// 操作者展示文本，可能已由 Bridge 格式化为 `群名片(QQ号)`。
+    pub operator: String,
+}
+
+pub fn parse_recall_info(value: Option<&JsonValue>) -> Option<RecallInfo> {
+    let value = value?;
+    let parsed;
+    let object = match value {
+        JsonValue::String(text) => {
+            let text = text.trim();
+            if text.is_empty() {
+                return None;
+            }
+            parsed = serde_json::from_str::<JsonValue>(text).ok()?;
+            &parsed
+        }
+        JsonValue::Object(_) => value,
+        _ => return None,
+    };
+    let time = object.get("time").and_then(|value| {
+        value
+            .as_i64()
+            .or_else(|| value.as_str()?.trim().parse::<i64>().ok())
+    });
+    let operator = object
+        .get("operator_id")
+        .or_else(|| object.get("operatorId"))
+        .and_then(|value| match value {
+            JsonValue::String(text) => Some(text.trim().to_owned()),
+            JsonValue::Number(number) => Some(number.to_string()),
+            _ => None,
+        })
+        .filter(|text| !text.is_empty())
+        .unwrap_or_default();
+    (time.is_some() || !operator.is_empty()).then_some(RecallInfo { time, operator })
+}
+
 /// {"message": {"_id":"idddddd","anonymousId":null,"anonymousflag":null,"bubble_id":0,"content":"test","date":"2024/02/18","files":[],"role":"admin","senderId":123456,"subid":1,"time":1708267062000_i64,"timestamp":"22:37:42","title":"索引管理员","username":"shenjack"},"roomId":-123456}
 #[derive(Debug, Clone)]
 pub struct Message {
@@ -223,6 +265,8 @@ pub struct Message {
     pub at: At,
     /// 是否已撤回
     pub deleted: bool,
+    /// 撤回时间与操作者（来自 recallInfo）。
+    pub recall_info: Option<RecallInfo>,
     /// 是否是系统消息
     pub system: bool,
     /// Mirai 扩展数据
@@ -355,6 +399,8 @@ impl<'de> Deserialize<'de> for Message {
             .get("deleted")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let recall_info =
+            parse_recall_info(json.get("recallInfo").or_else(|| json.get("recall_info")));
         // 是否是系统消息
         let system = json
             .get("system")
@@ -402,6 +448,7 @@ impl<'de> Deserialize<'de> for Message {
             reply,
             at,
             deleted,
+            recall_info,
             system,
             mirai,
             reveal,

@@ -175,6 +175,71 @@ fn group_message_menu_triggers_set_essence_only_for_remote_group_messages() {
     assert!(ph.find(Role::MenuItem, "设为群精华").is_none());
 }
 
+#[test]
+fn recalled_message_keeps_sender_and_shows_recall_details() {
+    let mut chat = Chat::connecting();
+    let mut recalled = message(1);
+    recalled.remote_id = "recalled-1".into();
+    recalled.author = "吃♡".into();
+    recalled.avatar = "吃".into();
+    recalled.text = "消息已撤回".into();
+    recalled.system = true;
+    recalled.recalled = true;
+    recalled.recall_info = Some(crate::ica::types::message::RecallInfo {
+        time: Some(1_797_315_276_660),
+        operator: "吃♡(1366348913)".into(),
+    });
+    chat.rooms.push(Room {
+        id: 1,
+        remote_id: -7,
+        group: true,
+        messages: vec![recalled],
+        ..Default::default()
+    });
+    let h = Harness::with(Setup::new().size(520, 480), Timeline(chat));
+    assert!(
+        h.find(Role::Label, "吃♡").is_some(),
+        "撤回后仍保留发送者身份"
+    );
+    let labels: Vec<_> = h
+        .all(Role::Label)
+        .into_iter()
+        .filter_map(|label| label.name().map(str::to_owned))
+        .collect();
+    assert!(
+        labels.iter().any(|label| {
+            label.starts_with("消息于 ") && label.contains("被 吃♡(1366348913) 撤回")
+        }),
+        "撤回气泡应显示撤回时间与操作者: {labels:?}"
+    );
+}
+
+#[test]
+fn group_admin_menu_can_recall_another_members_message() {
+    let mut chat = Chat::connecting();
+    let mut mine = message(1);
+    mine.mine = true;
+    mine.sender_id = 10001;
+    mine.author = "我".into();
+    mine.remote_id = "mine-1".into();
+    let mut other = message(2);
+    other.sender_id = 20002;
+    other.author = "群友".into();
+    other.remote_id = "other-2".into();
+    chat.rooms.push(Room {
+        id: 1,
+        remote_id: -7,
+        group: true,
+        messages: vec![mine, other.clone()],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(520, 480), Timeline(chat));
+    crate::directory::load_members(&mut h.app.0, 0, false).unwrap();
+    h.frame();
+    h.secondary_click(Role::Label, &other.text);
+    assert!(h.find(Role::MenuItem, "撤回消息").is_some());
+}
+
 // 只注册内存会话并确认身份，不建立任何连接；图片传输在测试构建里直接失败。
 fn connected_chat() -> Chat {
     let (bridge, _commands) = crate::bridge::Bridge::simulated(1);
@@ -292,6 +357,10 @@ fn preloading_older_follows_the_saved_setting_on_a_manual_scroll_to_the_top() {
     h.settle();
     let after_button = count(&h);
     assert!(after_button > start);
+    assert!(
+        h.find(Role::Label, "以上是更早的消息").is_none(),
+        "旧页边界不应重复显示分界文案"
+    );
 
     // 回到底部再回到顶部，记住补页前停在的那一行。
     h.scroll_at((240.0, 260.0), 0.0, 2_000_000.0);

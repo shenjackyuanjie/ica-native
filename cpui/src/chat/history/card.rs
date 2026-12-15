@@ -39,7 +39,7 @@ pub fn show(
         voice_stage,
     } = opts;
     let msg = actions.message;
-    if msg.system || msg.hidden {
+    if msg.hidden || (msg.system && !msg.recalled) {
         ui.row()
             .w_fill()
             .px(20)
@@ -203,7 +203,6 @@ fn sender(
         shape.show(ui, &msg.avatar, msg.color, size, image.as_ref());
     });
     if actions.member() {
-        ui.tooltip(&avatar, "查看成员资料");
         if avatar.hovered() {
             ui.set_cursor(CursorIcon::Pointer);
         }
@@ -212,6 +211,24 @@ fn sender(
         }
         // 头像右键只给成员操作，正文和气泡仍用消息菜单。
         actions.member_menu(ui, &avatar);
+    }
+}
+
+fn recall_label(msg: &Message) -> String {
+    let Some(info) = &msg.recall_info else {
+        return "消息已撤回".into();
+    };
+    let Some(time) = info
+        .time
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|time| time.with_timezone(&Local).format("%Y/%m/%d %H:%M:%S"))
+    else {
+        return "消息已撤回".into();
+    };
+    if info.operator.is_empty() {
+        "消息已撤回".into()
+    } else {
+        format!("消息于 {time} 被 {} 撤回", info.operator)
     }
 }
 
@@ -266,8 +283,7 @@ fn header(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
                 ui.text(&msg.author)
                     .text_size(13)
                     .text_color(author_color)
-                    .truncate()
-                    .tooltip(&msg.author);
+                    .truncate();
             });
             if badge {
                 let ink = ui.theme().accent;
@@ -278,11 +294,7 @@ fn header(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
                     .py(1)
                     .rounded(4)
                     .children(|ui| {
-                        ui.text(title)
-                            .text_size(11)
-                            .text_color(ink)
-                            .truncate()
-                            .tooltip(format_args!("{role} {title}"));
+                        ui.text(title).text_size(11).text_color(ink).truncate();
                     });
             }
         }
@@ -321,7 +333,7 @@ fn bubble(
         .px(padding)
         .py(if compact { 6 } else { 10 })
         .gap(7)
-        .bg(color)
+        .bg(if msg.recalled { theme.muted } else { color })
         .rounded(14)
         .when(msg.mine, |c| c.rounded_tr(4))
         .when(!msg.mine, |c| c.rounded_tl(4))
@@ -370,7 +382,6 @@ fn bubble(
                             .line_clamp(2);
                     });
                 if locatable {
-                    ui.tooltip(&target, "定位原消息");
                     if target.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
@@ -427,7 +438,16 @@ fn bubble(
                         }
                     });
             }
-            if let Some(game) = game_badge(msg) {
+            if msg.recalled {
+                ui.row().items_center().gap(6).children(|ui| {
+                    let ink = theme.muted_foreground;
+                    ui.icon(IconName::Ban).size(15).text_color(ink);
+                    ui.text(recall_label(msg))
+                        .text_size(if compact { 13 } else { 14 })
+                        .text_color(ink)
+                        .selectable();
+                });
+            } else if let Some(game) = game_badge(msg) {
                 ui.row()
                     .px(10)
                     .py(4)
@@ -444,12 +464,6 @@ fn bubble(
                 message_text(ui, actions, reading);
             }
         });
-    if reading.merge
-        && msg.timestamp_ms > 0
-        && let Some(at) = chrono::DateTime::from_timestamp_millis(msg.timestamp_ms)
-    {
-        ui.tooltip(&card, at.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S"));
-    }
     actions.context(ui, &card, None);
 }
 

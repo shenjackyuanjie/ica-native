@@ -72,6 +72,10 @@ pub struct Message {
     pub mentions: Vec<Mention>,
     pub forward: Option<crate::chat::forward::Card>,
     pub hidden: bool,
+    /// 已撤回的普通消息：保留发送者、时间与气泡，但不再显示原正文或附件。
+    pub recalled: bool,
+    /// 撤回时间与操作者，用于在气泡中还原 Railgun/Electron 的撤回说明。
+    pub recall_info: Option<crate::ica::types::message::RecallInfo>,
     pub downloads: Vec<crate::ica::types::files::MessageFile>,
     pub raw_msg: Option<serde_json::Value>,
     pub code: Option<serde_json::Value>,

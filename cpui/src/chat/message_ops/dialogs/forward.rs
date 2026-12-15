@@ -234,6 +234,7 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
             reply: None,
             at: crate::ica::types::message::At::None,
             deleted: false,
+            recall_info: None,
             system: false,
             mirai: Value::Null,
             reveal: false,

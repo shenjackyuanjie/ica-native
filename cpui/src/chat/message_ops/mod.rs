@@ -147,6 +147,11 @@ pub fn tick(chat: &mut Chat) {
                 {
                     m.text = "消息已撤回".into();
                     m.system = true;
+                    m.recalled = true;
+                    m.recall_info = Some(crate::ica::types::message::RecallInfo {
+                        time: Some(chrono::Utc::now().timestamp_millis()),
+                        operator: "我".into(),
+                    });
                     m.quote = None;
                     m.quote_author = None;
                     m.quote_id = None;
