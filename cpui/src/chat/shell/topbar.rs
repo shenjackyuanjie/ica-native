@@ -80,16 +80,6 @@ fn bar<R>(ui: &mut Ui<'_>, compact: bool, f: impl FnOnce(&mut Ui<'_>) -> R) -> R
 fn brand(ui: &mut Ui<'_>) {
     let t = ui.theme();
     ui.row().gap(7).items_center().children(|ui| {
-        ui.row()
-            .size(22., 22.)
-            .center()
-            .rounded(6.)
-            .bg(t.accent)
-            .children(|ui| {
-                ui.icon(IconName::MessageCircle)
-                    .size(13)
-                    .text_color(t.accent_foreground);
-            });
         ui.text("Icalingua").text_size(14).font_semibold();
         ui.row()
             .px(5)
