@@ -3,7 +3,7 @@
 use cpui::{IconName, Key, Ui};
 
 use crate::chat::groups::Filter;
-use crate::chat::shell::{actions, assistant, manage, rail, room_row, visible_rooms};
+use crate::chat::shell::{actions, assistant, manage, room_row, visible_rooms};
 use crate::model::Chat;
 use crate::{directory, preferences};
 
@@ -12,15 +12,10 @@ pub fn sidebar(
     chat: &mut Chat,
     focus_search: bool,
     mut reset: bool,
-    has_rail: bool,
     socket: &mut crate::app::socket::SocketUi,
-    host: &mut crate::chat::shell::Host<'_>,
 ) {
     let tr = crate::app::i18n::text(ui);
     ui.row().w_fill().h(62).pl(18).pr(14).gap(7).children(|ui| {
-        if !has_rail {
-            reset |= rail::account_button(ui, chat, 32., host);
-        }
         let account = chat.room().account;
         let (title, size) = match chat.groups.selected(account) {
             Filter::All => (tr.messages, 21),

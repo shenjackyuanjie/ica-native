@@ -38,22 +38,12 @@ pub fn shortcut(ui: &Ui<'_>, chat: &Chat) -> Option<usize> {
         .position(|k| ui.shortcut_pressed(Shortcut::new(k).ctrl()))
 }
 
-pub fn show(
-    ui: &mut Ui<'_>,
-    chat: &mut Chat,
-    shortcut: Option<usize>,
-    host: &mut crate::chat::shell::Host<'_>,
-) -> bool {
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>, reset: bool) -> bool {
     let tr = crate::app::i18n::text(ui);
     let t = ui.theme();
     let base = chat.preferences.colors(t).rail;
     ui.column().w(WIDTH).h_fill().bg(base).children(|ui| {
-        let switched = ui
-            .row()
-            .w_fill()
-            .h(68)
-            .center()
-            .children(|ui| account_button(ui, chat, 38., host));
+        ui.row().w_fill().h(6);
         let account = chat.room().account;
         let selected = chat.groups.selected(account);
         let mut choice = shortcut;
@@ -113,7 +103,7 @@ pub fn show(
         if let Some(index) = shortcut {
             ui.scroll_to_row(&list, index);
         }
-        if switched {
+        if reset {
             ui.set_top_row(&list, 0, 0);
         }
         ui.row().w_fill().mx(12).h(1).bg(t.border);
@@ -135,7 +125,7 @@ pub fn show(
         if let Some(index) = choice {
             chat.groups.select(account, category(index));
         }
-        switched || choice.is_some()
+        reset || choice.is_some()
     })
 }
 

@@ -14,6 +14,10 @@ mod sidebar;
 #[cfg(test)]
 #[path = "tests/shell.rs"]
 mod tests;
+pub mod topbar;
+#[cfg(test)]
+#[path = "tests/topbar.rs"]
+mod topbar_tests;
 
 use cpui::{IconName, Key, Shortcut, Ui};
 
@@ -81,6 +85,7 @@ pub fn show(
     }
     let t = ui.theme();
     if chat.rooms.is_empty() || (chat.bridge.is_some() && chat.room().account == 0) {
+        topbar::chrome(ui);
         ui.column().fill().center().gap(10).muted().children(|ui| {
             ui.icon(IconName::MessageCircle).size(36);
             ui.text(&chat.status);
@@ -106,82 +111,86 @@ pub fn show(
     }
     let reduce_motion = ui.theme().motion == 0.0;
     let shake = chat.desktop.shake_offset(ui, reduce_motion);
-    ui.row()
-        .fill()
-        .pl(shake.max(0.0))
-        .pr((-shake).max(0.0))
-        .bg(t.background)
-        .children(|ui| {
-            if !narrow || chat.shell.list_open {
-                let mut reset = false;
-                let mut remaining = width - shake.abs();
-                if has_rail {
-                    reset = rail::show(ui, chat, shortcut, host);
-                    remaining -= rail::WIDTH;
-                }
-                if narrow {
-                    ui.column()
-                        .w(remaining)
-                        .h_fill()
-                        .bg(colors.sidebar)
-                        .children(|ui| {
-                            sidebar(ui, chat, search, reset, has_rail, socket, host);
-                        });
-                    return;
-                }
-                chat.shell.load_layout();
-                let default_side = (remaining * 0.29).clamp(264.0, 332.0);
-                // 先把保存宽度收口到当前窗口可见范围，避免窄窗里只点一下分隔条就把较小的
-                // 显示宽度误当成用户的新选择写回；窗口变宽后仍恢复原保存宽度。
-                let available_max = (remaining - layout::DIVIDER - layout::CONVERSATION_MIN)
-                    .clamp(layout::LIST_MIN, layout::LIST_MAX);
-                let initial = chat
-                    .shell
-                    .list_width
-                    .unwrap_or(default_side)
-                    .clamp(layout::LIST_MIN, available_max);
-                let mut side = initial;
-                // 分栏控件只把用户拖动或键盘调整写回 side；窗口收窄时的显示收口不改保存值。
-                ui.resizable(&mut side)
-                    .min(layout::LIST_MIN)
-                    .max(layout::LIST_MAX)
-                    .min_rest(layout::CONVERSATION_MIN)
-                    .first(|ui| {
-                        ui.column().fill().bg(colors.sidebar).children(|ui| {
-                            sidebar(ui, chat, search, reset, has_rail, socket, host);
-                        });
-                    })
-                    .second(|ui| {
-                        ui.key("conversation", |ui| {
-                            ui.column().fill().children(|ui| {
-                                header(ui, chat, narrow);
-                                windows::body(ui, chat);
+    ui.column().fill().children(|ui| {
+        let switched = topbar::show(ui, chat, socket, host);
+        ui.row()
+            .fill()
+            .pl(shake.max(0.0))
+            .pr((-shake).max(0.0))
+            .bg(t.background)
+            .children(|ui| {
+                if !narrow || chat.shell.list_open {
+                    let mut reset = switched;
+                    let mut remaining = width - shake.abs();
+                    if has_rail {
+                        reset = rail::show(ui, chat, shortcut, reset);
+                        remaining -= rail::WIDTH;
+                    }
+                    if narrow {
+                        ui.column()
+                            .w(remaining)
+                            .h_fill()
+                            .bg(colors.sidebar)
+                            .children(|ui| {
+                                sidebar(ui, chat, search, reset, socket);
+                            });
+                        return;
+                    }
+                    chat.shell.load_layout();
+                    let default_side = (remaining * 0.29).clamp(264.0, 332.0);
+                    // 先把保存宽度收口到当前窗口可见范围，避免窄窗里只点一下分隔条就把较小的
+                    // 显示宽度误当成用户的新选择写回；窗口变宽后仍恢复原保存宽度。
+                    let available_max = (remaining - layout::DIVIDER - layout::CONVERSATION_MIN)
+                        .clamp(layout::LIST_MIN, layout::LIST_MAX);
+                    let initial = chat
+                        .shell
+                        .list_width
+                        .unwrap_or(default_side)
+                        .clamp(layout::LIST_MIN, available_max);
+                    let mut side = initial;
+                    // 分栏控件只把用户拖动或键盘调整写回 side；窗口收窄时的显示收口不改保存值。
+                    ui.resizable(&mut side)
+                        .min(layout::LIST_MIN)
+                        .max(layout::LIST_MAX)
+                        .min_rest(layout::CONVERSATION_MIN)
+                        .first(|ui| {
+                            ui.column().fill().bg(colors.sidebar).children(|ui| {
+                                sidebar(ui, chat, search, reset, socket);
+                            });
+                        })
+                        .second(|ui| {
+                            ui.key("conversation", |ui| {
+                                ui.column().fill().children(|ui| {
+                                    header(ui, chat, narrow);
+                                    windows::body(ui, chat);
+                                });
                             });
                         });
-                    });
-                if (side - initial).abs() > f32::EPSILON {
-                    chat.shell.list_width = Some(side);
-                    chat.shell.layout_dirty = true;
-                }
-                // 拖动过程中只更新内存，松开指针或键盘调整后再落盘一次。
-                if chat.shell.layout_dirty && !ui.input().down {
-                    chat.shell.layout_dirty = false;
-                    let saved = chat.shell.list_width.unwrap_or(side);
-                    if let Err(error) =
-                        layout::write_list_width(layout::state_directory().as_deref(), saved)
-                    {
-                        ui.toast(error).warning();
+                    if (side - initial).abs() > f32::EPSILON {
+                        chat.shell.list_width = Some(side);
+                        chat.shell.layout_dirty = true;
                     }
+                    // 拖动过程中只更新内存，松开指针或键盘调整后再落盘一次。
+                    if chat.shell.layout_dirty && !ui.input().down {
+                        chat.shell.layout_dirty = false;
+                        let saved = chat.shell.list_width.unwrap_or(side);
+                        if let Err(error) =
+                            layout::write_list_width(layout::state_directory().as_deref(), saved)
+                        {
+                            ui.toast(error).warning();
+                        }
+                    }
+                    return;
                 }
-                return;
-            }
-            ui.key("conversation", |ui| {
-                ui.column().fill().children(|ui| {
-                    header(ui, chat, narrow);
-                    windows::body(ui, chat);
+                ui.key("conversation", |ui| {
+                    ui.column().fill().children(|ui| {
+                        header(ui, chat, narrow);
+                        windows::body(ui, chat);
+                    });
                 });
             });
-        });
+    });
+
     actions::confirm_remove(ui, chat);
     manage::confirm(ui, chat);
     crate::features::auto_sign::view::show(ui, chat);
