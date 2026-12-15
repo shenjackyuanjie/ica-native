@@ -9,8 +9,7 @@ use crate::bridge::gateway::InboundMessage;
 use axum::body::Bytes;
 use futures_util::Stream;
 use futures_util::stream;
-use rand::Rng;
-use rand::distributions::Alphanumeric;
+use rand::distr::{Alphanumeric, SampleString};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
@@ -126,10 +125,7 @@ fn now_timestamp() -> String {
 }
 
 fn random_id() -> String {
-    let mut rng = rand::thread_rng();
-    (0..32)
-        .map(|_| char::from(rng.sample(Alphanumeric)))
-        .collect()
+    Alphanumeric.sample_string(&mut rand::rng(), 32)
 }
 
 impl AskStore {

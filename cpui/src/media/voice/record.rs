@@ -90,7 +90,7 @@ fn input_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     buffer: Arc<Mutex<CaptureBuffer>>,
-) -> Result<cpal::Stream, cpal::BuildStreamError>
+) -> Result<cpal::Stream, cpal::Error>
 where
     T: cpal::SizedSample,
     f32: cpal::FromSample<T>,
@@ -99,7 +99,7 @@ where
     let max_samples = config.sample_rate as usize * MAX_RECORD_SECONDS as usize;
     let on_err = buffer.clone();
     device.build_input_stream(
-        &config,
+        config,
         move |input: &[T], _| {
             let mut guard = buffer.lock().unwrap_or_else(|p| p.into_inner());
             if channels == 0 {
