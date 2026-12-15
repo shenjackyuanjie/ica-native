@@ -145,6 +145,13 @@ fn previews_decode_mention_markup_before_truncating() {
 }
 
 #[test]
+fn unread_badges_keep_three_digits_and_cap_above_999() {
+    assert_eq!(super::sidebar::badge_label(100), "100");
+    assert_eq!(super::sidebar::badge_label(999), "999");
+    assert_eq!(super::sidebar::badge_label(1000), "999+");
+}
+
+#[test]
 fn snapshot_previews_decode_group_mentions_before_history_arrives() {
     let mut app = App::default();
     app.chat.rooms = vec![Room {

@@ -191,12 +191,7 @@ fn item(
                     .rounded_full()
                     .bg(Color::hex(0xe7374d))
                     .children(|ui| {
-                        let n = if count > 99 {
-                            "99+".to_owned()
-                        } else {
-                            count.to_string()
-                        };
-                        ui.text(n)
+                        ui.text(super::sidebar::badge_label(count))
                             .text_color(Color::hex(0xffffff))
                             .text_size(11)
                             .tabular_nums(true)

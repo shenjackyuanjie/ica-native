@@ -250,6 +250,15 @@ pub fn sidebar(
     }
 }
 
+/// 未读徽标文字：100–999 显示准确数字，超过 999 收口为 999+。
+pub fn badge_label(count: usize) -> String {
+    if count > 999 {
+        "999+".to_owned()
+    } else {
+        count.to_string()
+    }
+}
+
 pub fn counter(ui: &mut Ui<'_>, count: usize, muted: bool) {
     let t = ui.theme();
     let (bg, fg) = if muted {
@@ -265,12 +274,7 @@ pub fn counter(ui: &mut Ui<'_>, count: usize, muted: bool) {
         .rounded_full()
         .bg(bg)
         .children(|ui| {
-            let label = if count > 99 {
-                "99+".into()
-            } else {
-                count.to_string()
-            };
-            ui.text(label)
+            ui.text(badge_label(count))
                 .text_size(11)
                 .font_semibold()
                 .tabular_nums(true)
