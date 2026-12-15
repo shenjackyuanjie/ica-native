@@ -160,14 +160,12 @@ impl ImageQuality {
     }
 }
 
-/// 消息列表加载策略，取值沿用原版 `optimizeMethod`：
-/// `infinite-loading` 分页手动加载（默认），`scroll` 滚动预加载，`none` 关闭。
+/// 消息列表加载策略：默认向上继续滚动接近顶部时自动加载更早消息，`none` 关闭。
+/// 旧配置的 `infinite-loading` 与 `preload_older` 布尔值统一迁移到滚动加载。
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum OptimizeMethod {
     #[default]
-    #[serde(rename = "infinite-loading")]
-    InfiniteLoading,
-    #[serde(rename = "scroll")]
+    #[serde(rename = "scroll", alias = "infinite-loading")]
     Scroll,
     #[serde(rename = "none")]
     None,
@@ -176,20 +174,14 @@ pub enum OptimizeMethod {
 impl OptimizeMethod {
     pub fn from_name(name: &str) -> Self {
         match name {
-            "scroll" => Self::Scroll,
             "none" => Self::None,
-            _ => Self::InfiniteLoading,
+            _ => Self::Scroll,
         }
-    }
-
-    /// 是否保留顶部「加载更早消息」按钮的分页入口。
-    pub fn manual_older(self) -> bool {
-        !matches!(self, Self::None)
     }
 
     /// 是否在上滚接近顶部时自动补一页。
     pub fn preload_older(self) -> bool {
-        matches!(self, Self::Scroll)
+        !matches!(self, Self::None)
     }
 }
 
@@ -205,8 +197,10 @@ fn read_optimize_method<'de, D: serde::Deserializer<'de>>(
         Name(String),
     }
     Ok(match LegacyOrCurrent::deserialize(de)? {
-        LegacyOrCurrent::Flag(true) => OptimizeMethod::Scroll,
-        LegacyOrCurrent::Flag(false) => OptimizeMethod::InfiniteLoading,
+        LegacyOrCurrent::Flag(value) => {
+            let _ = value;
+            OptimizeMethod::Scroll
+        }
         LegacyOrCurrent::Name(name) => OptimizeMethod::from_name(&name),
     })
 }
@@ -382,7 +376,7 @@ impl Default for Reading {
             pangu_send: false,
             sticker_sort: StickerSort::Default,
             sticker_panel: StickerPanelLayout::Dialog,
-            optimize_method: OptimizeMethod::InfiniteLoading,
+            optimize_method: OptimizeMethod::Scroll,
             show_unread_badge: false,
             disable_type_detection: false,
             hide_videos: false,

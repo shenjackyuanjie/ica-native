@@ -198,11 +198,6 @@ impl Editor {
             .aria_label(tr.preferences_history_loading)
             .children(|g| {
                 g.item(
-                    OptimizeMethod::InfiniteLoading,
-                    tr.preferences_history_loading_infinite,
-                )
-                .tooltip(tr.preferences_history_loading_infinite_hint);
-                g.item(
                     OptimizeMethod::Scroll,
                     tr.preferences_history_loading_scroll,
                 )
@@ -211,7 +206,6 @@ impl Editor {
                     .tooltip(tr.preferences_history_loading_none_hint);
             });
         let loading_hint = match s.reading.optimize_method {
-            OptimizeMethod::InfiniteLoading => tr.preferences_history_loading_infinite_hint,
             OptimizeMethod::Scroll => tr.preferences_history_loading_scroll_hint,
             OptimizeMethod::None => tr.preferences_history_loading_none_hint,
         };

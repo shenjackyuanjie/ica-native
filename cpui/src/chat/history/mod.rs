@@ -365,7 +365,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             if room.messages.is_empty() {
                 ui.column().fill().center().gap(10).children(|ui| {
                     ui.text(tr.history_empty).muted();
-                    if room.has_older && loading_mode.manual_older() {
+                    if room.has_older && loading_mode.preload_older() {
                         load = older(ui, room.loading);
                     }
                 });
@@ -437,16 +437,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     if index > 0 {
                                         return;
                                     }
-                                    if room.has_older && loading_mode.manual_older() {
-                                        load = older(ui, room.loading);
+                                    let label = if !room.has_older {
+                                        tr.history_start
                                     } else {
-                                        let label = if !room.has_older {
-                                            tr.history_start
-                                        } else {
-                                            tr.history_earlier
-                                        };
-                                        ui.text(label).muted().text_sm();
-                                    }
+                                        tr.history_earlier
+                                    };
+                                    ui.text(label).muted().text_sm();
                                 });
                             }
                             if unread_anchor == Some(message.id) {
