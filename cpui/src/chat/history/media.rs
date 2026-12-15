@@ -83,7 +83,6 @@ impl Photo<'_> {
                                     ));
                                 });
                                 self.viewer.note_tile(&photo);
-                                ui.tooltip(&photo, label("查看图片", slot, count));
                                 if photo.hovered() {
                                     ui.set_cursor(CursorIcon::ZoomIn);
                                 }
@@ -182,11 +181,7 @@ fn placeholder(ui: &mut Ui<'_>, pic: &Picture, width: f32, slot: usize, count: u
         return false;
     }
     let (name, icon) = if let Some(reason) = pic.error {
-        ui.text(reason)
-            .text_sm()
-            .muted()
-            .line_clamp(2)
-            .tooltip(reason);
+        ui.text(reason).text_sm().muted().line_clamp(2);
         ("重试加载", IconName::Refresh)
     } else {
         ("加载图片", IconName::Download)
