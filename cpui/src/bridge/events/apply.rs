@@ -84,6 +84,7 @@ impl Bridge {
                     | Event::AppendOlderMessages(_)
                     | Event::AddMessage(_)
                     | Event::DeleteMessage(_)
+                    | Event::RemoveMessages(_)
                     | Event::HideMessage(_)
                     | Event::RevealMessage(_)
                     | Event::RenewMessage(_)
@@ -101,17 +102,41 @@ impl Bridge {
         // 网关只消费已经通过身份门禁、实际进入事件应用的事件，暂存重放不会提前改变状态。
         self.gateway.observe(account, &event);
         let gateway = Arc::clone(&self.gateway);
+        // renewMessage 是 Partial<Message> 补丁：这里解析一次，界面合并与后续索引/镜像分发复用同一份结果。
+        let renewal = (ready && matches!(event.kind, Event::RenewMessage(_)))
+            .then(|| crate::bridge::patch::RenewalPatch::from_payload(event.payload()))
+            .flatten();
         // 会话快照由本模块完整消费，其他功能不需要再暂存一份全量 JSON。
         let raw = ((ready || matches!(event.kind, Event::OnlineData(_)))
             && !matches!(event.kind, Event::SetAllRooms(_) | Event::UpdateRoom(_)))
         .then(|| event.clone());
         self.apply_event(
-            account, ready, event, rooms, selected, status, groups, &gateway,
+            account,
+            ready,
+            event,
+            rooms,
+            selected,
+            status,
+            groups,
+            &gateway,
+            renewal.as_ref(),
         );
         if let Some(ev) = raw
             && let Some(uin) = self.account_uid(account)
         {
-            self.push_raw_event(account, uin, ev);
+            if matches!(ev.kind, Event::RenewMessage(_)) {
+                if let Some(parsed) = renewal {
+                    self.renewals.push_back(crate::bridge::patch::Renewal {
+                        account,
+                        uin,
+                        room_id: parsed.room_id,
+                        message_id: parsed.message_id,
+                        patch: parsed.patch,
+                    });
+                }
+            } else {
+                self.push_raw_event(account, uin, ev);
+            }
         }
     }
 
@@ -127,6 +152,7 @@ impl Bridge {
         status: &mut String,
         groups: &mut Groups,
         gateway: &Gateway,
+        renewal: Option<&crate::bridge::patch::RenewalPatch>,
     ) {
         let selected_id = rooms.get(*selected).map(|r| r.id);
         // 识别来源后分发异步响应，禁止把上次登录的操作结果交给当前 UI。
@@ -140,6 +166,7 @@ impl Bridge {
             status,
             groups,
             gateway,
+            renewal,
         );
         let mut refresh = match effect {
             EventEffect::Continue => false,
@@ -182,6 +209,7 @@ impl Bridge {
         status: &mut String,
         groups: &mut Groups,
         gateway: &Gateway,
+        renewal: Option<&crate::bridge::patch::RenewalPatch>,
     ) -> EventEffect {
         let Some(session) = self.sessions.get_mut(&account) else {
             return EventEffect::Ignore;
@@ -242,7 +270,9 @@ impl Bridge {
                 apply_reveal(session, account, data, rooms);
                 EventEffect::Continue
             }
-            Event::RenewMessage(_) => apply_renewal(session, data, rooms, &mut self.media_changed),
+            Event::RenewMessage(_) => {
+                apply_renewal(session, renewal, rooms, &mut self.media_changed)
+            }
             Event::SyncRead(_) => apply_sync_read(session, data, rooms),
             Event::CommandFailed(_) => apply_command_failed(session, data, rooms, notice),
             Event::MessageError(_) | Event::NotifyError(_) => {

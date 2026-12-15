@@ -1,10 +1,12 @@
 //! 历史分页、撤回与复读、已读同步与服务端失败回执。
 
 use crate::bridge::events::EventEffect;
+use crate::bridge::patch::RenewalPatch;
 use crate::bridge::{Session, messages};
 use crate::ica::BridgeEventKind as Event;
+use crate::ica::types::files::MessageFile;
 use crate::ica::types::message::{Message as WireMessage, parse_recall_info};
-use crate::model::Room;
+use crate::model::{MAX_IMAGES, MAX_TOTAL_BYTES, Message, Room};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -149,36 +151,24 @@ pub fn apply_reveal(
 
 pub fn apply_renewal(
     session: &mut Session,
-    data: &Value,
+    renewal: Option<&RenewalPatch>,
     rooms: &mut [Room],
     media_changed: &mut bool,
 ) -> EventEffect {
-    let (Some(remote), Some(id), Some(update)) = (
-        data["roomId"].as_i64(),
-        data["messageId"].as_str(),
-        data.get("message"),
-    ) else {
+    let Some(renewal) = renewal else {
         return EventEffect::Ignore;
     };
-    let Some((_, room)) = session.find(data, rooms) else {
+    let Some(remote) = renewal.room_id else {
         return EventEffect::Ignore;
     };
-    let reason = if update["deleted"] == true {
-        Some("消息已撤回")
-    } else if update["flash"] == true {
-        Some("闪照不支持查看")
-    } else if update["hide"] == true && update["reveal"] != true {
-        Some("消息已隐藏")
-    } else {
-        None
+    let Some((_, room)) = session.find(&serde_json::json!({ "roomId": remote }), rooms) else {
+        return EventEffect::Ignore;
     };
-    if let Some(reason) = reason {
+    let id = &renewal.message_id;
+    let patch = &renewal.patch;
+    if let Some(reason) = patch.redaction_reason() {
         let recall = if reason == "消息已撤回" {
-            parse_recall_info(
-                update
-                    .get("recallInfo")
-                    .or_else(|| update.get("recall_info")),
-            )
+            patch.recall_info.clone()
         } else {
             None
         };
@@ -186,29 +176,119 @@ pub fn apply_renewal(
             .redactions
             .remember_recall(Some(remote), id, reason, recall);
         *media_changed |= session.redactions.apply(remote, room);
-    } else if let Some(index) = room
+        return EventEffect::Continue;
+    }
+    if patch.reveal == Some(true) && patch.deleted != Some(true) && patch.hide != Some(true) {
+        session.redactions.forget(remote, id);
+    }
+    let Some(index) = room
         .messages
         .iter()
-        .position(|m| !m.system && m.remote_id == id)
-    {
-        if let Some(content) = update["content"].as_str() {
-            room.messages[index].text = content.into();
-            room.messages[index].forward = None;
-        }
-        if let Some(md) = update.get("markdown").and_then(Value::as_bool) {
-            room.messages[index].markdown = md;
-        }
-        if update.get("button_rows").is_some() {
-            room.messages[index].button_rows =
-                messages::parse_button_rows(update.get("button_rows"));
-        }
-        if update.get("emoji_reactions").is_some() {
-            room.messages[index].reactions =
-                messages::parse_reactions(update.get("emoji_reactions"));
-        }
-        messages::revised(room, index);
+        .position(|m| !m.system && m.remote_id == *id)
+    else {
+        return EventEffect::Continue;
+    };
+    let message = &mut room.messages[index];
+    if let Some(content) = &patch.content {
+        message.text.clone_from(content);
+        message.forward = None;
     }
+    let mut attachments_changed = false;
+    if let Some(files) = &patch.files {
+        apply_patch_files(message, files);
+        attachments_changed = true;
+    }
+    if patch.reply_present {
+        if let Some(reply) = &patch.reply {
+            if session.redactions.reason(remote, &reply.msg_id).is_none() {
+                let body = if reply.content.trim().is_empty()
+                    && (reply.file.is_some() || !reply.files.is_empty())
+                {
+                    "[图片或附件]"
+                } else {
+                    &reply.content
+                };
+                message.quote_id = Some(reply.msg_id.clone());
+                message.quote = Some(format!("{}：{}", reply.sender_name, body));
+                message.quote_author = Some(reply.sender_name.clone());
+            } else {
+                message.quote = None;
+                message.quote_author = None;
+                message.quote_id = None;
+            }
+        } else {
+            message.quote = None;
+            message.quote_author = None;
+            message.quote_id = None;
+        }
+    }
+    if let Some(code) = patch.get("code") {
+        message.code = (!code.is_null()).then(|| code.clone());
+    }
+    if let Some(markdown) = patch.get("markdown").and_then(Value::as_bool) {
+        message.markdown = markdown;
+    }
+    if patch.contains("button_rows") {
+        message.button_rows = messages::parse_button_rows(patch.get("button_rows"));
+    }
+    if patch.contains("emoji_reactions") {
+        message.reactions = messages::parse_reactions(patch.get("emoji_reactions"));
+    }
+    if let Some(title) = patch.get("title").and_then(Value::as_str) {
+        message.title = title.to_owned();
+    }
+    if let Some(wire) = message.wire.as_mut() {
+        let value = std::sync::Arc::make_mut(wire);
+        if let Some(object) = value.as_object_mut() {
+            for (key, field) in &patch.fields {
+                object.insert(key.clone(), field.clone());
+            }
+        }
+    }
+    *media_changed |= attachments_changed;
+    messages::revised(room, index);
     EventEffect::Continue
+}
+
+fn apply_patch_files(message: &mut Message, files: &[MessageFile]) {
+    let mut remaining = MAX_TOTAL_BYTES;
+    let mut images = Vec::new();
+    let mut downloads = Vec::new();
+    let mut reply_files = Vec::new();
+    let mut names = Vec::new();
+    let mut omitted = 0usize;
+    for file in files {
+        let mut file = file.clone();
+        let kind = file.file_type.to_ascii_lowercase();
+        if kind == "image" || kind.starts_with("image/") {
+            if images.len() >= MAX_IMAGES {
+                omitted += 1;
+                continue;
+            }
+            let mut pic = messages::picture(&file.url, &mut remaining);
+            pic.gif = kind == "image/gif"
+                || file
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.to_ascii_lowercase().ends_with(".gif"));
+            images.push(pic);
+        } else if downloads.len() < MAX_IMAGES {
+            downloads.push(file.clone());
+            names.push(file.name.clone().unwrap_or_else(|| "附件".into()));
+        } else {
+            omitted += 1;
+            continue;
+        }
+        file.url = String::new();
+        reply_files.push(file);
+    }
+    if omitted > 0 {
+        names.push(format!("另有 {omitted} 个附件未展示"));
+    }
+    message.images = images;
+    message.downloads = downloads;
+    message.reply_files = reply_files;
+    message.file = (!names.is_empty()).then(|| names.join("、"));
 }
 
 pub fn apply_sync_read(session: &Session, data: &Value, rooms: &mut [Room]) -> EventEffect {

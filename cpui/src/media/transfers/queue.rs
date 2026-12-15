@@ -444,24 +444,55 @@ pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
             }
         }
         "renewMessage" => {
-            let matched = data["messageId"].as_str().is_some_and(|id| {
-                chat.transfers.video.as_ref().is_some_and(|video| {
-                    video.remote_msg_id == id
-                        && data["roomId"].as_i64() == Some(video.remote_room)
-                        && account == Some(video.account)
-                })
-            });
-            if matched
-                && let Some(files) = data.pointer("/message/files").and_then(Value::as_array)
-                && let Some(first) = files.first()
-                && let Ok(mf) = serde_json::from_value::<MessageFile>(first.clone())
-                && !mf.url.is_empty()
-                && let Some(video) = chat.transfers.video.as_mut()
-            {
-                video.file = mf;
+            if let Some(renewal) = crate::bridge::patch::RenewalPatch::from_payload(data) {
+                apply_renewal_video(
+                    chat,
+                    account,
+                    renewal.room_id,
+                    &renewal.message_id,
+                    renewal.patch.files.as_deref(),
+                );
             }
         }
         _ => {}
+    }
+}
+
+/// 统一解析后的 renewMessage 补丁：只在视频预览目标仍匹配时更新其附件。
+pub fn on_renewal(chat: &mut Chat, renewal: &crate::bridge::patch::Renewal) {
+    apply_renewal_video(
+        chat,
+        Some(renewal.account),
+        renewal.room_id,
+        &renewal.message_id,
+        renewal.patch.files.as_deref(),
+    );
+}
+
+fn apply_renewal_video(
+    chat: &mut Chat,
+    account: Option<usize>,
+    room_id: Option<i64>,
+    message_id: &str,
+    files: Option<&[MessageFile]>,
+) {
+    let Some(account) = account else {
+        return;
+    };
+    let matched = chat.transfers.video.as_ref().is_some_and(|video| {
+        video.account == account
+            && video.remote_msg_id == message_id
+            && room_id == Some(video.remote_room)
+    });
+    if !matched {
+        return;
+    }
+    let Some(file) = files.and_then(|files| files.iter().find(|file| !file.url.trim().is_empty()))
+    else {
+        return;
+    };
+    if let Some(video) = chat.transfers.video.as_mut() {
+        video.file = file.clone();
     }
 }
 

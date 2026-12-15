@@ -6,6 +6,7 @@ pub mod gateway;
 pub mod messages;
 pub mod noticer;
 pub mod outbox;
+pub mod patch;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -61,6 +62,8 @@ pub struct Bridge {
     pub avatars: crate::media::avatars::Avatars,
     pub updates: Vec<Update>,
     raw_events: VecDeque<(usize, i64, BridgeEvent)>,
+    /// 已解析的 renewMessage 补丁，由 Chat 在同一帧统一分发到界面/索引/镜像。
+    renewals: VecDeque<patch::Renewal>,
     sessions: HashMap<usize, Session>,
     incoming: mpsc::Receiver<BridgeEvent>,
     #[cfg(test)]
@@ -187,6 +190,7 @@ impl Bridge {
             avatars: crate::media::avatars::Avatars::default(),
             updates: Vec::new(),
             raw_events: VecDeque::new(),
+            renewals: VecDeque::new(),
             sessions: HashMap::new(),
             incoming,
             #[cfg(test)]
@@ -511,6 +515,11 @@ impl Bridge {
             .collect()
     }
 
+    /// 取出本帧已通过身份门禁并解析完成的 renewMessage 补丁。
+    pub fn drain_renewals(&mut self) -> Vec<patch::Renewal> {
+        self.renewals.drain(..).collect()
+    }
+
     fn push_raw_event(&mut self, account: usize, uin: i64, event: BridgeEvent) {
         if self.raw_events.len() >= MAX_RAW_EVENTS {
             self.raw_events.pop_front();
@@ -613,6 +622,37 @@ impl Bridge {
             .map_err(|_| "连接已关闭，无法加载消息")?;
         room.loading = true;
         Ok(())
+    }
+
+    /// 合并 fetchMessagesAround 返回的上下文分段；带账号、房间与遮蔽墓碑校验。
+    pub fn merge_around(
+        &mut self,
+        rooms: &mut [Room],
+        account: usize,
+        local_room_id: i64,
+        remote_room: i64,
+        page: Vec<crate::ica::types::message::Message>,
+    ) -> bool {
+        let Some(session) = self.sessions.get_mut(&account) else {
+            return false;
+        };
+        let Some(room) = rooms.iter_mut().find(|room| {
+            room.account == account && room.id == local_room_id && room.remote_id == remote_room
+        }) else {
+            return false;
+        };
+        for message in &page {
+            session.redactions.record(remote_room, message);
+        }
+        let mine = session.user;
+        messages::merge_around(
+            room,
+            page,
+            mine,
+            &mut self.next_message,
+            remote_room,
+            &session.redactions,
+        )
     }
 
     pub fn send(&mut self, room: &Room, message: &Message) -> Outcome {

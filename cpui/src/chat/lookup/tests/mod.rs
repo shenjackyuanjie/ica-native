@@ -276,3 +276,45 @@ fn archive_global_and_sender_search_jump_and_respect_redaction() {
     chat.rooms[0].lookup.sender.note_redacted(-20, "r22");
     assert!(chat.rooms[0].lookup.sender.results.is_empty());
 }
+
+#[test]
+fn around_context_outside_loaded_history_is_merged_with_gap_marker() {
+    let (bridge, _commands) = Bridge::simulated(1);
+    let mut chat = Chat::new(Some(bridge));
+    chat.rooms.clear();
+    chat.rooms.push(Room {
+        id: 9,
+        account: 1,
+        remote_id: -70,
+        messages: vec![Message {
+            id: 100,
+            remote_id: "new1".into(),
+            timestamp_ms: 1_700_000_003_000,
+            author: "甲".into(),
+            text: "当前窗口最新消息".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let page: Vec<crate::ica::types::message::Message> = serde_json::from_value(json!([
+        {"_id": "old1", "username": "甲", "content": "更早一", "time": 1_700_000_001_000i64},
+        {"_id": "old2", "username": "乙", "content": "更早二", "time": 1_700_000_002_000i64}
+    ]))
+    .unwrap();
+    assert!(
+        chat.bridge
+            .as_mut()
+            .unwrap()
+            .merge_around(&mut chat.rooms, 1, 9, -70, page)
+    );
+    let room = &chat.rooms[0];
+    let ids: Vec<&str> = room
+        .messages
+        .iter()
+        .map(|message| message.remote_id.as_str())
+        .collect();
+    assert_eq!(ids, ["old1", "old2", "new1"]);
+    assert!(room.lookup.gap_before(100));
+    assert!(!room.lookup.gap_before(1));
+    assert!(!room.lookup.gap_before(2));
+}

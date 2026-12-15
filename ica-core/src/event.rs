@@ -143,6 +143,7 @@ bridge_event_kinds! {
     OnlineData => "onlineData",
     AddMessage => "addMessage",
     DeleteMessage => "deleteMessage",
+    RemoveMessages => "removeMessages",
     HideMessage => "hideMessage",
     RevealMessage => "revealMessage",
     SetAllRooms => "setAllRooms",

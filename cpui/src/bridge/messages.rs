@@ -162,6 +162,8 @@ fn preview_text(text: &str) -> String {
 fn update_subtitle(room: &mut Room) {
     if let Some(last) = room.messages.last() {
         room.subtitle = message_preview(last);
+    } else {
+        room.subtitle = if room.group { "群聊" } else { "好友" }.into();
     }
 }
 
@@ -825,6 +827,58 @@ pub fn merge(
     prune_snapshot(room);
     update_subtitle(room);
     room.lookup.invalidate();
+}
+
+/// 合并 fetchMessagesAround 返回的定点上下文。与当前历史没有重叠时只按时间排序合并，
+/// 并在两段之间登记缺口，界面明确显示不连续，绝不伪装成连续历史。
+pub fn merge_around(
+    room: &mut Room,
+    messages: Vec<WireMessage>,
+    mine: Option<i64>,
+    next: &mut u64,
+    remote: i64,
+    blocked: &Redactions,
+) -> bool {
+    let existing_ids: HashSet<String> = room
+        .messages
+        .iter()
+        .filter(|message| !message.remote_id.is_empty())
+        .map(|message| message.remote_id.clone())
+        .collect();
+    let overlapped = messages
+        .iter()
+        .any(|message| existing_ids.contains(&message.msg_id));
+    let mut known = existing_ids;
+    let mut page = Vec::with_capacity(messages.len());
+    for message in messages {
+        if message.msg_id.is_empty() || !known.insert(message.msg_id.clone()) {
+            continue;
+        }
+        *next += 1;
+        page.push(convert(message, mine, *next, remote, blocked));
+    }
+    if page.is_empty() {
+        return false;
+    }
+    let had_existing = !room.messages.is_empty();
+    let new_ids: HashSet<u64> = page.iter().map(|message| message.id).collect();
+    page.append(&mut room.messages);
+    page.sort_by_key(|message| message.timestamp_ms);
+    if had_existing && !overlapped {
+        for pair in page.windows(2) {
+            let left_new = new_ids.contains(&pair[0].id);
+            let right_new = new_ids.contains(&pair[1].id);
+            if left_new != right_new {
+                room.lookup.mark_gap_before(pair[1].id);
+                break;
+            }
+        }
+    }
+    room.messages = page;
+    prune_snapshot(room);
+    update_subtitle(room);
+    room.lookup.invalidate();
+    true
 }
 
 /// 更新原行之后，同一条消息的摘要、草稿引用与搜索命中都必须一起更新。

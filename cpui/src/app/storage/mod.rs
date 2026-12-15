@@ -102,6 +102,11 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &crate::ica::BridgeEvent) {
     sync::on_event(chat, uin, event);
 }
 
+/// 统一解析后的消息补丁：按账号镜像到自己的库，保留旧列并遵守墓碑/乱序规则。
+pub fn on_renewal(chat: &mut Chat, renewal: &crate::bridge::patch::Renewal) {
+    sync::on_renewal(chat, renewal);
+}
+
 /// 批量删除成功回执：把 ACK 确认删掉的远端 ID 从本账号镜像里移除。
 pub fn on_removed(chat: &mut Chat, uin: i64, ids: &[String]) {
     sync::on_removed(chat, uin, ids);

@@ -76,6 +76,7 @@ const KNOWN_SOCKET_EVENTS: &[&str] = &[
     "onlineData",
     "addMessage",
     "deleteMessage",
+    "removeMessages",
     "hideMessage",
     "revealMessage",
     "setAllRooms",
@@ -290,6 +291,7 @@ pub async fn run_bridge(
         builder = builder.on("onlineData", make_event_cb("onlineData"));
         builder = builder.on("addMessage", make_event_cb("addMessage"));
         builder = builder.on("deleteMessage", make_event_cb("deleteMessage"));
+        builder = builder.on("removeMessages", make_event_cb("removeMessages"));
         builder = builder.on("hideMessage", make_event_cb("hideMessage"));
         builder = builder.on("revealMessage", make_event_cb("revealMessage"));
         builder = builder.on("setAllRooms", make_event_cb("setAllRooms"));

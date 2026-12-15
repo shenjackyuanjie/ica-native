@@ -89,9 +89,24 @@ impl UnreadBoundary {
     /// 优先使用已读水位，缺失时按未读数和尾端时间从后向前定位。
     ///
     /// 只读取已加载消息；找不到边界时保持未解析，等后续历史页到达后再试。
-    fn resolve(&mut self, messages: &[Message]) -> Option<u64> {
+    fn resolve(
+        &mut self,
+        messages: &[Message],
+        remote_target: Option<&str>,
+        pending: bool,
+    ) -> Option<u64> {
         if let Some(id) = self.anchor {
             return Some(id);
+        }
+        if pending {
+            return None;
+        }
+        if let Some(target) = remote_target.filter(|target| !target.is_empty()) {
+            self.anchor = messages
+                .iter()
+                .find(|message| !message.system && !message.hidden && message.remote_id == target)
+                .map(|message| message.id);
+            return self.anchor;
         }
         // 未读量大于本地历史时不要每帧重扫，等列表翻页或收到消息再定位。
         let span = (messages.len(), messages.first()?.id, messages.last()?.id);
@@ -164,10 +179,15 @@ impl Position {
         self.unread = UnreadBoundary::opening(room);
     }
 
-    fn unread_anchor(&mut self, messages: &[Message]) -> Option<u64> {
+    fn unread_anchor(
+        &mut self,
+        messages: &[Message],
+        remote_target: Option<&str>,
+        pending: bool,
+    ) -> Option<u64> {
         self.unread
             .as_mut()
-            .and_then(|boundary| boundary.resolve(messages))
+            .and_then(|boundary| boundary.resolve(messages, remote_target, pending))
     }
 
     fn after_layout(&mut self, ui: &mut Ui<'_>, list: &Response, room: &Room) -> bool {
@@ -365,6 +385,15 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             .unwrap_or(0);
         (self_rank, ranks)
     };
+    let room_id = chat.rooms[room_index].id;
+    let opening = !chat
+        .history
+        .positions
+        .get(&room_id)
+        .is_some_and(|position| position.opened);
+    if opening && chat.rooms[room_index].unread > 0 && !chat.rooms[room_index].manual_unread {
+        crate::chat::lookup::request_unread_target(chat, room_index);
+    }
     let room = &mut chat.rooms[room_index];
     let reading = chat.preferences.reading();
     // 历史加载策略只认已保存的偏好，避免独立窗口里未保存的勾选就改变加载行为。
@@ -403,7 +432,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             let pos = history.positions.entry(room.id).or_default();
             pos.ensure_opening(room);
             pos.page_starts.insert(room.messages[0].id);
-            let unread_anchor = pos.unread_anchor(&room.messages);
+            let unread_target = room.lookup.unread_target.clone();
+            let unread_pending = room.lookup.unread_resolve.is_some();
+            let unread_anchor =
+                pos.unread_anchor(&room.messages, unread_target.as_deref(), unread_pending);
             let highlighted = pos.highlight(ui);
             let highlight = ui.theme().accent.alpha(0.15);
             let width = ui.available_width();
@@ -422,9 +454,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     let voice_stage =
                         active_voice.and_then(|(mid, stage)| (mid == message.id).then_some(stage));
                     let page_start = pos.page_starts.contains(&message.id);
+                    let gap_before = index > 0 && room.lookup.gap_before(message.id);
                     let joined = reading.merge
                         && !page_start
                         && index > 0
+                        && !gap_before
                         // 未读分隔线是一个新组的开始，不与更早的发言合并。
                         && unread_anchor != Some(message.id)
                         && continues(&room.messages[index - 1], message);
@@ -461,6 +495,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                         tr.history_earlier
                                     };
                                     ui.text(label).muted().text_sm();
+                                });
+                            }
+                            if gap_before {
+                                ui.row().w_fill().h(30).center().children(|ui| {
+                                    ui.text("部分历史消息未加载，记录不连续").text_sm().muted();
                                 });
                             }
                             if unread_anchor == Some(message.id) {

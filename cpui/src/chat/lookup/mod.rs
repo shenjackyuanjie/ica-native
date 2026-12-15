@@ -9,10 +9,32 @@ mod view;
 mod tests;
 
 use crate::app::windows;
-use crate::ica::BridgeEvent;
+use crate::ica::{BridgeEvent, IcaCommand};
 use crate::model::{Chat, Message};
 use cpui::{IconName, Key, Options, Shortcut, Ui, Window};
 pub use view::show_window;
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_SOCKET_REQUEST: AtomicU64 = AtomicU64::new(1);
+
+/// 定位/首未读/标记未读等精确接口共用的请求关联号，避免同一事件名的不同子系统互相串 ACK。
+pub fn next_request_id() -> u64 {
+    NEXT_SOCKET_REQUEST.fetch_add(1, Ordering::Relaxed).max(1)
+}
+
+pub struct UnreadResolve {
+    pub request_id: u64,
+    pub account: usize,
+    pub local_room_id: i64,
+    pub remote_room: i64,
+    pub unread_count: usize,
+    pub last: Option<u64>,
+    pub generation: u64,
+    /// 为「定位首未读」请求：回包后直接定位；为会话未读分隔线请求时只更新权威 ID。
+    pub locate: bool,
+}
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Tab {
@@ -43,9 +65,23 @@ pub struct Lookup {
     pub sender: archive::SenderSearch,
     pub roam: roam::RoamState,
     pub batch: roam::BatchState,
+    /// 与当前连续历史存在缺口、需要标出断层的消息本地键。
+    pub gaps: HashSet<u64>,
+    /// Bridge resolveUnreadTargetMessageId 返回的权威首未读远端 ID。
+    pub unread_target: Option<String>,
+    /// 在途的首未读解析请求。
+    pub unread_resolve: Option<UnreadResolve>,
 }
 
 impl Lookup {
+    pub fn mark_gap_before(&mut self, message_id: u64) {
+        self.gaps.insert(message_id);
+    }
+
+    pub fn gap_before(&self, message_id: u64) -> bool {
+        self.gaps.contains(&message_id)
+    }
+
     /// Bridge 可在原位置更新或隐藏消息，此时长度不一定改变。
     pub fn invalidate(&mut self) {
         self.loaded = None;
@@ -218,14 +254,83 @@ pub fn open_sender(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, sender_id: i6
 }
 
 pub fn unread(chat: &mut Chat, index: usize) {
-    if let Some(room) = chat.rooms.get_mut(index)
-        && room.unread > 0
-    {
-        room.lookup.seek = Some(seek::Seek::new(seek::Target::Unread {
-            count: room.unread,
-            last: room.messages.last().map(|m| m.id),
-        }));
+    let Some(room) = chat.rooms.get(index) else {
+        return;
+    };
+    if room.unread == 0 {
+        return;
     }
+    if chat.is_live() && room.remote_id != 0 && dispatch_unread_resolve(chat, index, true) {
+        return;
+    }
+    let room = &mut chat.rooms[index];
+    room.lookup.seek = Some(seek::Seek::new(seek::Target::Unread {
+        count: room.unread,
+        last: room.messages.last().map(|m| m.id),
+    }));
+}
+
+/// 选中会话时向其账号请求权威首未读 ID；离线/未连接仍由本地未读边界算法兜底。
+pub fn request_unread_target(chat: &mut Chat, index: usize) {
+    let Some(room) = chat.rooms.get(index) else {
+        return;
+    };
+    if !chat.is_live() || room.remote_id == 0 || room.unread == 0 || room.manual_unread {
+        return;
+    }
+    dispatch_unread_resolve(chat, index, false);
+}
+
+fn dispatch_unread_resolve(chat: &mut Chat, index: usize, locate: bool) -> bool {
+    let Some(room) = chat.rooms.get(index) else {
+        return false;
+    };
+    let account = room.account;
+    let local_room_id = room.id;
+    let remote_room = room.remote_id;
+    let unread_count = room.unread;
+    let last = room.messages.last().map(|message| message.id);
+    let generation = chat
+        .bridge
+        .as_ref()
+        .map_or(0, |bridge| bridge.generation(account));
+    let prior_locate = chat.rooms[index]
+        .lookup
+        .unread_resolve
+        .as_ref()
+        .is_some_and(|pending| {
+            pending.account == account
+                && pending.local_room_id == local_room_id
+                && pending.remote_room == remote_room
+                && pending.unread_count == unread_count
+                && pending.locate
+        });
+    let locate = locate || prior_locate;
+    let request_id = next_request_id();
+    let sent = chat
+        .dispatch(index, move |room_id| IcaCommand::SocketApiCallTracked {
+            event: "resolveUnreadTargetMessageId".into(),
+            args: vec![serde_json::json!(room_id), serde_json::json!(unread_count)],
+            expect_ack: true,
+            request_id,
+        })
+        .is_ok();
+    if !sent {
+        return false;
+    }
+    let lookup = &mut chat.rooms[index].lookup;
+    lookup.unread_target = None;
+    lookup.unread_resolve = Some(UnreadResolve {
+        request_id,
+        account,
+        local_room_id,
+        remote_room,
+        unread_count,
+        last,
+        generation,
+        locate,
+    });
+    true
 }
 
 pub fn jump_remote(chat: &mut Chat, index: usize, remote_id: String) {
@@ -236,12 +341,25 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     crate::chat::history::auto_fetch::on_event(chat, uin, event);
     archive::on_event(chat, uin, event);
     roam::on_event(chat, uin, event);
+    seek::on_event(chat, uin, event);
+}
+
+/// 统一解析后的 renewMessage 补丁：同步检索结果中的摘要与遮蔽状态。
+pub fn on_renewal(chat: &mut Chat, renewal: &crate::bridge::patch::Renewal) {
+    archive::on_renewal(chat, renewal);
+}
+
+/// 批量删除广播或 ACK 确认后：同步清除检索结果与遮蔽索引。
+pub fn on_removed(chat: &mut Chat, account: usize, remote_room: Option<i64>, ids: &[String]) {
+    archive::on_removed(chat, account, remote_room, ids);
 }
 
 pub fn on_reset(chat: &mut Chat, account: usize, _removed: bool) {
     crate::chat::history::auto_fetch::on_reset(chat, account);
     for room in chat.rooms.iter_mut().filter(|r| r.account == account) {
         room.lookup.seek = None;
+        room.lookup.unread_resolve = None;
+        room.lookup.unread_target = None;
         if room.lookup.archive.loading() {
             room.lookup.archive.fail("连接已断开，检索中止");
         }
