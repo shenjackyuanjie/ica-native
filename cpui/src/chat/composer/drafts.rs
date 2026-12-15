@@ -114,6 +114,9 @@ struct Carried {
     since: Option<Duration>,
     /// 当前真正持有该账号全局草稿的房间界面键。
     owner: Option<i64>,
+    /// 盘上的全局文件已知对应当前跟踪内容（成功读入/写出或确认缺失）；
+    /// 损坏、未读或来源不明的文件保持 false，空稿时不能当作自己的副本清理。
+    owned: bool,
 }
 
 /// 挂在 [`Chat`] 上的草稿存储。默认只在内存里跟踪；生产入口按环境解析目录，
@@ -188,22 +191,25 @@ impl Drafts {
             }
             return;
         }
-        let fresh = room.draft.is_empty() && room.reply.is_none();
-        let persisted = if fresh {
+        // 普通草稿才参与平移；引用编辑留在原房间，不挡全局稿读回也不被覆盖。
+        let fresh = draft_empties(room);
+        let (persisted, owned) = if fresh {
             match read_file(&carry_path(&root, &key)) {
-                Ok(Some(saved)) => {
-                    if apply(room, saved).is_ok() {
-                        // 全局平移草稿不携带原会话引用，即使磁盘文件里混入也不恢复。
-                        room.reply = None;
+                Ok(Some(mut saved)) => {
+                    // 全局平移草稿不携带原会话引用，即使磁盘文件里混入也不恢复、不清理。
+                    saved.reply = None;
+                    let applied = apply(room, saved).is_ok();
+                    if applied {
                         reconcile_reply(room);
                     }
-                    fingerprint_with(room, false)
+                    (fingerprint_with(room, false), applied)
                 }
                 // 缺失或损坏文件不因空输入区首次重绘被自动删除；等用户真实编辑时再覆盖。
-                Ok(None) | Err(_) => fingerprint_with(room, false),
+                Ok(None) => (fingerprint_with(room, false), true),
+                Err(_) => (fingerprint_with(room, false), false),
             }
         } else {
-            None
+            (None, false)
         };
         self.carried.insert(
             key,
@@ -211,6 +217,7 @@ impl Drafts {
                 since: persisted.is_none().then_some(Duration::ZERO),
                 persisted,
                 owner: Some(room.id),
+                owned,
             },
         );
     }
@@ -229,18 +236,22 @@ impl Drafts {
             entry.since = None;
             return None;
         }
-        if entry.since.is_none() {
-            entry.since = Some(now);
-        }
         let empty = draft_empties(room);
         if empty {
-            if remove_file(&carry_path(&root, &key)).is_ok() {
+            if entry.owned && remove_file(&carry_path(&root, &key)).is_ok() {
                 entry.persisted = Some(current);
+                entry.owned = true;
                 entry.since = None;
-            } else {
+            } else if entry.owned {
                 entry.since = Some(now);
+            } else {
+                // 未读/损坏/来源不明的全局文件不能因为输入区为空就清理。
+                entry.since = None;
             }
             return None;
+        }
+        if entry.since.is_none() {
+            entry.since = Some(now);
         }
         let since = entry.since.unwrap_or(now);
         let waited = now.saturating_sub(since);
@@ -249,8 +260,8 @@ impl Drafts {
         }
         if write_file(&carry_path(&root, &key), &saved_from(room, false)).is_ok() {
             entry.persisted = Some(current);
+            entry.owned = true;
             entry.since = None;
-            let _ = remove_file(&record_path(&root, &key, room.remote_id));
         } else {
             entry.since = Some(now);
         }
@@ -276,16 +287,17 @@ impl Drafts {
             return;
         }
         if empty {
-            if remove_file(&carry_path(&root, &key)).is_ok() {
+            if entry.owned && remove_file(&carry_path(&root, &key)).is_ok() {
                 entry.persisted = Some(current);
+                entry.owned = true;
                 entry.since = None;
             }
             return;
         }
         if write_file(&carry_path(&root, &key), &saved_from(room, false)).is_ok() {
             entry.persisted = Some(current);
+            entry.owned = true;
             entry.since = None;
-            let _ = remove_file(&record_path(&root, &key, room.remote_id));
         }
     }
 
@@ -808,29 +820,29 @@ fn take_carried(chat: &mut Chat, key: &str, target: usize) {
         chat.drafts.carried.remove(key);
         return;
     };
-    // 编辑重发、独立窗口占用或发送失败回填等冲突内容不强行搬运；活动普通输入取得所有权。
-    if chat.rooms[owner].draft.editing.is_some()
-        || chat.windows.has_room(owner_id)
-        || !chat.rooms[target].draft.is_empty()
-        || chat.rooms[target].draft.editing.is_some()
-        || chat.rooms[target].reply.is_some()
-    {
-        // 不能随行的普通稿先写回独立存储，避免交接 owner 后失去唯一副本。
-        if chat.rooms[owner].draft.editing.is_none() {
-            let _ = stash_room(chat, owner);
+    // 编辑重发不参与搬运，也不抢走 owner；等编辑结束后再由普通输入接管。
+    if chat.rooms[owner].draft.editing.is_some() || chat.rooms[target].draft.editing.is_some() {
+        return;
+    }
+    // 独立窗口占用来源输入区、或目标已有自己的普通稿：不能强行覆盖。
+    // 来源平移稿必须先可靠写回来源房间独立草稿，失败就不交接、不清理任何来源。
+    if chat.windows.has_room(owner_id) || !chat.rooms[target].draft.is_empty() {
+        if !stash_room(chat, owner) {
+            return;
         }
         if let Some(entry) = chat.drafts.carried.get_mut(key) {
             entry.owner = Some(target_id);
             entry.persisted = None;
             entry.since = None;
+            // 旧全局副本的内容已安全留存到来源房间独立文件，目标空稿可以清理它。
+            entry.owned = true;
         }
         return;
     }
     let mut moved = std::mem::take(&mut chat.rooms[owner].draft);
     moved.prepare_carry();
-    chat.rooms[owner].reply = None;
     chat.rooms[target].draft = moved;
-    chat.rooms[target].reply = None;
+    // 引用编辑属于各自房间：不随普通草稿搬移，也不清掉来源或目标已有的引用。
     chat.drafts.tracked.remove(&owner_id);
     chat.drafts.tracked.remove(&target_id);
     if let Some(entry) = chat.drafts.carried.get_mut(key) {
@@ -855,22 +867,29 @@ fn stash_room(chat: &mut Chat, index: usize) -> bool {
     };
     let room = &mut chat.rooms[index];
     let room_id = room.id;
-    let saved = if empties(room) {
-        remove_record(&root, &key, remote).is_ok()
-    } else {
-        write_record(&root, &key, remote, room).is_ok()
-    };
-    if saved {
-        chat.drafts.tracked.insert(
-            room_id,
-            Tracked {
-                owner: (key, remote),
-                persisted: fingerprint(room),
-                since: None,
-            },
-        );
+    if empties(room) {
+        // 空稿没有需要暂存的内容；不清理可能属于未读草稿、损坏文件或独立窗口的旧文件。
+        return true;
     }
-    saved
+    let saved = saved_from(room, true);
+    match read_file(&record_path(&root, &key, remote)) {
+        // 已有另一份非空独立草稿或损坏文件时拒绝覆盖，交给调用方保留全局来源。
+        Ok(Some(existing)) if !existing.is_empty() && existing != saved => return false,
+        Err(_) => return false,
+        _ => {}
+    }
+    if write_file(&record_path(&root, &key, remote), &saved).is_err() {
+        return false;
+    }
+    chat.drafts.tracked.insert(
+        room_id,
+        Tracked {
+            owner: (key, remote),
+            persisted: fingerprint(room),
+            since: None,
+        },
+    );
+    true
 }
 
 /// 切走会话前只写出当前会话尚未落盘的改动。
@@ -910,17 +929,53 @@ pub fn mode_changed(chat: &mut Chat, old: bool, next: bool) {
             return;
         };
         let room = &mut chat.rooms[selected];
+        if draft_empties(room) {
+            // 空稿启用平移：不删除已有全局文件；有效未读平移稿读回空输入区，损坏文件原样保留。
+            let (persisted, owned) = match read_file(&carry_path(&root, &key)) {
+                Ok(Some(mut saved)) => {
+                    saved.reply = None;
+                    let applied = apply(room, saved).is_ok();
+                    if applied {
+                        reconcile_reply(room);
+                    }
+                    (fingerprint_with(room, false), applied)
+                }
+                Ok(None) => (fingerprint_with(room, false), true),
+                Err(_) => (fingerprint_with(room, false), false),
+            };
+            chat.drafts.carried.insert(
+                key,
+                Carried {
+                    persisted,
+                    since: persisted.is_none().then_some(Duration::ZERO),
+                    owner: Some(selected_id),
+                    owned,
+                },
+            );
+            return;
+        }
         let current = fingerprint_with(room, false);
-        let empty = draft_empties(room);
-        let written = if empty {
-            remove_file(&carry_path(&root, &key)).is_ok()
-        } else {
-            write_file(&carry_path(&root, &key), &saved_from(room, false)).is_ok()
-        };
-        if written && !empty {
-            // 只在全局副本确认写成功后才清理已转交的当前会话独立文件。
-            let _ = remove_file(&record_path(&root, &key, remote));
-            chat.drafts.tracked.remove(&selected_id);
+        let written = write_file(&carry_path(&root, &key), &saved_from(room, false)).is_ok();
+        if written {
+            // 只在全局副本确认写成功后才清理/收敛来源独立文件；损坏来源不作为已迁移清理。
+            match read_record(&root, &key, remote) {
+                Err(_) => {}
+                Ok(_) if room.reply.is_some() => {
+                    // 引用编辑归房间：来源独立文件只保留引用，不丢失会话引用。
+                    let mut reply_only = saved_from(room, true);
+                    reply_only.text.clear();
+                    reply_only.mentions.clear();
+                    reply_only.super_face = None;
+                    reply_only.images.clear();
+                    reply_only.file = None;
+                    let _ = write_file(&record_path(&root, &key, remote), &reply_only);
+                    chat.drafts.tracked.remove(&selected_id);
+                }
+                Ok(_) => {
+                    let _ = remove_file(&record_path(&root, &key, remote));
+                    chat.drafts.tracked.remove(&selected_id);
+                }
+            }
         }
         chat.drafts.carried.insert(
             key,
@@ -928,6 +983,7 @@ pub fn mode_changed(chat: &mut Chat, old: bool, next: bool) {
                 persisted: if written { current } else { None },
                 since: (!written).then_some(Duration::ZERO),
                 owner: Some(selected_id),
+                owned: written,
             },
         );
         return;
@@ -951,12 +1007,18 @@ pub fn mode_changed(chat: &mut Chat, old: bool, next: bool) {
             continue;
         }
         if draft_empties(&chat.rooms[index]) {
+            // 只有已知属于自己的全局副本才删除；损坏或未读文件原样留在盘上。
+            let owned = chat
+                .drafts
+                .carried
+                .get(&key)
+                .is_some_and(|entry| entry.owned);
             let place = {
                 let drafts = &chat.drafts;
                 let groups = &chat.groups;
                 drafts.place(groups, &chat.rooms[index])
             };
-            if let Some((root, place_key, _)) = place {
+            if owned && let Some((root, place_key, _)) = place {
                 let _ = remove_file(&carry_path(&root, &place_key));
             }
             chat.drafts.carried.remove(&key);
@@ -965,6 +1027,12 @@ pub fn mode_changed(chat: &mut Chat, old: bool, next: bool) {
                 restore_selected = true;
             }
             continue;
+        }
+        // 先把最新普通稿落盘到全局文件，再尝试可靠暂存回独立文件；暂存失败保留两份来源。
+        {
+            let drafts = &mut chat.drafts;
+            let groups = &chat.groups;
+            drafts.flush_carried(groups, &chat.rooms[index]);
         }
         if stash_room(chat, index) {
             let place = {

@@ -58,6 +58,7 @@ fn should_route(event: &BridgeEvent) -> bool {
             | "searchMessagesResponse"
             | "memberHistoryResponse"
             | "editSendResult"
+            | "messageVisibilityResult"
             | "fileManagerResponse"
             | "socketApiResponse"
             | "groupFileUploadCompleted"

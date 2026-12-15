@@ -403,6 +403,8 @@ pub enum IcaCommand {
         room_id: RoomId,
         /// 目标消息 id。
         message_id: String,
+        /// 原样保留的协议消息对象；Bridge 的 renewMessage 会读取其中的发送者、时间与附件字段。
+        message: JsonValue,
     },
     /// 处理好友申请或群邀请。
     HandleRequest {

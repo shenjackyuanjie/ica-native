@@ -274,6 +274,14 @@ pub fn on_removed(chat: &mut Chat, uin: i64, ids: &[String]) {
     }
 }
 
+/// 本地已发出/乐观应用的隐藏、恢复或撤回标记：按同一套墓碑规则立即写入当前账号镜像。
+pub fn on_local_mark(chat: &mut Chat, uin: i64, id: &str, event: &str) -> Result<(), String> {
+    let Some(mirror) = chat.storage.mirror.as_mut() else {
+        return Ok(());
+    };
+    mirror.apply(uin, event, &json!({ "messageId": id }))
+}
+
 fn room_row(room: &Room) -> RoomRow {
     let last_message = room.latest().map(|message| {
         json!({

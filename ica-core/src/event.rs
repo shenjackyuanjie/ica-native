@@ -125,6 +125,7 @@ macro_rules! bridge_event_kinds {
 // 产生或消费，也统一登记在这里，便于 GUI 侧用同一套类型匹配。
 bridge_event_kinds! {
     EditSendResult => "editSendResult",
+    MessageVisibilityResult => "messageVisibilityResult",
     VoiceSendResult => "voiceSendResult",
     SocketConnecting => "socketConnecting",
     SocketReconnecting => "socketReconnecting",

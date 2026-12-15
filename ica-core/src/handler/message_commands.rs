@@ -209,14 +209,26 @@ pub async fn hide_message(ctx: CommandContext<'_>, room_id: RoomId, message_id: 
         bridge_key,
         ..
     } = ctx;
-    if let Err(e) = client
+    match client
         .emit(
             "hideMessage",
             vec![json!(room_id), json!(message_id.clone())],
         )
         .await
     {
-        emit_ui_event(
+        Ok(()) => emit_ui_event(
+            event_tx,
+            bridge_key,
+            "messageVisibilityResult",
+            json!({
+                "kind": "hideMessage",
+                "roomId": room_id,
+                "messageId": message_id,
+                "hidden": true,
+                "sent": true,
+            }),
+        ),
+        Err(e) => emit_ui_event(
             event_tx,
             bridge_key,
             "commandFailed",
@@ -226,7 +238,7 @@ pub async fn hide_message(ctx: CommandContext<'_>, room_id: RoomId, message_id: 
                 "messageId": message_id,
                 "message": e.to_string(),
             }),
-        );
+        ),
     }
 }
 
@@ -238,14 +250,26 @@ pub async fn reveal_message(ctx: CommandContext<'_>, room_id: RoomId, message_id
         bridge_key,
         ..
     } = ctx;
-    if let Err(e) = client
+    match client
         .emit(
             "revealMessage",
             vec![json!(room_id), json!(message_id.clone())],
         )
         .await
     {
-        emit_ui_event(
+        Ok(()) => emit_ui_event(
+            event_tx,
+            bridge_key,
+            "messageVisibilityResult",
+            json!({
+                "kind": "revealMessage",
+                "roomId": room_id,
+                "messageId": message_id,
+                "hidden": false,
+                "sent": true,
+            }),
+        ),
+        Err(e) => emit_ui_event(
             event_tx,
             bridge_key,
             "commandFailed",
@@ -255,22 +279,41 @@ pub async fn reveal_message(ctx: CommandContext<'_>, room_id: RoomId, message_id
                 "messageId": message_id,
                 "message": e.to_string(),
             }),
-        );
+        ),
     }
 }
 
 /// 请求 Bridge 重发（renew）一条消息。
-pub async fn renew_message(ctx: CommandContext<'_>, room_id: RoomId, message_id: String) {
+pub async fn renew_message(
+    ctx: CommandContext<'_>,
+    room_id: RoomId,
+    message_id: String,
+    message: JsonValue,
+) {
     let CommandContext {
         client,
         event_tx,
         bridge_key,
         ..
     } = ctx;
+    if message.is_null() {
+        emit_ui_event(
+            event_tx,
+            bridge_key,
+            "commandFailed",
+            json!({
+                "kind": "renewMessage",
+                "roomId": room_id,
+                "messageId": message_id,
+                "message": "缺少完整的协议消息，无法重新获取",
+            }),
+        );
+        return;
+    }
     if let Err(e) = client
         .emit(
             "renewMessage",
-            vec![json!(room_id), json!(message_id.clone()), json!(null)],
+            vec![json!(room_id), json!(message_id.clone()), message],
         )
         .await
     {

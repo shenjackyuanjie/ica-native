@@ -118,6 +118,9 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                 local: editing.local_id,
                 action: Action::Edit,
                 edit: content,
+                rollback: None,
+                needs_fetch: false,
+                fetching: false,
             },
         );
         ui.toast("正在提交编辑重发…");

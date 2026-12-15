@@ -289,6 +289,8 @@ pub struct Message {
     pub head_img: JsonValue,
     /// 原始消息 (准确来说是 json["message"])
     pub raw_msg: Option<Box<JsonValue>>,
+    /// 收到的原始协议消息对象（整条，含未建模字段），供 renewMessage 等需要回传客户端消息的命令使用。
+    pub wire: Option<Box<JsonValue>>,
 }
 
 impl<'de> Deserialize<'de> for Message {
@@ -433,6 +435,7 @@ impl<'de> Deserialize<'de> for Message {
         let head_img = json.get("head_img").cloned().unwrap_or(JsonValue::Null);
         // 原始消息 (有些场景 message 会出现在外层)
         let raw_msg = retain_raw_message_chain(&json);
+        let wire = Some(Box::new(json));
 
         Ok(Self {
             msg_id,
@@ -460,6 +463,7 @@ impl<'de> Deserialize<'de> for Message {
             subid,
             head_img,
             raw_msg,
+            wire,
         })
     }
 }

@@ -95,6 +95,18 @@ pub struct Gallery {
     pub seen_remote: HashSet<String>,
     pub notice: Option<String>,
     pub pending_batch_save: Option<(usize, i64)>,
+    /// 图库远端请求的关联号序列。
+    pub request_seq: u64,
+    /// 当前在途的远端相册请求；回执必须同时匹配请求号、账号、房间与连接代际。
+    pub pending: Option<RemoteRequest>,
+}
+
+pub struct RemoteRequest {
+    pub request_id: u64,
+    pub account: usize,
+    pub local_room_id: i64,
+    pub remote_room: i64,
+    pub generation: u64,
 }
 
 impl Gallery {
@@ -108,6 +120,7 @@ impl Gallery {
             self.remote_offset = 0;
             self.remote_has_more = false;
             self.notice = None;
+            self.pending = None;
         }
     }
 }
@@ -126,6 +139,7 @@ pub fn open(chat: &mut Chat, index: usize) {
         chat.gallery.remote_entries.clear();
         chat.gallery.seen_remote.clear();
         chat.gallery.notice = None;
+        chat.gallery.pending = None;
     }
     chat.gallery.open = true;
     chat.gallery.opening = true;
@@ -283,21 +297,63 @@ pub fn request_more(chat: &mut Chat, index: usize) {
         return;
     }
     let remote_id = room.remote_id;
+    let local_room_id = room.id;
+    let account = room.account;
     let offset = chat.gallery.remote_offset;
-    let account_uid = chat.account_uid(room.account);
-    chat.gallery.remote_loading = true;
-    chat.gallery.notice = None;
-    let ok = chat.send_command(
-        account_uid,
-        IcaCommand::SocketApiCall {
+    let generation = chat
+        .bridge
+        .as_ref()
+        .map_or(0, |bridge| bridge.generation(account));
+    let request_id = {
+        let seq = &mut chat.gallery.request_seq;
+        *seq = seq.wrapping_add(1).max(1);
+        *seq
+    };
+    let ok = chat
+        .dispatch(index, |room_id| IcaCommand::SocketApiCallTracked {
             event: "fetchImageMessages".into(),
-            args: vec![json!(remote_id), json!(offset), Value::Null],
+            args: vec![json!(room_id), json!(offset), Value::Null],
             expect_ack: true,
-        },
-    );
+            request_id,
+        })
+        .is_ok();
     if !ok {
         chat.gallery.remote_loading = false;
+        chat.gallery.pending = None;
         chat.gallery.notice = Some("无法请求服务端相册，请检查 Bridge 连接".into());
+        return;
+    }
+    chat.gallery.remote_loading = true;
+    chat.gallery.notice = None;
+    chat.gallery.pending = Some(RemoteRequest {
+        request_id,
+        account,
+        local_room_id,
+        remote_room: remote_id,
+        generation,
+    });
+}
+
+fn pending_matches(chat: &Chat, data: &Value, account: usize) -> bool {
+    let Some(pending) = &chat.gallery.pending else {
+        return false;
+    };
+    if pending.account != account
+        || chat.gallery.owner != Some((pending.account, pending.local_room_id, pending.remote_room))
+    {
+        return false;
+    }
+    let generation = chat
+        .bridge
+        .as_ref()
+        .map_or(0, |bridge| bridge.generation(account));
+    if generation != pending.generation {
+        return false;
+    }
+    match data["requestId"].as_u64() {
+        Some(request_id) => request_id == pending.request_id,
+        // 旧桥回包不带 requestId 时，至少保证仍是同一账号、同一房间与同一连接代际。
+        None => true,
     }
 }
 
@@ -305,9 +361,12 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     let Some((owner_acc, _, owner_remote)) = chat.gallery.owner else {
         return;
     };
-    if chat.account_uid(owner_acc) != Some(uin)
-        && event.bridge_key.parse::<usize>().ok() != Some(owner_acc)
-    {
+    let account = event
+        .bridge_key
+        .parse::<usize>()
+        .ok()
+        .or_else(|| (chat.account_uid(owner_acc) == Some(uin)).then_some(owner_acc));
+    if account != Some(owner_acc) {
         return;
     }
     let name = event.name();
@@ -315,9 +374,10 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     let data = payload.get(0).unwrap_or(payload);
     match name {
         "socketApiResponse" if data["event"].as_str() == Some("fetchImageMessages") => {
-            if !chat.gallery.remote_loading {
+            if !chat.gallery.remote_loading || !pending_matches(chat, data, owner_acc) {
                 return;
             }
+            chat.gallery.pending = None;
             chat.gallery.remote_loading = false;
             let raw_list = data["ack"].as_array().and_then(|arr| {
                 if arr.len() == 1 && arr[0].is_array() {
@@ -396,6 +456,10 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
             if data["kind"].as_str() == Some("socketApiCall")
                 && data["event"].as_str() == Some("fetchImageMessages") =>
         {
+            if !pending_matches(chat, data, owner_acc) {
+                return;
+            }
+            chat.gallery.pending = None;
             chat.gallery.remote_loading = false;
             chat.gallery.notice = Some("拉取服务端相册失败，请稍后重试".into());
         }

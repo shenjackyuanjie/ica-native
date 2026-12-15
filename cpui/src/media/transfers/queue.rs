@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use crate::directory::Key;
 use crate::ica::{BridgeEvent, IcaCommand, types::files::MessageFile};
 use crate::media::transfers::{
-    JobStatus, PendingResolve, ResolveTarget, Result, TransferJob, default_download_dir,
-    rules::ensure_rules_loaded, storage,
+    JobStatus, PendingResolve, ResolveTarget, Result, TransferJob, VideoPreview,
+    default_download_dir, rules::ensure_rules_loaded, storage,
 };
 use crate::model::Chat;
 
@@ -385,32 +385,126 @@ pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
                     {
                         settle(chat, (account, ResolveTarget::Private), None, reason);
                     }
+                    Some("socketApiCall") if data["event"].as_str() == Some("getMsgNewURL") => {
+                        let matched = chat.transfers.video.as_ref().is_some_and(|video| {
+                            video_refresh_matches(chat, data, Some(account), video)
+                        });
+                        if matched {
+                            if let Some(video) = chat.transfers.video.as_mut() {
+                                video.refresh_request = None;
+                            }
+                            chat.status = format!("刷新视频地址失败：{reason}");
+                        }
+                    }
                     _ => {}
                 }
             }
         }
         "socketApiResponse" if data["event"].as_str() == Some("getMsgNewURL") => {
-            if let Some(url) = extract_url(&data["ack"])
-                && let Some(video) = &mut chat.transfers.video
-            {
-                video.file.url = url;
+            let matched = chat
+                .transfers
+                .video
+                .as_ref()
+                .is_some_and(|video| video_refresh_matches(chat, data, account, video));
+            if !matched {
+                return;
+            }
+            let Some(target) = chat.transfers.video.as_ref() else {
+                return;
+            };
+            let account = target.account;
+            let room_id = target.room_id;
+            let remote_room = target.remote_room;
+            let remote_msg_id = target.remote_msg_id.clone();
+            let previous = target.file.clone();
+            let url = extract_url(&data["ack"]).filter(|url| url != "error");
+            if let Some(video) = chat.transfers.video.as_mut() {
+                video.refresh_request = None;
+                if let Some(url) = &url {
+                    video.file.url.clone_from(url);
+                }
+            }
+            if let Some(url) = url {
+                if let Some(room) = chat.rooms.iter_mut().find(|room| {
+                    room.account == account && room.id == room_id && room.remote_id == remote_room
+                }) && let Some(message) = room
+                    .messages
+                    .iter_mut()
+                    .find(|message| !message.system && message.remote_id == remote_msg_id)
+                {
+                    for file in &mut message.downloads {
+                        if same_video_file(file, &previous) {
+                            file.url.clone_from(&url);
+                        }
+                    }
+                }
                 chat.status = "已刷新视频地址".into();
+            } else {
+                chat.status = "刷新视频地址失败：未获取到有效地址".into();
             }
         }
         "renewMessage" => {
-            if let Some(id) = data["messageId"].as_str()
-                && let Some(video) = &mut chat.transfers.video
-                && video.remote_msg_id == id
+            let matched = data["messageId"].as_str().is_some_and(|id| {
+                chat.transfers.video.as_ref().is_some_and(|video| {
+                    video.remote_msg_id == id
+                        && data["roomId"].as_i64() == Some(video.remote_room)
+                        && account == Some(video.account)
+                })
+            });
+            if matched
                 && let Some(files) = data.pointer("/message/files").and_then(Value::as_array)
                 && let Some(first) = files.first()
                 && let Ok(mf) = serde_json::from_value::<MessageFile>(first.clone())
                 && !mf.url.is_empty()
+                && let Some(video) = chat.transfers.video.as_mut()
             {
                 video.file = mf;
             }
         }
         _ => {}
     }
+}
+
+/// 刷新回执必须对应打开预览时的账号、房间与消息，并匹配在途请求号或代际。
+fn video_refresh_matches(
+    chat: &Chat,
+    data: &Value,
+    account: Option<usize>,
+    video: &VideoPreview,
+) -> bool {
+    if account != Some(video.account) || video.refresh_request.is_none() {
+        return false;
+    }
+    if let Some(request_id) = data["requestId"].as_u64() {
+        if video.refresh_request != Some(request_id) {
+            return false;
+        }
+    } else {
+        let generation = chat
+            .bridge
+            .as_ref()
+            .map_or(0, |bridge| bridge.generation(video.account));
+        if generation != video.refresh_generation {
+            return false;
+        }
+    }
+    chat.rooms.iter().any(|room| {
+        room.account == video.account
+            && room.id == video.room_id
+            && room.remote_id == video.remote_room
+    })
+}
+
+fn same_video_file(a: &MessageFile, b: &MessageFile) -> bool {
+    if let (Some(fa), Some(fb)) = (a.fid.as_deref(), b.fid.as_deref())
+        && !fa.is_empty()
+        && !fb.is_empty()
+    {
+        return fa == fb;
+    }
+    a.file_type == b.file_type
+        && a.name == b.name
+        && (a.name.is_some() || a.file_type.starts_with("video"))
 }
 
 fn extract_url(val: &Value) -> Option<String> {

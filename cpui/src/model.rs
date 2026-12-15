@@ -84,6 +84,8 @@ pub struct Message {
     pub recall_text: Option<String>,
     pub downloads: Vec<crate::ica::types::files::MessageFile>,
     pub raw_msg: Option<serde_json::Value>,
+    /// 收到的原始协议消息对象，供 renewMessage / getMsgNewURL 等需要完整协议消息的操作复用。
+    pub wire: Option<Arc<serde_json::Value>>,
     pub code: Option<serde_json::Value>,
     pub markdown: bool,
     pub button_rows: Vec<Vec<(String, String)>>,

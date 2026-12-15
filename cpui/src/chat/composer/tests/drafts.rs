@@ -339,3 +339,37 @@ fn typing_autosaves_switching_flushes_and_sending_or_clearing_removes_the_copy()
     assert!(!path.exists(), "清空输入区后应清理草稿文件");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn carrying_into_room_keeps_unread_per_room_draft_intact() {
+    let root = temp_root("carry-keeps-room-draft");
+    let account_dir = root.join("alpha");
+    fs::create_dir_all(&account_dir).unwrap();
+    let room_file = account_dir.join("-200.json");
+    let room_draft = "{\"text\":\"B 房间的独立草稿\"}".as_bytes();
+    fs::write(&room_file, room_draft).unwrap();
+
+    let mut chat = chat_with(
+        vec![room(1, 1, -100), room(2, 1, -200)],
+        &root,
+        &[(1, "alpha")],
+    );
+    drafts::open(&mut chat, 0);
+    chat.rooms[0].draft.text = "A 的平移稿".into();
+    drafts::switch(&mut chat, 0, 1);
+    chat.selected = 1;
+    drafts::open(&mut chat, 1);
+    assert_eq!(chat.rooms[1].draft.text, "A 的平移稿");
+    chat.rooms[1].draft.text = "A 的平移稿，到 B 后补充".into();
+    drafts::flush(&mut chat);
+
+    let carry: serde_json::Value =
+        serde_json::from_slice(&fs::read(account_dir.join("carry.json")).unwrap()).unwrap();
+    assert_eq!(carry["text"], "A 的平移稿，到 B 后补充");
+    assert_eq!(
+        fs::read(&room_file).unwrap(),
+        room_draft,
+        "未读的 B 房间独立草稿不能被平移保存清理或覆盖"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

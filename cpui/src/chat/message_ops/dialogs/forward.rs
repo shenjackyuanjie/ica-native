@@ -246,6 +246,7 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
             subid: 1,
             head_img: Value::Null,
             raw_msg: None,
+            wire: None,
         };
         let card = crate::chat::forward::parse(&wire);
         for &target_idx in &targets {
