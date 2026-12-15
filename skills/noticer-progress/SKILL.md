@@ -1,3 +1,8 @@
+---
+name: noticer-progress
+description: 通过本机 CPUI 进程内 Noticer 按账号向 QQ/Bot 上报 Agent 任务进度、暂停/完成状态，交付图片，或用 --ask 发起提问并等待 QQ 回复。适用于多步骤/长耗时任务，或用户明确要求通过 noticer、Bot、QQ 上报、提问等待回复时。多账号用 --bridge 选择，指定 QQ 群号或要求“发回原群”时用 --group 按所选账号白名单匹配，不猜房间名、不默认直连。启用后，只要停下来等用户回复、确认、操作或任务结束，都必须先发通知再结束本轮，不能只在对话里提问而漏报。
+---
+
 # Noticer 进度上报（CPUI 进程内 Noticer）
 
 使用随附脚本 `scripts/report_progress.py` 通过 CPUI 的进程内 Noticer 服务发送进度通知、交付图片，或发起提问并等待 QQ 回复。
