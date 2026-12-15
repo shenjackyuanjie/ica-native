@@ -28,6 +28,10 @@ impl Text {
         };
         format!("{count} {suffix}")
     }
+
+    pub fn member_count(&self, count: usize) -> String {
+        format!("{count} {}", self.room_members)
+    }
 }
 
 pub fn text(ui: &Ui<'_>) -> &'static Text {

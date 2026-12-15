@@ -198,6 +198,8 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     messages: ["消息", "訊息", "Messages", "メッセージ", "메시지"],
     room_group: ["群聊", "群聊", "Group", "グループ", "그룹"],
     room_private: ["私聊", "私聊", "Direct", "個人チャット", "개인 채팅"],
+    room_friend: ["好友", "好友", "Friend", "友だち", "친구"],
+    room_members: ["名成员", "名成員", "members", "人", "명"],
     shell_contacts: ["通讯录", "通訊錄", "Contacts", "連絡先", "연락처"],
     shell_contacts_tooltip: ["通讯录 · Ctrl+Shift+C", "通訊錄 · Ctrl+Shift+C", "Contacts · Ctrl+Shift+C", "連絡先 · Ctrl+Shift+C", "연락처 · Ctrl+Shift+C"],
     shell_theme_light: ["切换到浅色", "切換到淺色", "Switch to light", "ライトに切り替え", "라이트로 전환"],

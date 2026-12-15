@@ -5,6 +5,7 @@ pub mod essence;
 pub mod events;
 pub mod export;
 pub mod files;
+mod group_info;
 pub mod honor;
 mod manage;
 mod member;
@@ -16,6 +17,7 @@ use crate::{
     model::{Chat, Room},
 };
 pub use essence::set_essence;
+pub use group_info::{ensure as ensure_group_info, subtitle as room_subtitle};
 pub use member::GroupMember;
 pub use panel::{GroupTab, details, open, open_tab, profile, show};
 use serde_json::{Value, json};
@@ -29,6 +31,7 @@ pub struct Directory {
     contacts: HashMap<usize, contacts::Book>,
     groups: HashMap<Key, Roster>,
     boards: HashMap<Key, board::Board>,
+    group_info: group_info::GroupInfo,
     pub extras: GroupExtras,
     next: u64,
     revision: u64,
@@ -39,6 +42,7 @@ impl Directory {
         self.contacts.remove(&account);
         self.groups.retain(|key, _| key.account != account);
         self.boards.retain(|key, _| key.account != account);
+        self.group_info.reset(account);
         self.extras.reset(account);
         self.panels.retain(|_, p| p.account != account);
         self.revision = self.revision.wrapping_add(1);
@@ -332,9 +336,18 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
     let payload = event.payload();
     let data = payload.get(0).unwrap_or(payload);
     if matches!(name, "contactsPartResponse" | "contactsPartFailed") {
-        if let Some(book) = chat.directory.contacts.get_mut(&account) {
-            book.receive(data, name == "contactsPartFailed");
+        let groups = chat
+            .directory
+            .contacts
+            .get_mut(&account)
+            .and_then(|book| book.receive(data, name == "contactsPartFailed"));
+        if let Some(rows) = groups {
+            chat.directory.group_info.apply(account, rows);
         }
+        return;
+    }
+    if matches!(name, "groupInfoResponse" | "groupInfoFailed") {
+        chat.directory.group_info.receive(account, name, data);
         return;
     }
     if matches!(

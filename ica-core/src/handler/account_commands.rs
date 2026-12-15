@@ -32,6 +32,17 @@ pub async fn fetch_contacts(ctx: CommandContext<'_>, request_id: u64) {
     contacts::fetch_contacts(client, event_tx, bridge_key, request_id).await
 }
 
+/// 拉取群资料里的成员数等元数据；失败只回传群资料事件，不触发通用提示。
+pub async fn fetch_group_info(ctx: CommandContext<'_>, request_id: u64) {
+    let CommandContext {
+        client,
+        event_tx,
+        bridge_key,
+        ..
+    } = ctx;
+    contacts::fetch_group_info(client, event_tx, bridge_key, request_id).await
+}
+
 /// 设置账号在线状态；失败时上报 `commandFailed`，不向调用方抛错。
 pub async fn set_online_status(ctx: CommandContext<'_>, status: u8) {
     let CommandContext {

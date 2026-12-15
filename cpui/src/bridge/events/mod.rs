@@ -44,6 +44,8 @@ fn should_route(event: &BridgeEvent) -> bool {
         event.name(),
         "contactsPartResponse"
             | "contactsPartFailed"
+            | "groupInfoResponse"
+            | "groupInfoFailed"
             | "groupMembersResponse"
             | "groupAnnouncementsResponse"
             | "groupAnnouncementsFailed"

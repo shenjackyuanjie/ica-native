@@ -10,7 +10,7 @@ use cpui::{IconName, Options, Ui, Window};
 
 use crate::{
     chat::composer, chat::groups, chat::history, chat::lookup, chat::message_ops, chat::shell,
-    model::Chat,
+    directory, model::Chat,
 };
 
 #[derive(Default)]
@@ -114,6 +114,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         ui.close_window();
         return;
     };
+    directory::ensure_group_info(chat, index);
     let t = ui.theme();
     ui.column().fill().bg(t.background).children(|ui| {
         ui.row()
@@ -125,17 +126,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             .children(|ui| {
                 let room = &chat.rooms[index];
                 let name = groups::room_name(room, chat.preferences.reading().clean_group_names);
+                let subtitle = directory::room_subtitle(chat, room, tr);
                 ui.set_title(name.as_ref());
                 shell::room_avatar(ui, chat, room, 36.0);
                 ui.column().w_fill().gap(3).children(|ui| {
                     ui.text(name.as_ref()).font_semibold().truncate();
-                    ui.text(if room.group {
-                        tr.room_group
-                    } else {
-                        tr.room_private
-                    })
-                    .text_sm()
-                    .muted();
+                    ui.text(subtitle).text_sm().muted().truncate();
                 });
                 lookup::button(ui, chat);
                 shell::options(ui, chat, index);

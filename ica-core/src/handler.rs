@@ -194,6 +194,9 @@ pub async fn handle_command(
         IcaCommand::FetchContacts { request_id } => {
             account_commands::fetch_contacts(ctx, request_id).await
         }
+        IcaCommand::FetchGroupInfo { request_id } => {
+            account_commands::fetch_group_info(ctx, request_id).await
+        }
         IcaCommand::AddRoom(room) => room_commands::add_room(ctx, room).await,
         IcaCommand::SendMessage(message) => message_commands::send_chat_message(ctx, message).await,
         IcaCommand::EditAndResendMessage {

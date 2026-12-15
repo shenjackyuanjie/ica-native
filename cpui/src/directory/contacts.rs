@@ -14,6 +14,7 @@ pub struct Contact {
     pub name: String,
     pub original: String,
     pub remark: String,
+    member_count: Option<usize>,
     search: String,
 }
 impl Contact {
@@ -25,6 +26,7 @@ impl Contact {
             name,
             original,
             remark,
+            member_count: None,
             search,
         }
     }
@@ -37,12 +39,13 @@ impl Contact {
             if g.group_id <= 0 {
                 return None;
             }
-            Some(Self::new(
-                g.room_id(),
-                g.display_name(),
-                g.group_name,
-                g.group_remark,
-            ))
+            let mut contact =
+                Self::new(g.room_id(), g.display_name(), g.group_name, g.group_remark);
+            contact.member_count = g
+                .member_count
+                .and_then(|count| usize::try_from(count).ok())
+                .filter(|&count| count > 0);
+            Some(contact)
         } else {
             let f = FriendContact::deserialize(value).ok()?;
             if f.uin <= 0 {
@@ -69,23 +72,23 @@ impl Book {
     pub fn part(&self, groups: bool) -> &Part {
         if groups { &self.groups } else { &self.friends }
     }
-    pub fn receive(&mut self, data: &Value, failed: bool) {
+    /// 成功收到群列表时返回各群的成员数（缺失为 None），供目录缓存更新；
+    /// 好友部件、失败或过期请求返回 None。
+    pub fn receive(&mut self, data: &Value, failed: bool) -> Option<Vec<(i64, Option<usize>)>> {
         if data["requestId"].as_u64() != Some(self.request) {
-            return;
+            return None;
         }
         let (part, groups) = match data["part"].as_str() {
             Some("friends") => (&mut self.friends, false),
             Some("groups") => (&mut self.groups, true),
-            _ => return,
+            _ => return None,
         };
         if !part.waiting {
-            return;
+            return None;
         }
         part.waiting = false;
         part.failed = true;
-        let Some(items) = data["items"].as_array().filter(|_| !failed) else {
-            return;
-        };
+        let items = data["items"].as_array().filter(|_| !failed)?;
         let mut seen = HashSet::new();
         let mut rows: Vec<_> = items
             .iter()
@@ -93,11 +96,17 @@ impl Book {
             .filter(|c| seen.insert(c.remote))
             .collect();
         if rows.is_empty() && !items.is_empty() {
-            return;
+            return None;
         }
+        let counts = groups.then(|| {
+            rows.iter()
+                .map(|contact| (contact.remote, contact.member_count))
+                .collect()
+        });
         rows.sort_by_cached_key(|c| (c.name.to_lowercase(), c.remote));
         part.rows = rows;
         part.failed = false;
+        counts
     }
 }
 

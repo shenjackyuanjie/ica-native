@@ -37,7 +37,8 @@ fn group_contract_uses_negative_room_ids_and_remark_for_display() {
     let group: GroupContact = serde_json::from_value(json!({
         "group_id": "123456",
         "group_name": "开发群",
-        "group_remark": "工作"
+        "group_remark": "工作",
+        "member_count": 200
     }))
     .unwrap();
 
@@ -45,4 +46,21 @@ fn group_contract_uses_negative_room_ids_and_remark_for_display() {
     assert_eq!(group.display_name(), "工作");
     assert_eq!(group.room_name(), "开发群");
     assert!(group.matches_query("1234"));
+    assert_eq!(group.member_count, Some(200));
+
+    // 旧 Bridge 不下发 member_count 或值异常时仍保留群联系人，只是成员数未知。
+    let legacy: GroupContact = serde_json::from_value(json!({
+        "group_id": 654321,
+        "group_name": "旧群"
+    }))
+    .unwrap();
+    let malformed: GroupContact = serde_json::from_value(json!({
+        "group_id": 654322,
+        "group_name": "异常群",
+        "member_count": "未知"
+    }))
+    .unwrap();
+    assert_eq!(legacy.member_count, None);
+    assert_eq!(malformed.member_count, None);
+    assert_eq!(malformed.room_id(), -654322);
 }
