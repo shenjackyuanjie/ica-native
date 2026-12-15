@@ -61,7 +61,7 @@ pub struct Actions<'a> {
 
 impl Actions<'_> {
     pub fn member(&self) -> bool {
-        self.group && self.message.sender_id > 1
+        !self.preview && self.message.sender_id > 1 && (self.group || !self.message.mine)
     }
 
     pub fn more(&mut self, ui: &mut Ui<'_>) {
@@ -98,13 +98,11 @@ impl Actions<'_> {
         if ui.menu_item("成员资料").clicked() {
             self.pending = Some(Action::Profile(msg.sender_id));
         }
-        if !msg.mine {
-            if ui.menu_item("@ 发言人").clicked() {
-                self.pending = Some(Action::Mention);
-            }
-            if ui.menu_item("戳一戳").clicked() {
-                self.pending = Some(Action::Poke(msg.sender_id));
-            }
+        if self.group && !msg.mine && ui.menu_item("@ 发言人").clicked() {
+            self.pending = Some(Action::Mention);
+        }
+        if !msg.mine && ui.menu_item("戳一戳").clicked() {
+            self.pending = Some(Action::Poke(msg.sender_id));
         }
         if ui.menu_item("TA 的发言记录").clicked() {
             self.pending = Some(Action::SenderHistory(msg.sender_id, msg.author.clone()));
@@ -149,27 +147,6 @@ impl Actions<'_> {
         }
         if msg.mine && !msg.system && ui.menu_item("编辑重发").clicked() {
             self.pending = Some(Action::EditResend);
-        }
-        if self.member() {
-            if !msg.mine && ui.menu_item("@ 发言人").clicked() {
-                self.pending = Some(Action::Mention);
-            }
-            if !msg.mine && ui.menu_item("戳一戳").clicked() {
-                self.pending = Some(Action::Poke(msg.sender_id));
-            }
-            if ui.menu_item("成员资料").clicked() {
-                self.pending = Some(Action::Profile(msg.sender_id));
-            }
-            if ui.menu_item("TA 的发言记录").clicked() {
-                self.pending = Some(Action::SenderHistory(msg.sender_id, msg.author.clone()));
-            }
-        } else if !msg.mine && msg.sender_id > 1 {
-            if ui.menu_item("戳一戳").clicked() {
-                self.pending = Some(Action::Poke(msg.sender_id));
-            }
-            if ui.menu_item("TA 的发言记录").clicked() {
-                self.pending = Some(Action::SenderHistory(msg.sender_id, msg.author.clone()));
-            }
         }
         ui.menu_separator();
         if !msg.text.is_empty() && ui.menu_item("复制文本").icon(IconName::Copy).clicked() {

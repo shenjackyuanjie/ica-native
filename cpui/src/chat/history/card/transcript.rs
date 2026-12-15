@@ -1,10 +1,9 @@
 //! 无气泡的聊天记录：两种排版共用引用、附件、正文和单条消息操作。
 
-use chrono::{DateTime, Local};
 use cpui::{Color, Ui};
 
 use crate::chat::history::card::{
-    Action, Actions, content, game_badge, message_text, struct_card_preview,
+    Action, Actions, content, game_badge, message_text, struct_card_preview, timestamp,
 };
 use crate::preferences::{Density, Reading};
 
@@ -48,7 +47,11 @@ pub fn show(
 }
 
 fn stamp(ui: &mut Ui<'_>, msg: &crate::model::Message, fixed: bool) {
-    let stamp = ui.text(&msg.time).text_size(12).tabular_nums(true).muted();
+    let stamp = ui
+        .text(timestamp(msg))
+        .text_size(12)
+        .tabular_nums(true)
+        .muted();
     // 右侧栏里的时间最后才缩小，消息再长也保持列宽。
     if fixed {
         stamp.layout_priority(1.0);
@@ -79,12 +82,7 @@ fn classic_header(ui: &mut Ui<'_>, msg: &crate::model::Message, right: bool) {
         (true, true) => 0x67d69a,
         (false, true) => 0x88b9ff,
     });
-    let time = DateTime::from_timestamp_millis(msg.timestamp_ms)
-        .filter(|_| msg.timestamp_ms > 0)
-        .map_or_else(
-            || msg.time.clone(),
-            |t| t.with_timezone(&Local).format("%H:%M:%S").to_string(),
-        );
+    let time = timestamp(msg);
     ui.row()
         .w_fill()
         .gap(10)
