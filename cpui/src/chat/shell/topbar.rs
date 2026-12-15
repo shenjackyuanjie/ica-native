@@ -406,7 +406,7 @@ fn notification_items(ui: &mut Ui<'_>, chat: &Chat, selected: usize) -> NoticeOu
             "同步 QQ 通知设置"
         })
         .icon(IconName::Sync)
-        .disabled(!connected || busy)
+        .disabled(!connected || busy || !actions::can_sync(chat, account))
         .clicked()
     {
         outcome.sync = true;

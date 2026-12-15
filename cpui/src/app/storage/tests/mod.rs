@@ -474,6 +474,7 @@ fn remove_messages_ack_only_tombstones_confirmed_ids_and_ignores_stale_replies()
         json!([{"roomId": -7, "messages": [posted("c", 1001, "甲", "后来的", 1_700_000_003_000)]}]),
     );
     {
+        assert_eq!(texts_of(&app.chat, -7), ["甲", "没请求删的"]);
         let chat = offline_at(&dir, 101);
         assert_eq!(texts_of(&chat, -7), ["甲", "没请求删的"]);
         assert_eq!(texts_of(&chat, -8), ["八"]);
@@ -852,4 +853,76 @@ fn paging_advances_by_raw_sql_rows_when_a_row_cannot_be_read() {
     assert_eq!(texts.last().copied(), Some("消息45"));
     assert!(!chat.rooms[0].has_older);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn room_deltas_preserve_wire_columns_and_do_not_rewrite_other_rows_or_unready_groups() {
+    let dir = temp_dir("deltas");
+    let path = storage::database_path(&dir, 101);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE rooms(roomId TEXT PRIMARY KEY,roomName TEXT);
+        CREATE TABLE messages(_id TEXT PRIMARY KEY,roomId INTEGER,time INTEGER);
+        CREATE TABLE chatGroups(name TEXT PRIMARY KEY,rooms TEXT);
+        INSERT INTO chatGroups VALUES ('旧分组','[-8]');",
+    )
+    .unwrap();
+    let (bridge, _commands) = Bridge::simulated(1);
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    storage::enable_at(&mut app.chat, dir.clone());
+    let mut first = listed(-7, "群", 100)[0][0].clone();
+    first["index"] = json!(17);
+    first["users"] = json!([{"_id":1,"username":"甲"}]);
+    first["unreadCount"] = json!(3);
+    first["at"] = json!(true);
+    first["atMessageId"] = json!("m1");
+    inject(
+        &mut app,
+        1,
+        "setAllRooms",
+        json!([[first, listed(-8, "另一群", 50)[0][0]]]),
+    );
+    assert!(db::load_rooms(&db).unwrap().is_empty());
+    inject(
+        &mut app,
+        1,
+        "onlineData",
+        json!([{"uin":101,"online":true}]),
+    );
+    let rows = db::load_rooms(&db).unwrap();
+    assert_eq!(rows.len(), 2, "{}", app.chat.status);
+    assert_eq!(rows[0].index, 17);
+    assert_eq!(rows[0].users, Some(first["users"].to_string()));
+    assert_eq!(rows[0].at_message_id.as_deref(), Some("m1"));
+    assert_eq!(db::load_groups(&db).unwrap()[0].name, "旧分组");
+    db.execute_batch("CREATE TRIGGER no_full_write BEFORE INSERT ON rooms WHEN NEW.roomId='-8' BEGIN SELECT RAISE(ABORT,'unexpected rewrite'); END;").unwrap();
+    first["notifyMode"] = json!(4);
+    first["priority"] = json!(1);
+    inject(&mut app, 1, "updateRoom", json!([first, false]));
+    let row = &db::load_rooms(&db).unwrap()[0];
+    assert_eq!((row.notify_mode, row.unread), (Some(4), 3));
+    assert!(app.chat.room().suppress_auto_read);
+    crate::chat::shell::mark_read(&mut app.chat, 0).unwrap();
+    storage::sync(&mut app.chat);
+    let row = &db::load_rooms(&db).unwrap()[0];
+    assert_eq!((row.unread, row.at_message_id.as_ref()), (0, None));
+    inject(
+        &mut app,
+        1,
+        "setAllChatGroups",
+        json!([[{"name":"服务端","index":7,"rooms":[-7]}]]),
+    );
+    let groups = db::load_groups(&db).unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!((&*groups[0].name, groups[0].index), ("服务端", 7));
+    inject(&mut app, 1, "setAllChatGroups", json!([[{"rooms":[]}]]));
+    assert_eq!(db::load_groups(&db).unwrap(), groups);
+    inject(&mut app, 1, "setAllChatGroups", json!([[]]));
+    assert!(db::load_groups(&db).unwrap().is_empty());
+    drop((app, db));
+    let _ = std::fs::remove_dir_all(dir);
 }

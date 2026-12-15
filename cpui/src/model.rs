@@ -77,6 +77,7 @@ pub enum Redaction {
     Flash,
     Hidden,
     Recalled,
+    Removed,
 }
 
 impl Redaction {
@@ -85,6 +86,7 @@ impl Redaction {
             Self::Flash => "闪照不支持查看",
             Self::Hidden => "消息已隐藏",
             Self::Recalled => "消息已撤回",
+            Self::Removed => "消息已删除",
         }
     }
 }
@@ -266,6 +268,9 @@ pub struct Room {
     pub muted: bool,
     pub hidden: bool,
     pub manual_unread: bool,
+    /// 设置广播 updateRoom(room,false) 不触发贴底自动已读。
+    pub suppress_auto_read: bool,
+    pub mirror: crate::app::storage::RoomMirror,
     pub activity_ms: i64,
     pub counted_through_ms: i64,
     pub read_through_ms: i64,
@@ -477,9 +482,13 @@ impl Chat {
         for renewal in &renewals {
             crate::chat::lookup::on_renewal(self, renewal);
             crate::media::transfers::on_renewal(self, renewal);
+            if renewal.patch.redaction_reason().is_some() || renewal.patch.files.is_some() {
+                self.gallery
+                    .discard(renewal.account, renewal.room_id, &renewal.message_id);
+            }
             crate::app::storage::on_renewal(self, renewal);
         }
-        // 房间与分组是快照式状态，事件分发完成后按指纹增量落盘。
+        // 合并同批事件和 UI 变更，只落盘有改动的房间及权威分组。
         crate::app::storage::sync(self);
     }
 
@@ -511,6 +520,7 @@ impl Chat {
             crate::chat::lookup::request_unread_target(self, index);
         }
         self.rooms[index].manual_unread = false;
+        self.rooms[index].suppress_auto_read = false;
         self.focus_composer = true;
         // 离线只读库的首屏不受网络偏好约束；联网首屏是否向 Bridge 自动拉取由 fetch 内部按偏好判断。
         self.fetch(index, false);
@@ -749,6 +759,7 @@ impl Chat {
             room.messages.push(message);
         }
         room.reply = None;
+        room.mirror.changed();
         self.history.jump_to_end(room.id);
         true
     }

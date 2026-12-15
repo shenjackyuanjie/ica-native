@@ -1,6 +1,5 @@
 //! 会话导航与账户内批量操作。保留稳定键，不保留可漂移的列表下标。
 
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::chat::groups::Groups;
@@ -11,7 +10,7 @@ use cpui::{IconName, Key, Shortcut, Ui};
 
 /// Bridge 的 removeChat 没有逐条 ACK：超时仍未在会话快照里确认就恢复显示。
 pub const REMOVAL_TIMEOUT: Duration = Duration::from_secs(15);
-/// 同步通知设置允许 Bridge 拉取 QQ 群掩码后再回执；等待超出这个窗口就回滚。
+/// 同步通知设置允许 Bridge 拉取 QQ 群掩码后再回执；超时只清除等待。
 pub const SYNC_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// 被忽略的会话。协议房间号与账号一起保存，恢复时只按这两项匹配。
@@ -79,34 +78,10 @@ fn room_index(chat: &Chat, account: usize, remote: i64) -> Option<usize> {
         .position(|r| r.account == account && r.remote_id == remote && !r.hidden)
 }
 
-/// 已发出、等回执的会话设置。Bridge 的失败回包只有 kind/event、没有 roomId，
-/// 只能按（账号，事件名）找回是哪一次操作，失败时把本地状态退回快照。
-#[derive(Clone, Copy)]
-pub enum Pending {
-    Notify {
-        account: usize,
-        remote: i64,
-        previous: (u8, u8, bool),
-    },
-    Unread {
-        account: usize,
-        remote: i64,
-        previous: (usize, bool),
-    },
-}
-
-impl Pending {
-    pub fn account(self) -> usize {
-        match self {
-            Self::Notify { account, .. } | Self::Unread { account, .. } => account,
-        }
-    }
-    pub fn event(self) -> &'static str {
-        match self {
-            Self::Notify { .. } => "setRoomNotifyMode",
-            Self::Unread { .. } => "updateRoom",
-        }
-    }
+/// 单项设置仅在乐观标未读时保存旧未读数；通知模式始终等待服务端广播。
+pub struct Pending {
+    pub request: Sync,
+    pub unread: Option<(i64, usize, bool)>,
 }
 
 #[derive(Default)]
@@ -131,9 +106,7 @@ pub struct Navigation {
     pub removals: Vec<Removal>,
     /// 正在等待 Bridge 回执的 QQ 通知设置同步。
     pub syncing: Vec<Sync>,
-    /// 通知配置的用户修改版本：账号 + 协议房间号为键，同步回滚只覆盖版本未变的会话。
-    pub config_versions: HashMap<(usize, i64), u64>,
-    pub config_seq: u64,
+    sequence: u64,
     batch: Option<Batch>,
 }
 
@@ -157,24 +130,33 @@ pub struct IgnoredPending {
     pub request_id: u64,
 }
 
-/// 同步前的会话通知设置快照，失败时按账号与协议房间号回滚。
+/// 请求号只在本机用于关联 Socket.IO 成功和失败回执。
 pub struct Sync {
     pub account: usize,
     pub generation: u64,
     pub started: Instant,
-    pub rooms: Vec<SyncRoom>,
+    pub request_id: u64,
 }
 
-pub struct SyncRoom {
-    pub remote: i64,
-    pub notify_mode: u8,
-    pub priority: u8,
-    pub muted: bool,
-    /// 同步开始前该会话的通知配置版本。
-    pub version: u64,
+impl Sync {
+    fn matches(&self, account: usize, generation: u64, data: &serde_json::Value) -> bool {
+        self.account == account
+            && self.generation == generation
+            && data["requestId"].as_u64() == Some(self.request_id)
+    }
 }
 
 impl Navigation {
+    pub fn request(&mut self, account: usize, generation: u64) -> Sync {
+        self.sequence = self.sequence.wrapping_add(1);
+        Sync {
+            account,
+            generation,
+            started: Instant::now(),
+            request_id: self.sequence,
+        }
+    }
+
     pub fn visit(&mut self, from: &Room, to: &Room) {
         if from.id == to.id || from.account != to.account {
             return;
@@ -259,12 +241,21 @@ impl Navigation {
         self.pending.push(request);
     }
 
-    /// 回包到达（发出成功或失败）时取走最早一条同账号同事件的记录。
-    pub fn take_reply(&mut self, account: usize, event: &str) -> Option<Pending> {
-        let index = self
-            .pending
-            .iter()
-            .position(|request| request.account() == account && request.event() == event)?;
+    pub fn take_reply(
+        &mut self,
+        account: usize,
+        generation: u64,
+        data: &serde_json::Value,
+    ) -> Option<Pending> {
+        let index = self.pending.iter().position(|p| {
+            p.request.matches(account, generation, data)
+                && data["event"]
+                    == if p.unread.is_some() {
+                        "updateRoom"
+                    } else {
+                        "setRoomNotifyMode"
+                    }
+        })?;
         Some(self.pending.remove(index))
     }
 
@@ -381,26 +372,17 @@ impl Navigation {
     }
 
     /// 取走同账号、同连接代际的同步等待；迟到、旧代际或别的账号的回执不会命中。
-    pub fn take_sync(&mut self, account: usize, generation: u64) -> Option<Sync> {
+    pub fn take_sync(
+        &mut self,
+        account: usize,
+        generation: u64,
+        data: &serde_json::Value,
+    ) -> Option<Sync> {
         let index = self
             .syncing
             .iter()
-            .position(|entry| entry.account == account && entry.generation == generation)?;
+            .position(|entry| entry.matches(account, generation, data))?;
         Some(self.syncing.remove(index))
-    }
-
-    /// 用户改了某会话的通知配置：记一个新的变更版本，进行中的同步回滚不再覆盖它。
-    pub fn bump_config(&mut self, account: usize, remote: i64) {
-        self.config_seq = self.config_seq.wrapping_add(1);
-        self.config_versions
-            .insert((account, remote), self.config_seq);
-    }
-
-    pub fn config_version(&self, account: usize, remote: i64) -> u64 {
-        self.config_versions
-            .get(&(account, remote))
-            .copied()
-            .unwrap_or(0)
     }
 
     /// 取走同账号、同协议房间、同连接代际的移除等待。
@@ -415,37 +397,6 @@ impl Navigation {
         })?;
         Some(self.removals.remove(index))
     }
-}
-
-/// 把一次同步失败涉及的会话通知设置退回到同步前的快照。
-/// 只动同账号同房间，并且只回滚同步开始后没有用户改过通知配置的会话；
-/// 返回 `true` 表示有并发修改被保留，调用方据此提示而不谎称已恢复原设置。
-pub fn restore_sync(
-    rooms: &mut [Room],
-    sync: &Sync,
-    versions: &HashMap<(usize, i64), u64>,
-) -> bool {
-    let mut kept = false;
-    for snapshot in &sync.rooms {
-        let current = versions
-            .get(&(sync.account, snapshot.remote))
-            .copied()
-            .unwrap_or(0);
-        let Some(room) = rooms
-            .iter_mut()
-            .find(|room| room.account == sync.account && room.remote_id == snapshot.remote)
-        else {
-            continue;
-        };
-        if current != snapshot.version {
-            kept = true;
-            continue;
-        }
-        room.notify_mode = snapshot.notify_mode;
-        room.priority = snapshot.priority;
-        room.muted = snapshot.muted;
-    }
-    kept
 }
 
 /// 最近一个移除或同步超时的剩余等待时间；界面据此安排定时重绘，
@@ -465,7 +416,7 @@ pub fn next_wake(chat: &Chat) -> Option<Duration> {
 }
 
 /// 每帧收尾：已从会话列表消失的清理视为 Bridge 已确认；换连接、账号或超时的清理恢复显示，
-/// 未回执的同步回滚到快照。只影响记录里的账号与代际。
+/// 未回执的同步只清理等待。只影响记录里的账号与代际。
 pub fn reconcile(chat: &mut Chat) {
     reconcile_at(chat, Instant::now());
 }
@@ -506,14 +457,12 @@ pub fn reconcile_at(chat: &mut Chat, now: Instant) {
         }
         true
     });
-    let Navigation {
-        syncing,
-        config_versions,
-        ..
-    } = navigation;
-    let versions: &HashMap<(usize, i64), u64> = config_versions;
-    syncing.retain(|entry| {
-        // 新连接或离线后的配置属于新代际，旧连接的快照不能拿来覆盖。
+    navigation.pending.retain(|p| {
+        generation(p.request.account) == p.request.generation
+            && now.saturating_duration_since(p.request.started) < SYNC_TIMEOUT
+    });
+    navigation.syncing.retain(|entry| {
+        // 新连接或离线后的配置属于新代际，旧连接的等待作废。
         if bridge.is_none() || generation(entry.account) != entry.generation {
             notices.push(format!(
                 "账号 {} · 连接已更新，已忽略未完成的 QQ 通知同步，当前设置不变",
@@ -524,18 +473,10 @@ pub fn reconcile_at(chat: &mut Chat, now: Instant) {
         if now.saturating_duration_since(entry.started) < SYNC_TIMEOUT {
             return true;
         }
-        let kept = restore_sync(rooms, entry, versions);
-        notices.push(if kept {
-            format!(
-                "账号 {} · 同步 QQ 通知设置超时，已保留之后的设置修改",
-                entry.account
-            )
-        } else {
-            format!(
-                "账号 {} · 同步 QQ 通知设置超时，已恢复原设置",
-                entry.account
-            )
-        });
+        notices.push(format!(
+            "账号 {} · 同步 QQ 通知设置超时，已保留当前设置",
+            entry.account
+        ));
         false
     });
     if let Some(notice) = notices.pop() {
@@ -750,7 +691,7 @@ fn menu_content(
             "同步 QQ 通知设置"
         })
         .icon(IconName::Sync)
-        .disabled(!connected || busy)
+        .disabled(!connected || busy || !actions::can_sync(chat, account))
         .clicked()
     {
         outcome.sync = true;

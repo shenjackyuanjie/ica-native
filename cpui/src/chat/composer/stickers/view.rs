@@ -52,7 +52,8 @@ pub fn show_local_stickers(
                     .filter("图片", EXTENSIONS),
             );
         }
-        if online_uid.is_some()
+        if hub.sync_supported
+            && online_uid.is_some()
             && ui
                 .button(if hub.sync_busy {
                     "同步中…"

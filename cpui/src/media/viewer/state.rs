@@ -17,6 +17,7 @@ use crate::model::{Message, Picture, Room};
 pub struct Viewer {
     swipe: Swipe,
     pub opened: Option<Opened>,
+    pub gallery: bool,
     motion: Motion,
     tile_delay: Option<Duration>,
     animated_tiles: Vec<(cpui::Rect, Duration)>,
@@ -353,6 +354,7 @@ impl Viewer {
                 next.cursor = cursor;
                 *self = Self {
                     opened: Some(next),
+                    gallery: self.gallery,
                     swipe: std::mem::take(&mut self.swipe),
                     motion: std::mem::take(&mut self.motion),
                     ..Default::default()

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use crate::model::Chat;
 
 pub use history::{History, fetch_local};
+pub use sync::{Changes, RoomMirror};
 
 /// 挂在 `Chat` 上的本地库状态；默认全空，测试与离线演示不读写用户目录。
 #[derive(Default)]
@@ -122,7 +123,7 @@ pub fn mark_local(chat: &mut Chat, account: usize, id: &str, event: &str) {
     }
 }
 
-/// 每帧在事件分发后同步房间与分组快照。
+/// 事件分发或退出后只刷新已标脏的行。
 pub fn sync(chat: &mut Chat) {
     sync::sync(chat);
 }

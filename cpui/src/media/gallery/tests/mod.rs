@@ -112,3 +112,95 @@ fn gallery_filters_categories_months_and_jumps_to_loaded_message() {
     h.settle();
     assert!(!h.app.chat.gallery.open);
 }
+
+#[test]
+fn remote_page_loads_only_trusted_slots_without_chat_history_and_uses_negotiated_cursor() {
+    use crate::ica::{BridgeEvent, IcaCommand};
+    use serde_json::json;
+    use std::{sync::Arc, time::Duration};
+    let (bridge, mut commands) = crate::bridge::Bridge::simulated(1);
+    for (name, data) in [
+        ("authSucceed", json!([{"historyCursor":true}])),
+        ("onlineData", json!([{"uin":101,"online":true}])),
+        (
+            "setAllRooms",
+            json!([[{"roomId":-7,"roomName":"测试","index":0,"unreadCount":0,"priority":3,"utime":1,"lastMessage":{}}]]),
+        ),
+    ] {
+        bridge.inject(BridgeEvent::from_protocol("1", name, data));
+    }
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut app, ctrl));
+    super::open(&mut app.chat, 0);
+    let mut next = |chat: &mut Chat| {
+        super::request_more(chat, 0);
+        std::iter::from_fn(|| commands[0].try_recv().ok())
+            .find_map(|cmd| match cmd {
+                IcaCommand::SocketApiCallTracked {
+                    event,
+                    args,
+                    request_id,
+                    ..
+                } if event == "fetchImageMessages" => Some((args[1].clone(), request_id)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (_, first) = next(&mut app.chat);
+    let page = json!([[{"_id":"m","username":"甲","content":"","time":1000,"files":[
+        {"type":"application/pdf","url":""},
+        {"type":"image/png","url":"https://gchat.qpic.cn/download?fileid=demo"},
+        {"type":"image/png","url":"https://example.org/untrusted.png"}]},
+        {"_id":7,"username":"乙","content":"","time":999,"deleted":true},{}]]);
+    let ack = |chat: &mut Chat, id| {
+        super::on_event(
+            chat,
+            101,
+            &BridgeEvent::from_protocol(
+                "1",
+                "socketApiResponse",
+                json!({"event":"fetchImageMessages","requestId":id,"ack":page}),
+            ),
+        );
+    };
+    ack(&mut app.chat, first);
+    let (cursor, second) = next(&mut app.chat);
+    assert_eq!(cursor, json!({"time":999,"id":7,"roomId":-7,"offset":2}));
+    ack(&mut app.chat, first);
+    assert_eq!(
+        app.chat.gallery.pending.as_ref().unwrap().request_id,
+        second
+    );
+    assert!(app.chat.room().messages.is_empty());
+    app.chat.gallery.loader.stalled_timeout = Some(Duration::from_secs(60));
+    let mut h = Harness::with(Setup::new().size(1000, 680), app);
+    h.frame();
+    h.get(Role::Button, "外链图片");
+    let pending = &mut h.app.chat.gallery.loader.pending;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].target.index, 0);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    pending[0].result = rx;
+    let bytes: Arc<[u8]> = Arc::from(include_bytes!("../../../app/demo/city.png").as_slice());
+    tx.send(Ok((bytes, crate::media::Quality::Original)))
+        .unwrap();
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut h.app, ctrl));
+    h.frame();
+    h.click(Role::Button, "查看大图");
+    assert!(h.app.chat.viewer.gallery && h.app.chat.viewer.opened.is_some());
+    assert!(h.app.chat.room().messages.is_empty());
+    h.app.chat.gallery.clear_remote();
+    h.app
+        .chat
+        .bridge
+        .as_ref()
+        .unwrap()
+        .inject(BridgeEvent::from_protocol("1", "authSucceed", json!([])));
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut h.app, ctrl));
+    let (_, legacy) = next(&mut h.app.chat);
+    ack(&mut h.app.chat, legacy);
+    assert_eq!(next(&mut h.app.chat).0, json!(3));
+}

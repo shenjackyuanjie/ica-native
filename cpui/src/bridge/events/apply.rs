@@ -24,6 +24,7 @@ impl Bridge {
                 *owner != account
             }
         });
+        self.renewals.retain(|renewal| renewal.account != account);
         self.raw_events.retain(|(owner, _, _)| *owner != account);
         self.updates.push(Update::Reset(account, removed));
     }
@@ -106,9 +107,12 @@ impl Bridge {
         let renewal = (ready && matches!(event.kind, Event::RenewMessage(_)))
             .then(|| crate::bridge::patch::RenewalPatch::from_payload(event.payload()))
             .flatten();
-        // 会话快照由本模块完整消费，其他功能不需要再暂存一份全量 JSON。
+        // 房间和分组在解析时直接登记到当前会话写集，不再复制大快照挤掉原始消息事件。
         let raw = ((ready || matches!(event.kind, Event::OnlineData(_)))
-            && !matches!(event.kind, Event::SetAllRooms(_) | Event::UpdateRoom(_)))
+            && !matches!(
+                event.kind,
+                Event::SetAllRooms(_) | Event::UpdateRoom(_) | Event::SetAllChatGroups(_)
+            ))
         .then(|| event.clone());
         self.apply_event(
             account,
@@ -232,7 +236,10 @@ impl Bridge {
         match &event.kind {
             Event::SetAllChatGroups(_) => {
                 match Vec::<ChatGroup>::deserialize(data) {
-                    Ok(list) => groups.apply_server(account, list),
+                    Ok(list) => {
+                        session.changes.set_groups(&list, data);
+                        groups.apply_server(account, list);
+                    }
                     Err(_) => notice("分组列表格式无效，已保留现有分组"),
                 }
                 EventEffect::Continue
@@ -246,7 +253,15 @@ impl Bridge {
                 if full {
                     self.media_changed |= retain_rooms(session, account, rooms, &mut list);
                 }
-                apply_rooms(session, account, rooms, list, &mut self.next_room)
+                let mark_read = full || payload.get(1).and_then(Value::as_bool) != Some(false);
+                apply_rooms(
+                    session,
+                    account,
+                    rooms,
+                    list,
+                    &mut self.next_room,
+                    mark_read,
+                )
             }
             Event::SetMessages(_) | Event::AppendOlderMessages(_) => apply_history(
                 session,
@@ -301,7 +316,7 @@ impl Bridge {
         let mine = session.user;
         // 服务端可在房间列表之前推送首条消息，先创建同账号的临时会话。
         // 后续列表只补元数据，不能换掉本地身份、首条消息或草稿。
-        if new.room_id == 0 {
+        if new.room_id == 0 || session.redactions.removed(new.room_id, &new.msg.msg_id) {
             return EventEffect::Ignore;
         }
         let refresh = ensure_conversation(session, account, &new, rooms, &mut self.next_room);
@@ -354,6 +369,10 @@ impl Bridge {
             remote,
             &session.redactions,
         );
+        if room.messages.len() > before {
+            room.suppress_auto_read = false;
+        }
+        room.mirror.changed();
         if own_media && let Some(state) = session.rooms.get_mut(&remote) {
             state.pending.verify(room);
         }

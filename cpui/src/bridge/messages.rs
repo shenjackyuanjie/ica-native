@@ -30,6 +30,8 @@ struct Marker {
 
 #[derive(Default)]
 pub struct Redactions {
+    // 彻底删除不同于可恢复的隐藏：旧页、定位和图库都不得再展示。
+    removed: HashMap<Option<i64>, HashSet<String>>,
     // 老协议单发消息 ID；携带房间号的载荷必须严格限定在原房间。
     account: HashMap<String, Marker>,
     rooms: HashMap<i64, HashMap<String, Marker>>,
@@ -64,6 +66,9 @@ impl Redactions {
     }
 
     pub fn reason(&self, room: i64, id: &str) -> Option<Redaction> {
+        if self.removed(room, id) {
+            return Some(Redaction::Removed);
+        }
         self.entry(room, id)?.flags.redaction()
     }
 
@@ -143,6 +148,18 @@ impl Redactions {
         }
     }
 
+    pub fn remove(&mut self, room: Option<i64>, ids: &[String]) {
+        self.removed
+            .entry(room)
+            .or_default()
+            .extend(ids.iter().cloned());
+    }
+
+    pub fn removed(&self, room: i64, id: &str) -> bool {
+        [None, Some(room)]
+            .iter()
+            .any(|scope| self.removed.get(scope).is_some_and(|ids| ids.contains(id)))
+    }
     pub fn record(&mut self, remote: i64, msg: &WireMessage) -> bool {
         let reveal = msg
             .wire
@@ -243,6 +260,7 @@ fn preview_text(text: &str) -> String {
 }
 
 fn update_subtitle(room: &mut Room) {
+    room.mirror.changed();
     if let Some(last) = room.messages.last() {
         room.subtitle = message_preview(last);
     } else {
@@ -362,6 +380,9 @@ fn prune_snapshot(room: &mut Room) {
     });
     if reached {
         room.snapshot = None;
+    }
+    if room.snapshot.is_none() && !room.messages.is_empty() {
+        room.mirror.drop_summary();
     }
 }
 
@@ -868,7 +889,7 @@ fn merge_page(
     let mut filled = false;
     let mut page = Vec::with_capacity(messages.len());
     for wire in messages {
-        if around && wire.msg_id.is_empty() {
+        if (around && wire.msg_id.is_empty()) || blocked.removed(remote, &wire.msg_id) {
             continue;
         }
         if let Some(&index) = known.get(&wire.msg_id) {
@@ -939,6 +960,7 @@ pub fn revised(room: &mut Room, index: usize) {
         room.reply = (!message.system).then(|| message.as_reference());
     }
     if index + 1 == room.messages.len() {
+        room.mirror.changed();
         room.subtitle = message_preview(message);
     }
     let remote = message.remote_id.clone();

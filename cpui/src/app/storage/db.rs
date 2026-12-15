@@ -21,7 +21,6 @@ CREATE TABLE IF NOT EXISTS rooms (
   priority INTEGER, notifyMode INTEGER, utime INTEGER, users TEXT, lastMessage TEXT,
   at TEXT, atMessageId TEXT, autoDownload INTEGER, downloadPath TEXT
 );
-CREATE INDEX IF NOT EXISTS rooms_unreadCount_priority_utime_index ON rooms (unreadCount, priority, utime);
 CREATE TABLE IF NOT EXISTS messages (
   _id TEXT PRIMARY KEY NOT NULL, senderId TEXT, username TEXT, content TEXT, code TEXT,
   timestamp TEXT, date TEXT, role TEXT, file TEXT, files TEXT, time INTEGER,
@@ -30,8 +29,6 @@ CREATE TABLE IF NOT EXISTS messages (
   bubble_id INTEGER, subid INTEGER, recallInfo TEXT, markdown INTEGER, button_rows TEXT,
   emoji_reactions TEXT
 );
-CREATE INDEX IF NOT EXISTS messages_roomId_time_index ON messages (roomId, time);
-CREATE INDEX IF NOT EXISTS messages_senderId_roomId_time_index ON messages (senderId, roomId, time);
 CREATE TABLE IF NOT EXISTS ignoredChats (id INTEGER PRIMARY KEY NOT NULL, name TEXT);
 CREATE TABLE IF NOT EXISTS chatGroups (
   name TEXT PRIMARY KEY NOT NULL, \"index\" INTEGER, rooms TEXT, includeAllPersonal INTEGER DEFAULT 0
@@ -105,7 +102,42 @@ pub fn open_reader(path: &Path) -> Result<Connection, String> {
 }
 
 pub fn create_schema(conn: &Connection) -> Result<(), String> {
+    let transaction = conn.unchecked_transaction().map_err(db_err)?;
     conn.execute_batch(SCHEMA).map_err(db_err)?;
+    // 只补齐旧库缺少的列，保留 Electron 的原版升级版本号和已有数据。
+    for (table, columns) in [("rooms", ROOM_COLUMNS), ("chatGroups", GROUP_COLUMNS)] {
+        let existing = column_names(conn, table)?;
+        for &(name, ty) in &columns[1..] {
+            if !existing.contains(name) {
+                conn.execute(
+                    &format!("ALTER TABLE {table} ADD COLUMN \"{name}\" {ty}"),
+                    [],
+                )
+                .map_err(db_err)?;
+            }
+        }
+    }
+    let existing = column_names(conn, "messages")?;
+    for &name in &MESSAGE_COLUMNS[1..] {
+        if existing.contains(name) {
+            continue;
+        }
+        let ty = match name {
+            "time" | "deleted" | "system" | "reveal" | "flash" | "roomId" | "hide"
+            | "bubble_id" | "subid" | "markdown" => "INTEGER",
+            _ => "TEXT",
+        };
+        conn.execute(
+            &format!(r#"ALTER TABLE messages ADD COLUMN "{name}" {ty}"#),
+            [],
+        )
+        .map_err(db_err)?;
+    }
+    conn.execute_batch("
+CREATE INDEX IF NOT EXISTS rooms_unreadCount_priority_utime_index ON rooms (unreadCount, priority, utime);
+CREATE INDEX IF NOT EXISTS messages_roomId_time_index ON messages (roomId, time);
+CREATE INDEX IF NOT EXISTS messages_senderId_roomId_time_index ON messages (senderId, roomId, time);
+    ").map_err(db_err)?;
     // 旧版 CPUI 扩展表没有撤回说明列：原位补列，已有墓碑数据保持不变。
     if !column_names(conn, "cpuiRedactions")?.contains("recallInfo") {
         conn.execute("ALTER TABLE cpuiRedactions ADD COLUMN recallInfo TEXT", [])
@@ -116,7 +148,7 @@ pub fn create_schema(conn: &Connection) -> Result<(), String> {
         params![SCHEMA_VERSION],
     )
     .map_err(db_err)?;
-    Ok(())
+    transaction.commit().map_err(db_err)
 }
 
 pub fn table_exists(conn: &Connection, name: &str) -> Result<bool, String> {
@@ -130,12 +162,57 @@ pub fn table_exists(conn: &Connection, name: &str) -> Result<bool, String> {
     Ok(count > 0)
 }
 
+const ROOM_COLUMNS: &[(&str, &str)] = &[
+    ("roomId", "TEXT"),
+    ("roomName", "TEXT"),
+    ("index", "INTEGER"),
+    ("unreadCount", "INTEGER"),
+    ("priority", "INTEGER"),
+    ("notifyMode", "INTEGER"),
+    ("utime", "INTEGER"),
+    ("lastMessage", "TEXT"),
+    ("at", "TEXT"),
+    ("autoDownload", "INTEGER"),
+    ("downloadPath", "TEXT"),
+    ("users", "TEXT"),
+    ("atMessageId", "TEXT"),
+];
+const GROUP_COLUMNS: &[(&str, &str)] = &[
+    ("name", "TEXT"),
+    ("index", "INTEGER"),
+    ("rooms", "TEXT"),
+    ("includeAllPersonal", "INTEGER DEFAULT 0"),
+];
+
+fn select_columns(
+    conn: &Connection,
+    table: &str,
+    columns: &[(&str, &str)],
+) -> Result<String, String> {
+    let existing = column_names(conn, table)?;
+    Ok(columns
+        .iter()
+        .map(|&(name, _)| {
+            if existing.contains(name) {
+                format!(r#""{name}""#)
+            } else {
+                format!(r#"NULL AS "{name}""#)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(","))
+}
+
 /// 一份会话行，字段与 Electron `rooms` 表一一对应。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoomRow {
     pub room_id: String,
     pub name: String,
     pub index: i64,
+    pub users: Option<String>,
+    pub at_message_id: Option<String>,
+    /// 区分旧桥省略字段和明确传 null 的已读操作。
+    pub at_id_supplied: bool,
     pub unread: i64,
     pub priority: i64,
     pub notify_mode: Option<i64>,
@@ -147,7 +224,7 @@ pub struct RoomRow {
 }
 
 /// 一份聊天分组行。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GroupRow {
     pub name: String,
     pub index: i64,
@@ -157,17 +234,22 @@ pub struct GroupRow {
 
 const ROOM_UPSERT: &str = "
 INSERT INTO rooms (roomId, roomName, \"index\", unreadCount, priority, notifyMode, utime, users, lastMessage, at, atMessageId, autoDownload, downloadPath)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
 ON CONFLICT(roomId) DO UPDATE SET roomName = excluded.roomName, \"index\" = excluded.\"index\",
-  unreadCount = excluded.unreadCount, priority = excluded.priority, notifyMode = excluded.notifyMode,
-  utime = excluded.utime, users = excluded.users, lastMessage = excluded.lastMessage, at = excluded.at,
-  autoDownload = excluded.autoDownload, downloadPath = excluded.downloadPath
+  unreadCount = excluded.unreadCount, priority = excluded.priority, notifyMode = COALESCE(excluded.notifyMode,rooms.notifyMode),
+  utime = excluded.utime, users = COALESCE(excluded.users, rooms.users), lastMessage = excluded.lastMessage, at = excluded.at,
+  atMessageId = CASE WHEN ?14 THEN excluded.atMessageId ELSE rooms.atMessageId END,
+  autoDownload = COALESCE(excluded.autoDownload,rooms.autoDownload), downloadPath = COALESCE(excluded.downloadPath,rooms.downloadPath)
+WHERE (roomName, \"index\", unreadCount, priority, utime, lastMessage, at) IS NOT (?2,?3,?4,?5,?7,?9,?10)
+   OR (?6 IS NOT NULL AND notifyMode IS NOT ?6) OR (?8 IS NOT NULL AND users IS NOT ?8)
+   OR (?14 AND atMessageId IS NOT ?11) OR (?12 IS NOT NULL AND autoDownload IS NOT ?12)
+   OR (?13 IS NOT NULL AND downloadPath IS NOT ?13)
 ";
 
 pub fn upsert_room(conn: &Connection, row: &RoomRow) -> Result<(), String> {
-    conn.execute(
-        ROOM_UPSERT,
-        params![
+    conn.prepare_cached(ROOM_UPSERT)
+        .map_err(db_err)?
+        .execute(params![
             row.room_id,
             row.name,
             row.index,
@@ -175,14 +257,15 @@ pub fn upsert_room(conn: &Connection, row: &RoomRow) -> Result<(), String> {
             row.priority,
             row.notify_mode,
             row.utime,
-            "[]",
+            row.users,
             row.last_message,
             row.at,
+            row.at_message_id,
             row.auto_download.map(i64::from),
             row.download_path,
-        ],
-    )
-    .map_err(db_err)?;
+            row.at_id_supplied,
+        ])
+        .map_err(db_err)?;
     Ok(())
 }
 
@@ -190,43 +273,49 @@ const GROUP_UPSERT: &str = "
 INSERT INTO chatGroups (name, \"index\", rooms, includeAllPersonal) VALUES (?1, ?2, ?3, ?4)
 ON CONFLICT(name) DO UPDATE SET \"index\" = excluded.\"index\", rooms = excluded.rooms,
   includeAllPersonal = excluded.includeAllPersonal
+WHERE (\"index\",rooms,includeAllPersonal) IS NOT (?2,?3,?4)
 ";
 
 pub fn upsert_group(conn: &Connection, row: &GroupRow) -> Result<(), String> {
-    conn.execute(
-        GROUP_UPSERT,
-        params![
+    conn.prepare_cached(GROUP_UPSERT)
+        .map_err(db_err)?
+        .execute(params![
             row.name,
             row.index,
             row.rooms,
             i64::from(row.include_all_personal)
-        ],
-    )
-    .map_err(db_err)?;
+        ])
+        .map_err(db_err)?;
     Ok(())
 }
 
-pub fn clear_groups(conn: &Connection) -> Result<(), String> {
-    conn.execute("DELETE FROM chatGroups", []).map_err(db_err)?;
-    Ok(())
-}
-
-/// 整份房间与分组快照在一个事务里落地，半途失败不会留下局部状态。
-pub fn write_snapshot(
+/// 原版房间快照为合并（不能因从会话列表移除就丢掉离线历史）；分组只在有效权威快照到达时校准。
+pub fn write_changes(
     conn: &Connection,
     rooms: &[RoomRow],
-    groups: &[GroupRow],
-    drop_groups: bool,
+    groups: Option<&[GroupRow]>,
 ) -> Result<(), String> {
     conn.execute_batch("BEGIN IMMEDIATE").map_err(db_err)?;
-    let outcome = (|| -> Result<(), String> {
+    let outcome = (|| {
         for room in rooms {
             upsert_room(conn, room)?;
         }
-        if drop_groups {
-            clear_groups(conn)?;
+        if let Some(groups) = groups {
+            let mut old = conn
+                .prepare("SELECT name FROM chatGroups")
+                .map_err(db_err)?;
+            let mut removed = old
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(db_err)?
+                .collect::<Result<HashSet<_>, _>>()
+                .map_err(db_err)?;
             for group in groups {
+                removed.remove(&group.name);
                 upsert_group(conn, group)?;
+            }
+            for name in removed {
+                conn.execute("DELETE FROM chatGroups WHERE name = ?1", [name])
+                    .map_err(db_err)?;
             }
         }
         Ok(())
@@ -252,10 +341,11 @@ pub fn finish_transaction(conn: &Connection, outcome: Result<(), String>) -> Res
 }
 
 pub fn load_rooms(conn: &Connection) -> Result<Vec<RoomRow>, String> {
+    let fields = select_columns(conn, "rooms", ROOM_COLUMNS)?;
     let mut stmt = conn
-        .prepare(
-            "SELECT roomId, roomName, \"index\", unreadCount, priority, notifyMode, utime, lastMessage, at, autoDownload, downloadPath FROM rooms ORDER BY COALESCE(utime, 0) DESC, roomId ASC",
-        )
+        .prepare(&format!(
+            "SELECT * FROM (SELECT {fields} FROM rooms) ORDER BY COALESCE(utime,0) DESC, roomId ASC"
+        ))
         .map_err(db_err)?;
     let rows = stmt
         .query_map([], |row| {
@@ -271,6 +361,9 @@ pub fn load_rooms(conn: &Connection) -> Result<Vec<RoomRow>, String> {
                 at: row.get::<_, Option<String>>(8)?,
                 auto_download: row.get::<_, Option<i64>>(9)?.map(|v| v != 0),
                 download_path: row.get::<_, Option<String>>(10)?,
+                users: row.get(11)?,
+                at_message_id: row.get(12)?,
+                at_id_supplied: true,
             })
         })
         .map_err(db_err)?;
@@ -278,10 +371,14 @@ pub fn load_rooms(conn: &Connection) -> Result<Vec<RoomRow>, String> {
 }
 
 pub fn load_groups(conn: &Connection) -> Result<Vec<GroupRow>, String> {
+    if !table_exists(conn, "chatGroups")? {
+        return Ok(Vec::new());
+    }
+    let fields = select_columns(conn, "chatGroups", GROUP_COLUMNS)?;
     let mut stmt = conn
-        .prepare(
-            "SELECT name, \"index\", rooms, includeAllPersonal FROM chatGroups ORDER BY COALESCE(\"index\", 0) ASC",
-        )
+        .prepare(&format!(
+            r#"SELECT * FROM (SELECT {fields} FROM chatGroups) ORDER BY COALESCE("index",0) ASC"#
+        ))
         .map_err(db_err)?;
     let rows = stmt
         .query_map([], |row| {

@@ -104,6 +104,7 @@ pub fn apply_redaction(
         if snapshot_room.is_none_or(|remote| remote == room.remote_id)
             && (room.snapshot.is_some() || (scope.is_some() && room.messages.is_empty()))
         {
+            room.mirror.drop_summary();
             room.snapshot = None;
             room.snapshot_floor_ms = room.snapshot_floor_ms.max(room.activity_ms);
             room.subtitle = if room.group { "群聊" } else { "好友" }.into();
@@ -140,6 +141,7 @@ pub fn apply_reveal(
                 });
                 messages::revised(room, index);
             }
+            room.mirror.changed();
         }
     }
     EventEffect::Continue
@@ -226,6 +228,9 @@ pub fn apply_sync_read(session: &Session, data: &Value, rooms: &mut [Room]) -> E
     {
         room.read_through_ms = room.read_through_ms.max(room.activity_ms);
         room.unread = usize::from(room.manual_unread);
+        room.at_me = false;
+        room.at_all = false;
+        room.mirror.read();
     }
     EventEffect::Continue
 }

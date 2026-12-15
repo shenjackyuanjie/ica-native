@@ -57,7 +57,6 @@ impl cpui::App for App {
             chat::composer::drafts::flush(chat);
         }
         chat.forward.retain(app.windows());
-        chat.gallery.update(app);
         chat.resources.update(app);
         chat.transfers.update(app);
         chat.voice.update(app);
@@ -115,6 +114,7 @@ impl cpui::App for App {
                 &mut chat.status,
                 &mut chat.groups,
             )
+            && !chat.viewer.gallery
         {
             chat.viewer.sync(app, &chat.rooms);
         }
@@ -122,6 +122,7 @@ impl cpui::App for App {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        crate::media::gallery::update(chat, app);
         // 独立关系网窗口被系统关闭时停止加载调度；打开时按账号同步数据并刷新图。
         crate::features::relation::sync_window(
             chat,
