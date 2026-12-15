@@ -449,6 +449,12 @@ fn handle_remove_broadcast(chat: &mut Chat, uin: i64, event: &BridgeEvent, data:
         return;
     }
     let room_id = data["roomId"].as_i64().filter(|room| *room != 0);
+    if let Some(bridge) = chat.bridge.as_mut() {
+        bridge.remember_removed(account, room_id, &ids);
+    }
+    for id in &ids {
+        chat.gallery.discard(account, room_id, id);
+    }
     for room in chat.rooms.iter_mut().filter(|room| room.account == account) {
         if room_id.is_some_and(|remote| remote != room.remote_id) {
             continue;
@@ -552,6 +558,12 @@ fn handle_remove_response(chat: &mut Chat, uin: i64, event: &BridgeEvent, data: 
     chat.rooms[idx].lookup.invalidate();
     crate::bridge::messages::sync_subtitle(&mut chat.rooms[idx]);
     // 本地历史镜像只移除 ACK.removedIds 确认的 ID；跨端广播 removeMessages 由独立事件处理。
+    if let Some(bridge) = chat.bridge.as_mut() {
+        bridge.remember_removed(account, Some(pending.remote_room), &confirmed);
+    }
+    for id in &confirmed {
+        chat.gallery.discard(account, Some(pending.remote_room), id);
+    }
     crate::app::storage::on_removed(chat, uin, &confirmed);
     crate::chat::lookup::on_removed(chat, account, Some(pending.remote_room), &confirmed);
     chat.status = format!("已删除 {removed} 条消息");
@@ -611,6 +623,7 @@ fn fallback_mark_unread(chat: &mut Chat, index: usize, request: &MarkUnreadReque
     let Some(room) = chat.rooms.get_mut(index) else {
         return;
     };
+    room.mirror.changed();
     room.manual_unread = true;
     room.unread = request.fallback_count;
     chat.status = format!("已从此条标为未读（{} 条）", request.fallback_count);
@@ -632,6 +645,7 @@ fn handle_mark_unread_response(chat: &mut Chat, uin: i64, event: &BridgeEvent, d
     }
     match ack_unread_count(data) {
         Some(count) if count > 0 => {
+            chat.rooms[index].mirror.changed();
             chat.rooms[index].manual_unread = true;
             chat.rooms[index].unread = count;
             chat.status = format!("已从此条标为未读（{count} 条）");

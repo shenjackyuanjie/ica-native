@@ -29,6 +29,8 @@ struct Redaction {
 
 #[derive(Default)]
 pub struct Redactions {
+    // 彻底删除不同于可恢复的隐藏：旧页、定位和图库都不得再展示。
+    removed: HashMap<Option<i64>, HashSet<String>>,
     // 老协议单发消息 ID；携带房间号的载荷必须严格限定在原房间。
     account: HashMap<String, Redaction>,
     rooms: HashMap<i64, HashMap<String, Redaction>>,
@@ -71,7 +73,23 @@ impl Redactions {
             .or_else(|| self.rooms.get(&room)?.get(id))
     }
 
+    pub fn remove(&mut self, room: Option<i64>, ids: &[String]) {
+        self.removed
+            .entry(room)
+            .or_default()
+            .extend(ids.iter().cloned());
+    }
+
+    pub fn removed(&self, room: i64, id: &str) -> bool {
+        [None, Some(room)]
+            .iter()
+            .any(|scope| self.removed.get(scope).is_some_and(|ids| ids.contains(id)))
+    }
+
     pub fn reason(&self, room: i64, id: &str) -> Option<&'static str> {
+        if self.removed(room, id) {
+            return Some("消息已删除");
+        }
         self.entry(room, id).map(|redaction| redaction.reason)
     }
 
@@ -160,6 +178,7 @@ fn preview_text(text: &str) -> String {
 }
 
 fn update_subtitle(room: &mut Room) {
+    room.mirror.changed();
     if let Some(last) = room.messages.last() {
         room.subtitle = message_preview(last);
     } else {
@@ -293,6 +312,9 @@ fn prune_snapshot(room: &mut Room) {
     });
     if reached {
         room.snapshot = None;
+    }
+    if room.snapshot.is_none() && !room.messages.is_empty() {
+        room.mirror.drop_summary();
     }
 }
 
@@ -811,7 +833,7 @@ pub fn merge(
     let mut ids: HashSet<_> = room.messages.iter().map(|m| m.remote_id.clone()).collect();
     let mut page = Vec::with_capacity(messages.len());
     for msg in messages {
-        if !ids.insert(msg.msg_id.clone()) {
+        if blocked.removed(remote, &msg.msg_id) || !ids.insert(msg.msg_id.clone()) {
             continue;
         }
         *next += 1;
@@ -851,7 +873,10 @@ pub fn merge_around(
     let mut known = existing_ids;
     let mut page = Vec::with_capacity(messages.len());
     for message in messages {
-        if message.msg_id.is_empty() || !known.insert(message.msg_id.clone()) {
+        if message.msg_id.is_empty()
+            || blocked.removed(remote, &message.msg_id)
+            || !known.insert(message.msg_id.clone())
+        {
             continue;
         }
         *next += 1;
@@ -893,6 +918,7 @@ pub fn revised(room: &mut Room, index: usize) {
         room.reply = (!message.system).then(|| message.as_reference());
     }
     if index + 1 == room.messages.len() {
+        room.mirror.changed();
         room.subtitle = message_preview(message);
     }
     let remote = message.remote_id.clone();

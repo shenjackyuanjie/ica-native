@@ -40,10 +40,13 @@ pub fn actions(ui: &mut Ui<'_>, chat: &mut Chat, online: bool, intents: &mut Int
                 .button("拉取更多图片")
                 .outline()
                 .small()
-                .disabled(chat.gallery.remote_loading)
+                .disabled(chat.gallery.remote_loading || !chat.gallery.remote_has_more)
                 .clicked()
         {
             intents.fetch_more = true;
+        }
+        if online && ui.button("刷新相册").outline().small().clicked() {
+            intents.refresh = true;
         }
         if ui.button("关闭").ghost().small().clicked() {
             intents.close = true;

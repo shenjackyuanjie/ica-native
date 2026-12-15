@@ -104,7 +104,9 @@ struct Session {
     user: Option<i64>,
     http_url: Option<String>,
     version: Option<String>,
+    changes: crate::app::storage::Changes,
     protocol: Option<String>,
+    capabilities: crate::ica::event::Capabilities,
     generation: u64,
     // 仅真实连接持有，确认身份后消费一次；内存测试永不接触用户目录。
     group_endpoint: Option<[u8; 32]>,
@@ -236,7 +238,9 @@ impl Bridge {
                 user: None,
                 http_url: None,
                 version: None,
+                changes: Default::default(),
                 protocol: None,
+                capabilities: Default::default(),
                 generation: 0,
                 group_endpoint,
                 redactions: Default::default(),
@@ -318,6 +322,24 @@ impl Bridge {
         self.sessions
             .get(&account)
             .map_or("未连接", |s| s.connection)
+    }
+
+    pub fn for_each_change(
+        &mut self,
+        mut f: impl FnMut(usize, i64, &mut crate::app::storage::Changes),
+    ) {
+        for (&account, session) in &mut self.sessions {
+            if session.ready
+                && session.identity_confirmed
+                && let Some(uin) = session.user
+            {
+                f(account, uin, &mut session.changes);
+            }
+        }
+    }
+
+    pub fn capabilities(&self, account: usize) -> crate::ica::event::Capabilities {
+        self.session(account).map_or_default(|s| s.capabilities)
     }
 
     pub fn account_uid(&self, account: usize) -> Option<i64> {
@@ -553,6 +575,23 @@ impl Bridge {
             .get(&self.runtime, self.wake.clone(), account, remote, group)
     }
 
+    pub fn owns_room(&self, account: usize, local: i64, remote: i64) -> bool {
+        self.session(account)
+            .and_then(|s| s.rooms.get(&remote))
+            .is_some_and(|room| room.local_id == local)
+    }
+
+    pub fn remember_removed(&mut self, account: usize, room: Option<i64>, ids: &[String]) {
+        if let Some(session) = self.sessions.get_mut(&account) {
+            session.redactions.remove(room, ids);
+        }
+    }
+
+    pub fn redacted(&self, account: usize, room: i64, id: &str) -> bool {
+        self.session(account)
+            .is_none_or(|s| s.redactions.reason(room, id).is_some())
+    }
+
     pub fn load_forward_picture(
         &mut self,
         loader: &mut Loader,
@@ -560,17 +599,33 @@ impl Bridge {
         message_id: u64,
         index: usize,
     ) -> Outcome {
-        let (handle, _, _) = target(&mut self.sessions, room)?;
-        loader.request(
-            &self.runtime,
-            handle.clone(),
-            self.wake.clone(),
+        self.load_detached_picture(
+            loader,
             room,
             Request {
                 message: message_id,
                 index,
                 quality: Quality::Original,
             },
+        )
+    }
+
+    pub fn load_detached_picture(
+        &mut self,
+        loader: &mut Loader,
+        room: &mut Room,
+        request: Request,
+    ) -> Outcome {
+        let (handle, remote, _) = target(&mut self.sessions, room)?;
+        if room.remote_id != remote {
+            return Err("会话已失效");
+        }
+        loader.request(
+            &self.runtime,
+            handle.clone(),
+            self.wake.clone(),
+            room,
+            request,
         )
     }
 

@@ -240,6 +240,7 @@ pub fn mark_unread(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u
         .saturating_sub(position)
         .max(1);
     if !chat.is_live() || msg.remote_id.is_empty() {
+        chat.rooms[index].mirror.changed();
         chat.rooms[index].manual_unread = true;
         chat.rooms[index].unread = fallback_count;
         ui.toast(format!("已从此条标为未读（{fallback_count} 条）"));
@@ -262,6 +263,7 @@ pub fn mark_unread(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u
         request_id,
     });
     if sent.is_err() {
+        chat.rooms[index].mirror.changed();
         chat.rooms[index].manual_unread = true;
         chat.rooms[index].unread = fallback_count;
         ui.toast(format!("已从此条标为未读（{fallback_count} 条）"));

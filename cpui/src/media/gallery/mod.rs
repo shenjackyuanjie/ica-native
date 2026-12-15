@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ica::{BridgeEvent, IcaCommand, types::message::Message as WireMessage};
-use crate::model::{Chat, Picture, Room};
+use crate::model::{Chat, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture, Room};
 
 pub use crate::media::gallery::view::show;
 
@@ -52,7 +52,7 @@ impl Kind {
 
 #[derive(Clone)]
 pub struct Entry {
-    pub local_msg_id: Option<u64>,
+    pub message: u64,
     pub remote_msg_id: String,
     pub slot: Option<usize>,
     pub kind: Kind,
@@ -91,8 +91,14 @@ pub struct Gallery {
     pub remote_loading: bool,
     pub remote_has_more: bool,
     pub remote_offset: usize,
-    pub remote_entries: Vec<Entry>,
-    pub seen_remote: HashSet<String>,
+    pub remote: Room,
+    pub loader: crate::media::Loader,
+    cursor: Option<Value>,
+    serial: u64,
+    inline_bytes: usize,
+    changed: bool,
+    confirm: Option<(bool, u64, usize, String)>,
+    seen_remote: HashSet<String>,
     pub notice: Option<String>,
     pub pending_batch_save: Option<(usize, i64)>,
     /// 图库远端请求的关联号序列。
@@ -110,18 +116,60 @@ pub struct RemoteRequest {
 }
 
 impl Gallery {
-    pub fn update(&mut self, _app: &mut AppControl<'_>) {}
+    fn clear_remote(&mut self) {
+        self.loader = Default::default();
+        self.remote.messages.clear();
+        self.remote_offset = 0;
+        self.cursor = None;
+        self.inline_bytes = 0;
+        self.seen_remote.clear();
+        self.notice = None;
+        self.pending = None;
+        self.pending_batch_save = None;
+        self.confirm = None;
+        self.remote_loading = false;
+        self.remote_has_more = true;
+        self.changed = true;
+    }
 
     pub fn reset(&mut self, account: usize, _removed: bool) {
         if self.owner.is_some_and(|(acc, _, _)| acc == account) {
-            self.remote_loading = false;
-            self.remote_entries.clear();
-            self.seen_remote.clear();
-            self.remote_offset = 0;
-            self.remote_has_more = false;
-            self.notice = None;
-            self.pending = None;
+            self.clear_remote();
+            self.owner = None;
+            self.open = false;
+            self.opening = false;
         }
+    }
+
+    pub fn discard(&mut self, account: usize, room: Option<i64>, id: &str) {
+        if self
+            .owner
+            .is_some_and(|(a, _, r)| a == account && room.is_none_or(|target| target == r))
+        {
+            self.seen_remote.insert(id.to_owned());
+            self.remote.messages.retain(|m| m.remote_id != id);
+            self.changed = true;
+        }
+    }
+}
+
+/// 图库有独立的消息命名空间和限额，不把远端历史混进聊天、未读数或检索结果。
+pub fn update(chat: &mut Chat, app: &mut AppControl<'_>) {
+    let gallery = &mut chat.gallery;
+    if let Some((account, local, remote)) = gallery.owner
+        && chat
+            .bridge
+            .as_ref()
+            .is_some_and(|bridge| !bridge.owns_room(account, local, remote))
+    {
+        gallery.reset(account, true);
+    }
+    let changed = gallery
+        .loader
+        .poll(std::slice::from_mut(&mut gallery.remote))
+        | std::mem::take(&mut gallery.changed);
+    if changed && chat.viewer.gallery {
+        chat.viewer.sync(app, std::slice::from_ref(&gallery.remote));
     }
 }
 
@@ -133,13 +181,13 @@ pub fn open(chat: &mut Chat, index: usize) {
     if chat.gallery.owner != Some(key) {
         chat.gallery.owner = Some(key);
         chat.gallery.month = None;
-        chat.gallery.remote_loading = false;
-        chat.gallery.remote_has_more = chat.bridge.is_some();
-        chat.gallery.remote_offset = 0;
-        chat.gallery.remote_entries.clear();
-        chat.gallery.seen_remote.clear();
-        chat.gallery.notice = None;
-        chat.gallery.pending = None;
+        chat.gallery.clear_remote();
+        chat.gallery.remote = Room {
+            account: room.account,
+            id: room.id,
+            remote_id: room.remote_id,
+            ..Default::default()
+        };
     }
     chat.gallery.open = true;
     chat.gallery.opening = true;
@@ -194,14 +242,20 @@ fn is_audio(file_type: &str, name: &str) -> bool {
         .any(|ext| lower.ends_with(ext))
 }
 
-pub fn collect_entries(room: &Room, remote_entries: &[Entry]) -> Vec<Entry> {
+pub fn collect_entries(room: &Room, remote_entries: &[Message]) -> Vec<Entry> {
     let mut entries = Vec::new();
     let mut seen_remote_ids = HashSet::new();
 
-    for msg in room.messages.iter().rev() {
+    for (msg, loaded) in room
+        .messages
+        .iter()
+        .rev()
+        .map(|m| (m, true))
+        .chain(remote_entries.iter().map(|m| (m, false)))
+    {
         // 本地撤回或隐藏的记录同样覆盖远端旧副本。
-        if !msg.remote_id.is_empty() {
-            seen_remote_ids.insert(msg.remote_id.clone());
+        if !msg.remote_id.is_empty() && !seen_remote_ids.insert(&msg.remote_id) {
+            continue;
         }
         if msg.system || msg.hidden {
             continue;
@@ -216,7 +270,7 @@ pub fn collect_entries(room: &Room, remote_entries: &[Entry]) -> Vec<Entry> {
                 Kind::Image
             };
             entries.push(Entry {
-                local_msg_id: Some(msg.id),
+                message: msg.id,
                 remote_msg_id: msg.remote_id.clone(),
                 slot: Some(slot),
                 kind,
@@ -226,7 +280,7 @@ pub fn collect_entries(room: &Room, remote_entries: &[Entry]) -> Vec<Entry> {
                 author: msg.author.clone(),
                 name: format!("图片 #{}", slot + 1),
                 picture: Some(pic.clone()),
-                from_loaded: true,
+                from_loaded: loaded,
             });
         }
 
@@ -242,7 +296,7 @@ pub fn collect_entries(room: &Room, remote_entries: &[Entry]) -> Vec<Entry> {
                     Kind::File
                 };
                 entries.push(Entry {
-                    local_msg_id: Some(msg.id),
+                    message: msg.id,
                     remote_msg_id: msg.remote_id.clone(),
                     slot: None,
                     kind,
@@ -252,7 +306,7 @@ pub fn collect_entries(room: &Room, remote_entries: &[Entry]) -> Vec<Entry> {
                     author: msg.author.clone(),
                     name,
                     picture: None,
-                    from_loaded: true,
+                    from_loaded: loaded,
                 });
             }
         } else if let Some(file) = &msg.file
@@ -264,7 +318,7 @@ pub fn collect_entries(room: &Room, remote_entries: &[Entry]) -> Vec<Entry> {
                 Kind::File
             };
             entries.push(Entry {
-                local_msg_id: Some(msg.id),
+                message: msg.id,
                 remote_msg_id: msg.remote_id.clone(),
                 slot: None,
                 kind,
@@ -274,14 +328,8 @@ pub fn collect_entries(room: &Room, remote_entries: &[Entry]) -> Vec<Entry> {
                 author: msg.author.clone(),
                 name: file.clone(),
                 picture: None,
-                from_loaded: true,
+                from_loaded: loaded,
             });
-        }
-    }
-
-    for extra in remote_entries {
-        if extra.remote_msg_id.is_empty() || !seen_remote_ids.contains(&extra.remote_msg_id) {
-            entries.push(extra.clone());
         }
     }
 
@@ -293,13 +341,21 @@ pub fn request_more(chat: &mut Chat, index: usize) {
     let Some(room) = chat.rooms.get(index) else {
         return;
     };
-    if chat.bridge.is_none() || chat.gallery.remote_loading {
+    if chat.bridge.is_none()
+        || chat.gallery.remote_loading
+        || !chat.gallery.remote_has_more
+        || chat.gallery.owner != Some((room.account, room.id, room.remote_id))
+    {
         return;
     }
     let remote_id = room.remote_id;
     let local_room_id = room.id;
     let account = room.account;
-    let offset = chat.gallery.remote_offset;
+    let page = chat
+        .gallery
+        .cursor
+        .clone()
+        .unwrap_or_else(|| json!(chat.gallery.remote_offset));
     let generation = chat
         .bridge
         .as_ref()
@@ -312,7 +368,7 @@ pub fn request_more(chat: &mut Chat, index: usize) {
     let ok = chat
         .dispatch(index, |room_id| IcaCommand::SocketApiCallTracked {
             event: "fetchImageMessages".into(),
-            args: vec![json!(room_id), json!(offset), Value::Null],
+            args: vec![json!(room_id), page, Value::Null],
             expect_ack: true,
             request_id,
         })
@@ -350,11 +406,8 @@ fn pending_matches(chat: &Chat, data: &Value, account: usize) -> bool {
     if generation != pending.generation {
         return false;
     }
-    match data["requestId"].as_u64() {
-        Some(request_id) => request_id == pending.request_id,
-        // 旧桥回包不带 requestId 时，至少保证仍是同一账号、同一房间与同一连接代际。
-        None => true,
-    }
+    // Tracked 在客户端为新旧桥统一补请求号。
+    data["requestId"].as_u64() == Some(pending.request_id)
 }
 
 pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
@@ -366,7 +419,7 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
         .parse::<usize>()
         .ok()
         .or_else(|| (chat.account_uid(owner_acc) == Some(uin)).then_some(owner_acc));
-    if account != Some(owner_acc) {
+    if account != Some(owner_acc) || chat.account_uid(owner_acc) != Some(uin) {
         return;
     }
     let name = event.name();
@@ -387,70 +440,15 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                 }
             });
             let Some(items) = raw_list else {
-                chat.gallery.remote_has_more = false;
+                chat.gallery.notice = Some("相册回包无效，请重试".into());
                 return;
             };
-            let mut added = 0usize;
-            let mut raw_count = 0usize;
-            for item in items {
-                let Ok(wire) = WireMessage::deserialize(item) else {
-                    continue;
-                };
-                raw_count += 1;
-                if wire.deleted
-                    || wire.flash
-                    || (wire.hide && !wire.reveal)
-                    || wire.msg_id.is_empty()
-                    || !chat.gallery.seen_remote.insert(wire.msg_id.clone())
-                {
-                    continue;
-                }
-                let ts_ms = wire.time.timestamp_millis();
-                let month = month_key(ts_ms);
-                let t = time_text(ts_ms, &wire.time_text);
-                let mut remaining = crate::model::MAX_TOTAL_BYTES;
-                let mut stickers = crate::media::visual::stickers(item);
-                for (slot, file) in wire.files.iter().enumerate() {
-                    let kind = file.file_type.to_ascii_lowercase();
-                    if kind == "image" || kind.starts_with("image/") {
-                        let mut pic = crate::bridge::picture(&file.url, &mut remaining);
-                        pic.sticker = stickers.next().unwrap_or(pic.sticker);
-                        pic.gif = kind == "image/gif"
-                            || file
-                                .name
-                                .as_deref()
-                                .is_some_and(|n| n.to_ascii_lowercase().ends_with(".gif"));
-                        let e_kind = if is_gif(&pic) {
-                            Kind::Animated
-                        } else {
-                            Kind::Image
-                        };
-                        chat.gallery.remote_entries.push(Entry {
-                            local_msg_id: None,
-                            remote_msg_id: wire.msg_id.clone(),
-                            slot: Some(slot),
-                            kind: e_kind,
-                            month: month.clone(),
-                            time_label: t.clone(),
-                            timestamp_ms: ts_ms,
-                            author: wire.sender_name.clone(),
-                            name: file
-                                .name
-                                .clone()
-                                .unwrap_or_else(|| format!("图片 #{}", slot + 1)),
-                            picture: Some(pic),
-                            from_loaded: false,
-                        });
-                        added += 1;
-                    }
-                }
+            apply_page(chat, owner_acc, owner_remote, items);
+        }
+        "deleteMessage" | "hideMessage" => {
+            if let Some(id) = data.as_str().or_else(|| data["messageId"].as_str()) {
+                chat.gallery.discard(owner_acc, data["roomId"].as_i64(), id);
             }
-            chat.gallery.remote_offset += raw_count;
-            chat.gallery.remote_has_more = raw_count >= 20;
-            if added == 0 && raw_count == 0 {
-                chat.gallery.notice = Some("没有更多远端图片记录".into());
-            }
-            let _ = owner_remote;
         }
         "commandFailed"
             if data["kind"].as_str() == Some("socketApiCall")
@@ -465,6 +463,88 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
         }
         _ => {}
     }
+}
+
+/// 游标取返回顺序中最后成功解析的消息；旧桥只接受数字，必须计入原始 ACK 中的坏行。
+fn apply_page(chat: &mut Chat, account: usize, room: i64, items: &[Value]) {
+    let Some(bridge) = chat.bridge.as_ref() else {
+        return;
+    };
+    let gallery = &mut chat.gallery;
+    if items.is_empty() {
+        gallery.remote_has_more = false;
+        gallery.notice = Some("没有更多远端图片记录".into());
+        return;
+    }
+    let mut parsed = 0;
+    let mut last = None;
+    for item in items {
+        if item
+            .get("roomId")
+            .is_some_and(|id| id.as_i64().or_else(|| id.as_str()?.parse().ok()) != Some(room))
+        {
+            continue;
+        }
+        let Ok(wire) = WireMessage::deserialize(item) else {
+            continue;
+        };
+        if wire.msg_id.is_empty() {
+            continue;
+        }
+        parsed += 1;
+        last = Some(item);
+        if wire.deleted
+            || wire.flash
+            || (wire.hide && !wire.reveal)
+            || wire.system
+            || bridge.redacted(account, room, &wire.msg_id)
+            || !gallery.seen_remote.insert(wire.msg_id.clone())
+        {
+            continue;
+        }
+        let mut remaining = MAX_TOTAL_BYTES.saturating_sub(gallery.inline_bytes);
+        let mut images = Vec::new();
+        let mut stickers = crate::media::visual::stickers(item);
+        for file in &wire.files {
+            let kind = file.file_type.to_ascii_lowercase();
+            if kind != "image" && !kind.starts_with("image/") {
+                continue;
+            }
+            let mut pic = crate::bridge::picture(&file.url, &mut remaining);
+            pic.sticker = stickers.next().unwrap_or(pic.sticker);
+            pic.gif = kind == "image/gif"
+                || file
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| n.to_ascii_lowercase().ends_with(".gif"));
+            images.push(pic);
+            if images.len() == MAX_IMAGES {
+                break;
+            }
+        }
+        if images.is_empty() {
+            continue;
+        }
+        gallery.inline_bytes = MAX_TOTAL_BYTES - remaining;
+        gallery.serial += 1;
+        gallery.remote.messages.push(Message {
+            id: gallery.serial,
+            remote_id: wire.msg_id,
+            timestamp_ms: wire.time.timestamp_millis(),
+            time: wire.time_text,
+            author: wire.sender_name,
+            images,
+            ..Default::default()
+        });
+    }
+    let tail = last.filter(|item| item["time"].as_i64().is_some_and(|t| t != 0));
+    let use_cursor = bridge.capabilities(account).history_cursor && tail.is_some();
+    gallery.remote_offset =
+        gallery
+            .remote_offset
+            .saturating_add(if use_cursor { parsed } else { items.len() });
+    gallery.cursor = tail.filter(|_| use_cursor).map(|item|json!({"id":item["_id"],"time":item["time"],"roomId":room,"offset":gallery.remote_offset}));
+    gallery.remote_has_more = true;
 }
 
 pub fn save_gallery_images(folder: &Path, entries: &[Entry]) -> Result<usize, &'static str> {

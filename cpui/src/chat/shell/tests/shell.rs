@@ -580,6 +580,11 @@ fn failed_settings_without_a_room_id_do_not_stay_optimistic() {
     let (bridge, mut commands) = crate::bridge::Bridge::simulated(1);
     bridge.inject(crate::ica::BridgeEvent::from_protocol(
         "1",
+        "authSucceed",
+        serde_json::json!([{"notifyMode":true,"syncNotificationSettings":true}]),
+    ));
+    bridge.inject(crate::ica::BridgeEvent::from_protocol(
+        "1",
         "onlineData",
         serde_json::json!([{ "uin": 1001, "online": true }]),
     ));
@@ -630,7 +635,7 @@ fn failed_settings_without_a_room_id_do_not_stay_optimistic() {
     assert!(h.app.chat.rooms[index].manual_unread);
     assert!(matches!(
         commands[0].try_recv(),
-        Ok(IcaCommand::SocketApiCall { event, .. }) if event == "updateRoom"
+        Ok(IcaCommand::SocketApiCallTracked { event, .. }) if event == "updateRoom"
     ));
     h.app
         .chat
@@ -642,7 +647,7 @@ fn failed_settings_without_a_room_id_do_not_stay_optimistic() {
             "commandFailed",
             serde_json::json!({
                 "kind": "socketApiCall",
-                "event": "updateRoom",
+                "event": "updateRoom", "requestId": h.app.chat.shell.navigation.pending[0].request.request_id,
                 "message": "连接超时"
             }),
         ));
@@ -654,7 +659,7 @@ fn failed_settings_without_a_room_id_do_not_stay_optimistic() {
     assert!(h.app.chat.status.contains("未读状态未能同步"));
     assert!(!h.app.chat.status.contains("连接超时"), "不回显服务端原文");
 
-    // 通知设置失败：本地本来没有乐观写入，失败后仍保留原设置并提示。
+    // 通知设置失败：本地没有乐观写入，失败后应保留另一端刚推来的设置。
     h.app.chat.status.clear();
     h.click(Role::Button, "会话选项");
     h.click(Role::MenuItem, "消息通知");
@@ -662,13 +667,20 @@ fn failed_settings_without_a_room_id_do_not_stay_optimistic() {
     h.advance(std::time::Duration::from_millis(300));
     assert!(matches!(
         commands[0].try_recv(),
-        Ok(IcaCommand::SocketApiCall { event, .. }) if event == "setRoomNotifyMode"
+        Ok(IcaCommand::SocketApiCallTracked { event, .. }) if event == "setRoomNotifyMode"
     ));
-    let before = (
-        h.app.chat.rooms[index].notify_mode,
-        h.app.chat.rooms[index].priority,
-        h.app.chat.rooms[index].muted,
-    );
+    let mut other = bridge_room(-7, "示例群", 100, Some(2));
+    other["priority"] = serde_json::json!(1);
+    h.app
+        .chat
+        .bridge
+        .as_ref()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
+            "1",
+            "updateRoom",
+            serde_json::json!([other, false]),
+        ));
     h.app
         .chat
         .bridge
@@ -679,7 +691,7 @@ fn failed_settings_without_a_room_id_do_not_stay_optimistic() {
             "commandFailed",
             serde_json::json!({
                 "kind": "socketApiCall",
-                "event": "setRoomNotifyMode",
+                "event": "setRoomNotifyMode", "requestId": h.app.chat.shell.navigation.pending[0].request.request_id,
                 "message": "连接超时"
             }),
         ));
@@ -691,7 +703,7 @@ fn failed_settings_without_a_room_id_do_not_stay_optimistic() {
         h.app.chat.rooms[index].priority,
         h.app.chat.rooms[index].muted,
     );
-    assert_eq!(after, before);
+    assert_eq!(after, (2, 1, true));
     assert!(h.app.chat.status.contains("通知设置未能提交"));
 }
 
@@ -717,6 +729,11 @@ fn connected_chat(
 ) -> Chat {
     let expected: usize = accounts.iter().map(|(_, rooms)| rooms.len()).sum();
     for (account, _) in accounts {
+        bridge.inject(crate::ica::BridgeEvent::from_protocol(
+            account.to_string(),
+            "authSucceed",
+            serde_json::json!([{"notifyMode":true,"syncNotificationSettings":true}]),
+        ));
         bridge.inject(crate::ica::BridgeEvent::from_protocol(
             account.to_string(),
             "onlineData",
@@ -927,7 +944,7 @@ fn connected_batch_cleanup_persists_removal_and_rolls_back_failed_or_stale_targe
 }
 
 #[test]
-fn notification_sync_matches_receipts_by_account_and_rolls_back_on_failure() {
+fn notification_sync_matches_request_and_preserves_authoritative_updates() {
     let (bridge, mut commands) = crate::bridge::Bridge::simulated(2);
     let now = chrono::Utc::now().timestamp_millis();
     let chat = connected_chat(
@@ -972,7 +989,7 @@ fn notification_sync_matches_receipts_by_account_and_rolls_back_on_failure() {
     assert!(
         matches!(
             sync_request,
-            Some(IcaCommand::SocketApiCall { event, expect_ack: true, .. }) if event == "syncNotificationSettings"
+            Some(IcaCommand::SocketApiCallTracked { event, expect_ack: true, .. }) if event == "syncNotificationSettings"
         ),
         "通过 Bridge 的 syncNotificationSettings 事件并等待 ACK"
     );
@@ -983,13 +1000,8 @@ fn notification_sync_matches_receipts_by_account_and_rolls_back_on_failure() {
     );
     assert!(h.app.chat.status.contains("正在同步"));
     let index = selected;
-    let before = (
-        h.app.chat.rooms[index].notify_mode,
-        h.app.chat.rooms[index].priority,
-        h.app.chat.rooms[index].muted,
-    );
-
-    // 同步途中 Bridge 先推送了一条设置变化；失败回执要把它退回去。
+    let first = h.app.chat.shell.navigation.syncing[0].request_id;
+    // 另一端的设置广播不随本次同步失败回滚。
     let mut changed = bridge_room(-7, "示例群", now, Some(4));
     changed["priority"] = serde_json::json!(1);
     inject(&mut h, "1", "updateRoom", serde_json::json!([changed]));
@@ -1001,20 +1013,20 @@ fn notification_sync_matches_receipts_by_account_and_rolls_back_on_failure() {
         "2",
         "socketApiResponse",
         serde_json::json!({
-            "event": "syncNotificationSettings",
+            "event": "syncNotificationSettings", "requestId": first,
             "ack": [{ "ok": true, "syncedGroups": 9 }]
         }),
     );
     assert!(h.app.chat.shell.navigation.is_syncing(1));
     assert!(!h.app.chat.status.contains("已同步"));
 
-    // 失败回执：回滚快照并给出可读原因，不显示原始报错。
+    // 失败回执：保留推送并给出可读原因，不显示原始报错。
     inject(
         &mut h,
         "1",
         "socketApiResponse",
         serde_json::json!({
-            "event": "syncNotificationSettings",
+            "event": "syncNotificationSettings", "requestId": first,
             "ack": [{ "ok": false, "syncedGroups": 0, "error": "当前协议适配器不支持同步 QQ 通知设置" }]
         }),
     );
@@ -1024,7 +1036,7 @@ fn notification_sync_matches_receipts_by_account_and_rolls_back_on_failure() {
         h.app.chat.rooms[index].priority,
         h.app.chat.rooms[index].muted,
     );
-    assert_eq!(restored, before, "失败后恢复同步前的通知设置");
+    assert_eq!(restored, (4, 1, true), "失败后保留权威推送");
     assert!(h.app.chat.status.contains("同步 QQ 通知设置失败"));
     assert!(h.app.chat.status.contains("不支持"));
 
@@ -1033,6 +1045,14 @@ fn notification_sync_matches_receipts_by_account_and_rolls_back_on_failure() {
     h.click(Role::MenuItem, "同步 QQ 通知设置");
     h.advance(std::time::Duration::from_millis(300));
     while commands[0].try_recv().is_ok() {}
+    let second = h.app.chat.shell.navigation.syncing[0].request_id;
+    inject(
+        &mut h,
+        "1",
+        "socketApiResponse",
+        serde_json::json!({"event":"syncNotificationSettings","requestId":first,"ack":[{"ok":true}]}),
+    );
+    assert!(h.app.chat.shell.navigation.is_syncing(1));
     let mut changed = bridge_room(-7, "示例群", now, Some(2));
     changed["priority"] = serde_json::json!(1);
     inject(&mut h, "1", "updateRoom", serde_json::json!([changed]));
@@ -1041,7 +1061,7 @@ fn notification_sync_matches_receipts_by_account_and_rolls_back_on_failure() {
         "1",
         "socketApiResponse",
         serde_json::json!({
-            "event": "syncNotificationSettings",
+            "event": "syncNotificationSettings", "requestId": second,
             "ack": [{ "ok": true, "syncedGroups": 3 }]
         }),
     );
@@ -1054,21 +1074,22 @@ fn notification_sync_matches_receipts_by_account_and_rolls_back_on_failure() {
             .contains("已同步 QQ 通知设置（更新 3 个群聊）")
     );
 
-    // 命令失败（含 ACK 超时）：同样回滚并清掉等待，迟到回包不再生效。
+    // 命令失败（含 ACK 超时）：只清掉等待，迟到回包不再生效。
     h.click(Role::Button, "会话管理");
     h.click(Role::MenuItem, "同步 QQ 通知设置");
     h.advance(std::time::Duration::from_millis(300));
     let mut changed = bridge_room(-7, "示例群", now, Some(4));
     changed["priority"] = serde_json::json!(1);
     inject(&mut h, "1", "updateRoom", serde_json::json!([changed]));
+    let third = h.app.chat.shell.navigation.syncing[0].request_id;
     inject(
         &mut h,
         "1",
         "commandFailed",
-        serde_json::json!({ "kind": "socketApiCall", "event": "syncNotificationSettings", "message": "ACK 等待超时" }),
+        serde_json::json!({ "kind": "socketApiCall", "event": "syncNotificationSettings", "requestId": third, "message": "ACK 等待超时" }),
     );
     assert!(!h.app.chat.shell.navigation.is_syncing(1));
-    assert_eq!(h.app.chat.rooms[index].notify_mode, 2, "超时后回滚到同步前");
+    assert_eq!(h.app.chat.rooms[index].notify_mode, 4, "超时不回滚");
     assert!(h.app.chat.status.contains("同步 QQ 通知设置失败"));
     assert!(h.app.chat.status.contains("等待回执超时"));
     let status = h.app.chat.status.clone();
@@ -1077,7 +1098,7 @@ fn notification_sync_matches_receipts_by_account_and_rolls_back_on_failure() {
         "1",
         "socketApiResponse",
         serde_json::json!({
-            "event": "syncNotificationSettings",
+            "event": "syncNotificationSettings", "requestId": third,
             "ack": [{ "ok": true, "syncedGroups": 99 }]
         }),
     );
@@ -1126,7 +1147,7 @@ fn notification_sync_failure_keeps_concurrent_edits_and_new_connection_settings(
     while let Ok(command) = commands[0].try_recv() {
         if matches!(
             command,
-            IcaCommand::SocketApiCall { event, .. } if event == "setRoomNotifyMode"
+            IcaCommand::SocketApiCallTracked { event, .. } if event == "setRoomNotifyMode"
         ) {
             requested = true;
         }
@@ -1137,12 +1158,13 @@ fn notification_sync_failure_keeps_concurrent_edits_and_new_connection_settings(
     inject(&mut h, "updateRoom", serde_json::json!([changed]));
     assert_eq!(h.app.chat.rooms[0].notify_mode, 4);
 
-    // 失败的同步回执只能回滚仍与快照一致的会话，不能覆盖用户刚才的修改。
+    let current = h.app.chat.shell.navigation.syncing[0].request_id;
+    // 失败的同步回执不能覆盖用户刚才的修改。
     inject(
         &mut h,
         "socketApiResponse",
         serde_json::json!({
-            "event": "syncNotificationSettings",
+            "event": "syncNotificationSettings", "requestId": current,
             "ack": [{ "ok": false, "syncedGroups": 0, "error": "拉取失败" }]
         }),
     );
@@ -1156,7 +1178,7 @@ fn notification_sync_failure_keeps_concurrent_edits_and_new_connection_settings(
         (4, 1, true),
         "并发修改保留下来"
     );
-    assert!(h.app.chat.status.contains("已保留同步后的设置修改"));
+    assert!(h.app.chat.status.contains("已保留当前设置"));
 
     // 换连接后旧同步快照作废：新连接下发的配置不能被旧快照覆盖。
     h.click(Role::Button, "会话管理");

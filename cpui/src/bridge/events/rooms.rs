@@ -36,8 +36,16 @@ pub fn apply_rooms(
     rooms: &mut Vec<Room>,
     list: Vec<(WireRoom, &Value)>,
     next_room: &mut i64,
+    mark_read: bool,
 ) -> EventEffect {
-    let mut indices: HashMap<_, _> = rooms.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
+    // 单房间更新无需分配全量索引；列表刷新才建一次映射。
+    let mut indices: HashMap<_, _> = if list.len() > 1 {
+        rooms.iter().enumerate().map(|(i, r)| (r.id, i)).collect()
+    } else {
+        HashMap::new()
+    };
+    let single = list.len() == 1;
+    let mut refresh = mark_read;
     for (wire, raw) in list {
         let state = session.rooms.entry(wire.room_id).or_insert_with(|| {
             *next_room += 1;
@@ -47,6 +55,10 @@ pub fn apply_rooms(
             }
         });
         let i = *indices.entry(state.local_id).or_insert_with(|| {
+            if single && let Some(i) = rooms.iter().position(|r| r.id == state.local_id) {
+                return i;
+            }
+            refresh = true;
             rooms.push(Room {
                 id: state.local_id,
                 remote_id: wire.room_id,
@@ -57,9 +69,20 @@ pub fn apply_rooms(
             rooms.len() - 1
         });
         let room = &mut rooms[i];
+        room.mirror.bind(&session.changes, room.id, i);
+        room.mirror.snapshot(
+            raw,
+            wire.utime >= room.activity_ms,
+            room.messages.is_empty() && wire.utime > room.snapshot_floor_ms,
+        );
+        room.suppress_auto_read = !mark_read;
         update_room(room, wire, raw, session.user);
     }
-    EventEffect::Refresh
+    if refresh {
+        EventEffect::Refresh
+    } else {
+        EventEffect::Continue
+    }
 }
 
 fn update_room(room: &mut Room, wire: WireRoom, raw: &Value, user: Option<i64>) {
@@ -77,10 +100,13 @@ fn update_room(room: &mut Room, wire: WireRoom, raw: &Value, user: Option<i64>) 
         room.subtitle = if room.group { "群聊" } else { "好友" }.into();
     }
     room.pinned = wire.index > 0;
+    let inferred_mode = room.notify_mode == 0
+        || (room.priority != wire.priority
+            && room.notify_mode == notify_mode_from_priority(room.priority));
     room.priority = wire.priority;
     room.muted = wire.priority < 3;
     // 下发里没有 notifyMode 时保留本地选择（含离线时的本机设置）；只有从未确定过
-    // 才按优先级推断，与 Bridge 的 notifyModeToPriority 互逆。
+    // 或旧桥只改了原先推导出的优先级时才重新推断。
     if let Some(mode) = raw
         .get("notifyMode")
         .and_then(Value::as_u64)
@@ -88,7 +114,7 @@ fn update_room(room: &mut Room, wire: WireRoom, raw: &Value, user: Option<i64>) 
         .filter(|mode| (1..=4).contains(mode))
     {
         room.notify_mode = mode;
-    } else if room.notify_mode == 0 {
+    } else if inferred_mode {
         room.notify_mode = notify_mode_from_priority(wire.priority);
     }
     if let Some(ad) = raw.get("autoDownload").and_then(Value::as_bool) {
@@ -108,6 +134,9 @@ fn update_room(room: &mut Room, wire: WireRoom, raw: &Value, user: Option<i64>) 
         room.at_me = matches!(wire.at, At::Bool(true));
         room.at_all = matches!(wire.at, At::All);
         let unread = if wire.utime > 0 && wire.utime <= room.read_through_ms {
+            room.at_me = false;
+            room.at_all = false;
+            room.mirror.read();
             0
         } else {
             wire.unread_count as usize
@@ -137,7 +166,10 @@ pub fn ensure_conversation(
         } else {
             new.msg.sender_name.clone()
         };
+        let mut mirror = crate::app::storage::RoomMirror::default();
+        mirror.bind(&session.changes, id, rooms.len());
         rooms.push(Room {
+            mirror,
             id,
             account,
             remote_id: new.room_id,

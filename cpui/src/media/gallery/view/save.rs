@@ -40,7 +40,7 @@ pub fn trigger(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
 }
 
 fn save_selected(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, folder: &Path) {
-    let all = collect_entries(&chat.rooms[index], &chat.gallery.remote_entries);
+    let all = collect_entries(&chat.rooms[index], &chat.gallery.remote.messages);
     let category = chat.gallery.category;
     let month = chat.gallery.month.clone();
     let filtered: Vec<Entry> = all
