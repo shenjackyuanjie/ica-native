@@ -99,18 +99,21 @@ fn online_chat() -> (Chat, Vec<UnboundedReceiver<IcaCommand>>) {
     (chat, commands)
 }
 
-fn ignore_requests(rx: &mut UnboundedReceiver<IcaCommand>) -> usize {
-    let mut count = 0;
+fn ignore_requests(rx: &mut UnboundedReceiver<IcaCommand>) -> Vec<u64> {
+    let mut ids = Vec::new();
     while let Ok(command) = rx.try_recv() {
-        if matches!(
-            command,
-            IcaCommand::SocketApiCall { event, expect_ack: true, .. }
-                if event == "getIgnoredChats"
-        ) {
-            count += 1;
+        if let IcaCommand::SocketApiCallTracked {
+            event,
+            expect_ack: true,
+            request_id,
+            ..
+        } = command
+            && event == "getIgnoredChats"
+        {
+            ids.push(request_id);
         }
     }
-    count
+    ids
 }
 
 fn inject(chat: &mut Chat, name: &str, data: serde_json::Value) {
@@ -510,21 +513,31 @@ fn ignored_list_recovers_after_failed_or_interrupted_request_on_reconnect() {
     // 第一代连接：请求发出后异步失败，只记本代拒绝逐帧重发。
     h.click(Role::Button, "选项");
     h.frame();
-    assert_eq!(ignore_requests(&mut commands[0]), 1);
+    let ids = ignore_requests(&mut commands[0]);
+    assert_eq!(ids.len(), 1);
+    let first_id = ids[0];
     assert!(
         h.app
             .chat
             .shell
             .navigation
             .ignored_pending
-            .contains(&(1, first))
+            .iter()
+            .any(|entry| entry.account == 1
+                && entry.generation == first
+                && entry.request_id == first_id)
     );
     h.frame();
-    assert_eq!(ignore_requests(&mut commands[0]), 0);
+    assert!(ignore_requests(&mut commands[0]).is_empty());
     inject(
         &mut h.app.chat,
         "commandFailed",
-        serde_json::json!({"kind": "socketApiCall", "event": "getIgnoredChats", "message": "超时"}),
+        serde_json::json!({
+            "kind": "socketApiCall",
+            "event": "getIgnoredChats",
+            "requestId": first_id,
+            "message": "超时"
+        }),
     );
     assert!(h.app.chat.shell.navigation.ignored_pending.is_empty());
     assert!(
@@ -537,9 +550,8 @@ fn ignored_list_recovers_after_failed_or_interrupted_request_on_reconnect() {
     );
     assert!(h.app.chat.status.contains("忽略名单同步失败"));
     h.frame();
-    assert_eq!(
-        ignore_requests(&mut commands[0]),
-        0,
+    assert!(
+        ignore_requests(&mut commands[0]).is_empty(),
         "失败后菜单保持打开也不重发"
     );
     h.key(Key::Escape);
@@ -560,20 +572,26 @@ fn ignored_list_recovers_after_failed_or_interrupted_request_on_reconnect() {
     ignore_requests(&mut commands[0]);
     h.click(Role::Button, "选项");
     h.frame();
-    assert_eq!(ignore_requests(&mut commands[0]), 1);
+    let ids = ignore_requests(&mut commands[0]);
+    assert_eq!(ids.len(), 1);
+    let second_id = ids[0];
     assert!(
         h.app
             .chat
             .shell
             .navigation
             .ignored_pending
-            .contains(&(1, second))
+            .iter()
+            .any(|entry| entry.account == 1
+                && entry.generation == second
+                && entry.request_id == second_id)
     );
     inject(
         &mut h.app.chat,
         "socketApiResponse",
         serde_json::json!({
             "event": "getIgnoredChats",
+            "requestId": second_id,
             "ack": [{ "id": -8, "name": "被忽略" }]
         }),
     );
@@ -612,14 +630,18 @@ fn ignored_list_recovers_after_failed_or_interrupted_request_on_reconnect() {
     ignore_requests(&mut commands[0]);
     h.click(Role::Button, "选项");
     h.frame();
-    assert_eq!(ignore_requests(&mut commands[0]), 1);
+    let ids = ignore_requests(&mut commands[0]);
+    assert_eq!(ids.len(), 1);
     assert!(
         h.app
             .chat
             .shell
             .navigation
             .ignored_pending
-            .contains(&(1, third))
+            .iter()
+            .any(|entry| entry.account == 1
+                && entry.generation == third
+                && entry.request_id == ids[0])
     );
     h.key(Key::Escape);
     h.frame();
@@ -637,12 +659,15 @@ fn ignored_list_recovers_after_failed_or_interrupted_request_on_reconnect() {
     ignore_requests(&mut commands[0]);
     h.click(Role::Button, "选项");
     h.frame();
-    assert_eq!(ignore_requests(&mut commands[0]), 1);
+    let ids = ignore_requests(&mut commands[0]);
+    assert_eq!(ids.len(), 1);
+    let fourth_id = ids[0];
     inject(
         &mut h.app.chat,
         "socketApiResponse",
         serde_json::json!({
             "event": "getIgnoredChats",
+            "requestId": fourth_id,
             "ack": [{ "id": -9, "name": "重连后恢复" }]
         }),
     );
@@ -654,6 +679,236 @@ fn ignored_list_recovers_after_failed_or_interrupted_request_on_reconnect() {
             .ignored
             .iter()
             .any(|entry| entry.account == 1 && entry.remote == -9)
+    );
+    cleanup(&dir);
+}
+
+#[test]
+fn stale_ignored_replies_cannot_settle_a_newer_generation_request() {
+    let dir = isolated_dir("ignored-stale");
+    let (chat, mut commands) = online_chat();
+    while commands[0].try_recv().is_ok() {}
+    let first = chat.bridge.as_ref().unwrap().generation(1);
+    let mut h = Harness::with(
+        Setup::new().size(1000, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.click(Role::Button, "选项");
+    h.frame();
+    let ids = ignore_requests(&mut commands[0]);
+    assert_eq!(ids.len(), 1);
+    let old_id = ids[0];
+    h.key(Key::Escape);
+    h.frame();
+
+    // 第一代在途时断线重登并发出第二代请求 B。
+    inject(&mut h.app.chat, "setOffline", serde_json::json!([]));
+    inject(
+        &mut h.app.chat,
+        "onlineData",
+        serde_json::json!([{"uin": 1001, "online": true}]),
+    );
+    let second = h.app.chat.bridge.as_ref().unwrap().generation(1);
+    assert_ne!(second, first);
+    ignore_requests(&mut commands[0]);
+    h.click(Role::Button, "选项");
+    h.frame();
+    let ids = ignore_requests(&mut commands[0]);
+    assert_eq!(ids.len(), 1);
+    let new_id = ids[0];
+    assert_ne!(new_id, old_id);
+
+    // A 的迟到失败与迟到成功都不能结算 B。
+    inject(
+        &mut h.app.chat,
+        "commandFailed",
+        serde_json::json!({
+            "kind": "socketApiCall",
+            "event": "getIgnoredChats",
+            "requestId": old_id,
+            "message": "旧请求超时"
+        }),
+    );
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored_pending
+            .iter()
+            .any(|entry| entry.account == 1
+                && entry.generation == second
+                && entry.request_id == new_id)
+    );
+    inject(
+        &mut h.app.chat,
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "getIgnoredChats",
+            "requestId": old_id,
+            "ack": [{ "id": -66, "name": "旧名单" }]
+        }),
+    );
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored
+            .iter()
+            .all(|entry| entry.remote != -66),
+        "旧代际成功回执不能写入忽略名单"
+    );
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored_pending
+            .iter()
+            .any(|entry| entry.account == 1
+                && entry.generation == second
+                && entry.request_id == new_id)
+    );
+
+    // B 的真实成功回包仍能正常结算并写入名单。
+    inject(
+        &mut h.app.chat,
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "getIgnoredChats",
+            "requestId": new_id,
+            "ack": [{ "id": -77, "name": "新名单" }]
+        }),
+    );
+    assert!(h.app.chat.shell.navigation.ignored_pending.is_empty());
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored
+            .iter()
+            .any(|entry| entry.account == 1 && entry.remote == -77)
+    );
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored_synced
+            .contains(&(1, second))
+    );
+    cleanup(&dir);
+}
+
+#[test]
+fn all_bad_ignored_rows_keep_local_list_but_valid_empty_array_clears_it() {
+    let dir = isolated_dir("ignored-bad-rows");
+    let (chat, mut commands) = online_chat();
+    while commands[0].try_recv().is_ok() {}
+    let mut h = Harness::with(
+        Setup::new().size(1000, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.click(Role::Button, "选项");
+    h.frame();
+    let ids = ignore_requests(&mut commands[0]);
+    let first_id = ids[0];
+    inject(
+        &mut h.app.chat,
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "getIgnoredChats",
+            "requestId": first_id,
+            "ack": [{ "id": -8, "name": "原忽略" }]
+        }),
+    );
+    assert_eq!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored
+            .iter()
+            .filter(|entry| entry.account == 1)
+            .count(),
+        1
+    );
+    h.key(Key::Escape);
+    h.frame();
+
+    // 新代际请求收到非空但全部无效的行数组：视为畸形回包，保留原名单。
+    inject(&mut h.app.chat, "setOffline", serde_json::json!([]));
+    inject(
+        &mut h.app.chat,
+        "onlineData",
+        serde_json::json!([{"uin": 1001, "online": true}]),
+    );
+    ignore_requests(&mut commands[0]);
+    h.click(Role::Button, "选项");
+    h.frame();
+    let ids = ignore_requests(&mut commands[0]);
+    let bad_id = ids[0];
+    inject(
+        &mut h.app.chat,
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "getIgnoredChats",
+            "requestId": bad_id,
+            "ack": ["boom"]
+        }),
+    );
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored
+            .iter()
+            .any(|entry| entry.account == 1 && entry.remote == -8),
+        "全坏行数组不能清空已有忽略名单"
+    );
+    assert!(h.app.chat.status.contains("无法解析"));
+    h.key(Key::Escape);
+    h.frame();
+
+    // 显式空数组合法，代表权威空名单，可以清空。
+    inject(&mut h.app.chat, "setOffline", serde_json::json!([]));
+    inject(
+        &mut h.app.chat,
+        "onlineData",
+        serde_json::json!([{"uin": 1001, "online": true}]),
+    );
+    ignore_requests(&mut commands[0]);
+    h.click(Role::Button, "选项");
+    h.frame();
+    let ids = ignore_requests(&mut commands[0]);
+    let empty_id = ids[0];
+    inject(
+        &mut h.app.chat,
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "getIgnoredChats",
+            "requestId": empty_id,
+            "ack": []
+        }),
+    );
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored
+            .iter()
+            .all(|entry| entry.account != 1),
+        "合法空数组应清空该账号忽略名单"
     );
     cleanup(&dir);
 }

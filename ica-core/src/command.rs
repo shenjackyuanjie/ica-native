@@ -335,6 +335,18 @@ pub enum IcaCommand {
         /// 是否需要等待 ACK 并把结果回传 GUI。
         expect_ack: bool,
     },
+    /// 同 [`IcaCommand::SocketApiCall`]，但把一个界面关联号随成功/失败回执原样带回，
+    /// 供需要区分同事件多次并发请求的调用精确匹配回包。
+    SocketApiCallTracked {
+        /// 事件名。
+        event: String,
+        /// 事件参数。
+        args: Vec<JsonValue>,
+        /// 是否需要等待 ACK 并把结果回传 GUI。
+        expect_ack: bool,
+        /// 界面生成的请求关联号，不透传给 Bridge。
+        request_id: u64,
+    },
     /// 向当前 Bridge 发起收藏（查询、新增、删除）或闪传（查询）请求；回执只交付给发起操作的窗口，不进入诊断事件历史。
     QueryResource {
         /// `favoritesRequest` 或 `flashTransferRequest`。

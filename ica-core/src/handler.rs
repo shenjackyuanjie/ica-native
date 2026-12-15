@@ -288,7 +288,16 @@ pub async fn handle_command(
             event,
             args,
             expect_ack,
-        } => bridge_api_commands::socket_api_call(ctx, event, args, expect_ack).await,
+        } => bridge_api_commands::socket_api_call(ctx, event, args, expect_ack, None).await,
+        IcaCommand::SocketApiCallTracked {
+            event,
+            args,
+            expect_ack,
+            request_id,
+        } => {
+            bridge_api_commands::socket_api_call(ctx, event, args, expect_ack, Some(request_id))
+                .await
+        }
         IcaCommand::QueryResource {
             event,
             request,

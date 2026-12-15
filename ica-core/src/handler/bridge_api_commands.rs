@@ -10,26 +10,39 @@ use std::time::Duration;
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
 /// 统一交给界面处理本地校验、发送和 ACK 超时，只传错误描述，不传原始请求。
+fn with_request_id(mut payload: JsonValue, request_id: Option<u64>) -> JsonValue {
+    if let Some(request_id) = request_id {
+        payload["requestId"] = json!(request_id);
+    }
+    payload
+}
+
 fn socket_api_failure(
     event_tx: &Option<UnboundedSender<BridgeEvent>>,
     bridge_key: &str,
     event: &str,
     message: &str,
+    request_id: Option<u64>,
 ) {
     emit_ui_event(
         event_tx,
         bridge_key,
         "commandFailed",
-        json!({"kind": "socketApiCall", "event": event, "message": message}),
+        with_request_id(
+            json!({"kind": "socketApiCall", "event": event, "message": message}),
+            request_id,
+        ),
     );
 }
 
 /// 通过当前 Bridge 发送原始事件；等待 ACK 时不阻塞后续聊天命令。
+/// 需要精确关联回包的调用传入关联号，成功或失败事件都原样携带 requestId。
 pub async fn socket_api_call(
     ctx: CommandContext<'_>,
     event: String,
     args: Vec<JsonValue>,
     expect_ack: bool,
+    request_id: Option<u64>,
 ) {
     let CommandContext {
         client,
@@ -52,6 +65,7 @@ pub async fn socket_api_call(
             bridge_key,
             &event,
             "需要一个带非空 action 的请求对象，并等待 ACK",
+            request_id,
         );
         return;
     }
@@ -68,24 +82,35 @@ pub async fn socket_api_call(
                             &event_tx,
                             &bridge_key,
                             "socketApiResponse",
-                            json!({"event": event, "ack": ack::payload_values(&payload)}),
+                            with_request_id(
+                                json!({"event": event, "ack": ack::payload_values(&payload)}),
+                                request_id,
+                            ),
                         ),
                         Err(error) => {
-                            socket_api_failure(&event_tx, &bridge_key, &event, &error.to_string());
+                            socket_api_failure(
+                                &event_tx,
+                                &bridge_key,
+                                &event,
+                                &error.to_string(),
+                                request_id,
+                            );
                         }
                     }
                 });
             }
-            Err(error) => socket_api_failure(event_tx, bridge_key, &event, &error.to_string()),
+            Err(error) => {
+                socket_api_failure(event_tx, bridge_key, &event, &error.to_string(), request_id)
+            }
         }
     } else if let Err(error) = client.emit(event.as_str(), args).await {
-        socket_api_failure(event_tx, bridge_key, &event, &error.to_string());
+        socket_api_failure(event_tx, bridge_key, &event, &error.to_string(), request_id);
     } else {
         emit_ui_event(
             event_tx,
             bridge_key,
             "socketApiResponse",
-            json!({"event": event, "sent": true}),
+            with_request_id(json!({"event": event, "sent": true}), request_id),
         );
     }
 }

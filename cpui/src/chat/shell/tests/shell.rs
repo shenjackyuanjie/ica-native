@@ -435,10 +435,15 @@ fn ignored_list_comes_from_the_bridge_and_bad_replies_keep_the_local_one() {
     );
     while commands[0].try_recv().is_ok() {}
     h.click(Role::Button, "会话管理");
-    assert!(matches!(
-        commands[0].try_recv(),
-        Ok(IcaCommand::SocketApiCall { event, expect_ack: true, .. }) if event == "getIgnoredChats"
-    ));
+    let request_id = match commands[0].try_recv() {
+        Ok(IcaCommand::SocketApiCallTracked {
+            event,
+            expect_ack: true,
+            request_id,
+            ..
+        }) if event == "getIgnoredChats" => request_id,
+        other => panic!("expected tracked getIgnoredChats, got {other:?}"),
+    };
 
     // 回包把权威名单填进来，随后的菜单直接列出可以恢复的会话。
     h.app
@@ -451,6 +456,7 @@ fn ignored_list_comes_from_the_bridge_and_bad_replies_keep_the_local_one() {
             "socketApiResponse",
             serde_json::json!({
                 "event": "getIgnoredChats",
+                "requestId": request_id,
                 "ack": [{ "id": -7, "name": "示例群" }, { "id": -8, "name": "别的群" }]
             }),
         ));
@@ -468,7 +474,7 @@ fn ignored_list_comes_from_the_bridge_and_bad_replies_keep_the_local_one() {
     assert!(h.find(Role::MenuItem, "恢复 别的群").is_some());
     assert!(commands[0].try_recv().is_err(), "同账号只要过一次名单");
 
-    // 畸形回包与失败回执都不崩：保留已有名单，只留一次可读提示。
+    // 已结算后的旧关联号畸形回包与失败回执都不改状态、不崩，也不清空已有名单。
     h.app
         .chat
         .bridge
@@ -477,25 +483,36 @@ fn ignored_list_comes_from_the_bridge_and_bad_replies_keep_the_local_one() {
         .inject(crate::ica::BridgeEvent::from_protocol(
             "1",
             "socketApiResponse",
-            serde_json::json!({ "event": "getIgnoredChats", "ack": "boom" }),
+            serde_json::json!({
+                "event": "getIgnoredChats",
+                "requestId": request_id,
+                "ack": "boom"
+            }),
         ));
     pump(&mut h.app.chat);
     h.app.chat.route_updates();
     assert_eq!(h.app.chat.shell.navigation.ignored.len(), 2);
-    assert!(h.app.chat.status.contains("无法解析"));
 
     h.app.chat.status.clear();
-    h.app.chat.bridge.as_mut().unwrap().inject(
-        crate::ica::BridgeEvent::from_protocol(
+    h.app
+        .chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .inject(crate::ica::BridgeEvent::from_protocol(
             "1",
             "commandFailed",
-            serde_json::json!({ "kind": "socketApiCall", "event": "getIgnoredChats", "message": "超时" }),
-        ),
-    );
+            serde_json::json!({
+                "kind": "socketApiCall",
+                "event": "getIgnoredChats",
+                "requestId": request_id,
+                "message": "超时"
+            }),
+        ));
     pump(&mut h.app.chat);
     h.app.chat.route_updates();
     assert_eq!(h.app.chat.shell.navigation.ignored.len(), 2);
-    assert!(h.app.chat.status.contains("同步失败"));
+    assert!(!h.app.chat.status.contains("忽略名单同步失败"));
 }
 fn pump(chat: &mut Chat) {
     chat.bridge.as_mut().unwrap().poll(
