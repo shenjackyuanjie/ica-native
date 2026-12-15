@@ -79,13 +79,20 @@ impl Redactions {
             .and_then(|redaction| redaction.recall.clone())
     }
 
+    pub fn forget(&mut self, room: i64, id: &str) {
+        if let Some(entries) = self.rooms.get_mut(&room) {
+            entries.remove(id);
+        }
+        self.account.remove(id);
+    }
+
     pub fn record(&mut self, remote: i64, msg: &WireMessage) -> bool {
-        let (reason, recall) = if msg.deleted {
-            ("消息已撤回", msg.recall_info.clone())
-        } else if msg.flash {
+        let (reason, recall) = if msg.flash {
             ("闪照不支持查看", None)
         } else if msg.hide && !msg.reveal {
             ("消息已隐藏", None)
+        } else if msg.deleted && !msg.reveal {
+            ("消息已撤回", msg.recall_info.clone())
         } else {
             return false;
         };
@@ -104,24 +111,31 @@ impl Redactions {
                 };
                 redact(message, reason, recall);
                 changed = true;
-            } else if let Some(id) = &message.quote_id
+            }
+            if let Some(id) = &message.quote_id
                 && self.reason(remote, id).is_some()
             {
-                message.quote = None;
-                message.quote_author = None;
-                message.quote_id = None;
+                clear_quote(message);
+                changed = true;
             }
         }
-        if let Some(reply) = &mut room.reply {
-            if self.reason(remote, &reply.remote_id).is_some() {
-                room.reply = None;
-            } else if let Some(id) = &reply.quote_id
-                && self.reason(remote, id).is_some()
-            {
-                reply.quote = None;
-                reply.quote_author = None;
-                reply.quote_id = None;
-            }
+        let reply_revealed = room.reply.as_ref().is_some_and(|reply| {
+            room.messages
+                .iter()
+                .any(|message| message.remote_id == reply.remote_id && message.recall_revealed)
+        });
+        if !reply_revealed
+            && room
+                .reply
+                .as_ref()
+                .is_some_and(|reply| self.reason(remote, &reply.remote_id).is_some())
+        {
+            room.reply = None;
+        } else if let Some(reply) = &mut room.reply
+            && let Some(id) = &reply.quote_id
+            && self.reason(remote, id).is_some()
+        {
+            clear_quote(reply);
         }
         if changed {
             room.lookup.invalidate();
@@ -129,6 +143,12 @@ impl Redactions {
         }
         changed
     }
+}
+
+fn clear_quote(message: &mut Message) {
+    message.quote = None;
+    message.quote_author = None;
+    message.quote_id = None;
 }
 /// 单行摘要：超级表情显示为 `[表情名]`，其余正文照旧截取前 96 个字符。
 fn preview_text(text: &str) -> String {
@@ -140,8 +160,30 @@ fn preview_text(text: &str) -> String {
 
 fn update_subtitle(room: &mut Room) {
     if let Some(last) = room.messages.last() {
-        room.subtitle = preview_text(&last.text);
+        room.subtitle = message_preview(last);
     }
+}
+
+fn message_preview(message: &Message) -> String {
+    if message.recalled || message.recall_revealed {
+        "消息已撤回".into()
+    } else {
+        preview_text(&message.text)
+    }
+}
+
+fn has_payload(message: &Message) -> bool {
+    message.recall_text.is_some()
+        || !message.images.is_empty()
+        || !message.downloads.is_empty()
+        || message.forward.is_some()
+        || message.file.is_some()
+        || message.code.is_some()
+        || message.raw_msg.is_some()
+        || (!message.text.is_empty()
+            && message.text != "消息已撤回"
+            && message.text != "消息已隐藏"
+            && message.text != "闪照不支持查看")
 }
 
 /// 摘要正文的宽松上限：只挡大段重复，给 <IcaAt qq=…>名字</IcaAt> 这类标记留足空间。
@@ -487,6 +529,19 @@ fn redact(message: &mut Message, placeholder: &str, recall: Option<RecallInfo>) 
     // 同一撤回可能先由 deleteMessage 标记，再由 renewMessage/历史回包补全详情；
     // redact 会先把 system 置真，不能因此把后续补全误降级成普通系统提示。
     let recalled = placeholder == "消息已撤回";
+    if recalled {
+        if message.recall_revealed {
+            message.recalled = false;
+            message.system = false;
+            message.recall_info = None;
+            return;
+        }
+        // 对齐原版：撤回只打标记并保留本地原文，供「显示」防撤回直接恢复。
+        message.mark_recalled(recall);
+        return;
+    }
+    message.recall_text = None;
+    message.recall_revealed = false;
     message.text = placeholder.into();
     message.quote = None;
     message.quote_author = None;
@@ -501,8 +556,8 @@ fn redact(message: &mut Message, placeholder: &str, recall: Option<RecallInfo>) 
     message.button_rows.clear();
     message.reactions.clear();
     message.hidden = placeholder == "消息已隐藏";
-    message.recalled = recalled;
-    message.recall_info = if recalled { recall } else { None };
+    message.recalled = false;
+    message.recall_info = None;
     message.file = None;
     // 保留 system 供搜索、引用、转发与多选等既有安全过滤沿用；撤回气泡单独识别 recalled。
     message.system = true;
@@ -608,6 +663,8 @@ fn convert(
     blocked: &Redactions,
 ) -> Message {
     let mine = mine == Some(wire.sender_id);
+    let reveal_recall = wire.deleted && wire.reveal;
+    let recall_info = wire.recall_info.clone();
     let forward = crate::chat::forward::parse(&wire);
     let text = if forward.is_some() {
         crate::chat::forward::summary(&wire.content)
@@ -640,7 +697,10 @@ fn convert(
         forward,
         raw_msg,
         code,
-        system: wire.system,
+        recalled: wire.deleted && !wire.reveal,
+        recall_revealed: reveal_recall,
+        recall_info,
+        system: wire.system && !reveal_recall,
         ..Default::default()
     };
     msg.avatar = msg.author.chars().take(1).collect();
@@ -746,7 +806,7 @@ pub fn revised(room: &mut Room, index: usize) {
         room.reply = (!message.system).then(|| message.as_reference());
     }
     if index + 1 == room.messages.len() {
-        room.subtitle = preview_text(&message.text);
+        room.subtitle = message_preview(message);
     }
     let remote = message.remote_id.clone();
     let system = message.system;
@@ -777,7 +837,26 @@ pub fn push(
         .iter()
         .position(|m| m.remote_id == wire.msg_id)
     {
-        let updated = convert(wire, mine, room.messages[index].id, remote, blocked);
+        let old = &room.messages[index];
+        let old_revealed = old.recall_revealed;
+        let old_recalled = old.recalled;
+        let old_payload = has_payload(old);
+        let mut updated = convert(wire, mine, old.id, remote, blocked);
+        if updated.recalled
+            && (old_revealed || (old_recalled && old_payload && !has_payload(&updated)))
+        {
+            if !has_payload(&updated) {
+                let recall_info = updated.recall_info.clone();
+                updated = old.clone();
+                updated.recall_info = recall_info;
+            }
+            if old_revealed {
+                updated.recalled = false;
+                updated.system = false;
+                updated.recall_info = None;
+                updated.recall_revealed = true;
+            }
+        }
         // 同一个稳定行键可能被更新成另一组图，必须清除其旧缩略图和原图。
         let removed_image = !room.messages[index].images.is_empty();
         room.messages[index] = updated;
@@ -798,7 +877,7 @@ pub fn push(
             room.unread = room.unread.saturating_add(1);
         }
     }
-    room.subtitle = preview_text(&msg.text);
+    room.subtitle = message_preview(&msg);
     room.activity_ms = room.activity_ms.max(msg.timestamp_ms);
     room.messages.push(msg);
     prune_snapshot(room);

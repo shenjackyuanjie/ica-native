@@ -9,6 +9,7 @@ use crate::{
     chat::lookup,
     chat::message_ops,
     directory,
+    ica::IcaCommand,
     media::transfers,
     media::voice,
     model::{Chat, Message},
@@ -45,6 +46,7 @@ pub enum Action {
     SaveFileAs(usize),
     OpenVideo(usize),
     SetEssence(bool),
+    RevealRecall,
 }
 
 pub struct Actions<'a> {
@@ -128,6 +130,9 @@ impl Actions<'_> {
         if self.group && !msg.mine && !msg.recalled && !msg.system {
             *self.request_members = true;
         }
+        if msg.can_reveal_recall() && ui.menu_item("显示").icon(IconName::Eye).clicked() {
+            self.pending = Some(Action::RevealRecall);
+        }
         if !msg.recalled && ui.menu_item("回复").icon(IconName::Undo).clicked() {
             self.pending = Some(Action::Reply);
         }
@@ -150,11 +155,15 @@ impl Actions<'_> {
             self.pending = Some(Action::EditResend);
         }
         ui.menu_separator();
-        if !msg.text.is_empty() && ui.menu_item("复制文本").icon(IconName::Copy).clicked() {
+        if !msg.recalled
+            && !msg.text.is_empty()
+            && ui.menu_item("复制文本").icon(IconName::Copy).clicked()
+        {
             ui.copy_text(content::readable(&msg.text));
             ui.toast("已复制文本");
         }
-        if let Some(quote) = &msg.quote
+        if !msg.recalled
+            && let Some(quote) = &msg.quote
             && ui.menu_item("复制回复原文").clicked()
         {
             ui.copy_text(content::readable(quote));
@@ -169,7 +178,8 @@ impl Actions<'_> {
             ui.copy_text(id_str);
             ui.toast("已复制消息 ID");
         }
-        if !self.hide_images
+        if !msg.recalled
+            && !self.hide_images
             && let Some(slot) = slot.or_else(|| (msg.images.len() == 1).then_some(0))
             && let Some(bytes) = msg.images.get(slot).and_then(|p| p.bytes.as_deref())
         {
@@ -195,13 +205,14 @@ impl Actions<'_> {
         {
             self.pending = Some(Action::LoadExternal(slot));
         }
-        if let Some(file) = &msg.file
+        if !msg.recalled
+            && let Some(file) = &msg.file
             && ui.menu_item("复制文件名").icon(IconName::File).clicked()
         {
             ui.copy_text(file);
             ui.toast("已复制文件名");
         }
-        if !msg.downloads.is_empty() {
+        if !msg.recalled && !msg.downloads.is_empty() {
             if ui.menu_item("下载附件").icon(IconName::Download).clicked() {
                 self.pending = Some(Action::DownloadFile(0));
             }
@@ -218,11 +229,12 @@ impl Actions<'_> {
                 ui.copy_text(url);
                 ui.toast("已复制文件地址");
             }
-        } else if let Some(url) = msg
-            .reply_files
-            .iter()
-            .find(|f| !f.url.is_empty())
-            .map(|f| f.url.as_str())
+        } else if !msg.recalled
+            && let Some(url) = msg
+                .reply_files
+                .iter()
+                .find(|f| !f.url.is_empty())
+                .map(|f| f.url.as_str())
             && ui
                 .menu_item("复制回复文件地址")
                 .icon(IconName::Link)
@@ -261,10 +273,12 @@ impl Actions<'_> {
         if ui.menu_item("隐藏消息").icon(IconName::EyeOff).clicked() {
             self.pending = Some(Action::Hide);
         }
-        let own_recall = msg.mine && !msg.recalled && !msg.remote_id.is_empty();
+        let own_recall =
+            msg.mine && !msg.recalled && !msg.recall_revealed && !msg.remote_id.is_empty();
         let group_recall = !msg.mine
             && self.can_recall_other
             && !msg.recalled
+            && !msg.recall_revealed
             && !msg.system
             && msg.sender_id > 1
             && !msg.remote_id.is_empty();
@@ -332,6 +346,32 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             composer::mention(chat, ui, msg.sender_id, &msg.author);
         }
         Action::Profile(user) => directory::profile(ui, chat, index, user),
+        Action::RevealRecall => {
+            let msg = chat.rooms[index].messages[row].clone();
+            if chat.is_live() {
+                if msg.remote_id.is_empty() {
+                    ui.toast("该消息缺少远端 ID，无法显示").warning();
+                    return;
+                }
+                let room_id = chat.rooms[index].remote_id;
+                let account_uid = chat.account_uid(chat.rooms[index].account);
+                if !chat.send_command(
+                    account_uid,
+                    IcaCommand::RevealMessage {
+                        room_id,
+                        message_id: msg.remote_id.clone(),
+                    },
+                ) {
+                    ui.toast("显示请求发送失败").warning();
+                    return;
+                }
+            }
+            if let Some(message) = chat.rooms[index].messages.get_mut(row)
+                && message.show_recalled()
+            {
+                chat.rooms[index].lookup.invalidate();
+            }
+        }
         Action::LoadExternal(slot) => {
             let available = chat.rooms[index]
                 .messages

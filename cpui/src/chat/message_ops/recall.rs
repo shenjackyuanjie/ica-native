@@ -62,7 +62,7 @@ pub fn recall_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
         .messages
         .iter()
         .find(|m| m.id == message_id && !m.system)
-        .filter(|m| !m.recalled)
+        .filter(|m| !m.recalled && !m.recall_revealed)
         .cloned()
     else {
         return;
@@ -77,21 +77,10 @@ pub fn recall_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
             .iter_mut()
             .find(|m| m.id == message_id)
         {
-            m.text = "消息已撤回".into();
-            m.system = true;
-            m.recalled = true;
-            m.recall_info = Some(crate::ica::types::message::RecallInfo {
+            m.mark_recalled(Some(crate::ica::types::message::RecallInfo {
                 time: Some(chrono::Utc::now().timestamp_millis()),
                 operator: "我".into(),
-            });
-            m.quote = None;
-            m.quote_author = None;
-            m.quote_id = None;
-            m.reply_files.clear();
-            m.images.clear();
-            m.downloads.clear();
-            m.forward = None;
-            m.file = None;
+            }));
         }
         chat.rooms[index].lookup.invalidate();
         ui.toast("已撤回消息");
@@ -132,7 +121,7 @@ pub fn schedule_recall(
     let Some(msg) = chat.rooms[index]
         .messages
         .iter()
-        .find(|m| m.id == message_id && !m.system && !m.hidden)
+        .find(|m| m.id == message_id && !m.system && !m.hidden && !m.recall_revealed)
         .cloned()
     else {
         return;

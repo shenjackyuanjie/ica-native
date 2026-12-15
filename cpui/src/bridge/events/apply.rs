@@ -2,7 +2,8 @@
 
 use crate::bridge::events::connection::apply_connection;
 use crate::bridge::events::messages::{
-    apply_command_failed, apply_history, apply_redaction, apply_renewal, apply_sync_read,
+    apply_command_failed, apply_history, apply_redaction, apply_renewal, apply_reveal,
+    apply_sync_read,
 };
 use crate::bridge::events::rooms::{apply_rooms, ensure_conversation, retain_rooms};
 use crate::bridge::events::{EventEffect, account_notice, room_updates, should_route};
@@ -237,6 +238,10 @@ impl Bridge {
                 rooms,
                 &mut self.media_changed,
             ),
+            Event::RevealMessage(_) => {
+                apply_reveal(session, account, data, rooms);
+                EventEffect::Continue
+            }
             Event::RenewMessage(_) => apply_renewal(session, data, rooms, &mut self.media_changed),
             Event::SyncRead(_) => apply_sync_read(session, data, rooms),
             Event::CommandFailed(_) => apply_command_failed(session, data, rooms, notice),

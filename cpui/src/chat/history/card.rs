@@ -214,7 +214,7 @@ fn sender(
     }
 }
 
-fn recall_label(msg: &Message) -> String {
+pub fn recall_label(msg: &Message) -> String {
     let Some(info) = &msg.recall_info else {
         return "消息已撤回".into();
     };
@@ -338,104 +338,106 @@ fn bubble(
         .when(!msg.mine, |c| c.rounded_tl(4))
         .shadow(3, 1, theme.shadow)
         .children_with_response(|ui| {
-            if let Some(quote) = &msg.quote {
-                let (author, body) = quote_parts(msg.quote_author.as_deref(), quote);
-                let dark = theme.is_dark();
-                let reply_bg = Color::hex(0x000000).alpha(if dark { 0.18 } else { 0.08 });
-                let content_color = if dark {
-                    theme.foreground.alpha(0.84)
-                } else {
-                    theme.muted_foreground
-                };
-                let locatable = msg.quote_id.as_deref().is_some_and(|id| !id.is_empty());
-                let ((), target) = ui
-                    .column()
-                    .gap(2)
-                    .py(8)
-                    .px(10)
-                    .rounded(4)
-                    .bg(reply_bg)
-                    .children_with_response(|ui| {
-                        if author.is_some() || locatable {
-                            ui.row().w_fill().items_center().gap(4).children(|ui| {
-                                if let Some(author) = author {
-                                    ui.text(author)
-                                        .text_size(12)
-                                        .line_height(15)
-                                        .text_color(theme.foreground)
-                                        .truncate()
-                                        .w_fill();
-                                } else {
-                                    ui.spacer();
-                                }
-                                if locatable {
-                                    ui.icon(IconName::ArrowUp)
-                                        .size(15)
-                                        .text_color(theme.foreground);
-                                }
-                            });
+            if !msg.recalled {
+                if let Some(quote) = &msg.quote {
+                    let (author, body) = quote_parts(msg.quote_author.as_deref(), quote);
+                    let dark = theme.is_dark();
+                    let reply_bg = Color::hex(0x000000).alpha(if dark { 0.18 } else { 0.08 });
+                    let content_color = if dark {
+                        theme.foreground.alpha(0.84)
+                    } else {
+                        theme.muted_foreground
+                    };
+                    let locatable = msg.quote_id.as_deref().is_some_and(|id| !id.is_empty());
+                    let ((), target) = ui
+                        .column()
+                        .gap(2)
+                        .py(8)
+                        .px(10)
+                        .rounded(4)
+                        .bg(reply_bg)
+                        .children_with_response(|ui| {
+                            if author.is_some() || locatable {
+                                ui.row().w_fill().items_center().gap(4).children(|ui| {
+                                    if let Some(author) = author {
+                                        ui.text(author)
+                                            .text_size(12)
+                                            .line_height(15)
+                                            .text_color(theme.foreground)
+                                            .truncate()
+                                            .w_fill();
+                                    } else {
+                                        ui.spacer();
+                                    }
+                                    if locatable {
+                                        ui.icon(IconName::ArrowUp)
+                                            .size(15)
+                                            .text_color(theme.foreground);
+                                    }
+                                });
+                            }
+                            ui.text(content::readable(body))
+                                .text_size(12)
+                                .text_color(content_color)
+                                .line_clamp(2);
+                        });
+                    if locatable {
+                        if target.hovered() {
+                            ui.set_cursor(CursorIcon::Pointer);
                         }
-                        ui.text(content::readable(body))
-                            .text_size(12)
-                            .text_color(content_color)
-                            .line_clamp(2);
-                    });
-                if locatable {
-                    if target.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    if target.clicked() {
-                        actions.pending = Some(Action::LocateQuote);
+                        if target.clicked() {
+                            actions.pending = Some(Action::LocateQuote);
+                        }
                     }
                 }
-            }
-            if actions.hide_images && !msg.images.is_empty() {
-                ui.text(format_args!(
-                    "已隐藏 {} 张图片 · 可在偏好设置中开启",
-                    msg.images.len()
-                ))
-                .muted()
-                .text_sm();
-            } else if let Some(photo) = photo {
-                photo.show(ui, msg, cap - 2.0 * padding, |ui, target, slot| {
-                    actions.context(ui, target, Some(slot));
-                });
-            }
-            if !msg.downloads.is_empty() {
-                attachments_card(ui, actions, voice_stage, reading);
-            } else if let Some(file) = &msg.file {
-                ui.row().items_center().gap(8).children(|ui| {
-                    ui.icon(IconName::File).size(22).text_color(theme.accent);
-                    ui.text(file).font_medium().line_clamp(2);
-                });
-            }
-            if let Some(forward) = &msg.forward
-                && forward.show(ui)
-            {
-                actions.pending = Some(Action::OpenForward);
-            }
-            if msg.forward.is_none()
-                && let Some(code) = &msg.code
-                && let Some((title, desc, source)) = struct_card_preview(code)
-            {
-                ui.column()
-                    .w_fill()
-                    .p(8)
-                    .gap(4)
-                    .rounded(8)
-                    .bg(theme.muted)
-                    .children(|ui| {
-                        ui.row().items_center().gap(6).children(|ui| {
-                            ui.icon(IconName::Code).size(14).text_color(theme.accent);
-                            ui.text(title).font_semibold().line_clamp(2);
-                        });
-                        if let Some(desc) = desc {
-                            ui.text(desc).text_sm().muted().line_clamp(3);
-                        }
-                        if let Some(src) = source {
-                            ui.text(src).text_size(11).muted();
-                        }
+                if actions.hide_images && !msg.images.is_empty() {
+                    ui.text(format_args!(
+                        "已隐藏 {} 张图片 · 可在偏好设置中开启",
+                        msg.images.len()
+                    ))
+                    .muted()
+                    .text_sm();
+                } else if let Some(photo) = photo {
+                    photo.show(ui, msg, cap - 2.0 * padding, |ui, target, slot| {
+                        actions.context(ui, target, Some(slot));
                     });
+                }
+                if !msg.downloads.is_empty() {
+                    attachments_card(ui, actions, voice_stage, reading);
+                } else if let Some(file) = &msg.file {
+                    ui.row().items_center().gap(8).children(|ui| {
+                        ui.icon(IconName::File).size(22).text_color(theme.accent);
+                        ui.text(file).font_medium().line_clamp(2);
+                    });
+                }
+                if let Some(forward) = &msg.forward
+                    && forward.show(ui)
+                {
+                    actions.pending = Some(Action::OpenForward);
+                }
+                if msg.forward.is_none()
+                    && let Some(code) = &msg.code
+                    && let Some((title, desc, source)) = struct_card_preview(code)
+                {
+                    ui.column()
+                        .w_fill()
+                        .p(8)
+                        .gap(4)
+                        .rounded(8)
+                        .bg(theme.muted)
+                        .children(|ui| {
+                            ui.row().items_center().gap(6).children(|ui| {
+                                ui.icon(IconName::Code).size(14).text_color(theme.accent);
+                                ui.text(title).font_semibold().line_clamp(2);
+                            });
+                            if let Some(desc) = desc {
+                                ui.text(desc).text_sm().muted().line_clamp(3);
+                            }
+                            if let Some(src) = source {
+                                ui.text(src).text_size(11).muted();
+                            }
+                        });
+                }
             }
             if msg.recalled {
                 let (label, _) = ui.row().items_center().gap(6).children_with_response(|ui| {

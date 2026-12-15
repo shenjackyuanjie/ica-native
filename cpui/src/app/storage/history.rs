@@ -253,15 +253,15 @@ fn reply_id(value: &Value) -> Option<String> {
     }
 }
 
-/// 与 `bridge::messages::Redactions::record` 同一套口径：撤回优先于闪照，再于隐藏。
+/// 与 `bridge::messages::Redactions::record` 同一套口径：闪照、隐藏优先于撤回，reveal 允许显示。
 fn redaction_reason(flags: Option<Flags>) -> Option<&'static str> {
     let flags = flags?;
-    if flags.deleted {
-        Some("消息已撤回")
-    } else if flags.flash {
+    if flags.flash {
         Some("闪照不支持查看")
     } else if flags.hide && !flags.reveal {
         Some("消息已隐藏")
+    } else if flags.deleted && !flags.reveal {
+        Some("消息已撤回")
     } else {
         None
     }

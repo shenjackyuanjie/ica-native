@@ -277,7 +277,7 @@ pub fn on_removed(chat: &mut Chat, uin: i64, ids: &[String]) {
 fn room_row(room: &Room) -> RoomRow {
     let last_message = room.latest().map(|message| {
         json!({
-            "content": message.text,
+            "content": if message.recalled || message.recall_revealed { "消息已撤回" } else { message.text.as_str() },
             "timestamp": message.time,
             "username": message.author,
             "userId": message.sender_id,
