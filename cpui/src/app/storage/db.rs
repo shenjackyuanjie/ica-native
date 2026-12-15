@@ -9,6 +9,8 @@ use rusqlite::types::Value as DbValue;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, params_from_iter};
 use serde_json::{Map, Value, json};
 
+use crate::bridge::patch::MessagePatch;
+
 /// 与 Electron 的 `dbVersionLatest` 对齐。
 pub const SCHEMA_VERSION: i64 = 27;
 
@@ -36,7 +38,7 @@ CREATE TABLE IF NOT EXISTS chatGroups (
 );
 CREATE TABLE IF NOT EXISTS dbMetadata (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
 -- CPUI 扩展表：撤回/隐藏墓碑（撤回可能先于消息正文到达）与已删除键（旧历史页不能再把它们写回来）。
-CREATE TABLE IF NOT EXISTS cpuiRedactions (_id TEXT PRIMARY KEY NOT NULL, deleted INTEGER, hide INTEGER, reveal INTEGER, flash INTEGER);
+CREATE TABLE IF NOT EXISTS cpuiRedactions (_id TEXT PRIMARY KEY NOT NULL, deleted INTEGER, hide INTEGER, reveal INTEGER, flash INTEGER, recallInfo TEXT);
 CREATE TABLE IF NOT EXISTS cpuiRemoved (_id TEXT PRIMARY KEY NOT NULL);
 ";
 
@@ -104,6 +106,11 @@ pub fn open_reader(path: &Path) -> Result<Connection, String> {
 
 pub fn create_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(SCHEMA).map_err(db_err)?;
+    // 旧版 CPUI 扩展表没有撤回说明列：原位补列，已有墓碑数据保持不变。
+    if !column_names(conn, "cpuiRedactions")?.contains("recallInfo") {
+        conn.execute("ALTER TABLE cpuiRedactions ADD COLUMN recallInfo TEXT", [])
+            .map_err(db_err)?;
+    }
     conn.execute(
         "INSERT INTO dbVersion (dbVersion) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM dbVersion)",
         params![SCHEMA_VERSION],
@@ -303,6 +310,15 @@ fn string_of(v: Option<&Value>) -> Option<String> {
     v.and_then(Value::as_str).map(str::to_owned)
 }
 
+fn recall_text_of(v: Option<&Value>) -> Option<String> {
+    let value = v?;
+    match value {
+        Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
+        Value::Object(_) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
 fn int_of(v: Option<&Value>) -> Option<i64> {
     match v? {
         Value::Number(n) => n.as_i64(),
@@ -400,7 +416,7 @@ pub fn upsert_message(conn: &Connection, room_id: i64, msg: &Value) -> Result<()
             bool_int(msg.get("hide")),
             int_of(msg.get("bubble_id")),
             int_of(msg.get("subid")),
-            string_of(msg.get("recallInfo")),
+            recall_text_of(msg.get("recallInfo").or_else(|| msg.get("recall_info"))),
             bool_int(msg.get("markdown")),
             json_of(msg.get("button_rows")),
             json_of(msg.get("emoji_reactions")),
@@ -416,7 +432,7 @@ fn apply_tombstone(conn: &Connection, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `renewMessage` 携带的是局部更新；只覆盖消息里确实出现的列。
+/// #5：renewMessage 携带的是 Partial<Message> 补丁；只覆盖补丁里确实出现的列。
 pub fn patch_message(conn: &Connection, id: &str, update: &Value) -> Result<(), String> {
     let Some(fields) = update.as_object() else {
         return Ok(());
@@ -434,6 +450,7 @@ pub fn patch_message(conn: &Connection, id: &str, update: &Value) -> Result<(), 
             .map(str::to_owned)
             .map(DbValue::Text)
     };
+    let scalar = |key: &str| text_of(fields.get(key)).map(DbValue::Text);
     let int = |key: &str| {
         fields
             .get(key)
@@ -447,8 +464,13 @@ pub fn patch_message(conn: &Connection, id: &str, update: &Value) -> Result<(), 
             .map(|b| DbValue::Integer(i64::from(b)))
     };
     let raw = |key: &str| json_of(fields.get(key)).map(DbValue::Text);
-    if fields.contains_key("content") {
-        put("content", text("content"));
+    if fields.contains_key("senderId") {
+        put("senderId", scalar("senderId"));
+    }
+    for key in ["username", "content", "timestamp", "date", "role", "title"] {
+        if fields.contains_key(key) {
+            put(key, text(key));
+        }
     }
     if fields.contains_key("files") {
         put("files", raw("files"));
@@ -459,14 +481,35 @@ pub fn patch_message(conn: &Connection, id: &str, update: &Value) -> Result<(), 
     if fields.contains_key("replyMessage") {
         put("replyMessage", raw("replyMessage"));
     }
+    if fields.contains_key("at") {
+        put("at", raw("at"));
+    }
     if fields.contains_key("code") {
         put("code", code_of(fields.get("code")).map(DbValue::Text));
     }
-    if fields.contains_key("title") {
-        put("title", text("title"));
+    if fields.contains_key("mirai") {
+        put("mirai", raw("mirai"));
+    }
+    if fields.contains_key("anonymousId") {
+        put("anonymousId", scalar("anonymousId"));
+    }
+    if fields.contains_key("anonymousflag") {
+        put("anonymousflag", text("anonymousflag"));
+    }
+    for key in ["bubble_id", "subid", "time"] {
+        if fields.contains_key(key) {
+            put(key, int(key));
+        }
+    }
+    if fields.contains_key("recallInfo") || fields.contains_key("recall_info") {
+        let value = fields
+            .get("recallInfo")
+            .or_else(|| fields.get("recall_info"));
+        put("recallInfo", recall_text_of(value).map(DbValue::Text));
     }
     for (key, column) in [
         ("markdown", "markdown"),
+        ("system", "system"),
         ("deleted", "deleted"),
         ("hide", "hide"),
         ("reveal", "reveal"),
@@ -484,9 +527,6 @@ pub fn patch_message(conn: &Connection, id: &str, update: &Value) -> Result<(), 
             put(column, raw(key));
         }
     }
-    if fields.contains_key("time") {
-        put("time", int("time"));
-    }
     if sets.is_empty() {
         return Ok(());
     }
@@ -501,30 +541,93 @@ pub fn patch_message(conn: &Connection, id: &str, update: &Value) -> Result<(), 
     Ok(())
 }
 
+/// 统一落地一条已解析的 renewMessage 补丁：遮蔽更新走共同墓碑规则；普通补丁保留旧列并覆盖涉及列。
+pub fn apply_message_patch(
+    conn: &Connection,
+    room_id: Option<i64>,
+    id: &str,
+    patch: &MessagePatch,
+) -> Result<(), String> {
+    if let Some(reason) = patch.redaction_reason() {
+        let change = match reason {
+            "消息已撤回" => MessageMark::Deleted,
+            "消息已隐藏" => MessageMark::Hidden,
+            _ => MessageMark::Flash,
+        };
+        let recall = patch.recall_text();
+        return mark_message_with_recall(conn, id, change, recall.as_deref());
+    }
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE _id = ?1)",
+            params![id],
+            |row| row.get(0),
+        )
+        .map_err(db_err)?;
+    if exists {
+        patch_message(conn, id, &Value::Object(patch.fields.clone()))?;
+        apply_tombstone(conn, id)?;
+        return Ok(());
+    }
+    // 完整 renew 新消息（带 _id 与 files）在正文尚未入库时也能直接建行；局部补丁等待后续历史页。
+    if let Some(room) = room_id
+        && patch.contains("_id")
+        && patch
+            .fields
+            .get("files")
+            .is_some_and(|files| !files.is_null())
+    {
+        let mut message = Value::Object(patch.fields.clone());
+        if let Some(object) = message.as_object_mut() {
+            object.insert("_id".into(), Value::String(id.to_owned()));
+        }
+        upsert_message(conn, room, &message)?;
+    }
+    Ok(())
+}
+
 const APPLY_TOMBSTONE: &str = "
 UPDATE messages SET
   deleted = COALESCE((SELECT deleted FROM cpuiRedactions WHERE _id = ?1), deleted),
   flash = COALESCE((SELECT flash FROM cpuiRedactions WHERE _id = ?1), flash),
   hide = COALESCE((SELECT hide FROM cpuiRedactions WHERE _id = ?1), hide),
-  reveal = COALESCE((SELECT reveal FROM cpuiRedactions WHERE _id = ?1), reveal)
+  reveal = COALESCE((SELECT reveal FROM cpuiRedactions WHERE _id = ?1), reveal),
+  recallInfo = COALESCE((SELECT recallInfo FROM cpuiRedactions WHERE _id = ?1), recallInfo)
 WHERE _id = ?1 AND EXISTS (SELECT 1 FROM cpuiRedactions WHERE _id = ?1)
 ";
 
 /// 撤回、隐藏、重新显示：先记墓碑再改已有行。消息正文尚未入库时墓碑先留着，
 /// 之后 `upsert_message` 一写入就会立刻套用，迟到的旧历史页也不能把原文带回来。
 pub fn mark_message(conn: &Connection, id: &str, change: MessageMark) -> Result<(), String> {
-    let sql = match change {
-        MessageMark::Deleted => {
-            "INSERT INTO cpuiRedactions (_id, deleted, reveal) VALUES (?1, 1, 0) ON CONFLICT(_id) DO UPDATE SET deleted = 1, reveal = 0"
-        }
-        MessageMark::Hidden => {
-            "INSERT INTO cpuiRedactions (_id, hide, reveal) VALUES (?1, 1, 0) ON CONFLICT(_id) DO UPDATE SET hide = 1, reveal = 0"
-        }
-        MessageMark::Revealed => {
-            "INSERT INTO cpuiRedactions (_id, hide, reveal) VALUES (?1, 0, 1) ON CONFLICT(_id) DO UPDATE SET hide = 0, reveal = 1"
-        }
-    };
-    conn.execute(sql, params![id]).map_err(db_err)?;
+    mark_message_with_recall(conn, id, change, None)
+}
+
+/// 与 mark_message 相同，同时把撤回时间/操作者写入墓碑，供迟到历史页补齐。旧墓碑缺说明时保留已有说明。
+pub fn mark_message_with_recall(
+    conn: &Connection,
+    id: &str,
+    change: MessageMark,
+    recall: Option<&str>,
+) -> Result<(), String> {
+    match change {
+        MessageMark::Deleted => conn.execute(
+            "INSERT INTO cpuiRedactions (_id, deleted, reveal, recallInfo) VALUES (?1, 1, 0, ?2) ON CONFLICT(_id) DO UPDATE SET deleted = 1, reveal = 0, recallInfo = COALESCE(?2, cpuiRedactions.recallInfo)",
+            params![id, recall],
+        ),
+        MessageMark::Hidden => conn.execute(
+            "INSERT INTO cpuiRedactions (_id, hide, reveal, recallInfo) VALUES (?1, 1, 0, ?2) ON CONFLICT(_id) DO UPDATE SET hide = 1, reveal = 0, recallInfo = COALESCE(?2, cpuiRedactions.recallInfo)",
+            params![id, recall],
+        ),
+        MessageMark::Flash => conn.execute(
+            "INSERT INTO cpuiRedactions (_id, flash, reveal, recallInfo) VALUES (?1, 1, 0, ?2) ON CONFLICT(_id) DO UPDATE SET flash = 1, reveal = 0, recallInfo = COALESCE(?2, cpuiRedactions.recallInfo)",
+            params![id, recall],
+        ),
+        MessageMark::Revealed => conn.execute(
+            "INSERT INTO cpuiRedactions (_id, hide, reveal) VALUES (?1, 0, 1) ON CONFLICT(_id) DO UPDATE SET hide = 0, reveal = 1",
+            params![id],
+        ),
+    }
+    .map_err(db_err)?;
     apply_tombstone(conn, id)
 }
 
@@ -624,16 +727,45 @@ pub enum MessageMark {
     Deleted,
     Hidden,
     Revealed,
+    Flash,
 }
 
 /// 删除成功的消息留键作墓碑，随后迟到的旧历史页不能再写回同一 `_id`；整批在一个事务里完成。
 pub fn remove_messages(conn: &Connection, ids: &[String]) -> Result<(), String> {
+    remove_messages_in_room(conn, None, ids)
+}
+
+/// 按可选的协议房间范围删除：广播带 roomId 时只删除该房间的消息；同 ID 不属于该房间时跳过。
+/// 消息尚未入库仍然留下墓碑，避免迟到的旧历史页把已删除记录写回来。
+pub fn remove_messages_in_room(
+    conn: &Connection,
+    room_id: Option<i64>,
+    ids: &[String],
+) -> Result<(), String> {
     if ids.is_empty() {
         return Ok(());
     }
     conn.execute_batch("BEGIN IMMEDIATE").map_err(db_err)?;
     let outcome = (|| -> Result<(), String> {
         for id in ids {
+            if let Some(room) = room_id {
+                let existing: Option<DbValue> = conn
+                    .query_row(
+                        "SELECT roomId FROM messages WHERE _id = ?1",
+                        params![id],
+                        |row| row.get::<_, Option<DbValue>>(0),
+                    )
+                    .optional()
+                    .map_err(db_err)?
+                    .flatten();
+                if existing
+                    .as_ref()
+                    .and_then(as_int)
+                    .is_some_and(|owner| owner != room)
+                {
+                    continue;
+                }
+            }
             conn.execute(
                 "INSERT OR IGNORE INTO cpuiRemoved (_id) VALUES (?1)",
                 params![id],

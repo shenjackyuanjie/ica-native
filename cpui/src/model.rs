@@ -398,6 +398,16 @@ impl Chat {
             // 本地历史库镜像（G14）：只写已确认账号自己的库，失败写状态栏。
             crate::app::storage::on_event(self, uin, &event);
         }
+        // renewMessage 是补丁：界面已在桥接层应用，这里把同一份解析结果分发到检索索引、传输预览与本地镜像。
+        let renewals = self
+            .bridge
+            .as_mut()
+            .map_or_default(|bridge| bridge.drain_renewals());
+        for renewal in &renewals {
+            crate::chat::lookup::on_renewal(self, renewal);
+            crate::media::transfers::on_renewal(self, renewal);
+            crate::app::storage::on_renewal(self, renewal);
+        }
         // 房间与分组是快照式状态，事件分发完成后按指纹增量落盘。
         crate::app::storage::sync(self);
     }
@@ -427,6 +437,7 @@ impl Chat {
             // 只在进入会话时记录未读边界；不读取或修改未读计数。
             // 先记录再清手动未读，避免把“标为未读”误当成真实未读边界。
             self.history.begin_room(&self.rooms[index]);
+            crate::chat::lookup::request_unread_target(self, index);
         }
         self.rooms[index].manual_unread = false;
         self.focus_composer = true;

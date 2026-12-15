@@ -10,6 +10,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::app::storage::db::{self, GroupRow, MessageMark, RoomRow};
+use crate::bridge::patch::{MessagePatch, Renewal, RenewalPatch};
 use crate::ica::BridgeEvent;
 use crate::model::{Chat, Room};
 
@@ -18,12 +19,21 @@ const MAX_PENDING: usize = 4096;
 /// 内部事件名：删除成功 ACK 后的回放标记，不是 Bridge 事件。
 const REMOVED: &str = "cpuiRemoved";
 
+enum PendingUpdate {
+    Event(String, Value),
+    Renewal {
+        room_id: Option<i64>,
+        message_id: String,
+        patch: Box<MessagePatch>,
+    },
+}
+
 /// 一个账号一份库文件；`fingerprint` 记录上次落盘的房间与分组快照，没变就不写。
 pub struct Mirror {
     pub dir: PathBuf,
     accounts: HashMap<i64, Account>,
     /// 库还没打开前先到的编辑/撤回/删除：按到达顺序缓存，开库后原样回放。
-    pending: HashMap<i64, Vec<(String, Value)>>,
+    pending: HashMap<i64, Vec<PendingUpdate>>,
     /// 收到过 `setAllChatGroups` 的账号：只有分组快照真的到了，才允许整表清空重写。
     groups_ready: HashSet<i64>,
 }
@@ -56,12 +66,23 @@ impl Mirror {
                 },
             );
             if let Some(buffered) = self.pending.remove(&uin) {
-                for (event, data) in buffered {
+                for update in buffered {
                     let account = self
                         .accounts
                         .get_mut(&uin)
                         .ok_or_else(|| "本地历史库连接丢失".to_owned())?;
-                    apply_event(&account.conn, &event, &data)?;
+                    match update {
+                        PendingUpdate::Event(event, data) => {
+                            apply_event(&account.conn, &event, &data)?;
+                        }
+                        PendingUpdate::Renewal {
+                            room_id,
+                            message_id,
+                            patch,
+                        } => {
+                            db::apply_message_patch(&account.conn, room_id, &message_id, &patch)?;
+                        }
+                    }
                 }
             }
         }
@@ -73,7 +94,29 @@ impl Mirror {
         if queue.len() >= MAX_PENDING {
             queue.remove(0);
         }
-        queue.push((event.to_owned(), data.clone()));
+        queue.push(PendingUpdate::Event(event.to_owned(), data.clone()));
+    }
+
+    fn apply_renewal(
+        &mut self,
+        uin: i64,
+        room_id: Option<i64>,
+        message_id: &str,
+        patch: &MessagePatch,
+    ) -> Result<(), String> {
+        if let Some(account) = self.accounts.get_mut(&uin) {
+            return db::apply_message_patch(&account.conn, room_id, message_id, patch);
+        }
+        let queue = self.pending.entry(uin).or_default();
+        if queue.len() >= MAX_PENDING {
+            queue.remove(0);
+        }
+        queue.push(PendingUpdate::Renewal {
+            room_id,
+            message_id: message_id.to_owned(),
+            patch: Box::new(patch.clone()),
+        });
+        Ok(())
     }
 
     fn sync_snapshot(
@@ -154,13 +197,10 @@ fn apply_event(conn: &Connection, event: &str, data: &Value) -> Result<(), Strin
             upsert_page(conn, room, list)
         }
         "renewMessage" => {
-            let Some(id) = data["messageId"].as_str() else {
+            let Some(renewal) = RenewalPatch::from_payload(data) else {
                 return Ok(());
             };
-            let Some(update) = data.get("message") else {
-                return Ok(());
-            };
-            db::patch_message(conn, id, update)
+            db::apply_message_patch(conn, renewal.room_id, &renewal.message_id, &renewal.patch)
         }
         "deleteMessage" | "hideMessage" | "revealMessage" => {
             let Some(id) = message_id(data) else {
@@ -178,7 +218,11 @@ fn apply_event(conn: &Connection, event: &str, data: &Value) -> Result<(), Strin
             let Some(list) = data["messageIds"].as_array() else {
                 return Ok(());
             };
-            db::remove_messages(conn, &ids_of(list))
+            let room_id = (event == "removeMessages")
+                .then(|| data["roomId"].as_i64())
+                .flatten()
+                .filter(|room| *room != 0);
+            db::remove_messages_in_room(conn, room_id, &ids_of(list))
         }
         _ => Ok(()),
     }
@@ -248,6 +292,21 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     if !MIRRORED.contains(&name) {
         return;
     }
+    if name == "renewMessage" {
+        let Some(renewal) = RenewalPatch::from_payload(event.payload()) else {
+            return;
+        };
+        let outcome = {
+            let Some(mirror) = chat.storage.mirror.as_mut() else {
+                return;
+            };
+            mirror.apply_renewal(uin, renewal.room_id, &renewal.message_id, &renewal.patch)
+        };
+        if let Err(error) = outcome {
+            chat.status = format!("本地历史同步失败：{error}");
+        }
+        return;
+    }
     let outcome = {
         let Some(mirror) = chat.storage.mirror.as_mut() else {
             return;
@@ -261,7 +320,25 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     }
 }
 
-/// 批量删除成功回执：只把 ACK 确认删掉的 ID 从镜像里移除（Bridge 没有 removeMessages 事件）。
+/// 已统一解析的 renewMessage 补丁：镜像只落一次，保留旧字段并按墓碑/乱序规则处理。
+pub fn on_renewal(chat: &mut Chat, renewal: &Renewal) {
+    let outcome = {
+        let Some(mirror) = chat.storage.mirror.as_mut() else {
+            return;
+        };
+        mirror.apply_renewal(
+            renewal.uin,
+            renewal.room_id,
+            &renewal.message_id,
+            &renewal.patch,
+        )
+    };
+    if let Err(error) = outcome {
+        chat.status = format!("本地历史同步失败：{error}");
+    }
+}
+
+/// 批量删除成功回执：只把 ACK 确认删掉的 ID 从镜像里移除；跨端 removeMessages 广播走 on_event 的墓碑删除。
 pub fn on_removed(chat: &mut Chat, uin: i64, ids: &[String]) {
     let outcome = {
         let Some(mirror) = chat.storage.mirror.as_mut() else {

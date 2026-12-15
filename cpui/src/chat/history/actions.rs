@@ -328,14 +328,17 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             crate::chat::forward::open(chat, ui.window(), index, msg.id);
         }
         Action::LocateQuote => {
-            if let Some(remote) = msg.quote_id.as_deref().filter(|s| !s.is_empty())
-                && let Some(original) = chat.rooms[index]
+            if let Some(remote) = msg.quote_id.as_deref().filter(|s| !s.is_empty()) {
+                if let Some(original) = chat.rooms[index]
                     .messages
                     .iter()
                     .find(|item| item.remote_id == remote && !item.system && !item.hidden)
-            {
-                chat.history
-                    .jump_to_message(chat.rooms[index].id, original.id);
+                {
+                    chat.history
+                        .jump_to_message(chat.rooms[index].id, original.id);
+                } else {
+                    crate::chat::lookup::jump_remote(chat, index, remote.to_owned());
+                }
                 ui.request_repaint();
             } else {
                 ui.toast("原消息未加载或已不可见");
@@ -537,25 +540,7 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             lookup::open_sender(ui, chat, index, uid, &name);
         }
         Action::MarkUnread => {
-            let unread_count = chat.rooms[index].messages.len().saturating_sub(row).max(1);
-            let remote_room = chat.rooms[index].remote_id;
-            let account_uid = chat.account_uid(chat.rooms[index].account);
-            if chat.bridge.is_some() && !msg.remote_id.is_empty() {
-                let _ = chat.send_command(
-                    account_uid,
-                    crate::ica::IcaCommand::SocketApiCall {
-                        event: "markMessageUnread".into(),
-                        args: vec![
-                            serde_json::json!(remote_room),
-                            serde_json::json!(msg.remote_id),
-                        ],
-                        expect_ack: true,
-                    },
-                );
-            }
-            chat.rooms[index].manual_unread = true;
-            chat.rooms[index].unread = unread_count;
-            ui.toast(format!("已从此条标为未读（{unread_count} 条）"));
+            message_ops::mark_unread(ui, chat, index, msg.id);
         }
         Action::PlayVoice(url) => {
             voice::toggle_message_voice(ui, chat, index, msg.id, &url);

@@ -8,15 +8,15 @@ mod sender;
 
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
 use serde_json::Value;
 
+use crate::bridge::patch::{MessagePatch, Renewal, RenewalPatch};
 pub use crate::chat::lookup::archive::global::*;
 pub use crate::chat::lookup::archive::hit::*;
 pub use crate::chat::lookup::archive::room::*;
 pub use crate::chat::lookup::archive::sender::*;
 use crate::chat::lookup::seek;
-use crate::ica::{BridgeEvent, types::message::Message as WireMessage};
+use crate::ica::BridgeEvent;
 use crate::model::{Chat, Room};
 
 /// 点击任意检索结果跳转到目标会话并定位原文。
@@ -87,11 +87,15 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
             | "hideMessage"
             | "deleteMessage"
             | "renewMessage"
+            | "removeMessages"
     ) {
         return;
     }
     let data = event.payload().get(0).unwrap_or(event.payload());
     let remote_room = data.get("roomId").and_then(Value::as_i64);
+    let renewal = (name == "renewMessage")
+        .then(|| RenewalPatch::from_payload(event.payload()))
+        .flatten();
     let mut advance_globals = Vec::new();
     let mut advance_senders = Vec::new();
 
@@ -177,16 +181,26 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                 }
             }
             "renewMessage" => {
-                if let Ok(wire) = WireMessage::deserialize(data)
-                    && (wire.deleted || wire.flash || (wire.hide && !wire.reveal))
-                {
-                    let r = &mut chat.rooms[index];
-                    if remote_room.is_none_or(|rid| rid == r.remote_id) {
-                        r.lookup.archive.note_redacted(&wire.msg_id);
-                    }
-                    if let Some(rid) = remote_room {
-                        r.lookup.global.note_redacted(rid, &wire.msg_id);
-                        r.lookup.sender.note_redacted(rid, &wire.msg_id);
+                if let Some(parsed) = renewal.as_ref() {
+                    apply_renewal_room(
+                        &mut chat.rooms[index],
+                        parsed.room_id,
+                        &parsed.message_id,
+                        &parsed.patch,
+                    );
+                }
+            }
+            "removeMessages" => {
+                if let Some(ids) = data["messageIds"].as_array() {
+                    for id in ids {
+                        let id = match id {
+                            Value::String(id) => Some(id.clone()),
+                            Value::Number(id) => Some(id.to_string()),
+                            _ => None,
+                        };
+                        if let Some(id) = id {
+                            apply_removed_to_room(&mut chat.rooms[index], remote_room, &id);
+                        }
                     }
                 }
             }
@@ -199,5 +213,56 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     }
     for index in advance_senders {
         advance_sender_all(chat, index);
+    }
+}
+
+/// 统一解析后的 renewMessage 补丁：只更新本账号的检索结果与遮蔽索引。
+pub fn on_renewal(chat: &mut Chat, renewal: &Renewal) {
+    for room in chat
+        .rooms
+        .iter_mut()
+        .filter(|room| room.account == renewal.account)
+    {
+        apply_renewal_room(room, renewal.room_id, &renewal.message_id, &renewal.patch);
+    }
+}
+
+fn apply_renewal_room(
+    room: &mut Room,
+    remote_room: Option<i64>,
+    msg_id: &str,
+    patch: &MessagePatch,
+) {
+    if msg_id.is_empty() {
+        return;
+    }
+    if patch.redaction_reason().is_some() {
+        apply_removed_to_room(room, remote_room, msg_id);
+    } else if patch.content.is_some() || patch.files.is_some() {
+        let rid = remote_room.unwrap_or(room.remote_id);
+        room.lookup.archive.note_renewed(rid, msg_id, patch);
+        room.lookup.global.note_renewed(rid, msg_id, patch);
+        room.lookup.sender.note_renewed(rid, msg_id, patch);
+    }
+}
+
+pub fn on_removed(chat: &mut Chat, account: usize, remote_room: Option<i64>, ids: &[String]) {
+    for room in chat.rooms.iter_mut().filter(|room| room.account == account) {
+        for id in ids {
+            apply_removed_to_room(room, remote_room, id);
+        }
+    }
+}
+
+fn apply_removed_to_room(room: &mut Room, remote_room: Option<i64>, msg_id: &str) {
+    if msg_id.is_empty() {
+        return;
+    }
+    if remote_room.is_none_or(|rid| rid == room.remote_id) {
+        room.lookup.archive.note_redacted(msg_id);
+    }
+    if let Some(rid) = remote_room {
+        room.lookup.global.note_redacted(rid, msg_id);
+        room.lookup.sender.note_redacted(rid, msg_id);
     }
 }

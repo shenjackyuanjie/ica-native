@@ -215,3 +215,117 @@ fn merged_forward_anonymizes_sender_and_raw_card_validates_syntax() {
     h.settle();
     h.get(Role::Label, "JSON 格式无效，请检查括号与引号");
 }
+
+#[test]
+fn remove_ack_tracks_own_request_room_and_broadcast_stays_in_account() {
+    let mut chat = Chat::connecting();
+    let msg = |id: u64, remote_id: &str, text: &str| Message {
+        id,
+        remote_id: remote_id.into(),
+        text: text.into(),
+        ..Default::default()
+    };
+    chat.rooms.push(Room {
+        id: 1,
+        account: 0,
+        remote_id: -7,
+        messages: vec![msg(1, "a", "甲"), msg(2, "x", "未请求")],
+        ..Default::default()
+    });
+    chat.rooms.push(Room {
+        id: 2,
+        account: 0,
+        remote_id: -8,
+        messages: vec![msg(3, "b", "乙")],
+        ..Default::default()
+    });
+    chat.rooms.push(Room {
+        id: 3,
+        account: 1,
+        remote_id: -7,
+        messages: vec![msg(4, "a", "别的账号同号消息")],
+        ..Default::default()
+    });
+    for (room, request_id, ids) in [(0usize, 11u64, "a"), (1, 22, "b")] {
+        let remote_room = chat.rooms[room].remote_id;
+        let local_room_id = chat.rooms[room].id;
+        chat.rooms[room].selection.extra.pending_deletes.insert(
+            remote_room,
+            events::PendingDelete {
+                request_id: Some(request_id),
+                local_room_id,
+                remote_room,
+                message_ids: vec![ids.to_owned()],
+                generation: 0,
+            },
+        );
+    }
+    // 请求 22 的回执只删除房间 2，不碰同账号房间 1 的待确认请求。
+    events::event(
+        &mut chat,
+        1001,
+        &BridgeEvent::from_protocol(
+            "0",
+            "socketApiResponse",
+            json!({"event": "removeMessages", "requestId": 22, "ack": [{"ok": true, "removedIds": ["b"]}]}),
+        ),
+    );
+    assert_eq!(chat.rooms[0].messages.len(), 2);
+    assert!(
+        chat.rooms[0]
+            .selection
+            .extra
+            .pending_deletes
+            .contains_key(&-7)
+    );
+    assert!(chat.rooms[1].messages.is_empty());
+    assert!(chat.rooms[1].selection.extra.pending_deletes.is_empty());
+    // 迟到/错配请求号的回执不改任何本地状态。
+    let status = chat.status.clone();
+    events::event(
+        &mut chat,
+        1001,
+        &BridgeEvent::from_protocol(
+            "0",
+            "socketApiResponse",
+            json!({"event": "removeMessages", "requestId": 99, "ack": [{"ok": true, "removedIds": ["a"]}]}),
+        ),
+    );
+    assert_eq!(chat.rooms[0].messages.len(), 2);
+    assert_eq!(chat.status, status);
+    // 跨端广播带 roomId：只影响本账号对应房间，另一个账号同 roomId/消息 ID 不动。
+    events::event(
+        &mut chat,
+        1001,
+        &BridgeEvent::from_protocol(
+            "0",
+            "removeMessages",
+            json!({"roomId": -7, "messageIds": ["a", "x", "a"]}),
+        ),
+    );
+    assert!(chat.rooms[0].messages.is_empty());
+    assert_eq!(chat.rooms[2].messages.len(), 1);
+    // 标记未读以 Bridge 返回的权威未读数为准，而不是当前行数猜测。
+    chat.rooms[2].manual_unread = false;
+    chat.rooms[2].unread = 0;
+    chat.rooms[2].selection.extra.mark_unread.insert(
+        77,
+        events::MarkUnreadRequest {
+            local_room_id: 3,
+            remote_room: -7,
+            generation: 0,
+            fallback_count: 99,
+        },
+    );
+    events::event(
+        &mut chat,
+        2002,
+        &BridgeEvent::from_protocol(
+            "1",
+            "socketApiResponse",
+            json!({"event": "markMessageUnread", "requestId": 77, "ack": [5]}),
+        ),
+    );
+    assert_eq!(chat.rooms[2].unread, 5);
+    assert!(chat.rooms[2].manual_unread);
+}

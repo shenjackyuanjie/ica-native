@@ -354,16 +354,28 @@ fn remove_messages_ack_only_tombstones_confirmed_ids_and_ignores_stale_replies()
         );
     }
     let set_pending = |app: &mut App, remote: i64, ids: &[&str]| {
+        let generation = app
+            .chat
+            .bridge
+            .as_ref()
+            .map_or(0, |bridge| bridge.generation(1));
         let room = app
             .chat
             .rooms
             .iter_mut()
             .find(|room| room.remote_id == remote && room.account == 1)
             .unwrap();
-        room.selection
-            .extra
-            .pending_deletes
-            .insert(remote, ids.iter().map(|id| (*id).to_owned()).collect());
+        let local_room_id = room.id;
+        room.selection.extra.pending_deletes.insert(
+            remote,
+            crate::chat::message_ops::events::PendingDelete {
+                request_id: None,
+                local_room_id,
+                remote_room: remote,
+                message_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+                generation,
+            },
+        );
     };
     let ack = |app: &mut App, ack: Value| {
         inject(
@@ -536,6 +548,148 @@ fn stale_pages_never_revive_retracted_hidden_or_deleted_messages() {
         texts_of(&chat, -7),
         ["消息已撤回", "消息已隐藏", "消息已撤回"]
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn renew_message_patch_merges_fields_and_tombstones_early_recall_with_reason() {
+    let dir = temp_dir("renew-patch");
+    let (bridge, _commands) = Bridge::simulated(1);
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    storage::enable_at(&mut app.chat, dir.clone());
+    inject(
+        &mut app,
+        1,
+        "onlineData",
+        json!([{"uin": 101, "online": true}]),
+    );
+    inject(
+        &mut app,
+        1,
+        "setAllRooms",
+        listed(-7, "甲群", 1_700_000_000_000),
+    );
+    let mut original = posted("m1", 1001, "甲", "旧正文", 1_700_000_001_000);
+    original["replyMessage"] = json!({"_id": "q1", "content": "旧引用", "username": "乙"});
+    original["files"] =
+        json!([{"type": "file", "url": "https://example.invalid/old", "name": "old.txt"}]);
+    inject(
+        &mut app,
+        1,
+        "addMessage",
+        json!([{"roomId": -7, "message": original}]),
+    );
+    inject(
+        &mut app,
+        1,
+        "renewMessage",
+        json!({
+            "roomId": -7,
+            "messageId": "m1",
+            "message": {
+                "content": "新正文",
+                "files": [{"type": "file", "url": "https://example.invalid/new", "name": "new.txt"}],
+                "replyMessage": {"_id": "q2", "content": "新引用", "username": "乙"}
+            }
+        }),
+    );
+    let ui_message = || {
+        app.chat
+            .rooms
+            .iter()
+            .find(|room| room.remote_id == -7)
+            .and_then(|room| {
+                room.messages
+                    .iter()
+                    .find(|message| message.remote_id == "m1")
+            })
+            .cloned()
+            .expect("m1 已加载")
+    };
+    let updated = ui_message();
+    assert_eq!(updated.text, "新正文");
+    assert_eq!(updated.file.as_deref(), Some("new.txt"));
+    assert!(
+        updated
+            .downloads
+            .iter()
+            .any(|file| file.name.as_deref() == Some("new.txt"))
+    );
+    assert!(
+        updated
+            .quote
+            .as_deref()
+            .is_some_and(|quote| quote.contains("新引用"))
+    );
+    assert_eq!(updated.quote_id.as_deref(), Some("q2"));
+
+    // 撤回补丁先于消息正文到达：墓碑保留 recallInfo，迟到历史页不能复活原文。
+    inject(
+        &mut app,
+        1,
+        "renewMessage",
+        json!({
+            "roomId": -7,
+            "messageId": "late",
+            "message": {
+                "deleted": true,
+                "reveal": false,
+                "recallInfo": "{\"time\":123,\"operator_id\":\"管理员(9)\"}"
+            }
+        }),
+    );
+    inject(
+        &mut app,
+        1,
+        "setMessages",
+        json!([{"roomId": -7, "messages": [posted("late", 1002, "乙", "迟到原文", 1_700_000_002_000)]}]),
+    );
+    let late_ui = app
+        .chat
+        .rooms
+        .iter()
+        .find(|room| room.remote_id == -7)
+        .and_then(|room| {
+            room.messages
+                .iter()
+                .find(|message| message.remote_id == "late")
+        })
+        .cloned()
+        .expect("迟到消息已加载");
+    assert!(late_ui.recalled);
+    assert_eq!(late_ui.text, "消息已撤回");
+    let info = late_ui.recall_info.expect("撤回说明应来自补丁");
+    assert_eq!(info.time, Some(123));
+    assert_eq!(info.operator, "管理员(9)");
+
+    let offline = offline_at(&dir, 101);
+    let room = offline
+        .rooms
+        .iter()
+        .find(|room| room.remote_id == -7)
+        .expect("离线库包含会话");
+    let late = room
+        .messages
+        .iter()
+        .find(|message| message.remote_id == "late")
+        .expect("迟到消息已入库");
+    assert_eq!(late.text, "消息已撤回");
+    assert_eq!(
+        late.recall_info
+            .as_ref()
+            .map(|info| (info.time, info.operator.as_str())),
+        Some((Some(123), "管理员(9)"))
+    );
+    let patched = room
+        .messages
+        .iter()
+        .find(|message| message.remote_id == "m1")
+        .expect("m1 已入库");
+    assert_eq!(patched.text, "新正文");
+    assert_eq!(patched.file.as_deref(), Some("new.txt"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -8,6 +8,7 @@ use chrono::Local;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::bridge::patch::MessagePatch;
 use crate::chat::lookup::archive::global::QueuedRoom;
 use crate::chat::lookup::archive::hit::{DateRange, Hit, summary};
 use crate::chat::lookup::archive::room::{
@@ -103,6 +104,24 @@ impl SenderSearch {
         self.redacted.insert((remote_room_id, msg_id.to_owned()));
         self.results
             .retain(|h| !(h.remote_room_id == remote_room_id && h.remote_msg_id == msg_id));
+    }
+
+    pub fn note_renewed(&mut self, remote_room_id: i64, msg_id: &str, patch: &MessagePatch) {
+        if msg_id.is_empty() {
+            return;
+        }
+        let Some(content) = patch.content.as_deref() else {
+            return;
+        };
+        let file = patch
+            .files
+            .as_ref()
+            .and_then(|files| files.first().and_then(|f| f.name.clone()));
+        for hit in &mut self.results {
+            if hit.remote_room_id == remote_room_id && hit.remote_msg_id == msg_id {
+                hit.summary = summary(content, file.as_deref(), "");
+            }
+        }
     }
 
     fn push_local(&mut self, room: &Room, msg: &Message) {

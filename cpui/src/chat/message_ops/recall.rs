@@ -189,30 +189,94 @@ pub fn execute_delete_ids(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, local_
         ui.toast("所选消息缺少远端 ID，无法删除").warning();
         return;
     }
-    // 回包不带 roomId：同一账号同时只允许一批删除在途，回执才能对上绑定的房间与请求。
-    if chat
-        .rooms
-        .iter()
-        .any(|room| room.account == account && !room.selection.extra.pending_deletes.is_empty())
-    {
+    // 同一房间只允许一批删除在途；不同房间/账号用 requestId 精确关联，不再靠遍历房间反查。
+    if !chat.rooms[index].selection.extra.pending_deletes.is_empty() {
         ui.toast("上一批删除还在确认中，请稍候再试").warning();
         return;
     }
+    let generation = chat
+        .bridge
+        .as_ref()
+        .map_or(0, |bridge| bridge.generation(account));
+    let request_id = events::next_delete_request();
     let ids = remote_ids.clone();
-    if let Err(error) = chat.dispatch(index, move |room_id| IcaCommand::SocketApiCall {
+    if let Err(error) = chat.dispatch(index, move |room_id| IcaCommand::SocketApiCallTracked {
         event: "removeMessages".into(),
         args: vec![json!({ "roomId": room_id, "messageIds": ids })],
         expect_ack: true,
+        request_id,
     }) {
         ui.toast(format!("删除消息请求发送失败：{error}")).warning();
         return;
     }
-    chat.rooms[index]
-        .selection
-        .extra
-        .pending_deletes
-        .insert(remote_room, remote_ids);
+    let local_room_id = chat.rooms[index].id;
+    chat.rooms[index].selection.extra.pending_deletes.insert(
+        remote_room,
+        events::PendingDelete {
+            request_id: Some(request_id),
+            local_room_id,
+            remote_room,
+            message_ids: remote_ids,
+            generation,
+        },
+    );
     ui.toast("已提交删除消息请求");
+}
+
+/// 从此条标为未读：在线优先用 Bridge markMessageUnread 的权威未读数；离线/失败保留本地估算兜底。
+pub fn mark_unread(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64) {
+    let Some((position, msg)) = chat.rooms[index]
+        .messages
+        .iter()
+        .enumerate()
+        .find(|(_, message)| message.id == message_id)
+        .map(|(position, message)| (position, message.clone()))
+    else {
+        return;
+    };
+    let fallback_count = chat.rooms[index]
+        .messages
+        .len()
+        .saturating_sub(position)
+        .max(1);
+    if !chat.is_live() || msg.remote_id.is_empty() {
+        chat.rooms[index].manual_unread = true;
+        chat.rooms[index].unread = fallback_count;
+        ui.toast(format!("已从此条标为未读（{fallback_count} 条）"));
+        return;
+    }
+    let account = chat.rooms[index].account;
+    let local_room_id = chat.rooms[index].id;
+    let remote_room = chat.rooms[index].remote_id;
+    let remote_id = msg.remote_id.clone();
+    let generation = chat
+        .bridge
+        .as_ref()
+        .map_or(0, |bridge| bridge.generation(account));
+    let request_id = crate::chat::lookup::next_request_id();
+    let command_id = remote_id.clone();
+    let sent = chat.dispatch(index, move |room_id| IcaCommand::SocketApiCallTracked {
+        event: "markMessageUnread".into(),
+        args: vec![json!(room_id), json!(command_id)],
+        expect_ack: true,
+        request_id,
+    });
+    if sent.is_err() {
+        chat.rooms[index].manual_unread = true;
+        chat.rooms[index].unread = fallback_count;
+        ui.toast(format!("已从此条标为未读（{fallback_count} 条）"));
+        return;
+    }
+    chat.rooms[index].selection.extra.mark_unread.insert(
+        request_id,
+        events::MarkUnreadRequest {
+            local_room_id,
+            remote_room,
+            generation,
+            fallback_count,
+        },
+    );
+    ui.toast("正在向服务端标记未读…");
 }
 
 pub fn set_hidden(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64, hide: bool) {
