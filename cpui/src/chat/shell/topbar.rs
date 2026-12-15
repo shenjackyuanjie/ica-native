@@ -166,8 +166,9 @@ fn account_identity(chat: &Chat, account: usize, tr: &crate::app::i18n::Text) ->
     }
 }
 
-fn context(ui: &mut Ui<'_>, chat: &Chat, tr: &crate::app::i18n::Text) {
-    let Some(room) = chat.rooms.get(chat.selected) else {
+fn context(ui: &mut Ui<'_>, chat: &mut Chat, tr: &crate::app::i18n::Text) {
+    let selected = chat.selected;
+    let Some(room) = chat.rooms.get(selected) else {
         ui.text(tr.topbar_no_room).text_sm().muted().w_fill();
         return;
     };
@@ -179,12 +180,44 @@ fn context(ui: &mut Ui<'_>, chat: &Chat, tr: &crate::app::i18n::Text) {
         name.into_owned()
     };
     let label = format!("{account} · {room_name}");
-    ui.text(&label)
-        .text_size(13)
-        .font_medium()
-        .truncate()
-        .tooltip(&label)
-        .w_fill();
+    let quick = actions::is_quick(chat, room);
+    let chevron = ui.theme().muted_foreground;
+    let trigger = ui
+        .row()
+        .w_fill()
+        .h_fill()
+        .items_center()
+        .gap(4)
+        .children(|ui| {
+            ui.text(&label)
+                .text_size(13)
+                .font_medium()
+                .truncate()
+                .w_fill();
+            ui.icon(IconName::ChevronDown).size(14).text_color(chevron);
+            ui.with_theme(
+                Theme {
+                    control_height: 30.,
+                    ..ui.theme()
+                },
+                |ui| {
+                    ui.button("")
+                        .ghost()
+                        .absolute()
+                        .inset(0)
+                        .aria_label(tr.topbar_room_actions)
+                        .tooltip(format!("{label} · {}", tr.topbar_room_actions))
+                        .response()
+                },
+            )
+        });
+    let mut picked = None;
+    ui.dropdown_menu(&trigger).children(|ui| {
+        picked = actions::topbar_menu(ui, &chat.rooms[selected], quick);
+    });
+    if let Some(action) = picked {
+        actions::apply(ui, chat, selected, action);
+    }
 }
 
 fn menus(
@@ -297,8 +330,20 @@ fn overflow_menu(
     let selected = chat.selected;
     let mut notices = None;
     let mut options = None;
+    let mut room_action = None;
+    let quick = chat
+        .rooms
+        .get(selected)
+        .map(|room| actions::is_quick(chat, room));
     let _ = ui.dropdown_menu(&trigger).children(|ui| {
         let tr = crate::app::i18n::text(ui);
+        if let Some(quick) = quick {
+            ui.submenu(tr.topbar_room_actions)
+                .icon(IconName::MessageCircle)
+                .children(|ui| {
+                    room_action = actions::topbar_menu(ui, &chat.rooms[selected], quick);
+                });
+        }
         ui.submenu(tr.topbar_notifications)
             .icon(IconName::Bell)
             .children(|ui| {
@@ -315,6 +360,9 @@ fn overflow_menu(
     }
     if let Some(outcome) = options {
         manage::apply_outcome(ui, chat, outcome);
+    }
+    if let Some(action) = room_action {
+        actions::apply(ui, chat, selected, action);
     }
 }
 

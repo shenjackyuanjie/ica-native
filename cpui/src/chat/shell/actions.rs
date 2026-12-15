@@ -262,9 +262,25 @@ pub enum Action {
 }
 
 pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<Action> {
+    menu_inner(ui, room, context, quick, false)
+}
+
+/// 顶栏当前会话菜单：同时提供列表右键的窗口/检索入口、群工具和会话资料。
+pub fn topbar_menu(ui: &mut Ui<'_>, room: &Room, quick: bool) -> Option<Action> {
+    menu_inner(ui, room, true, quick, true)
+}
+
+fn menu_inner(
+    ui: &mut Ui<'_>,
+    room: &Room,
+    context: bool,
+    quick: bool,
+    topbar: bool,
+) -> Option<Action> {
     let mut result = None;
     let mut picked_priority = None;
     let mut picked_mode = None;
+    let mut picked_group = None;
     let mut item = |ui: &mut Ui<'_>, label: &str, icon, action| {
         if ui.menu_item(label).icon(icon).clicked() {
             result = Some(action);
@@ -278,6 +294,15 @@ pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<
             Action::Detached,
         );
         item(ui, "搜索聊天记录", IconName::Search, Action::Search);
+    }
+    if room.group && topbar {
+        ui.submenu("群工具").icon(IconName::Folder).children(|ui| {
+            for (label, icon, action) in group_tools(crate::app::i18n::text(ui)) {
+                if ui.menu_item(label).icon(icon).clicked() {
+                    picked_group = Some(action);
+                }
+            }
+        });
     }
     if room.group && !context && !inline_tools(ui) {
         for (label, icon, action) in group_tools(crate::app::i18n::text(ui)) {
@@ -293,7 +318,7 @@ pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<
         IconName::Download,
         Action::Transfers,
     );
-    if !context {
+    if !context || topbar {
         item(
             ui,
             if room.group {
@@ -428,6 +453,9 @@ pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<
     }
     if let Some(mode) = picked_mode {
         result = Some(Action::NotifyMode(mode));
+    }
+    if let Some(action) = picked_group {
+        result = Some(action);
     }
     result
 }
