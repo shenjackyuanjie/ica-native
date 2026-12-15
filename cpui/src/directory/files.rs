@@ -807,6 +807,7 @@ fn apply(ui: &mut Ui<'_>, chat: &mut Chat, key: Key, frame: Frame) {
             size: i64::try_from(size).ok(),
             name: Some(name),
             fid: Some(fid),
+            ..Default::default()
         };
         crate::media::transfers::start_download(ui, chat, index, &file, None, false);
     }

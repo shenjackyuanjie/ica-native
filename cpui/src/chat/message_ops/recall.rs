@@ -62,7 +62,7 @@ pub fn recall_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
         .messages
         .iter()
         .find(|m| m.id == message_id && !m.system)
-        .filter(|m| !m.recalled && !m.recall_revealed)
+        .filter(|m| !m.visibility.deleted)
         .cloned()
     else {
         return;
@@ -124,7 +124,7 @@ pub fn schedule_recall(
     let Some(msg) = chat.rooms[index]
         .messages
         .iter()
-        .find(|m| m.id == message_id && !m.system && !m.hidden && !m.recall_revealed)
+        .find(|m| m.id == message_id && !m.system && !m.hidden && !m.visibility.deleted)
         .cloned()
     else {
         return;
@@ -298,7 +298,11 @@ pub fn set_hidden(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
             .iter_mut()
             .find(|m| m.id == message_id)
         {
-            m.hidden = hide;
+            m.set_visibility(crate::model::Visibility {
+                hide,
+                reveal: !hide,
+                ..m.visibility
+            });
         }
         chat.rooms[index].lookup.invalidate();
         ui.toast(if hide {
@@ -353,20 +357,20 @@ pub fn set_hidden(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
         ui.toast("已隐藏消息");
     } else {
         if let Some(bridge) = chat.bridge.as_mut() {
-            bridge.forget_local_redaction(account, remote_room, &remote_id);
+            bridge.reveal_local(account, remote_room, &remote_id);
         }
         crate::app::storage::mark_local(chat, account, &remote_id, "revealMessage");
-        let needs_fetch = !crate::bridge::messages::has_payload(&msg);
+        let needs_fetch = !msg.has_payload();
         if !needs_fetch
             && let Some(message) = chat.rooms[index]
                 .messages
                 .iter_mut()
                 .find(|message| message.id == msg.id)
         {
-            message.hidden = false;
-            if !message.recalled {
-                message.system = false;
-            }
+            message.set_visibility(crate::model::Visibility {
+                reveal: true,
+                ..message.visibility
+            });
             chat.rooms[index].lookup.invalidate();
             crate::bridge::messages::sync_subtitle(&mut chat.rooms[index]);
         }
@@ -421,7 +425,7 @@ pub fn reveal_recalled(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usiz
         }
         let rollback = events::capture_rollback(&chat.rooms[index], &msg);
         if let Some(bridge) = chat.bridge.as_mut() {
-            bridge.forget_local_redaction(account, remote_room, &remote_id);
+            bridge.reveal_local(account, remote_room, &remote_id);
         }
         if let Some(message) = chat.rooms[index].messages.get_mut(row)
             && message.show_recalled()

@@ -86,6 +86,7 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
             | "commandFailed"
             | "hideMessage"
             | "deleteMessage"
+            | "revealMessage"
             | "renewMessage"
             | "removeMessages"
     ) {
@@ -168,8 +169,14 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                     }
                 }
             }
+            "revealMessage" => {
+                if let Some(id) = extract_redacted_id(data).or_else(|| data.as_str()) {
+                    let room = &mut chat.rooms[index];
+                    apply_revealed_to_room(room, remote_room, id);
+                }
+            }
             "hideMessage" | "deleteMessage" => {
-                if let Some(msg_id) = extract_redacted_id(data) {
+                if let Some(msg_id) = extract_redacted_id(data).or_else(|| data.as_str()) {
                     let r = &mut chat.rooms[index];
                     if remote_room.is_none_or(|rid| rid == r.remote_id) {
                         r.lookup.archive.note_redacted(msg_id);
@@ -218,12 +225,23 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
 
 /// 统一解析后的 renewMessage 补丁：只更新本账号的检索结果与遮蔽索引。
 pub fn on_renewal(chat: &mut Chat, renewal: &Renewal) {
+    let blocked = renewal.room_id.is_some_and(|rid| {
+        chat.bridge
+            .as_ref()
+            .and_then(|bridge| bridge.redactions(renewal.account))
+            .and_then(|blocked| blocked.reason(rid, &renewal.message_id))
+            .is_some()
+    });
     for room in chat
         .rooms
         .iter_mut()
         .filter(|room| room.account == renewal.account)
     {
-        apply_renewal_room(room, renewal.room_id, &renewal.message_id, &renewal.patch);
+        if blocked {
+            apply_removed_to_room(room, renewal.room_id, &renewal.message_id);
+        } else {
+            apply_renewal_room(room, renewal.room_id, &renewal.message_id, &renewal.patch);
+        }
     }
 }
 
@@ -238,7 +256,12 @@ fn apply_renewal_room(
     }
     if patch.redaction_reason().is_some() {
         apply_removed_to_room(room, remote_room, msg_id);
-    } else if patch.content.is_some() || patch.files.is_some() {
+        return;
+    }
+    if patch.reveal == Some(true) {
+        apply_revealed_to_room(room, remote_room, msg_id);
+    }
+    if patch.content.is_some() || patch.files.is_some() {
         let rid = remote_room.unwrap_or(room.remote_id);
         room.lookup.archive.note_renewed(rid, msg_id, patch);
         room.lookup.global.note_renewed(rid, msg_id, patch);
@@ -251,6 +274,16 @@ pub fn on_removed(chat: &mut Chat, account: usize, remote_room: Option<i64>, ids
         for id in ids {
             apply_removed_to_room(room, remote_room, id);
         }
+    }
+}
+
+fn apply_revealed_to_room(room: &mut Room, remote: Option<i64>, id: &str) {
+    if remote.is_none_or(|rid| rid == room.remote_id) {
+        room.lookup.archive.note_revealed(id);
+    }
+    if let Some(rid) = remote {
+        room.lookup.global.note_revealed(rid, id);
+        room.lookup.sender.note_revealed(rid, id);
     }
 }
 

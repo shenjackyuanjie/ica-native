@@ -207,7 +207,7 @@ fn load_page(chat: &mut Chat, index: usize, older: bool) -> Result<Option<String
         return Ok(None);
     };
     for (id, flags) in &quoted {
-        if let Some(reason) = redaction_reason(*flags) {
+        if let Some(reason) = flags.and_then(Flags::redaction) {
             history.redactions.remember(Some(remote), id, reason);
         }
     }
@@ -250,19 +250,5 @@ fn reply_id(value: &Value) -> Option<String> {
         Value::String(id) if !id.is_empty() => Some(id.clone()),
         Value::Number(id) => Some(id.to_string()),
         _ => None,
-    }
-}
-
-/// 与 `bridge::messages::Redactions::record` 同一套口径：闪照、隐藏优先于撤回，reveal 允许显示。
-fn redaction_reason(flags: Option<Flags>) -> Option<&'static str> {
-    let flags = flags?;
-    if flags.flash {
-        Some("闪照不支持查看")
-    } else if flags.hide && !flags.reveal {
-        Some("消息已隐藏")
-    } else if flags.deleted && !flags.reveal {
-        Some("消息已撤回")
-    } else {
-        None
     }
 }

@@ -126,25 +126,25 @@ impl Actions<'_> {
 
     fn menu(&mut self, ui: &mut Ui<'_>, slot: Option<usize>) {
         let msg = self.message;
-        if self.group && !msg.mine && !msg.recalled && !msg.system {
+        if self.group && !msg.mine && !msg.system {
             *self.request_members = true;
         }
         if msg.can_reveal_recall() && ui.menu_item("显示").icon(IconName::Eye).clicked() {
             self.pending = Some(Action::RevealRecall);
         }
-        if !msg.recalled && ui.menu_item("回复").icon(IconName::Undo).clicked() {
+        if !msg.system && ui.menu_item("回复").icon(IconName::Undo).clicked() {
             self.pending = Some(Action::Reply);
         }
-        if !msg.recalled && ui.menu_item("+1").clicked() {
+        if !msg.system && ui.menu_item("+1").clicked() {
             self.pending = Some(Action::PlusOne);
         }
-        if !msg.recalled && ui.menu_item("转发").icon(IconName::Share).clicked() {
+        if !msg.system && ui.menu_item("转发").icon(IconName::Share).clicked() {
             self.pending = Some(Action::Forward);
         }
-        if !msg.recalled && ui.menu_item("表情回应").icon(IconName::Smile).clicked() {
+        if !msg.system && ui.menu_item("表情回应").icon(IconName::Smile).clicked() {
             self.pending = Some(Action::React);
         }
-        if !msg.recalled
+        if !msg.system
             && copyable(msg)
             && ui.menu_item("复制到编辑区").icon(IconName::Edit).clicked()
         {
@@ -154,14 +154,14 @@ impl Actions<'_> {
             self.pending = Some(Action::EditResend);
         }
         ui.menu_separator();
-        if !msg.recalled
+        if !msg.system
             && !msg.text.is_empty()
             && ui.menu_item("复制文本").icon(IconName::Copy).clicked()
         {
             ui.copy_text(content::readable(&msg.text));
             ui.toast("已复制文本");
         }
-        if !msg.recalled
+        if !msg.system
             && let Some(quote) = &msg.quote
             && ui.menu_item("复制回复原文").clicked()
         {
@@ -177,7 +177,7 @@ impl Actions<'_> {
             ui.copy_text(id_str);
             ui.toast("已复制消息 ID");
         }
-        if !msg.recalled
+        if !msg.system
             && !self.hide_images
             && let Some(slot) = slot.or_else(|| (msg.images.len() == 1).then_some(0))
             && let Some(bytes) = msg.images.get(slot).and_then(|p| p.bytes.as_deref())
@@ -192,7 +192,8 @@ impl Actions<'_> {
                 self.pending = Some(Action::Favorite(slot));
             }
         }
-        if !self.hide_images
+        if !msg.system
+            && !self.hide_images
             && let Some(slot) = slot.or_else(|| (msg.images.len() == 1).then_some(0))
             && let Some(picture) = msg.images.get(slot)
             && picture.remote.is_none()
@@ -204,14 +205,14 @@ impl Actions<'_> {
         {
             self.pending = Some(Action::LoadExternal(slot));
         }
-        if !msg.recalled
+        if !msg.system
             && let Some(file) = &msg.file
             && ui.menu_item("复制文件名").icon(IconName::File).clicked()
         {
             ui.copy_text(file);
             ui.toast("已复制文件名");
         }
-        if !msg.recalled && !msg.downloads.is_empty() {
+        if !msg.system && !msg.downloads.is_empty() {
             if ui.menu_item("下载附件").icon(IconName::Download).clicked() {
                 self.pending = Some(Action::DownloadFile(0));
             }
@@ -228,7 +229,7 @@ impl Actions<'_> {
                 ui.copy_text(url);
                 ui.toast("已复制文件地址");
             }
-        } else if !msg.recalled
+        } else if !msg.system
             && let Some(url) = msg
                 .reply_files
                 .iter()
@@ -250,20 +251,20 @@ impl Actions<'_> {
         {
             self.pending = Some(Action::MarkUnread);
         }
-        if !msg.recalled
+        if !msg.system
             && !msg.remote_id.is_empty()
             && ui.menu_item("重新获取").icon(IconName::Refresh).clicked()
         {
             self.pending = Some(Action::Renew);
         }
-        if !msg.recalled
+        if !msg.system
             && self.group
             && !msg.remote_id.is_empty()
             && ui.menu_item("设为群精华").icon(IconName::Award).clicked()
         {
             self.pending = Some(Action::SetEssence(true));
         }
-        if !msg.recalled
+        if !msg.system
             && (msg.code.is_some() || msg.raw_msg.is_some() || !msg.text.is_empty())
             && ui.menu_item("查看源码").icon(IconName::Code).clicked()
         {
@@ -272,12 +273,10 @@ impl Actions<'_> {
         if ui.menu_item("隐藏消息").icon(IconName::EyeOff).clicked() {
             self.pending = Some(Action::Hide);
         }
-        let own_recall =
-            msg.mine && !msg.recalled && !msg.recall_revealed && !msg.remote_id.is_empty();
+        let own_recall = msg.mine && !msg.visibility.deleted && !msg.remote_id.is_empty();
         let group_recall = !msg.mine
             && self.can_recall_other
-            && !msg.recalled
-            && !msg.recall_revealed
+            && !msg.visibility.deleted
             && !msg.system
             && msg.sender_id > 1
             && !msg.remote_id.is_empty();
@@ -311,7 +310,7 @@ impl Actions<'_> {
         {
             self.pending = Some(Action::Delete);
         }
-        if !msg.recalled {
+        if !msg.system {
             self.selection.menu(ui, msg);
         }
     }
@@ -588,7 +587,7 @@ pub fn load_external(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id:
     let raw = chat.rooms[index]
         .messages
         .iter()
-        .find(|message| message.id == message_id)
+        .find(|message| message.id == message_id && !message.system && !message.hidden)
         .and_then(|message| message.images.get(slot))
         .filter(|picture| picture.remote.is_none())
         .and_then(|picture| picture.external.clone());
@@ -602,7 +601,7 @@ pub fn load_external(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id:
     let Some(picture) = chat.rooms[index]
         .messages
         .iter_mut()
-        .find(|message| message.id == message_id)
+        .find(|message| message.id == message_id && !message.system && !message.hidden)
         .and_then(|message| message.images.get_mut(slot))
     else {
         return;

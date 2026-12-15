@@ -279,6 +279,7 @@ pub fn send_recording(chat: &mut Chat) -> Result<(), &'static str> {
                 size: Some(wav.len() as i64),
                 name: Some(format!("voice-{secs}s.wav")),
                 fid: None,
+                ..Default::default()
             }],
             ..Default::default()
         };

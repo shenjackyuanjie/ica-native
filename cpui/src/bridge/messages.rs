@@ -5,13 +5,14 @@
 mod tests;
 
 use crate::ica::IcaCommand;
+use crate::ica::types::files::MessageFile;
 use crate::ica::types::message::{
     At, LastMessage, Message as WireMessage, RecallInfo, ReplyMessage, SendMessage,
 };
 use crate::media::Remote;
 use crate::model::{
     ACCENT_OTHER, ACCENT_SELF, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture,
-    Reaction, Room,
+    Reaction, Redaction, Room, Visibility,
 };
 use crate::preferences::{self, ImageQuality};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -21,21 +22,21 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-#[derive(Clone)]
-struct Redaction {
-    reason: &'static str,
+#[derive(Clone, Default)]
+struct Marker {
+    flags: Visibility,
     recall: Option<RecallInfo>,
 }
 
 #[derive(Default)]
 pub struct Redactions {
     // 老协议单发消息 ID；携带房间号的载荷必须严格限定在原房间。
-    account: HashMap<String, Redaction>,
-    rooms: HashMap<i64, HashMap<String, Redaction>>,
+    account: HashMap<String, Marker>,
+    rooms: HashMap<i64, HashMap<String, Marker>>,
 }
 
 impl Redactions {
-    pub fn remember(&mut self, room: Option<i64>, id: &str, reason: &'static str) {
+    pub fn remember(&mut self, room: Option<i64>, id: &str, reason: Redaction) {
         self.remember_recall(room, id, reason, None);
     }
 
@@ -43,74 +44,162 @@ impl Redactions {
         &mut self,
         room: Option<i64>,
         id: &str,
-        reason: &'static str,
+        reason: Redaction,
         recall: Option<RecallInfo>,
     ) {
-        let map = match room {
-            Some(room) => self.rooms.entry(room).or_default(),
-            None => &mut self.account,
+        let flags = Visibility {
+            deleted: reason == Redaction::Recalled,
+            hide: reason == Redaction::Hidden,
+            flash: reason == Redaction::Flash,
+            reveal: false,
         };
-        let entry = map.entry(id.to_owned()).or_insert_with(|| Redaction {
-            reason,
-            recall: None,
-        });
-        entry.reason = reason;
-        // 先到的撤回事件可能不带操作者，后到的历史页/修正回执补全；不要用空信息覆盖已有撤回说明。
-        if reason == "消息已撤回" {
-            if recall.is_some() {
-                entry.recall = recall;
+        self.update(room, id, flags, Some(false), recall);
+    }
+
+    fn entry(&self, room: i64, id: &str) -> Option<&Marker> {
+        self.rooms
+            .get(&room)
+            .and_then(|r| r.get(id))
+            .or_else(|| self.account.get(id))
+    }
+
+    pub fn reason(&self, room: i64, id: &str) -> Option<Redaction> {
+        self.entry(room, id)?.flags.redaction()
+    }
+
+    pub fn restore(&mut self, room: i64, msg: &Message) {
+        self.rooms.entry(room).or_default().insert(
+            msg.remote_id.clone(),
+            Marker {
+                flags: msg.visibility,
+                recall: msg.recall_info.clone(),
+            },
+        );
+    }
+
+    pub fn reveal(&mut self, room: i64, id: &str) {
+        self.update(Some(room), id, Visibility::default(), Some(true), None);
+    }
+
+    /// 未携带 reveal 的迟到正文不改变已有显隐决定；显式 false 必须覆盖先前的 true。
+    pub fn update(
+        &mut self,
+        room: Option<i64>,
+        id: &str,
+        flags: Visibility,
+        reveal: Option<bool>,
+        recall: Option<RecallInfo>,
+    ) -> bool {
+        fn merge(
+            entry: &mut Marker,
+            flags: Visibility,
+            reveal: Option<bool>,
+            recall: Option<RecallInfo>,
+        ) {
+            let new_hide = flags.hide && !entry.flags.hide;
+            let new_recall = flags.deleted && !entry.flags.deleted;
+            entry.flags.deleted |= flags.deleted;
+            entry.flags.hide |= flags.hide;
+            entry.flags.flash |= flags.flash;
+            entry.flags.reveal = reveal.unwrap_or(entry.flags.reveal && !new_hide && !new_recall);
+            if let Some(recall) = recall {
+                let current = entry.recall.get_or_insert_default();
+                current.time = recall.time.or(current.time);
+                if !recall.operator.is_empty() {
+                    current.operator = recall.operator;
+                }
             }
+        }
+        if let Some(room) = room {
+            if !flags.deleted
+                && !flags.hide
+                && !flags.flash
+                && reveal != Some(true)
+                && self.entry(room, id).is_none()
+            {
+                return false;
+            }
+            let entries = self.rooms.entry(room).or_default();
+            let entry = entries
+                .entry(id.to_owned())
+                .or_insert_with(|| self.account.get(id).cloned().unwrap_or_default());
+            let old_flags = entry.flags;
+            let old_recall = entry.recall.clone();
+            merge(entry, flags, reveal, recall);
+            old_flags != entry.flags || old_recall != entry.recall
         } else {
-            entry.recall = None;
+            for entries in self.rooms.values_mut() {
+                if let Some(entry) = entries.get_mut(id) {
+                    merge(entry, flags, reveal, recall.clone());
+                }
+            }
+            merge(
+                self.account.entry(id.to_owned()).or_default(),
+                flags,
+                reveal,
+                recall,
+            );
+            true
         }
-    }
-
-    fn entry(&self, room: i64, id: &str) -> Option<&Redaction> {
-        self.account
-            .get(id)
-            .or_else(|| self.rooms.get(&room)?.get(id))
-    }
-
-    pub fn reason(&self, room: i64, id: &str) -> Option<&'static str> {
-        self.entry(room, id).map(|redaction| redaction.reason)
-    }
-
-    fn recall(&self, room: i64, id: &str) -> Option<RecallInfo> {
-        self.entry(room, id)
-            .and_then(|redaction| redaction.recall.clone())
-    }
-
-    pub fn forget(&mut self, room: i64, id: &str) {
-        if let Some(entries) = self.rooms.get_mut(&room) {
-            entries.remove(id);
-        }
-        self.account.remove(id);
     }
 
     pub fn record(&mut self, remote: i64, msg: &WireMessage) -> bool {
-        let (reason, recall) = if msg.flash {
-            ("闪照不支持查看", None)
-        } else if msg.hide && !msg.reveal {
-            ("消息已隐藏", None)
-        } else if msg.deleted && !msg.reveal {
-            ("消息已撤回", msg.recall_info.clone())
-        } else {
-            return false;
-        };
-        self.remember_recall(Some(remote), &msg.msg_id, reason, recall);
-        true
+        let reveal = msg
+            .wire
+            .as_ref()
+            .and_then(|raw| raw.get("reveal"))
+            .and_then(Value::as_bool)
+            .or(msg.reveal.then_some(true));
+        self.update(
+            Some(remote),
+            &msg.msg_id,
+            Visibility::from_wire(msg),
+            reveal,
+            msg.recall_info.clone(),
+        )
+    }
+
+    fn project(&self, room: i64, message: &mut Message, mut flags: Visibility) {
+        if let Some(marker) = self.entry(room, &message.remote_id) {
+            flags.deleted |= marker.flags.deleted;
+            flags.hide |= marker.flags.hide;
+            flags.flash |= marker.flags.flash;
+            flags.reveal = marker.flags.reveal;
+            if marker.recall.is_some() {
+                message.recall_info.clone_from(&marker.recall);
+            }
+        }
+        // 没有正文的隐藏行要等定点回包，不能被无关事件改成可交互的空白行。
+        if message.hidden && flags.redaction().is_none() && !message.has_payload() {
+            return;
+        }
+        message.set_visibility(flags);
+        // 受保护隐藏沿用定点重新获取；闪照不留可加载入口。撤回保留完整载荷供防撤回显示。
+        if matches!(
+            flags.redaction(),
+            Some(Redaction::Hidden | Redaction::Flash)
+        ) {
+            message.original_text = None;
+            clear_quote(message);
+            message.images.clear();
+            message.reply_files.clear();
+            message.downloads.clear();
+            message.forward = None;
+            message.raw_msg = None;
+            message.wire = None;
+            message.code = None;
+            message.markdown = false;
+            message.button_rows.clear();
+            message.reactions.clear();
+            message.file = None;
+        }
     }
 
     pub fn apply(&self, remote: i64, room: &mut Room) -> bool {
         let mut changed = false;
         for message in &mut room.messages {
-            if let Some(reason) = self.reason(remote, &message.remote_id) {
-                let recall = if reason == "消息已撤回" {
-                    self.recall(remote, &message.remote_id)
-                } else {
-                    None
-                };
-                redact(message, reason, recall);
+            if self.entry(remote, &message.remote_id).is_some() {
+                self.project(remote, message, message.visibility);
                 changed = true;
             }
             if let Some(id) = &message.quote_id
@@ -120,16 +209,10 @@ impl Redactions {
                 changed = true;
             }
         }
-        let reply_revealed = room.reply.as_ref().is_some_and(|reply| {
-            room.messages
-                .iter()
-                .any(|message| message.remote_id == reply.remote_id && message.recall_revealed)
-        });
-        if !reply_revealed
-            && room
-                .reply
-                .as_ref()
-                .is_some_and(|reply| self.reason(remote, &reply.remote_id).is_some())
+        if room
+            .reply
+            .as_ref()
+            .is_some_and(|reply| self.reason(remote, &reply.remote_id).is_some())
         {
             room.reply = None;
         } else if let Some(reply) = &mut room.reply
@@ -168,25 +251,7 @@ fn update_subtitle(room: &mut Room) {
 }
 
 fn message_preview(message: &Message) -> String {
-    if message.recalled || message.recall_revealed {
-        "消息已撤回".into()
-    } else {
-        preview_text(&message.text)
-    }
-}
-
-pub fn has_payload(message: &Message) -> bool {
-    message.recall_text.is_some()
-        || !message.images.is_empty()
-        || !message.downloads.is_empty()
-        || message.forward.is_some()
-        || message.file.is_some()
-        || message.code.is_some()
-        || message.raw_msg.is_some()
-        || (!message.text.is_empty()
-            && message.text != "消息已撤回"
-            && message.text != "消息已隐藏"
-            && message.text != "闪照不支持查看")
+    preview_text(&message.text)
 }
 
 /// 本地隐藏/恢复后同步会话列表摘要，保持隐藏消息的摘要遮挡。
@@ -200,8 +265,12 @@ pub fn restore_from_wire(
     mut wire: WireMessage,
     mine: Option<i64>,
     remote: i64,
+    blocked: &Redactions,
 ) -> bool {
-    wire.hide = false;
+    // 发出 fetchMessagesAround 后可能又收到隐藏、撤回或闪照标记。
+    if blocked.reason(remote, &wire.msg_id).is_some() || wire.flash {
+        return false;
+    }
     wire.reveal = true;
     let Some(index) = room
         .messages
@@ -211,7 +280,7 @@ pub fn restore_from_wire(
         return false;
     };
     let id = room.messages[index].id;
-    let restored = convert(wire, mine, id, remote, &Redactions::default());
+    let restored = convert(wire, mine, id, remote, blocked);
     room.messages[index] = restored;
     prune_snapshot(room);
     revised(room, index);
@@ -557,45 +626,6 @@ fn warn_rejected_source(raw: &str) {
     tracing::warn!(source = %summary, "不支持的图片来源");
 }
 
-fn redact(message: &mut Message, placeholder: &str, recall: Option<RecallInfo>) {
-    // 同一撤回可能先由 deleteMessage 标记，再由 renewMessage/历史回包补全详情；
-    // redact 会先把 system 置真，不能因此把后续补全误降级成普通系统提示。
-    let recalled = placeholder == "消息已撤回";
-    if recalled {
-        if message.recall_revealed {
-            message.recalled = false;
-            message.system = false;
-            message.recall_info = None;
-            return;
-        }
-        // 对齐原版：撤回只打标记并保留本地原文，供「显示」防撤回直接恢复。
-        message.mark_recalled(recall);
-        return;
-    }
-    message.recall_text = None;
-    message.recall_revealed = false;
-    message.text = placeholder.into();
-    message.quote = None;
-    message.quote_author = None;
-    message.quote_id = None;
-    message.images.clear();
-    message.reply_files.clear();
-    message.downloads.clear();
-    message.forward = None;
-    message.raw_msg = None;
-    message.wire = None;
-    message.code = None;
-    message.markdown = false;
-    message.button_rows.clear();
-    message.reactions.clear();
-    message.hidden = placeholder == "消息已隐藏";
-    message.recalled = false;
-    message.recall_info = None;
-    message.file = None;
-    // 保留 system 供搜索、引用、转发与多选等既有安全过滤沿用；撤回气泡单独识别 recalled。
-    message.system = true;
-}
-
 pub fn parse_reactions(value: Option<&Value>) -> Vec<Reaction> {
     let Some(items) = value.and_then(Value::as_array) else {
         return Vec::new();
@@ -654,37 +684,49 @@ pub fn parse_button_rows(value: Option<&Value>) -> Vec<Vec<(String, String)>> {
         .collect()
 }
 
-pub fn apply_extras(room: &mut Room, raw_messages: &[Value]) {
-    let mut by_id: HashMap<String, &Value> = HashMap::new();
-    for raw in raw_messages {
-        let id = match raw.get("_id") {
-            Some(Value::String(s)) => Some(s.clone()),
-            Some(Value::Number(n)) => Some(n.to_string()),
-            _ => None,
-        };
-        if let Some(id) = id {
-            by_id.insert(id, raw);
-        }
+pub fn apply_extras(message: &mut Message, fields: &serde_json::Map<String, Value>) {
+    if let Some(markdown) = fields.get("markdown").and_then(Value::as_bool) {
+        message.markdown = markdown;
     }
-    for msg in &mut room.messages {
-        if msg.system {
-            continue;
-        }
-        if let Some(raw) = by_id.get(&msg.remote_id) {
-            for (pic, sticker) in msg
-                .images
-                .iter_mut()
-                .zip(crate::media::visual::stickers(raw))
-            {
-                pic.sticker = sticker;
-            }
-            msg.markdown = raw
-                .get("markdown")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            msg.button_rows = parse_button_rows(raw.get("button_rows"));
-            msg.reactions = parse_reactions(raw.get("emoji_reactions"));
-        }
+    if fields.contains_key("button_rows") {
+        message.button_rows = parse_button_rows(fields.get("button_rows"));
+    }
+    if fields.contains_key("emoji_reactions") {
+        message.reactions = parse_reactions(fields.get("emoji_reactions"));
+    }
+}
+
+pub fn file_picture(file: &MessageFile, remaining: &mut usize) -> Picture {
+    let mut pic = picture(&file.url, remaining);
+    pic.sticker = crate::media::visual::sticker(file);
+    pic.gif = file.file_type.eq_ignore_ascii_case("image/gif")
+        || file
+            .name
+            .as_deref()
+            .is_some_and(|name| name.to_ascii_lowercase().ends_with(".gif"));
+    pic
+}
+
+pub fn apply_quote(
+    msg: &mut Message,
+    reply: Option<ReplyMessage>,
+    remote: i64,
+    blocked: &Redactions,
+) {
+    clear_quote(msg);
+    if let Some(reply) = reply
+        && blocked.reason(remote, &reply.msg_id).is_none()
+    {
+        msg.quote_id = Some(reply.msg_id);
+        let body = if reply.content.trim().is_empty()
+            && (reply.file.is_some() || !reply.files.is_empty())
+        {
+            "[图片或附件]"
+        } else {
+            &reply.content
+        };
+        msg.quote = Some(format!("{}：{}", reply.sender_name, body));
+        msg.quote_author = Some(reply.sender_name);
     }
 }
 
@@ -696,7 +738,7 @@ fn convert(
     blocked: &Redactions,
 ) -> Message {
     let mine = mine == Some(wire.sender_id);
-    let reveal_recall = wire.deleted && wire.reveal;
+    let flags = Visibility::from_wire(&wire);
     let recall_info = wire.recall_info.clone();
     let forward = crate::chat::forward::parse(&wire);
     let text = if forward.is_some() {
@@ -705,7 +747,6 @@ fn convert(
         wire.content
     };
     let raw_msg = wire.raw_msg.as_deref().cloned();
-    let wire_payload = wire.wire.map(|raw| Arc::new(*raw));
     let code = (!wire.code.is_null()).then_some(wire.code);
     let mut msg = Message {
         id,
@@ -730,55 +771,40 @@ fn convert(
         text,
         forward,
         raw_msg,
-        wire: wire_payload,
         code,
-        recalled: wire.deleted && !wire.reveal,
-        recall_revealed: reveal_recall,
         recall_info,
-        system: wire.system && !reveal_recall,
+        protocol_system: wire.system,
         ..Default::default()
     };
     msg.avatar = msg.author.chars().take(1).collect();
-    if let Some(reason) = blocked.reason(remote, &msg.remote_id) {
-        let recall = if reason == "消息已撤回" {
-            blocked.recall(remote, &msg.remote_id).or(wire.recall_info)
-        } else {
-            None
-        };
-        redact(&mut msg, reason, recall);
-        return msg;
+    apply_quote(&mut msg, wire.reply, remote, blocked);
+    apply_files(&mut msg, wire.files);
+    if let Some(fields) = wire.wire {
+        if let Some(raw) = fields.as_object() {
+            apply_extras(&mut msg, raw);
+        }
+        msg.wire = Some(Arc::new(*fields));
     }
-    if let Some(reply) = wire.reply
-        && blocked.reason(remote, &reply.msg_id).is_none()
-    {
-        msg.quote_id = Some(reply.msg_id);
-        let body = if reply.content.trim().is_empty()
-            && (reply.file.is_some() || !reply.files.is_empty())
-        {
-            "[图片或附件]"
-        } else {
-            &reply.content
-        };
-        msg.quote = Some(format!("{}：{}", reply.sender_name, body));
-        msg.quote_author = Some(reply.sender_name.clone());
-    }
+    blocked.project(remote, &mut msg, flags);
+    msg
+}
+
+pub fn apply_files(msg: &mut Message, attachments: Vec<MessageFile>) {
+    msg.images.clear();
+    msg.reply_files.clear();
+    msg.downloads.clear();
+    msg.file = None;
     let mut remaining = MAX_TOTAL_BYTES;
     let mut files = Vec::new();
     let mut omitted = 0;
-    for mut file in wire.files {
+    for mut file in attachments {
         let kind = file.file_type.to_ascii_lowercase();
         if kind == "image" || kind.starts_with("image/") {
             if msg.images.len() >= MAX_IMAGES {
                 omitted += 1;
                 continue;
             }
-            let mut pic = picture(&file.url, &mut remaining);
-            pic.gif = kind == "image/gif"
-                || file
-                    .name
-                    .as_deref()
-                    .is_some_and(|n| n.to_ascii_lowercase().ends_with(".gif"));
-            msg.images.push(pic);
+            msg.images.push(file_picture(&file, &mut remaining));
         } else if files.len() < MAX_IMAGES {
             msg.downloads.push(file.clone());
             files.push(file.name.clone().unwrap_or_else(|| "附件".into()));
@@ -796,7 +822,6 @@ fn convert(
     if !files.is_empty() {
         msg.file = Some(files.join("、"));
     }
-    msg
 }
 
 /// 首屏 ACK、历史分页和实时回推可能重叠。保留本地行 ID，快照不覆盖先到的增量。
@@ -808,29 +833,10 @@ pub fn merge(
     remote: i64,
     blocked: &Redactions,
 ) {
-    let mut ids: HashSet<_> = room.messages.iter().map(|m| m.remote_id.clone()).collect();
-    let mut page = Vec::with_capacity(messages.len());
-    for msg in messages {
-        if !ids.insert(msg.msg_id.clone()) {
-            continue;
-        }
-        *next += 1;
-        page.push(convert(msg, mine, *next, remote, blocked));
-    }
-    if page.is_empty() {
-        return;
-    }
-    // 同秒的历史必须放在现有首条之前，否则再次分页仍会使用上个游标。
-    page.append(&mut room.messages);
-    page.sort_by_key(|m| m.timestamp_ms);
-    room.messages = page;
-    prune_snapshot(room);
-    update_subtitle(room);
-    room.lookup.invalidate();
+    merge_page(room, messages, mine, next, remote, blocked, false);
 }
 
-/// 合并 fetchMessagesAround 返回的定点上下文。与当前历史没有重叠时只按时间排序合并，
-/// 并在两段之间登记缺口，界面明确显示不连续，绝不伪装成连续历史。
+/// 定点上下文与已有消息不重叠时标记缺口，不伪装成连续历史。
 pub fn merge_around(
     room: &mut Room,
     messages: Vec<WireMessage>,
@@ -839,32 +845,72 @@ pub fn merge_around(
     remote: i64,
     blocked: &Redactions,
 ) -> bool {
-    let existing_ids: HashSet<String> = room
+    merge_page(room, messages, mine, next, remote, blocked, true)
+}
+
+fn merge_page(
+    room: &mut Room,
+    messages: Vec<WireMessage>,
+    mine: Option<i64>,
+    next: &mut u64,
+    remote: i64,
+    blocked: &Redactions,
+    around: bool,
+) -> bool {
+    let existing = room.messages.len();
+    let mut known: HashMap<_, _> = room
         .messages
         .iter()
-        .filter(|message| !message.remote_id.is_empty())
-        .map(|message| message.remote_id.clone())
+        .enumerate()
+        .map(|(i, m)| (m.remote_id.clone(), i))
         .collect();
-    let overlapped = messages
-        .iter()
-        .any(|message| existing_ids.contains(&message.msg_id));
-    let mut known = existing_ids;
+    let mut overlapped = false;
+    let mut filled = false;
     let mut page = Vec::with_capacity(messages.len());
-    for message in messages {
-        if message.msg_id.is_empty() || !known.insert(message.msg_id.clone()) {
+    for wire in messages {
+        if around && wire.msg_id.is_empty() {
             continue;
         }
+        if let Some(&index) = known.get(&wire.msg_id) {
+            overlapped |= index < existing;
+            let old: &mut Message = if index < existing {
+                &mut room.messages[index]
+            } else {
+                &mut page[index - existing]
+            };
+            // 既有增量优先；仅补齐先到的无正文标记，保留稳定行键与撤回说明。
+            if !old.has_payload()
+                && !old.visibility.flash
+                && (!old.hidden || blocked.reason(remote, &old.remote_id).is_none())
+            {
+                let mut updated = convert(wire, mine, old.id, remote, blocked);
+                if updated.has_payload() {
+                    if updated.recall_info.is_none() {
+                        updated.recall_info = old.recall_info.take();
+                    }
+                    *old = updated;
+                    filled = true;
+                }
+            }
+            continue;
+        }
+        known.insert(wire.msg_id.clone(), existing + page.len());
         *next += 1;
-        page.push(convert(message, mine, *next, remote, blocked));
+        page.push(convert(wire, mine, *next, remote, blocked));
     }
-    if page.is_empty() {
+    if page.is_empty() && !filled {
         return false;
     }
-    let had_existing = !room.messages.is_empty();
-    let new_ids: HashSet<u64> = page.iter().map(|message| message.id).collect();
+    // 同秒的历史必须放在现有首条之前，否则再次分页仍会使用上个游标。
+    let gap = around && existing > 0 && !overlapped;
+    let new_ids: HashSet<u64> = page
+        .iter()
+        .filter(|_| gap)
+        .map(|message| message.id)
+        .collect();
     page.append(&mut room.messages);
     page.sort_by_key(|message| message.timestamp_ms);
-    if had_existing && !overlapped {
+    if gap {
         for pair in page.windows(2) {
             let left_new = new_ids.contains(&pair[0].id);
             let right_new = new_ids.contains(&pair[1].id);
@@ -925,23 +971,19 @@ pub fn push(
         .position(|m| m.remote_id == wire.msg_id)
     {
         let old = &room.messages[index];
-        let old_revealed = old.recall_revealed;
-        let old_recalled = old.recalled;
-        let old_payload = has_payload(old);
         let mut updated = convert(wire, mine, old.id, remote, blocked);
-        if updated.recalled
-            && (old_revealed || (old_recalled && old_payload && !has_payload(&updated)))
+        if updated.visibility.deleted
+            && !updated.has_payload()
+            && old.has_payload()
+            && !updated.hidden
+            && !updated.visibility.flash
         {
-            if !has_payload(&updated) {
-                let recall_info = updated.recall_info.clone();
-                updated = old.clone();
-                updated.recall_info = recall_info;
-            }
-            if old_revealed {
-                updated.recalled = false;
-                updated.system = false;
-                updated.recall_info = None;
-                updated.recall_revealed = true;
+            let flags = updated.visibility;
+            let recall = updated.recall_info.take();
+            updated = old.clone();
+            updated.set_visibility(flags);
+            if recall.is_some() {
+                updated.recall_info = recall;
             }
         }
         // 同一个稳定行键可能被更新成另一组图，必须清除其旧缩略图和原图。

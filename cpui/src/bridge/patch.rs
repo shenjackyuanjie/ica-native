@@ -1,6 +1,7 @@
 //! Bridge `renewMessage` 是 Partial<Message> 补丁（也可能是完整消息）；这里统一解析一次，
 //! 供界面合并、检索索引与本地镜像共用，避免把它误当成必填齐全的完整协议消息。
 
+use crate::model::{Redaction, Visibility};
 use serde_json::{Map, Value};
 
 use crate::ica::types::files::MessageFile;
@@ -30,7 +31,8 @@ impl MessagePatch {
             .get("content")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let files = fields.get("files").map(parse_files);
+        let files = (fields.contains_key("files") || fields.contains_key("file"))
+            .then(|| MessageFile::decode_list(&fields));
         let reply_present = fields.contains_key("replyMessage");
         let reply = fields.get("replyMessage").and_then(|value| {
             (!value.is_null())
@@ -65,16 +67,17 @@ impl MessagePatch {
     }
 
     /// 与消息脱敏共用的可见性判定：闪照优先，其次隐藏/撤回且未显式 reveal。
-    pub fn redaction_reason(&self) -> Option<&'static str> {
-        if self.flash == Some(true) {
-            Some("闪照不支持查看")
-        } else if self.deleted == Some(true) && self.reveal != Some(true) {
-            Some("消息已撤回")
-        } else if self.hide == Some(true) && self.reveal != Some(true) {
-            Some("消息已隐藏")
-        } else {
-            None
+    pub fn visibility(&self) -> Visibility {
+        Visibility {
+            flash: self.flash == Some(true),
+            hide: self.hide == Some(true),
+            deleted: self.deleted == Some(true),
+            reveal: self.reveal == Some(true),
         }
+    }
+
+    pub fn redaction_reason(&self) -> Option<Redaction> {
+        self.visibility().redaction()
     }
 
     /// 墓碑保存的撤回信息文本：字符串原样保存，对象序列化为 JSON 字符串。
@@ -131,16 +134,4 @@ impl RenewalPatch {
             patch,
         })
     }
-}
-
-fn parse_files(value: &Value) -> Vec<MessageFile> {
-    let values: Vec<Value> = match value {
-        Value::Array(items) => items.clone(),
-        Value::Object(_) => vec![value.clone()],
-        _ => Vec::new(),
-    };
-    values
-        .into_iter()
-        .filter_map(|item| serde_json::from_value::<MessageFile>(item).ok())
-        .collect()
 }

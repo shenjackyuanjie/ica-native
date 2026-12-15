@@ -397,9 +397,9 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                     continue;
                 };
                 raw_count += 1;
-                if wire.deleted
-                    || wire.flash
-                    || (wire.hide && !wire.reveal)
+                if crate::model::Visibility::from_wire(&wire)
+                    .redaction()
+                    .is_some()
                     || wire.msg_id.is_empty()
                     || !chat.gallery.seen_remote.insert(wire.msg_id.clone())
                 {

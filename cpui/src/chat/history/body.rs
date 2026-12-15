@@ -8,29 +8,31 @@ use cpui::{Response, Ui};
 pub fn show(
     ui: &mut Ui<'_>,
     message: &Message,
+    range: std::ops::Range<usize>,
     group: bool,
     reading: Reading,
     mut menu: impl FnMut(&mut Ui<'_>, &Response),
 ) -> Option<i64> {
+    let text = &message.text[range.clone()];
     let plain = reading.density.text_only();
     // 超级表情：整条正文就是一个 QLottie 标记且未关闭、非纯文本布局时按大图动画渲染；
     // 关闭偏好或纯文本布局降级为普通 QQ 表情标记，混在文字里的同形文本按原文显示。
     let downgraded;
-    let text: &str = match superface::parse(&message.text) {
+    let text: &str = match superface::parse(text) {
         Some(face) if !plain && !reading.disable_super_face => {
-            return super_face(ui, &face, &message.text, &mut menu);
+            return super_face(ui, &face, text, &mut menu);
         }
         Some(face) => {
             downgraded = superface::downgrade(face.face_id);
             &downgraded
         }
-        None => &message.text,
+        None => text,
     };
     let compact = reading.density.compact();
     let pangu_spacing = reading.pangu_spacing;
     let (size, height): (u32, u32) = if compact { (14, 20) } else { (15, 23) };
     if message.markdown && !plain {
-        return show_markdown(ui, message, size, height, pangu_spacing, &mut menu);
+        return show_markdown(ui, message, range, size, height, pangu_spacing, &mut menu);
     }
     let mut parts = content::parse_with(text, &message.mentions, !reading.disable_links);
     if plain {
@@ -140,6 +142,7 @@ pub fn show(
 fn show_markdown(
     ui: &mut Ui<'_>,
     message: &Message,
+    range: std::ops::Range<usize>,
     size: u32,
     height: u32,
     pangu_spacing: bool,
@@ -149,7 +152,7 @@ fn show_markdown(
     let t = ui.theme();
     let mut opened_url: Option<String> = None;
     ui.column().gap(4).children(|ui| {
-        for (line_idx, raw_line) in message.text.lines().enumerate() {
+        for (line_idx, raw_line) in message.text[range.clone()].lines().enumerate() {
             let trimmed = raw_line.trim_start();
             if trimmed.starts_with("```") {
                 in_code = !in_code;
@@ -205,7 +208,7 @@ fn show_markdown(
             let _ = line_idx;
             menu(ui, &r);
         }
-        if !message.button_rows.is_empty() {
+        if range.end == message.text.len() && !message.button_rows.is_empty() {
             for (r_idx, row) in message.button_rows.iter().enumerate() {
                 ui.flow().gap(6).children(|ui| {
                     for (b_idx, (label, url)) in row.iter().enumerate() {

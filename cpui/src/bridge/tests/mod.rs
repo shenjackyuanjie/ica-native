@@ -605,6 +605,34 @@ fn single_picture_reply_keeps_text_and_file_references_in_one_room_command() {
 }
 
 #[test]
+fn empty_recall_row_accepts_a_later_photo_and_explicit_false_masks_it_again() {
+    let mut f = Fixture::new();
+    let mut marker = wire("照片", 1);
+    marker["deleted"] = json!(true);
+    marker["content"] = json!("");
+    marker["recallInfo"] = json!({"time":123});
+    f.emit(1, "setMessages", json!([{"roomId":-7,"messages":[marker]}]));
+    let empty = &f.chat.room().messages[0];
+    assert!(!empty.can_reveal_recall() && empty.original_text.is_none());
+    let local = empty.id;
+    let mut photo = wire("照片", 1);
+    photo["content"] = json!("");
+    photo["file"] =
+        json!({"type":"image/webp","url":"data:image/webp;base64,AQID","width":96,"height":96});
+    f.emit(1, "setMessages", json!([{"roomId":-7,"messages":[photo]}]));
+    let row = &f.chat.room().messages[0];
+    assert_eq!(row.id, local);
+    assert!(row.can_reveal_recall() && row.images[0].sticker);
+    assert_eq!(row.recall_info.as_ref().unwrap().time, Some(123));
+    f.emit(1, "revealMessage", json!({"roomId":-7,"messageId":"照片"}));
+    assert!(!f.chat.room().messages[0].system);
+    marker["reveal"] = json!(false);
+    f.emit(1, "addMessage", json!([{"roomId":-7,"message":marker}]));
+    let row = &f.chat.room().messages[0];
+    assert!(row.system && row.can_reveal_recall() && row.images[0].sticker);
+}
+
+#[test]
 fn stale_history_and_replayed_messages_cannot_restore_hidden_media_or_quotes() {
     let mut f = Fixture::new();
     let mut photo = wire("图片", 1);

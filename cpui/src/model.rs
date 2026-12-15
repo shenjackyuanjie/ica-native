@@ -63,6 +63,57 @@ pub struct Reaction {
     pub clicked: bool,
 }
 
+/// 协议事实：撤回和隐藏可以同时成立，显示操作只修改 reveal，闪照永远不可见。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Visibility {
+    pub deleted: bool,
+    pub hide: bool,
+    pub flash: bool,
+    pub reveal: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Redaction {
+    Flash,
+    Hidden,
+    Recalled,
+}
+
+impl Redaction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Flash => "闪照不支持查看",
+            Self::Hidden => "消息已隐藏",
+            Self::Recalled => "消息已撤回",
+        }
+    }
+}
+
+impl Visibility {
+    pub fn from_wire(m: &crate::ica::types::message::Message) -> Self {
+        Self {
+            deleted: m.deleted,
+            hide: m.hide,
+            flash: m.flash,
+            reveal: m.reveal,
+        }
+    }
+
+    pub fn redaction(self) -> Option<Redaction> {
+        if self.flash {
+            Some(Redaction::Flash)
+        } else if self.reveal {
+            None
+        } else if self.hide {
+            Some(Redaction::Hidden)
+        } else if self.deleted {
+            Some(Redaction::Recalled)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Message {
     pub id: u64,
@@ -73,15 +124,12 @@ pub struct Message {
     pub title: String,
     pub mentions: Vec<Mention>,
     pub forward: Option<crate::chat::forward::Card>,
+    pub visibility: Visibility,
+    pub protocol_system: bool,
+    /// 派生的隐藏占位与交互门禁，协议状态只读 visibility。
     pub hidden: bool,
-    /// 已撤回的普通消息：保留发送者、时间与气泡，但不再显示原正文或附件。
-    pub recalled: bool,
-    /// 撤回时间与操作者，用于在气泡中还原 Railgun/Electron 的撤回说明。
     pub recall_info: Option<crate::ica::types::message::RecallInfo>,
-    /// 已手动显示撤回前内容：保持原文可见，后续脱敏不再覆盖。
-    pub recall_revealed: bool,
-    /// 撤回时保留的原正文（仅一段文本）；其余图片/附件字段仍留在原位置。
-    pub recall_text: Option<String>,
+    pub original_text: Option<String>,
     pub downloads: Vec<crate::ica::types::files::MessageFile>,
     pub raw_msg: Option<serde_json::Value>,
     /// 收到的原始协议消息对象，供 renewMessage / getMsgNewURL 等需要完整协议消息的操作复用。
@@ -110,53 +158,76 @@ pub struct Message {
     /// 被引用消息的原始发言人；渲染时与 `quote` 正文分开显示，`quote` 仍保留协议草稿使用的合并文本。
     pub quote_author: Option<String>,
     pub quote_id: Option<String>,
+    /// 系统提示或遮蔽占位，均禁止普通消息交互。
     pub system: bool,
 }
 
 impl Message {
-    /// 撤回前正文仍在本地且未被保护清理时才提供防撤回「显示」。
-    pub fn can_reveal_recall(&self) -> bool {
-        self.recalled
-            && !self.recall_revealed
-            && !self.hidden
-            && (self.recall_text.is_some()
-                || !self.images.is_empty()
-                || !self.downloads.is_empty()
-                || self.forward.is_some()
-                || self.file.is_some()
-                || self.code.is_some()
-                || self.raw_msg.is_some()
-                || (!self.text.is_empty()
-                    && self.text != "消息已撤回"
-                    && self.text != "消息已隐藏"
-                    && self.text != "闪照不支持查看"))
+    pub fn recalled(&self) -> bool {
+        self.visibility.redaction() == Some(Redaction::Recalled)
     }
 
-    /// 按原版语义显示撤回前内容：保留原文，只切换显示状态；不修改远端记录。
+    pub fn has_payload(&self) -> bool {
+        self.original_text.is_some()
+            || (self.visibility.redaction().is_none() && !self.text.is_empty())
+            || !self.images.is_empty()
+            || !self.downloads.is_empty()
+            || self.forward.is_some()
+            || self.file.is_some()
+            || self.code.is_some()
+            || self.raw_msg.is_some()
+            || self.quote.is_some()
+    }
+
+    pub fn can_reveal_recall(&self) -> bool {
+        self.recalled() && self.has_payload()
+    }
+
     pub fn show_recalled(&mut self) -> bool {
         if !self.can_reveal_recall() {
             return false;
         }
-        if let Some(text) = self.recall_text.take() {
-            self.text = text;
-        }
-        self.recalled = false;
-        self.system = false;
-        self.recall_info = None;
-        self.recall_revealed = true;
+        self.set_visibility(Visibility {
+            reveal: true,
+            ..self.visibility
+        });
         true
     }
 
-    /// 撤回只打标记：正文移到 `recall_text`，媒体等其它字段保持原样，供防撤回显示。
     pub fn mark_recalled(&mut self, recall: Option<crate::ica::types::message::RecallInfo>) {
-        if self.text != "消息已撤回" {
-            self.recall_text = Some(std::mem::replace(&mut self.text, "消息已撤回".into()));
+        if recall.is_some() {
+            self.recall_info = recall;
         }
-        self.recalled = true;
-        self.system = true;
-        self.hidden = false;
-        self.recall_info = recall;
-        self.recall_revealed = false;
+        self.set_visibility(Visibility {
+            deleted: true,
+            reveal: false,
+            ..self.visibility
+        });
+    }
+
+    pub fn set_content(&mut self, text: String) {
+        if self.visibility.redaction().is_some() {
+            self.original_text = (!text.is_empty()).then_some(text);
+        } else {
+            self.text = text;
+        }
+    }
+
+    /// text 是旧视图、复制和摘要使用的安全投影；原文只在遮蔽期间另存，不根据文案判断状态。
+    pub fn set_visibility(&mut self, flags: Visibility) {
+        let previous = self.visibility.redaction();
+        let next = flags.redaction();
+        if let Some(reason) = next {
+            if previous.is_none() && !self.text.is_empty() {
+                self.original_text = Some(std::mem::take(&mut self.text));
+            }
+            self.text = reason.label().into();
+        } else if previous.is_some() {
+            self.text = self.original_text.take().unwrap_or_default();
+        }
+        self.visibility = flags;
+        self.hidden = next == Some(Redaction::Hidden);
+        self.system = self.protocol_system || next.is_some();
     }
 
     /// 编辑器只需引用身份和摘要，不能让草稿长期持有下载缓存。

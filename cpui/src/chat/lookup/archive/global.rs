@@ -57,6 +57,10 @@ impl GlobalSearch {
         }
     }
 
+    pub fn note_revealed(&mut self, room: i64, id: &str) {
+        self.redacted.remove(&(room, id.to_owned()));
+    }
+
     pub fn note_redacted(&mut self, remote_room_id: i64, msg_id: &str) {
         if msg_id.is_empty() {
             return;
@@ -252,7 +256,11 @@ pub fn apply_global_response(g: &mut GlobalSearch, data: &Value) -> bool {
     g.searched_rooms += 1;
     if let Ok(page) = Vec::<WireMessage>::deserialize(&data["messages"]) {
         for m in page {
-            if m.deleted || m.flash || (m.hide && !m.reveal) {
+            if g.redacted.contains(&(req.remote_id, m.msg_id.clone()))
+                || crate::model::Visibility::from_wire(&m)
+                    .redaction()
+                    .is_some()
+            {
                 g.note_redacted(req.remote_id, &m.msg_id);
                 continue;
             }

@@ -18,7 +18,7 @@ pub fn show(
     let msg = actions.message;
     // 纯文本布局默认把自己说的话靠到右边，别人留在左边；关闭偏好后整行恢复左对齐。
     let right = msg.mine && !reading.left_align_self;
-    if msg.recalled {
+    if msg.recalled() {
         let (label, _) = ui
             .row()
             .w_fill()

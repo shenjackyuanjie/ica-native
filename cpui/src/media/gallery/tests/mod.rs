@@ -51,6 +51,7 @@ fn gallery_filters_categories_months_and_jumps_to_loaded_message() {
                     size: Some(1024),
                     name: Some("clip.mp4".into()),
                     fid: None,
+                    ..Default::default()
                 }],
                 ..Default::default()
             },
@@ -65,6 +66,7 @@ fn gallery_filters_categories_months_and_jumps_to_loaded_message() {
                     size: Some(2048),
                     name: Some("report.pdf".into()),
                     fid: None,
+                    ..Default::default()
                 }],
                 ..Default::default()
             },

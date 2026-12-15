@@ -641,11 +641,20 @@ fn renew_message_patch_merges_fields_and_tombstones_early_recall_with_reason() {
             }
         }),
     );
+    let mut late = posted("late", 1002, "乙", "迟到原文", 1_700_000_002_000);
+    late["files"] = json!([
+        {"type":"image/png", "url":"data:image/png;base64,AQID", "order":2, "isFace":true},
+        {"type":"file", "name":"资料.txt"}
+    ]);
+    late["replyMessage"] = json!({"_id":"q3", "content":"旧引用", "username":"甲"});
+    late["markdown"] = json!(true);
+    late["button_rows"] = json!([[{"label":"查看"}]]);
+    late["emoji_reactions"] = json!([{"id":"1", "count":2}]);
     inject(
         &mut app,
         1,
         "setMessages",
-        json!([{"roomId": -7, "messages": [posted("late", 1002, "乙", "迟到原文", 1_700_000_002_000)]}]),
+        json!([{"roomId": -7, "messages": [late]}]),
     );
     let late_ui = app
         .chat
@@ -659,11 +668,43 @@ fn renew_message_patch_merges_fields_and_tombstones_early_recall_with_reason() {
         })
         .cloned()
         .expect("迟到消息已加载");
-    assert!(late_ui.recalled);
+    assert!(late_ui.recalled() && late_ui.can_reveal_recall());
+    assert!(late_ui.images[0].sticker && late_ui.images[0].bytes.is_some());
     assert_eq!(late_ui.text, "消息已撤回");
     let info = late_ui.recall_info.expect("撤回说明应来自补丁");
     assert_eq!(info.time, Some(123));
     assert_eq!(info.operator, "管理员(9)");
+
+    inject(
+        &mut app,
+        1,
+        "revealMessage",
+        json!({"roomId": -7, "messageId": "late"}),
+    );
+    let shown = app
+        .chat
+        .room()
+        .messages
+        .iter()
+        .find(|m| m.remote_id == "late")
+        .unwrap();
+    assert!(!shown.system && shown.visibility.deleted);
+    assert_eq!(shown.text, "迟到原文");
+    assert_eq!(shown.quote_id.as_deref(), Some("q3"));
+    assert_eq!(shown.file.as_deref(), Some("资料.txt"));
+    inject(
+        &mut app,
+        1,
+        "renewMessage",
+        json!({"roomId": -7,"messageId":"late","message":{"reveal":false}}),
+    );
+    assert!(
+        app.chat
+            .room()
+            .messages
+            .iter()
+            .any(|m| m.remote_id == "late" && m.recalled())
+    );
 
     let offline = offline_at(&dir, 101);
     let room = offline
@@ -677,6 +718,9 @@ fn renew_message_patch_merges_fields_and_tombstones_early_recall_with_reason() {
         .find(|message| message.remote_id == "late")
         .expect("迟到消息已入库");
     assert_eq!(late.text, "消息已撤回");
+    assert!(late.images[0].sticker && late.markdown && !late.button_rows.is_empty());
+    assert_eq!(late.reactions[0].count, 2);
+    assert_eq!(late.reply_files[0].order, Some(2));
     assert_eq!(
         late.recall_info
             .as_ref()

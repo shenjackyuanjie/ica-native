@@ -5,15 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/*interface MessageFile {
-    type: string
-    url: string
-    size?: number
-    name?: string
-    fid?: string
-}
- */
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MessageFile {
     /// 文件类型，对应线上的 `type` 字段。
     #[serde(rename = "type")]
@@ -27,9 +19,85 @@ pub struct MessageFile {
     pub name: Option<String>,
     /// 文件 ID，部分操作（如下载、转发）需要它。
     pub fid: Option<String>,
+    /// 在正文中的 UTF-16 偏移。错误的可选元数据不能导致整张图丢失。
+    #[serde(
+        default,
+        deserialize_with = "number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub order: Option<u32>,
+    #[serde(
+        rename = "isFace",
+        default,
+        deserialize_with = "face",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub is_face: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub width: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub height: Option<u32>,
+    #[serde(default, deserialize_with = "face", skip_serializing)]
+    pub asface: Option<bool>,
+    #[serde(
+        default,
+        alias = "subType",
+        deserialize_with = "sticker",
+        skip_serializing
+    )]
+    pub sub_type: bool,
+}
+
+fn number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_u64()
+        .and_then(|n| n.try_into().ok()))
+}
+
+fn marked(value: &serde_json::Value, flag: &str) -> bool {
+    value.as_u64() == Some(1)
+        || value.as_str().is_some_and(|s| {
+            let s = s.trim();
+            s == "1" || s.eq_ignore_ascii_case(flag)
+        })
+}
+
+fn face<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok((!value.is_null()).then(|| value == true || marked(&value, "true")))
+}
+
+fn sticker<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(marked(&serde_json::Value::deserialize(d)?, "sticker"))
 }
 
 impl MessageFile {
+    /// 完整消息和局部补丁都接受 files 数组或旧版 file；同一附件不重复入列。
+    pub fn decode_list(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Self> {
+        let mut files = match fields.get("files") {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(|v| Self::deserialize(v).ok())
+                .collect(),
+            Some(item) => Self::deserialize(item).ok().into_iter().collect(),
+            None => Vec::new(),
+        };
+        if let Some(file) = fields.get("file").and_then(|v| Self::deserialize(v).ok())
+            && !files.contains(&file)
+        {
+            files.push(file);
+        }
+        files
+    }
+
     /// 文件名引用；未提供时为 None。
     pub fn get_name(&self) -> Option<&String> {
         self.name.as_ref()

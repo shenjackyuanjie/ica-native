@@ -362,7 +362,7 @@ pub fn on_local_mark(chat: &mut Chat, uin: i64, id: &str, event: &str) -> Result
 fn room_row(room: &Room) -> RoomRow {
     let last_message = room.latest().map(|message| {
         json!({
-            "content": if message.recalled || message.recall_revealed { "消息已撤回" } else { message.text.as_str() },
+            "content": message.text.as_str(),
             "timestamp": message.time,
             "username": message.author,
             "userId": message.sender_id,

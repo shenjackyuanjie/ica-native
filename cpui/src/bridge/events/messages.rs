@@ -4,9 +4,8 @@ use crate::bridge::events::EventEffect;
 use crate::bridge::patch::RenewalPatch;
 use crate::bridge::{Session, messages};
 use crate::ica::BridgeEventKind as Event;
-use crate::ica::types::files::MessageFile;
 use crate::ica::types::message::{Message as WireMessage, parse_recall_info};
-use crate::model::{MAX_IMAGES, MAX_TOTAL_BYTES, Message, Room};
+use crate::model::{Redaction, Room, Visibility};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -54,9 +53,6 @@ pub fn apply_history(
         remote,
         &session.redactions,
     );
-    if let Some(raw_list) = data["messages"].as_array() {
-        messages::apply_extras(room, raw_list);
-    }
     room.has_older = if matches!(kind, Event::SetMessages(_)) {
         !room.messages.is_empty()
     } else {
@@ -81,11 +77,11 @@ pub fn apply_redaction(
         return EventEffect::Ignore;
     }
     let reason = if matches!(kind, Event::DeleteMessage(_)) {
-        "消息已撤回"
+        Redaction::Recalled
     } else {
-        "消息已隐藏"
+        Redaction::Hidden
     };
-    let recall = if reason == "消息已撤回" {
+    let recall = if reason == Redaction::Recalled {
         parse_recall_info(data.get("recallInfo").or_else(|| data.get("recall_info")))
     } else {
         None
@@ -134,17 +130,17 @@ pub fn apply_reveal(
         .iter_mut()
         .filter(|r| r.account == account && scope.is_none_or(|target| r.remote_id == target))
     {
-        session.redactions.forget(room.remote_id, id);
-        for message in &mut room.messages {
-            if message.remote_id != id {
-                continue;
+        session.redactions.reveal(room.remote_id, id);
+        if let Some(index) = room.messages.iter().position(|m| m.remote_id == id) {
+            let message = &mut room.messages[index];
+            if !message.hidden {
+                message.set_visibility(Visibility {
+                    reveal: true,
+                    ..message.visibility
+                });
+                messages::revised(room, index);
             }
-            if message.recalled {
-                message.show_recalled();
-            }
-            message.hidden = false;
         }
-        room.lookup.invalidate();
     }
     EventEffect::Continue
 }
@@ -166,74 +162,49 @@ pub fn apply_renewal(
     };
     let id = &renewal.message_id;
     let patch = &renewal.patch;
-    if let Some(reason) = patch.redaction_reason() {
-        let recall = if reason == "消息已撤回" {
-            patch.recall_info.clone()
-        } else {
-            None
-        };
-        session
-            .redactions
-            .remember_recall(Some(remote), id, reason, recall);
+    let changed = session.redactions.update(
+        Some(remote),
+        id,
+        patch.visibility(),
+        patch
+            .reveal
+            .or_else(|| patch.redaction_reason().map(|_| false)),
+        patch.recall_info.clone(),
+    );
+    if changed {
         *media_changed |= session.redactions.apply(remote, room);
-        return EventEffect::Continue;
     }
-    if patch.reveal == Some(true) && patch.deleted != Some(true) && patch.hide != Some(true) {
-        session.redactions.forget(remote, id);
-    }
-    let Some(index) = room
-        .messages
-        .iter()
-        .position(|m| !m.system && m.remote_id == *id)
-    else {
+    let Some(index) = room.messages.iter().position(|m| m.remote_id == *id) else {
         return EventEffect::Continue;
     };
     let message = &mut room.messages[index];
+    if message.hidden
+        && patch.reveal == Some(true)
+        && (patch.content.is_some() || patch.files.is_some())
+    {
+        message.set_visibility(Visibility {
+            reveal: true,
+            ..message.visibility
+        });
+    }
+    if message.protocol_system || message.hidden || message.visibility.flash {
+        return EventEffect::Continue;
+    }
     if let Some(content) = &patch.content {
-        message.text.clone_from(content);
+        message.set_content(content.clone());
         message.forward = None;
     }
-    let mut attachments_changed = false;
     if let Some(files) = &patch.files {
-        apply_patch_files(message, files);
-        attachments_changed = true;
+        messages::apply_files(message, files.clone());
+        *media_changed = true;
     }
     if patch.reply_present {
-        if let Some(reply) = &patch.reply {
-            if session.redactions.reason(remote, &reply.msg_id).is_none() {
-                let body = if reply.content.trim().is_empty()
-                    && (reply.file.is_some() || !reply.files.is_empty())
-                {
-                    "[图片或附件]"
-                } else {
-                    &reply.content
-                };
-                message.quote_id = Some(reply.msg_id.clone());
-                message.quote = Some(format!("{}：{}", reply.sender_name, body));
-                message.quote_author = Some(reply.sender_name.clone());
-            } else {
-                message.quote = None;
-                message.quote_author = None;
-                message.quote_id = None;
-            }
-        } else {
-            message.quote = None;
-            message.quote_author = None;
-            message.quote_id = None;
-        }
+        messages::apply_quote(message, patch.reply.clone(), remote, &session.redactions);
     }
     if let Some(code) = patch.get("code") {
         message.code = (!code.is_null()).then(|| code.clone());
     }
-    if let Some(markdown) = patch.get("markdown").and_then(Value::as_bool) {
-        message.markdown = markdown;
-    }
-    if patch.contains("button_rows") {
-        message.button_rows = messages::parse_button_rows(patch.get("button_rows"));
-    }
-    if patch.contains("emoji_reactions") {
-        message.reactions = messages::parse_reactions(patch.get("emoji_reactions"));
-    }
+    messages::apply_extras(message, &patch.fields);
     if let Some(title) = patch.get("title").and_then(Value::as_str) {
         message.title = title.to_owned();
     }
@@ -245,50 +216,8 @@ pub fn apply_renewal(
             }
         }
     }
-    *media_changed |= attachments_changed;
     messages::revised(room, index);
     EventEffect::Continue
-}
-
-fn apply_patch_files(message: &mut Message, files: &[MessageFile]) {
-    let mut remaining = MAX_TOTAL_BYTES;
-    let mut images = Vec::new();
-    let mut downloads = Vec::new();
-    let mut reply_files = Vec::new();
-    let mut names = Vec::new();
-    let mut omitted = 0usize;
-    for file in files {
-        let mut file = file.clone();
-        let kind = file.file_type.to_ascii_lowercase();
-        if kind == "image" || kind.starts_with("image/") {
-            if images.len() >= MAX_IMAGES {
-                omitted += 1;
-                continue;
-            }
-            let mut pic = messages::picture(&file.url, &mut remaining);
-            pic.gif = kind == "image/gif"
-                || file
-                    .name
-                    .as_deref()
-                    .is_some_and(|name| name.to_ascii_lowercase().ends_with(".gif"));
-            images.push(pic);
-        } else if downloads.len() < MAX_IMAGES {
-            downloads.push(file.clone());
-            names.push(file.name.clone().unwrap_or_else(|| "附件".into()));
-        } else {
-            omitted += 1;
-            continue;
-        }
-        file.url = String::new();
-        reply_files.push(file);
-    }
-    if omitted > 0 {
-        names.push(format!("另有 {omitted} 个附件未展示"));
-    }
-    message.images = images;
-    message.downloads = downloads;
-    message.reply_files = reply_files;
-    message.file = (!names.is_empty()).then(|| names.join("、"));
 }
 
 pub fn apply_sync_read(session: &Session, data: &Value, rooms: &mut [Room]) -> EventEffect {
