@@ -23,7 +23,7 @@ icalingua but native
 
 本仓库是 Rust workspace：
 
-- 默认成员 `cpui/`，包名与可执行文件均为 `ica-native`（当前版本 0.2.5），即 CPUI 桌面客户端；
+- 默认成员 `cpui/`，包名与可执行文件均为 `ica-native`（当前版本 0.2.6），即 CPUI 桌面客户端；
 - `ica-core/`：Socket.IO 协议核心与共享 WAV 编解码；
 - `ica-config/`：完整 `ica_native.toml` 配置模型、统一数据路径与一次性迁移；
 - `vendor/cpui`：通过 `[patch.crates-io]` 使用的 CPUI 0.3.0 vendored 源码。
