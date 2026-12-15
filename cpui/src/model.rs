@@ -302,10 +302,6 @@ impl Chat {
         let mut chat = Self::connecting();
         if let Some(connection) = bridge {
             chat.rooms.push(Room::default());
-            let options = &connection.custom_chat;
-            chat.groups.disable_chat_group = options.disable_chat_group;
-            chat.groups.disable_chat_group_dot = options.disable_chat_group_dot;
-            chat.groups.hide_chat_group_sidebar = options.hide_chat_group_sidebar;
             chat.bridge = Some(connection);
         } else {
             chat.rooms = demo::rooms();

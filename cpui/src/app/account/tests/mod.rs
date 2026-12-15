@@ -27,7 +27,7 @@ fn header() -> &'static str {
 }
 
 fn footer() -> &'static str {
-    "[custom_chat]\ndisable_chat_group = true\n\n[cpui.bridge]\nhide_images = true\n"
+    "[screen]\nwidth = 1200.0\nheight = 800.0\ncentered = false\n\n[cpui.bridge]\nhide_images = true\n"
 }
 
 fn sample(extra_disabled: bool) -> String {
@@ -100,7 +100,15 @@ fn clearing_uses_the_bound_entry_fingerprint_not_the_current_order() {
     let config = bridge::config::parse(&updated).unwrap();
     assert_eq!(config.bridges.len(), 1);
     assert_eq!(config.bridges[0].private_key, KEY_TWO);
-    assert!(config.cfg.custom_chat.disable_chat_group);
+    let screen = config
+        .cfg
+        .screen
+        .as_ref()
+        .expect("注销应保留 [screen] 几何");
+    assert_eq!(
+        (screen.width, screen.height, screen.centered),
+        (1200.0, 800.0, false)
+    );
     assert_eq!(
         config.cfg.cpui.bridge.as_ref().map(|s| s.hide_images),
         Some(true)
@@ -170,8 +178,18 @@ fn logout_rewrites_only_the_bound_account_and_reports_remaining_accounts() {
     let config = bridge::config::parse(&stored).unwrap();
     assert_eq!(config.bridges.len(), 1);
     assert_eq!(config.bridges[0].label, "次账号");
-    assert!(config.cfg.custom_chat.disable_chat_group);
+    let screen = config
+        .cfg
+        .screen
+        .as_ref()
+        .expect("注销应保留 [screen] 几何");
+    assert_eq!((screen.width, screen.height), (1200.0, 800.0));
     let table: toml::Table = stored.parse().unwrap();
+    assert_eq!(
+        table["screen"]["width"].as_float(),
+        Some(1200.0),
+        "注销必须保留其它顶层段"
+    );
     assert_eq!(
         table["cpui"]["bridge"]["hide_images"].as_bool(),
         Some(true),

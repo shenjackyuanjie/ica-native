@@ -10,6 +10,11 @@
 - **切换会话平移草稿**：偏好设置新增「切换会话时平移草稿」并默认开启；同账号切换会话时正文、附件、提及与超级表情随输入区带到新会话，账号级 `drafts/<账号>/carry.json` 节流落盘并支持重启恢复；关闭后恢复每会话独立草稿，独立窗口仍保留原会话编辑权。
 - **第三方外链图片手动显示**：自动白名单拒绝的第三方 HTTP(S) 图片会保留来源，右键图片占位（或单图消息）选择「手动显示外链图片」会弹出二次确认，确认后才加载，并提示可能访问本机、内网或第三方服务；确认后允许任意 HTTP(S) 地址（含 IP、端口与用户信息），仍不会自动请求第三方，也不参与 NT 刷新。
 
+### Changed
+
+- **移除 0.1 / egui 旧配置兼容**：`IcaCfg` 只保留 `lang`、`bridges`、`noticer`、`[cpui.demo]` / `[cpui.bridge]` 与 `[screen]` 主窗初始几何（`width`、`height`、`centered`，默认对齐 CPUI 为 1180×780 居中）；删除 `[custom_chat]`、`[ui_setting]`、旧 `screen.renderer`/`wgpu_backend`/`vsync`、顶层 `sticker_path`/`cache_path`/`image_cache_max_bytes`/`disk_image_cache_max_bytes`/`tokio_rt_work_thread` 字段，以及旧 egui 映射、继承与回写。旧顶层字段会被 serde 忽略，并在下一次偏好保存重写整份配置时移除；启动页配置编辑器仍按原文保存。一次性数据迁移保留，其中尚未完成的贴图迁移仍从原始 TOML 局部读取遗留 `sticker_path` 作为候选。
+- **移除旧 CPUI JSON 偏好迁移与配置内旧别名**：不再读取、迁移或改写 `ica-cpui/preferences/demo.json` / `bridge.json`；`[cpui.<mode>]` 存在时直接应用，缺失时使用当前默认值，首次保存只写当前模式段。删除 `compact` 与 `reading` 布尔回退、`newest_stickers`、`preload_older`、`optimize_method = "infinite-loading"` 与 `display.zoom` 的 `Small`/`Normal`/`Large` 别名；历史加载只保留 `scroll`/`none`，贴图排序保留 `default`/`newest`/`oldest`，缩放保留百分比字符串。**升级影响**：旧偏好不会自动迁移，旧别名配置会因严格字段校验而解析失败；请在升级后使用当前 `[cpui.<mode>]` 段或偏好设置重新配置。
+
 ### Fixed
 
 - **平移草稿不丢未读独立草稿**：平移模式下保存只写账号全局草稿，不再清理目标会话原有的独立草稿文件；遇到冲突先可靠暂存再交接持有房间，暂存失败不覆盖、不清理、不交接；模式切换只在副本确认落盘后清理来源，空稿不再误删损坏或未读文件，引用编辑留在各自房间。

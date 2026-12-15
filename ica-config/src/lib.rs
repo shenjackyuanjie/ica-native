@@ -4,7 +4,6 @@
 //! 路径解析由 [`paths`] 统一提供，[`store`] 负责文件读取、写入与原子替换；界面编辑位于宿主。
 //! 因为允许同时连接多个 bridge，顶层用 `bridges` 列表，其余按功能分段。
 
-pub mod appearance;
 pub mod chat_groups;
 pub mod cpui;
 pub mod migration;
@@ -12,34 +11,16 @@ pub mod noticer;
 pub mod paths;
 mod store;
 
-pub use appearance::ChatAppearanceSettings;
 pub use chat_groups::ChatGroups;
 pub use cpui::CpuiConfig;
 pub use noticer::{NoticerBridgeConfig, NoticerConfig, NoticerRoom};
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
 pub use store::{ConfigPaths, ConfigStore};
-/// tokio 运行时工作线程数默认值。
-fn tokio_rt_work_thread_default() -> u32 {
-    4
-}
-
-/// 图片内存缓存默认上限（128MB）。
-fn image_cache_max_bytes_default() -> u64 {
-    128 * 1024 * 1024
-}
-
-/// 图片磁盘缓存默认上限（1GB）。
-fn disk_image_cache_max_bytes_default() -> u64 {
-    1024 * 1024 * 1024
-}
 
 /// 配置文件
 ///
 /// 考虑到允许你同时连接多个 bridge, 所以这玩意做的有点复杂
-///
-/// `chat_groups` 是唯一不落盘的字段：分组由 bridge 下发并同步回 bridge，
-/// 仅作为运行时状态存在，因此标了 `#[serde(skip)]`。
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct IcaCfg {
     /// CPUI 控件语言；原版保存共享配置时保留此项。
@@ -50,32 +31,6 @@ pub struct IcaCfg {
     /// 屏幕相关设置；未配置时保持缺失，避免保存时注入默认段改变 CPUI 窗口几何。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<Screen>,
-    /// 界面设置相关
-    #[serde(default)]
-    pub ui_setting: UiSetting,
-    /// 聊天分组
-    ///
-    /// 仅作为运行时状态存在：分组由 bridge 下发并同步回 bridge，不属于本地配置。
-    #[serde(skip)]
-    pub chat_groups: ChatGroups,
-    /// 定制聊天界面选项
-    #[serde(default)]
-    pub custom_chat: ChatAppearanceSettings,
-    /// 旧版客户端的收藏表情目录；仅作贴图一次性迁移候选，保留字段但运行时不再覆盖统一贴图根。
-    #[serde(default)]
-    pub sticker_path: Option<String>,
-    /// 旧版客户端的图片磁盘缓存路径；仅保留配置兼容，CPUI 不应用。
-    #[serde(default)]
-    pub cache_path: Option<String>,
-    /// 旧客户端的图片内存缓存上限（字节）；仅保留配置兼容，CPUI 不应用。
-    #[serde(default = "image_cache_max_bytes_default")]
-    pub image_cache_max_bytes: u64,
-    /// 旧客户端的图片磁盘缓存上限（字节，默认 1GB）；仅保留配置兼容，CPUI 不应用。
-    #[serde(default = "disk_image_cache_max_bytes_default")]
-    pub disk_image_cache_max_bytes: u64,
-    /// 旧客户端的 Tokio 工作线程数；仅保留配置兼容，CPUI 使用固定 runtime 配置。
-    #[serde(default = "tokio_rt_work_thread_default")]
-    pub tokio_rt_work_thread: u32,
     /// Noticer 全局配置；令牌与房间按 bridge 配置在 `IcaBridge::noticer`。
     #[serde(default)]
     pub noticer: NoticerConfig,
@@ -92,21 +47,13 @@ impl Display for IcaCfg {
     }
 }
 
-/// `Default` 实现：全部字段取各自的 `*_default` 函数，bridge 列表为空。
+/// `Default` 实现：无 Bridge、无窗口段，Noticer 与 CPUI 偏好取默认值。
 impl Default for IcaCfg {
     fn default() -> Self {
         Self {
             lang: None,
             bridges: Vec::new(),
             screen: None,
-            ui_setting: UiSetting::default(),
-            chat_groups: ChatGroups::default(),
-            custom_chat: ChatAppearanceSettings::default(),
-            sticker_path: None,
-            cache_path: None,
-            image_cache_max_bytes: image_cache_max_bytes_default(),
-            disk_image_cache_max_bytes: disk_image_cache_max_bytes_default(),
-            tokio_rt_work_thread: tokio_rt_work_thread_default(),
             noticer: NoticerConfig::default(),
             cpui: CpuiConfig::default(),
         }
@@ -200,7 +147,7 @@ impl IcaBridge {
     }
 }
 
-/// 窗口与渲染相关的屏幕设置。
+/// CPUI 主窗初始几何设置。
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Screen {
     /// 窗口初始宽度（逻辑像素）。
@@ -209,141 +156,33 @@ pub struct Screen {
     /// 窗口初始高度（逻辑像素）。
     #[serde(default = "screen_height_default")]
     pub height: f32,
-    /// 旧客户端的垂直同步设置；仅保留配置兼容，CPUI 不应用。
-    #[serde(default = "screen_vsync_default")]
-    pub vsync: bool,
-    /// 旧客户端的渲染后端；仅保留配置兼容，CPUI 不应用。
-    #[serde(default)]
-    pub renderer: RendererBackend,
-    /// 旧客户端的 WGPU 图形 API；仅保留配置兼容，CPUI 不应用。
-    #[serde(default)]
-    pub wgpu_backend: WgpuBackend,
     /// 初始化时是否窗口居中。
     #[serde(default = "screen_centered_default")]
     pub centered: bool,
 }
 
-/// 旧客户端的渲染后端选择；仅保留解析与回写兼容，CPUI 不应用。
-#[derive(Debug, Default, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum RendererBackend {
-    /// 旧客户端低内存的 OpenGL 后端；保留为缺省值，保证缺失字段的旧配置解析结果不变。
-    #[default]
-    Glow,
-    /// 旧客户端的 WGPU 后端。
-    Wgpu,
-}
-
-/// 旧客户端的 WGPU 图形 API 选择；保留平台默认值，保证缺失字段的旧配置解析结果不变。
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum WgpuBackend {
-    /// Direct3D 12（Windows 默认）。
-    Dx12,
-    /// Vulkan（Linux 默认）。
-    Vulkan,
-    /// Metal（macOS 默认）。
-    Metal,
-}
-
-/// `Default` 实现：按编译目标平台选择，未覆盖的平台回退 Vulkan。
-impl Default for WgpuBackend {
-    fn default() -> Self {
-        #[cfg(target_os = "windows")]
-        return Self::Dx12;
-        #[cfg(target_os = "linux")]
-        return Self::Vulkan;
-        #[cfg(target_os = "macos")]
-        return Self::Metal;
-        // 三个平台 cfg 必命中其一，此行仅为满足编译器的返回值检查。
-        #[allow(unreachable_code)]
-        Self::Vulkan
-    }
-}
-
-/// 窗口初始宽度默认值。
+/// 窗口初始宽度默认值（与 CPUI 主窗默认一致）。
 fn screen_width_default() -> f32 {
-    1024.0
+    1180.0
 }
-/// 窗口初始高度默认值。
+/// 窗口初始高度默认值（与 CPUI 主窗默认一致）。
 fn screen_height_default() -> f32 {
-    768.0
+    780.0
 }
-/// 默认开启垂直同步。
-fn screen_vsync_default() -> bool {
+/// 默认居中。
+fn screen_centered_default() -> bool {
     true
 }
-/// 默认不居中（沿用平台行为）。
-fn screen_centered_default() -> bool {
-    false
-}
 
-/// `Default` 实现：1024×768、开 VSync、不居中，后端取各自默认值。
+/// `Default` 实现：1180×780、居中，与 CPUI 主窗初始几何一致。
 impl Default for Screen {
     fn default() -> Self {
         Self {
             width: screen_width_default(),
             height: screen_height_default(),
-            vsync: screen_vsync_default(),
-            renderer: RendererBackend::default(),
-            wgpu_backend: WgpuBackend::default(),
             centered: screen_centered_default(),
         }
     }
-}
-
-/// 已撤回消息重新编辑时，遇到输入框已有草稿的处理策略。
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ReEditDraftConflictMode {
-    /// 直接用撤回内容覆盖现有草稿（默认）。
-    Overwrite,
-    /// 把撤回内容追加到现有草稿之后。
-    Append,
-    /// 已有草稿时跳过恢复，保留用户正在写的内容。
-    SkipIfNonEmpty,
-}
-
-/// 默认策略：覆盖。
-fn reedit_draft_conflict_mode_default() -> ReEditDraftConflictMode {
-    ReEditDraftConflictMode::Overwrite
-}
-
-/// 界面交互设置：会话切换、发送行为与关系网渲染。
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct UiSetting {
-    /// 选择会话后是否自动清空聊天列表搜索框
-    #[serde(default = "clear_search_on_room_select_default")]
-    pub clear_search_on_room_select: bool,
-    /// 切换到已经加载过的会话时，是否再次拉取最新的历史消息
-    #[serde(default = "auto_fetch_history_on_room_select_default")]
-    pub auto_fetch_history_on_room_select: bool,
-    /// 发送消息后是否自动滚动到底部
-    #[serde(default = "scroll_to_bottom_after_send_default")]
-    pub scroll_to_bottom_after_send: bool,
-    /// 已撤回消息重新编辑时，遇到已有草稿如何处理
-    #[serde(default = "reedit_draft_conflict_mode_default")]
-    pub reedit_draft_conflict_mode: ReEditDraftConflictMode,
-    /// QQ 关系网渲染设置
-    #[serde(default)]
-    pub relation_network: RelationNetworkSetting,
-}
-
-/// 默认开启：选中会话后清空搜索框，避免下一个会话被旧关键词过滤。
-fn clear_search_on_room_select_default() -> bool {
-    true
-}
-
-/// 默认关闭，理由见函数体内的兼容性说明。
-fn auto_fetch_history_on_room_select_default() -> bool {
-    // 与 Icalingua++ 的默认行为保持一致：首次打开只读取 bridge 缓存，
-    // 只有用户明确开启该选项后，切换会话才会额外请求协议端漫游历史。
-    false
-}
-
-/// 默认开启：发送后回到底部，符合即时聊天的预期。
-fn scroll_to_bottom_after_send_default() -> bool {
-    true
 }
 
 /// 普通视图最多参与渲染的节点数；超出部分在布局阶段被裁掉，保证帧率。
@@ -467,19 +306,6 @@ impl Default for RelationNetworkSetting {
             force_group_link_length: relation_network_force_group_link_length_default(),
             force_group_member_link_length: relation_network_force_group_member_link_length_default(
             ),
-        }
-    }
-}
-
-/// `Default` 实现：清空搜索、发送后滚动、默认覆盖草稿，关系网取其默认值。
-impl Default for UiSetting {
-    fn default() -> Self {
-        Self {
-            clear_search_on_room_select: clear_search_on_room_select_default(),
-            auto_fetch_history_on_room_select: auto_fetch_history_on_room_select_default(),
-            scroll_to_bottom_after_send: scroll_to_bottom_after_send_default(),
-            reedit_draft_conflict_mode: reedit_draft_conflict_mode_default(),
-            relation_network: RelationNetworkSetting::default(),
         }
     }
 }

@@ -134,7 +134,7 @@ try {
 # 枚举 CPUI 当前实际注册的测试
 cargo test --offline --locked -p ica-native -- --list
 
-# 配置模型、旧字段映射与废弃段行为
+# 配置模型、CPUI 偏好段与旧字段移除行为
 cargo test --offline --locked -p ica-config cpui::tests::
 
 # 统一数据根、旧模块覆盖与下载目录优先级

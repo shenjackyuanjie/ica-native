@@ -12,7 +12,7 @@ Icalingua 桌面客户端的 Rust 原生实现。
 
 - `cpui/`：默认成员 `ica-native`，CPUI 桌面客户端。界面由 CPUI 以 CPU 软件绘制，不依赖 GPU 图形后端。
 - `ica-core/`：Socket.IO 协议核心与共享 WAV 编解码。
-- `ica-config/`：完整 `ica_native.toml` 配置模型、统一数据路径、CPUI 偏好映射与一次性迁移。
+- `ica-config/`：`ica_native.toml` 配置模型（Bridge、Noticer、主窗几何与 CPUI 偏好）、统一数据路径与一次性数据迁移。
 - `vendor/cpui/`：通过根 `Cargo.toml` 的 `[patch.crates-io]` 使用的 CPUI 0.3.0 vendored 源码，附带焦点输入光标闪烁补丁。
 - `skills/`、`docs/`：Noticer 上报技能与开发文档。
 
@@ -73,7 +73,17 @@ Noticer 配置独立校验：Noticer 出错只阻止 Noticer 启动，并在状�
 
 ## 配置与兼容
 
-`ica_native.toml` 由 `ica-config` 中的 `IcaCfg` 定义。最小可用配置只需要一个启用的 Bridge：
+`ica_native.toml` 由 `ica-config` 中的 `IcaCfg` 定义，当前只保留以下结构：
+
+| 顶层键 | 作用 |
+| --- | --- |
+| `lang` | 可选界面语言，供 CPUI「跟随配置」使用。 |
+| `[[bridges]]` | 一个或多个 Bridge 账号条目，字段见下。 |
+| `[screen]` | CPUI 主窗初始几何：只有 `width`、`height`、`centered`。 |
+| `[noticer]` | 进程内 Noticer 全局配置；具体令牌与房间挂在各 Bridge 条目下。 |
+| `[cpui.demo]` / `[cpui.bridge]` | CPUI 离线演示/只读与真实连接模式各自的完整偏好快照。 |
+
+最小可用配置只需要一个启用的 Bridge：
 
 ```toml
 lang = "zh-CN" # 可选：CPUI 界面与「跟随配置」的默认语言
@@ -85,13 +95,13 @@ private_key = "<替换为 64 位十六进制 Ed25519 私钥>"
 enable = true # 省略时默认 true
 ```
 
-每个 `[[bridges]]` 条目还接受 `allow_protocol_mismatch`（允许协议版本不一致）和 `[bridges.noticer]`（见下文进程内 Noticer）。其他顶层段包括 `[screen]`、`[ui_setting]`、`[custom_chat]`（旧客户端兼容字段）、`[noticer]`（进程内 Noticer 全局设置）以及 CPUI 专属的 `[cpui.demo]` / `[cpui.bridge]`。
+- `[[bridges]]` 还可以设置 `allow_protocol_mismatch`（允许协议版本不一致）与 `[bridges.noticer]`（见下文进程内 Noticer）。
+- `[screen]` 的 `width`、`height` 为逻辑像素，默认 `1180.0`、`780.0`；`centered` 默认 `true`。CPUI 启动时从原始 TOML 读取显式字段，字段缺失或宽高不是有限正数时分别回退默认值，只影响主窗初始几何，不保存运行中的窗口大小。
+- 偏好保存经 `ConfigStore` 原子写回整份配置，只保留 `IcaCfg` 的上述当前结构；顶层未知字段会被 serde 忽略，并在下一次偏好保存时移除。`[cpui.<mode>]`、`display`、`reading` 使用严格字段校验，未知键会导致配置解析失败。启动页配置编辑器保存的是用户编辑的原始文本，不经过重新序列化。
 
-偏好保存经 `ConfigStore` 原子写回整份配置；`IcaCfg` 及其旧兼容段中未识别的字段会被 serde 忽略，并在下一次偏好保存时移除。`[cpui.<mode>]`、`display`、`reading` 的未知键会导致配置解析失败。启动页配置编辑器保存的是用户编辑的原始文本，不经过重新序列化。
+### CPUI 偏好与语言
 
-### 偏好与语言
-
-`[cpui.demo]` 用于离线演示和只读历史库，`[cpui.bridge]` 用于真实连接。两段结构相同，省略的字段使用 CPUI 默认值：
+`[cpui.demo]` 用于离线演示和只读历史库，`[cpui.bridge]` 用于真实连接。两段结构相同，都是完整的 `Settings` 快照；省略的字段使用当前 CPUI 默认值。
 
 ```toml
 [cpui.bridge]
@@ -104,75 +114,47 @@ zoom = "110"
 
 [cpui.bridge.reading]
 density = "Comfortable"
+optimize_method = "scroll"
 sticker_sort = "newest"
+
+[cpui.bridge.relation_network]
+max_labels = 350
 ```
 
-加载优先级按模式独立判断：
+当前 `[cpui.<mode>]` 字段：
 
-1. 已存在对应 `[cpui.<mode>]` 时始终以它为准。
-2. 否则，若旧版 CPUI JSON 存在，一次性读取并写回 TOML：Windows 为 `%LOCALAPPDATA%\ica-cpui\preferences\demo.json` 或 `bridge.json`；其他平台为 `$XDG_DATA_HOME/ica-cpui/preferences`（未设置时用 `~/.local/share/ica-cpui/preferences`）；`ICA_CPUI_PREFERENCES_DIR` 可覆盖目录。旧 JSON 保持不动，写回成功后迁移时不再读取。
-3. 否则，按旧 egui 配置中**显式写出**的字段映射为初始偏好，其余使用 CPUI 默认值；缺失字段不会被当作显式旧偏好。
+- 顶层：`lang`（默认 `Config`；可选 `zh-CN`、`zh-TW`、`en-US`、`ja-JP`、`ko-KR`）、`display`、`send_key`（`Enter` 默认、`CtrlEnter`、`ShiftEnter`）、`reading`、`hide_previews=false`、`hide_images=false`、`hide_avatars=false`、`hide_rail=false`、`hide_badges=false`、`count_messages=false`、`alerts`（`Off` 默认、`Direct`、`All`）、`quiet_nights=false`、`download_dir=""`、`relation_network`。
+- `display`：`dark`（省略即跟随系统，或 `true`/`false`）、`ica_black=false`、`ica_white=false`、`zoom`（默认 `"100"`，取值 `"80"`、`"90"`、`"100"`、`"110"`、`"125"`、`"150"`、`"175"`、`"200"`）、`font`（默认 `"System"`，也接受 `"Normal"`、`"Large"` 或子表 `[cpui.<mode>.display.font]` 下的 `Pixels = 15`）、`reduce_motion=false`、`high_contrast=false`。
+- `reading`：`density`（`Comfortable` 默认、`Compact`、`Plain`、`Qq2008`）、`avatar_shape`（`Circle` 默认、`Rounded`）、`merge=true`、`compact_avatars=false`、`extra_gap=0`、`disable_links=false`、`pangu_spacing=false`、`quit_on_close=false`、`carry_draft=true`、`left_align_self=false`、`hide_speaker_avatar=false`、`manual_images=false`、`original_images=false`、`single_image=false`、`disable_gestures=false`、`notify_level=3`（1–5）、`mute_all=false`、`sort_priority=false`、`clean_group_names=false`、`pangu_send=false`、`sticker_sort`（`default` 默认、`newest`、`oldest`）、`sticker_panel`（`dialog` 默认、`bottom`）、`optimize_method`（`scroll` 默认、`none`，只有这两档）、`show_unread_badge=false`、`disable_type_detection=false`、`hide_videos=false`、`select_marks_read=false`、`image_quality`（`Original` 默认、`High`、`Standard`）、`disable_super_face=false`、`fetch_history_on_open=true`、`fetch_history_on_start=false`、`silent_fetch_history=false`、`system_image_viewer=false`、`system_video_player=false`。
+- `relation_network`：`max_visible_nodes=2500`、`max_visible_nodes_focused=6000`、`max_drawn_links=2500`、`max_drawn_links_focused=6000`、`max_labels=350`、`auto_hide_labels_node_threshold=2000`、`auto_hide_acquaintance_node_threshold=10000`、`auto_hide_stranger_node_threshold=50000`、`force_repulsion_strength=0.32`、`force_friend_link_length=1.05`、`force_group_link_length=2.40`、`force_group_member_link_length=0.28`。
 
-旧 JSON 损坏或不可读时保留原文件并提示警告，偏好仅本次运行生效；连接模式还会暂停头像与聊天图片自动请求。配置缺失、损坏或校验失败时也不会创建或覆盖原文件，偏好仅本次运行生效。
+加载与保存按模式独立进行：
 
-在偏好设置点「应用」或「完成」时，当前草稿应用到运行态并写入配置；取消、`Esc` 或直接关闭只丢弃尚未应用的草稿，不写盘，已经应用或由顶栏、侧栏快捷开关立即保存的更改不回滚。保存时同步更新对应 `[cpui.<mode>]` 以及与 CPUI 偏好有映射关系的旧顶层字段；另一模式尚未保存过时，先固化它的旧字段映射或迁移它的旧 JSON。保存前会确认磁盘配置仍是读取或上次写入的内容，发现外部修改则拒绝覆盖；保存失败只提示，不回滚运行态。
+- 对应 `[cpui.<mode>]` 存在时直接应用其中字段，省略子项使用当前默认值；不存在时整段使用 `Settings` 默认值。首次通过「应用」「完成」或快捷开关保存时只写出当前模式段，不会预填或改写另一模式段。
+- 配置缺失、损坏或校验失败时不创建或覆盖原文件，偏好仅本次运行生效并在偏好设置中提示；连接模式还会保守地暂停头像加载与聊天图片自动请求。
+- 在偏好设置点「应用」或「完成」时，当前草稿应用到运行态并写入配置；取消、`Esc` 或直接关闭只丢弃尚未应用的草稿，不写盘，已经应用或由顶栏、侧栏快捷开关立即保存的更改不回滚。
+- 保存前会确认磁盘配置仍是读取或上次写入的内容，发现外部修改则拒绝覆盖；保存失败只提示，不回滚运行态。
+- 旧版 CPUI JSON 偏好文件（原 `%LOCALAPPDATA%\ica-cpui\preferences\demo.json` 或 `bridge.json`）不再读取、迁移或改写；磁盘上残留的文件会被忽略，偏好只来自当前 `[cpui.<mode>]` 段或默认值。
 
 界面语言默认跟随配置顶层 `lang`（`zh-CN`、`zh-TW`、`en-US`、`ja-JP`、`ko-KR`）；在偏好中手动选择语言优先于 `lang`，选回「跟随配置」即取消覆盖。
 
-### 旧配置字段的去向
+### 不再读取的 0.1 / egui 旧配置
 
-CPUI 读取并校验完整 `ica_native.toml`，偏好保存会回写整份配置。下面区分三类旧字段：仍在使用的偏好映射、只在特定阶段读取的字段，以及**原样解析和回写但当前 CPUI 不读取**的字段。标注「暂未接线」的字段属于后者中的可复用项，当前未生效并不代表永久废弃。
+本版本已移除 0.1 与旧 egui 的配置兼容，以下旧内容不属于当前 `IcaCfg`，也不再参与任何映射、继承或回写：
 
-#### 映射到 CPUI 偏好的字段
+- 旧顶层段 `[custom_chat]`、`[ui_setting]`（包括其下的 `relation_network`），以及顶层字段 `sticker_path`、`cache_path`、`image_cache_max_bytes`、`disk_image_cache_max_bytes`、`tokio_rt_work_thread`。
+- `[screen]` 中的旧 `renderer`、`wgpu_backend`、`vsync`；当前 `[screen]` 只保留 `width`、`height`、`centered`。
+- 旧 CPUI JSON 偏好迁移：不再读取 `demo.json` / `bridge.json`，也不会把旧值写回。
+- `[cpui.<mode>]` 内部的旧字段别名与回退：`compact` 与 `reading` 的布尔回退、`newest_stickers`、`preload_older`、`optimize_method = "infinite-loading"`、`display.zoom` 的 `Small`/`Normal`/`Large`。历史加载只识别 `scroll`/`none`，贴图排序只识别 `default`/`newest`/`oldest`，缩放只识别百分比字符串；未知键会使配置解析失败。
 
-每个模式首次导入时，以下旧字段会映射为 CPUI 偏好；之后以 `[cpui.<mode>]` 为准，保存时把 CPUI 的当前值同步回旧字段。
+上述旧顶层段、顶层字段与旧 `[screen]` 字段会被 serde 忽略，并在下一次 CPUI 保存偏好、重写整份配置时从文件移除；启动页配置编辑器仍按用户原文保存，不会主动删除旧段或注释。需要原来的行为时，请在升级后通过 `[cpui.<mode>]` 或偏好设置重新配置，例如：
 
-| 旧字段 | CPUI 偏好与说明 |
-| --- | --- |
-| `ui_setting.auto_fetch_history_on_room_select` | `reading.fetch_history_on_open`（切换会话时自动拉取最近历史）。旧字段仅在对应 CPUI 段尚未保存时作为初始映射；已有 CPUI 段缺少该子项时使用 CPUI 默认值（开启），不会回填旧值。 |
-| `ui_setting.relation_network` | `relation_network`。已有 CPUI 段但缺少该子项时，仍会继承显式写出的旧 `[ui_setting.relation_network]`；保存后两处一致。 |
-| `custom_chat.key_to_send_message` | `send_key` |
-| `custom_chat.hide_chat_img` | `hide_images` |
-| `custom_chat.hide_chat_video` | `reading.hide_videos` |
-| `custom_chat.disable_super_face` | `reading.disable_super_face` |
-| `custom_chat.disable_img_swap_in_chat` | `reading.single_image`（关闭同会话多图切换） |
-| `custom_chat.disable_chat_group`、`custom_chat.hide_chat_group_sidebar` | 合并映射到 `hide_rail`（隐藏聊天分组导航栏） |
-| `custom_chat.disable_chat_group_dot` | `hide_badges` |
-| `custom_chat.disable_highlight_url` | `reading.disable_links` |
-| `custom_chat.sort_stickers_by_time` | `reading.sticker_sort`：`true` → `newest`，`false` → `default`；CPUI 还支持 `oldest` |
-| `custom_chat.disable_image_viewer_touch_gestures` | `reading.disable_gestures` |
-| `custom_chat.use_pangu_to_view_msg` | `reading.pangu_spacing` |
-| `custom_chat.use_pangu_to_send_msg` | `reading.pangu_send` |
-| `custom_chat.auto_read_on_select` | `reading.select_marks_read` |
-| `custom_chat.high_contrast_chat` | `display.high_contrast` |
+- 去掉群名旧表情代码：`[cpui.<mode>.reading] clean_group_names = true`；
+- 用系统图片查看器打开聊天图片：`[cpui.<mode>.reading] system_image_viewer = true`；
+- 隐藏分组栏：`[cpui.<mode>] hide_rail = true`；
+- 切换会话拉取历史：`[cpui.<mode>.reading] fetch_history_on_open = true`（默认已开启）。
 
-#### 只在特定阶段生效的字段
-
-| 旧字段 | 当前行为 |
-| --- | --- |
-| `screen.width`、`screen.height`、`screen.centered` | 用于 CPUI 主窗初始尺寸与是否居中（逻辑像素）。宽高缺失或不是有限正数时各自回退为 1180×780，`centered` 缺失时默认居中；只在启动时读取，不保存运行中的窗口大小。 |
-| `sticker_path` | 仅作为**首次贴图一次性迁移**的来源（见数据迁移）。运行时贴图根固定为统一数据根下的 `stickers/`，不再读取该字段覆盖；迁移完成后再改它不会生效。需要立即指定自定义根时，旧环境变量 `ICA_CPUI_STICKERS_DIR` 仍可直接覆盖，但已弃用。 |
-
-#### 兼容保留、当前 CPUI 不读取的字段
-
-这些字段在旧接口定义中仍保留类型、默认值、解析和保存回写；偏好保存不会删除或改写它们。
-
-| 旧字段 | 现状与说明 |
-| --- | --- |
-| `screen.renderer`、`screen.wgpu_backend`、`screen.vsync` | 旧 egui/eframe 的渲染器、图形 API 与垂直同步选项；CPUI 使用自己的 CPU 渲染，没有对应开关。仅兼容保留。 |
-| `ui_setting.clear_search_on_room_select` | **暂未接线，可恢复。** CPUI 已有会话搜索框与选房流程，但选中会话时目前始终保留搜索词；旧字段当前不读取。 |
-| `ui_setting.scroll_to_bottom_after_send` | **暂未接线，可恢复。** CPUI 发送后目前始终滚到底部；旧字段当前不读取，可作为该行为的开关。 |
-| `ui_setting.reedit_draft_conflict_mode` | 旧 egui 把本人已撤回或已删除消息恢复为新草稿时，遇到现有草稿的覆盖/追加/跳过策略。CPUI 的「编辑重发」是编辑并重发原消息的另一条流程，没有“把旧消息恢复进草稿”的入口；字段保留兼容，等有对应流程再接。 |
-| `custom_chat.use_local_image_viewer` | **暂未接线，CPUI 已有对应查看器能力。** 旧 egui 字段注释为“是否使用内置图片查看器（否则交给系统默认程序）”，但旧 egui 本身未把它接到行为；CPUI 的 `reading.system_image_viewer` 为 `true` 时改用系统默认查看器（默认 `false` 用内置查看器）。旧字段当前不读取，接入前需核对原版语义与开关极性。 |
-| `custom_chat.remove_emoji_in_group_name` | **暂未接线，可直接映射。** CPUI 的 `reading.clean_group_names` 已实现等价功能：仅去掉群名中的旧版 QQ 表情代码，真实 emoji 与普通文字保留。当前旧字段不读取。 |
-| `custom_chat.disable_adaptive_single_panel_mode` | **暂未接线，可恢复。** CPUI 已实现窗口宽度小于 720 逻辑像素时在会话列表与聊天区之间切换的单面板布局，但当前固定始终启用，没有偏好开关；旧字段不读取。接入需新增 CPUI 侧开关。 |
-| `custom_chat.disable_file_type_selection` | 旧客户端禁用“选择发送方式”弹窗的开关；CPUI 没有该弹窗，改为独立的「添加图片」「添加文件」入口，并有自己的 `reading.disable_type_detection`（控制普通文件是否按扩展名推断 MIME），二者不等价。仅兼容保留。 |
-| `custom_chat.enable_topic_button` | **暂未接线，可选恢复。** CPUI 已有接龙话题入口（至少两条回复指向同一根消息时出现），当前始终启用；旧字段不读取，尚无 CPUI 偏好与之对应。 |
-| `custom_chat.hide_group_member_avatar` | 名称容易误解：旧 egui 中它实际控制「纯文字模式」（去掉气泡与引用框）。CPUI 已用 `reading.density` 的舒适/紧凑/纯文本/QQ 2008 布局取代，旧布尔值不读取，也不直接映射。 |
-| `custom_chat.show_message_avatar` | 旧 egui 仅控制群聊中是否显示其他成员头像。CPUI 当前由 `reading.density`、`reading.compact_avatars` 决定消息头像是否显示，`hide_avatars` 则关闭头像加载；没有同范围的等价开关，旧字段不读取。 |
-| `cache_path`、`disk_image_cache_max_bytes` | 旧 egui 的图片磁盘缓存目录与上限。CPUI 没有磁盘图片缓存（下载目录和系统查看器临时副本不是缓存），两字段仅兼容保留。 |
-| `image_cache_max_bytes` | 旧 egui 的单一图片内存缓存上限。CPUI 使用多个各自固定上限的内存缓存（远程图片原始数据、静态缩略图、动图帧、头像等），当前不读取该字段；仅兼容保留，若要开放需另行设计内存预算。 |
-| `tokio_rt_work_thread` | **暂未接线，属于性能调优项。** CPUI 的账号 Bridge runtime 目前固定使用 2 个工作线程，另有若干辅助任务使用独立单线程 runtime；旧字段不读取。可接入，但需校验为有效线程数并注意它只覆盖账号 runtime。 |
+旧 CPUI JSON 文件不会被删除，但不再生效；手动配置时请直接编辑当前 `[cpui.<mode>]` 段。
 
 ### 已废弃的 Agent 上下文
 
@@ -256,7 +238,7 @@ HTTP 端点（错误体统一为 `{"status":"error","error":{"code","message"},"
 路径与环境变量优先级：
 
 - `ICA_NATIVE_DATA_DIR` 是显式总根，优先级最高；设置后所有类别落在该根下，且不自动从任何默认旧目录导入。
-- 未设总根时，已弃用的旧模块变量仍可单独覆盖并保持原语义：`ICA_CPUI_GROUPS_DIR`（其上一级也承载 `shortcuts.json` / `assistant.json`）、`ICA_CPUI_LOCK_DIR`、`ICA_CPUI_DRAFTS_DIR`、`ICA_CPUI_PREFERENCES_DIR`（旧偏好 JSON 目录，也是旧 `room_downloads.json` 位置）、`ICA_CPUI_DATA_DIR`、`ICA_CPUI_STICKERS_DIR`。被显式覆盖的类别不参与自动迁移，也不写新根。
+- 未设总根时，已弃用的旧模块变量仍可单独覆盖并保持原语义：`ICA_CPUI_GROUPS_DIR`（其上一级也承载 `shortcuts.json` / `assistant.json`）、`ICA_CPUI_LOCK_DIR`、`ICA_CPUI_DRAFTS_DIR`、`ICA_CPUI_PREFERENCES_DIR`（仅决定旧 `room_downloads.json` 的位置；旧偏好 JSON 已不再读取）、`ICA_CPUI_DATA_DIR`、`ICA_CPUI_STICKERS_DIR`。被显式覆盖的类别不参与自动迁移，也不写新根。
 - 默认下载目录：Windows 为 `%USERPROFILE%\Downloads\ica-native`，非 Windows 为临时目录下的 `ica-native-downloads`。优先级为偏好 `download_dir` > `ICA_NATIVE_DOWNLOADS_DIR` > 旧 `ICA_CPUI_DOWNLOADS_DIR` > 默认目录。
 - 系统图片查看器的临时副本写入临时目录 `ica-native-images`。
 
@@ -267,7 +249,7 @@ HTTP 端点（错误体统一为 `{"status":"error","error":{"code","message"},"
 - 只复制、不移动、不删除、不改写旧源；目标已存在一律保留目标；不跟随符号链接；损坏内容（含 `lock.json`）原样复制，锁记录迁移后仍保持锁定或损坏恢复路径。
 - 每个类别完成后写入 `<data-root>/.migrations/<component>.done`；失败类别不写标记并在下次启动重试；完成后用户在新根删除或修改的文件不会复活。
 - SQLite 历史库连同 `-wal`/`-shm`/`-journal` 附属文件复制；目标已有同名主库时整个库让位给目标。
-- 贴图最终根为 `<data-root>/stickers`，未完成时按候选顺序去重导入：旧 `ica-cpui/stickers` > TOML `sticker_path` > Icalingua++ stickers 目录 > 旧 egui 回退目录（Windows `%APPDATA%\ica-native\stickers`；Linux 为 `$XDG_DATA_HOME` 或 `~/.local/share` 下的 `ica-native/stickers`；macOS 为 `~/Library/Application Support/ica-native/stickers`）。只复制合法文件名的一层根文件与一层分类文件，扩展名限 png/jpg/jpeg/gif/webp，单文件不超过 16 MiB；跳过隐藏项、临时文件、更深层级与符号链接。`sticker_path` 只在这项迁移尚未完成时从显式 `--config`/`--bridge` 指定的配置（否则默认配置路径）读取。
+- 贴图最终根为 `<data-root>/stickers`，未完成时按候选顺序去重导入：旧 `ica-cpui/stickers` > TOML `sticker_path` > Icalingua++ stickers 目录 > 旧 egui 回退目录（Windows `%APPDATA%\ica-native\stickers`；Linux 为 `$XDG_DATA_HOME` 或 `~/.local/share` 下的 `ica-native/stickers`；macOS 为 `~/Library/Application Support/ica-native/stickers`）。只复制合法文件名的一层根文件与一层分类文件，扩展名限 png/jpg/jpeg/gif/webp，单文件不超过 16 MiB；跳过隐藏项、临时文件、更深层级与符号链接。`sticker_path` 已不属于 `IcaCfg`、常规加载与偏好保存会忽略并移除它，但在这项一次性迁移尚未完成时，迁移器仍会从原始 TOML 局部读取该遗留字符串作为候选（配置文件取显式 `--config`/`--bridge`，否则默认配置路径）；迁移完成后再改它不会生效。
 - 旧 egui 图片磁盘缓存（Windows `%TEMP%\ica_native\image_cache`，Linux/macOS 在对应缓存目录的 `ica_native/image_cache`）不再使用、不迁移，可安全清理；旧 egui 没有持久化草稿、本机口令锁或本地历史库，迁移只针对旧 CPUI 数据与贴图候选。
 
 **分组语义**：Bridge 下发的 `setAllChatGroups` 是基线；在 CPUI 编辑并保存后生成本地覆盖并优先显示，不回写 Bridge；「恢复默认分组」删除本地覆盖并回到最新服务器/演示分组。旧 egui 的分组修改已同步回 Bridge，不需要本地迁移；只迁移 `ica-cpui/groups` 中的 CPUI 本地覆盖。

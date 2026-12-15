@@ -58,8 +58,6 @@ pub struct Bridge {
     pub lang: Option<String>,
     /// 同步自已保存偏好的「切换会话时自动获取历史」；默认开启以兼容旧行为。
     pub fetch_history_on_open: bool,
-    /// 旧版 `custom_chat` 的分组允许开关；偏好加载后由 [cpui] 设置同步覆盖。
-    pub custom_chat: ica_config::ChatAppearanceSettings,
     pub avatars: crate::media::avatars::Avatars,
     pub updates: Vec<Update>,
     raw_events: VecDeque<(usize, i64, BridgeEvent)>,
@@ -129,7 +127,6 @@ impl Bridge {
     ) -> Result<Self, &'static str> {
         let mut bridge = Self::new(Arc::new(wake))?;
         bridge.lang = loaded.cfg.lang.clone();
-        bridge.custom_chat = loaded.cfg.custom_chat.clone();
         for mut config in loaded.bridges.clone() {
             let endpoint = Sha256::digest(config.url.as_bytes()).into();
             let account = config.name.parse().map_err(|_| "连接序号无效")?;
@@ -187,7 +184,6 @@ impl Bridge {
         Ok(Self {
             lang: None,
             fetch_history_on_open: true,
-            custom_chat: ica_config::ChatAppearanceSettings::default(),
             avatars: crate::media::avatars::Avatars::default(),
             updates: Vec::new(),
             raw_events: VecDeque::new(),

@@ -1,32 +1,107 @@
 use super::*;
 
 #[test]
-fn server_owned_chat_groups_are_not_persisted_or_loaded() {
-    let mut config = IcaCfg::default();
-    config
-        .chat_groups
-        .groups
-        .push(super::super::chat_groups::ChatGroup::new(
-            "服务端分组",
-            vec![123],
-        ));
+fn removed_legacy_sections_and_fields_are_ignored_and_not_serialized() {
+    let source = r#"
+lang = "zh-CN"
+sticker_path = "D:\\stickers"
+cache_path = "D:\\cache"
+image_cache_max_bytes = 123
+disk_image_cache_max_bytes = 456
+tokio_rt_work_thread = 7
 
-    let encoded = toml::to_string(&config).unwrap();
-    assert!(!encoded.contains("chat_groups"));
+[[bridges]]
+name = "main"
+url = "ws://127.0.0.1:3000"
+private_key = "1111111111111111111111111111111111111111111111111111111111111111"
 
-    let decoded: IcaCfg = toml::from_str(
-        r#"
-            [[chat_groups.groups]]
-            name = "旧本地分组"
-            rooms = [123]
-        "#,
-    )
-    .unwrap();
-    assert!(decoded.chat_groups.groups.is_empty());
+[screen]
+width = 1280.0
+height = 800.0
+centered = false
+vsync = false
+renderer = "wgpu"
+wgpu_backend = "vulkan"
+
+[ui_setting]
+clear_search_on_room_select = false
+auto_fetch_history_on_room_select = true
+scroll_to_bottom_after_send = false
+reedit_draft_conflict_mode = "append"
+
+[ui_setting.relation_network]
+max_labels = 42
+
+[custom_chat]
+key_to_send_message = "CtrlEnter"
+use_local_image_viewer = true
+
+[agent_context]
+enabled = true
+
+[cpui.bridge]
+send_key = "CtrlEnter"
+"#;
+    let cfg: IcaCfg = toml::from_str(source).unwrap();
+    let screen = cfg.screen.as_ref().expect("[screen] 应解析");
+    assert_eq!(
+        (screen.width, screen.height, screen.centered),
+        (1280.0, 800.0, false)
+    );
+    assert_eq!(
+        cfg.cpui.get(true).unwrap().send_key,
+        crate::cpui::SendKey::CtrlEnter
+    );
+    assert_eq!(cfg.cpui.get(true).unwrap().relation_network.max_labels, 350);
+
+    let saved = toml::to_string_pretty(&cfg).unwrap();
+    for removed in [
+        "[screen]\nwidth = 1280.0\nheight = 800.0\ncentered = false",
+        "[cpui.bridge]",
+        "send_key = \"CtrlEnter\"",
+    ] {
+        assert!(saved.contains(removed), "当前配置应保留 {removed}: {saved}");
+    }
+    for removed in [
+        "ui_setting",
+        "custom_chat",
+        "agent_context",
+        "sticker_path",
+        "cache_path",
+        "image_cache_max_bytes",
+        "disk_image_cache_max_bytes",
+        "tokio_rt_work_thread",
+        "vsync",
+        "renderer",
+        "wgpu_backend",
+        "clear_search_on_room_select",
+        "use_local_image_viewer",
+    ] {
+        assert!(
+            !saved.contains(removed),
+            "旧字段 {removed} 不应写回: {saved}"
+        );
+    }
+    let reloaded: IcaCfg = toml::from_str(&saved).unwrap();
+    let screen = reloaded.screen.expect("显式 [screen] 不能被省略");
+    assert_eq!(
+        (screen.width, screen.height, screen.centered),
+        (1280.0, 800.0, false)
+    );
+    assert_eq!(
+        reloaded.cpui.get(true).unwrap().send_key,
+        crate::cpui::SendKey::CtrlEnter
+    );
 }
 
 #[test]
-fn missing_screen_stays_unset_while_explicit_screen_survives_a_round_trip() {
+fn screen_geometry_defaults_match_cpui_and_partial_fields_use_them() {
+    let defaults = crate::Screen::default();
+    assert_eq!(
+        (defaults.width, defaults.height, defaults.centered),
+        (1180.0, 780.0, true)
+    );
+
     let plain: IcaCfg = toml::from_str("lang = \"zh-CN\"\n").unwrap();
     assert!(plain.screen.is_none());
     let encoded = toml::to_string_pretty(&plain).unwrap();
@@ -34,21 +109,19 @@ fn missing_screen_stays_unset_while_explicit_screen_survives_a_round_trip() {
     let reloaded: IcaCfg = toml::from_str(&encoded).unwrap();
     assert!(reloaded.screen.is_none());
 
-    // 显式值即使恰好等于旧默认 1024×768，也必须继续落盘而不是被当作未配置省略。
-    let configured: IcaCfg = toml::from_str(
-        "[screen]\nwidth = 1024.0\nheight = 768.0\nvsync = false\nrenderer = \"wgpu\"\nwgpu_backend = \"vulkan\"\ncentered = true\n",
-    )
-    .unwrap();
-    let saved = toml::to_string_pretty(&configured).unwrap();
-    assert!(saved.contains("[screen]"), "{saved}");
+    let partial: IcaCfg = toml::from_str("[screen]\nwidth = 1280.0\n").unwrap();
+    let screen = partial.screen.as_ref().expect("显式 [screen] 应保留");
+    assert_eq!(
+        (screen.width, screen.height, screen.centered),
+        (1280.0, 780.0, true)
+    );
+    let saved = toml::to_string_pretty(&partial).unwrap();
     let reloaded: IcaCfg = toml::from_str(&saved).unwrap();
     let screen = reloaded.screen.expect("显式 [screen] 不能被省略");
     assert_eq!(
-        (screen.width, screen.height, screen.vsync, screen.centered),
-        (1024.0, 768.0, false, true)
+        (screen.width, screen.height, screen.centered),
+        (1280.0, 780.0, true)
     );
-    assert_eq!(screen.renderer, crate::RendererBackend::Wgpu);
-    assert_eq!(screen.wgpu_backend, crate::WgpuBackend::Vulkan);
 }
 
 #[test]
