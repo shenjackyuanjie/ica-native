@@ -69,6 +69,23 @@ fn market_face(raw: &str) -> Option<Url> {
     (url.query().is_none()).then_some(url)
 }
 
+// QQ 小程序与分享卡片的固定预览图：仅接受 qq.ugcimg.cn 下 /v1/<资源标识>/<文件标识>，无查询串。
+fn ugc_image(raw: &str) -> Option<Url> {
+    let path = raw.strip_prefix("https://qq.ugcimg.cn/v1/")?;
+    let (token, id) = path.split_once('/')?;
+    let valid = |part: &str, min: usize, max: usize| {
+        (min..=max).contains(&part.len())
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    };
+    if !valid(token, 16, 512) || !valid(id, 1, 128) {
+        return None;
+    }
+    let url = Url::parse(raw).ok()?;
+    (url.query().is_none()).then_some(url)
+}
+
 // 兼容 Bridge 的全零模板和群图的数字段。原版 qqImageUrl 仅识别这三种末尾规格。
 fn classic_path(raw: &str) -> bool {
     let (path, query) = raw
@@ -149,6 +166,13 @@ impl Remote {
             })));
         }
         if let Some(url) = market_face(raw) {
+            return Some(Self(Arc::new(Source {
+                url,
+                nt: None,
+                pinned: true,
+            })));
+        }
+        if let Some(url) = ugc_image(raw) {
             return Some(Self(Arc::new(Source {
                 url,
                 nt: None,

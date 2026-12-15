@@ -18,6 +18,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{Local, TimeZone};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 #[derive(Clone)]
 struct Redaction {
@@ -438,13 +439,44 @@ pub fn picture(url: &str, remaining: &mut usize) -> Picture {
             _ => failed("图片数据无效"),
         };
     }
-    match Remote::parse(url) {
-        Some(remote) => Picture {
+    if let Some(remote) = Remote::parse(url) {
+        Picture {
             remote: Some(remote),
             ..Default::default()
-        },
-        None => failed("不支持的图片来源"),
+        }
+    } else {
+        warn_rejected_source(url);
+        failed("不支持的图片来源")
     }
+}
+
+// 诊断日志只写来源形态：长路径段折叠为长度，查询串只保留参数名，避免写入签名或号码。
+fn warn_rejected_source(raw: &str) {
+    let (base, query) = raw.split_once('?').unwrap_or((raw, ""));
+    let mut summary = String::new();
+    for (index, part) in base.split('/').enumerate() {
+        if index > 0 {
+            summary.push('/');
+        }
+        if index > 2 && part.len() > 24 {
+            let _ = write!(summary, "<{} chars>", part.chars().count());
+        } else if index > 2 && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) {
+            summary.push_str("<digits>");
+        } else {
+            summary.push_str(part);
+        }
+    }
+    if !query.is_empty() {
+        summary.push('?');
+        let keys: Vec<_> = query
+            .split('&')
+            .filter_map(|pair| pair.split_once('=').map(|(key, _)| key))
+            .collect();
+        summary.push_str(&keys.join("&"));
+    }
+    let summary: String = summary.chars().take(240).collect();
+    eprintln!("[WARN] 不支持的图片来源: {summary}");
+    tracing::warn!(source = %summary, "不支持的图片来源");
 }
 
 fn redact(message: &mut Message, placeholder: &str, recall: Option<RecallInfo>) {

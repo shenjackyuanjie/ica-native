@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 const URL: &str = "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=demo%2Bfile&rkey=old";
 const FACE: &str =
     "https://gxh.vip.qq.com/club/item/parcel/item/fa/fa4307862258e3223211b27e0d609620/raw300.gif";
+const UGC: &str = "https://qq.ugcimg.cn/v1/i3fm4ao8hogtqnh8kacl8pejfjs1ld6o0r7tairehrbnqk0mooeqn91fff70fjcr1vlh8km667smbqlcrjgvueold2a3g2mcs470501tqafm5k57e7j0i22shnj7v57l/mka3bun9bpjj9p4jhgbfiebvgc";
 
 #[test]
 fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
@@ -23,6 +24,12 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
     assert!(Remote::parse(&format!("{CLASSIC}?redirect=other")).is_none());
     assert!(Remote::parse(&format!("{CLASSIC}?rkey=demo%0A")).is_none());
     assert!(Remote::parse(&format!("{CLASSIC}?term=1&term=2")).is_none());
+    // QQ 小程序预览图：固定官方主机与 /v1 两段标识，不接受查询串、额外路径或相似域名。
+    assert!(Remote::parse(UGC).is_some());
+    assert!(Remote::parse(&UGC.replace("https:", "http:")).is_none());
+    assert!(Remote::parse(&UGC.replace("qq.ugcimg.cn", "qq.ugcimg.cn.invalid")).is_none());
+    assert!(Remote::parse(&UGC.replace("/v1/", "/v1/../")).is_none());
+    assert!(Remote::parse(&format!("{UGC}?sign=1")).is_none());
 }
 
 #[test]
