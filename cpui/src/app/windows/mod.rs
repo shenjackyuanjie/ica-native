@@ -25,6 +25,11 @@ struct Detached {
 }
 
 impl Windows {
+    /// 指定会话是否有独立聊天窗占用输入区；平移草稿不能从独立窗手里抽走编辑内容。
+    pub fn has_room(&self, room_id: i64) -> bool {
+        self.chats.values().any(|chat| chat.room_id == room_id)
+    }
+
     /// 丢掉已关闭的窗口记录，返回是否有游离聊天窗或检索窗被移除。
     pub fn retain(&mut self, open: &[Window]) -> bool {
         let before = self.searches.len() + self.chats.len();

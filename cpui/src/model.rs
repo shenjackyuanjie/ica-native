@@ -78,6 +78,10 @@ pub struct Message {
     pub recalled: bool,
     /// 撤回时间与操作者，用于在气泡中还原 Railgun/Electron 的撤回说明。
     pub recall_info: Option<crate::ica::types::message::RecallInfo>,
+    /// 已手动显示撤回前内容：保持原文可见，后续脱敏不再覆盖。
+    pub recall_revealed: bool,
+    /// 撤回时保留的原正文（仅一段文本）；其余图片/附件字段仍留在原位置。
+    pub recall_text: Option<String>,
     pub downloads: Vec<crate::ica::types::files::MessageFile>,
     pub raw_msg: Option<serde_json::Value>,
     pub code: Option<serde_json::Value>,
@@ -108,6 +112,51 @@ pub struct Message {
 }
 
 impl Message {
+    /// 撤回前正文仍在本地且未被保护清理时才提供防撤回「显示」。
+    pub fn can_reveal_recall(&self) -> bool {
+        self.recalled
+            && !self.recall_revealed
+            && !self.hidden
+            && (self.recall_text.is_some()
+                || !self.images.is_empty()
+                || !self.downloads.is_empty()
+                || self.forward.is_some()
+                || self.file.is_some()
+                || self.code.is_some()
+                || self.raw_msg.is_some()
+                || (!self.text.is_empty()
+                    && self.text != "消息已撤回"
+                    && self.text != "消息已隐藏"
+                    && self.text != "闪照不支持查看"))
+    }
+
+    /// 按原版语义显示撤回前内容：保留原文，只切换显示状态；不修改远端记录。
+    pub fn show_recalled(&mut self) -> bool {
+        if !self.can_reveal_recall() {
+            return false;
+        }
+        if let Some(text) = self.recall_text.take() {
+            self.text = text;
+        }
+        self.recalled = false;
+        self.system = false;
+        self.recall_info = None;
+        self.recall_revealed = true;
+        true
+    }
+
+    /// 撤回只打标记：正文移到 `recall_text`，媒体等其它字段保持原样，供防撤回显示。
+    pub fn mark_recalled(&mut self, recall: Option<crate::ica::types::message::RecallInfo>) {
+        if self.text != "消息已撤回" {
+            self.recall_text = Some(std::mem::replace(&mut self.text, "消息已撤回".into()));
+        }
+        self.recalled = true;
+        self.system = true;
+        self.hidden = false;
+        self.recall_info = recall;
+        self.recall_revealed = false;
+    }
+
     /// 编辑器只需引用身份和摘要，不能让草稿长期持有下载缓存。
     pub fn as_reference(&self) -> Self {
         Self {
@@ -370,9 +419,9 @@ impl Chat {
         self.end_startup_selection();
         let changed = self.selected != index;
         if changed {
-            // 切走前先把原会话未落盘的草稿写完，切到新会话再读回它的落盘草稿。
+            // 切走前落盘；平移模式把草稿带到新会话，关闭时切到新会话再读回自己的草稿。
             let previous = self.selected;
-            crate::chat::composer::drafts::flush_room(self, previous);
+            crate::chat::composer::drafts::switch(self, previous, index);
         }
         self.selected = index;
         if changed {

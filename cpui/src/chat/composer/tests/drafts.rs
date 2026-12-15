@@ -41,6 +41,11 @@ fn chat_with(rooms: Vec<Room>, root: &Path, keys: &[(usize, &str)]) -> Chat {
     chat
 }
 
+fn per_room(mut chat: Chat) -> Chat {
+    chat.preferences.reading.carry_draft = false;
+    chat
+}
+
 #[test]
 fn restart_restores_text_reply_mentions_and_attachments_under_the_same_identity() {
     let root = temp_root("roundtrip");
@@ -66,11 +71,11 @@ fn restart_restores_text_reply_mentions_and_attachments_under_the_same_identity(
         ..Default::default()
     };
 
-    let mut first = chat_with(
+    let mut first = per_room(chat_with(
         vec![room(1, 1, -100), room(2, 1, -200)],
         &root,
         &[(1, "alpha")],
-    );
+    ));
     let draft = &mut first.rooms[0].draft;
     assert!(draft.restore_with_mentions(text.into(), vec![], vec![mention.clone()]));
     draft
@@ -102,11 +107,11 @@ fn restart_restores_text_reply_mentions_and_attachments_under_the_same_identity(
     assert_eq!(names.len(), 2, "原子写入后不留下临时文件: {names:?}");
 
     // 重启：账号与协议会话保持，界面键和消息本地编号都换了。
-    let mut second = chat_with(
+    let mut second = per_room(chat_with(
         vec![room(70, 1, -100), room(71, 1, -200)],
         &root,
         &[(1, "alpha")],
-    );
+    ));
     second.rooms[0].messages.push(Message {
         id: 55,
         remote_id: "remote-1".into(),
@@ -145,7 +150,7 @@ fn restart_restores_text_reply_mentions_and_attachments_under_the_same_identity(
 #[test]
 fn drafts_follow_the_account_key_not_the_slot_and_damaged_files_stay_isolated() {
     let root = temp_root("isolation");
-    let mut first = chat_with(vec![room(1, 1, -100)], &root, &[(1, "alpha")]);
+    let mut first = per_room(chat_with(vec![room(1, 1, -100)], &root, &[(1, "alpha")]));
     first.rooms[0].draft.text = "alpha 的草稿".into();
     drafts::flush(&mut first);
     let damaged = root.join("alpha").join("-300.json");
@@ -153,18 +158,18 @@ fn drafts_follow_the_account_key_not_the_slot_and_damaged_files_stay_isolated() 
     let damaged_bytes = fs::read(&damaged).unwrap();
 
     // 同一账号序号换成另一个登录身份：同号会话读不到别人的草稿，也写不到别人的文件。
-    let mut other = chat_with(vec![room(1, 1, -100)], &root, &[(1, "beta")]);
+    let mut other = per_room(chat_with(vec![room(1, 1, -100)], &root, &[(1, "beta")]));
     drafts::open(&mut other, 0);
     assert!(other.rooms[0].draft.is_empty());
     other.rooms[0].draft.text = "beta 的草稿".into();
     drafts::flush(&mut other);
 
     // 重启后账号槽位对调：按账号键仍取回各自的草稿，不按序号串号。
-    let mut alpha = chat_with(
+    let mut alpha = per_room(chat_with(
         vec![room(9, 2, -100), room(10, 2, -300)],
         &root,
         &[(2, "alpha")],
-    );
+    ));
     drafts::open(&mut alpha, 0);
     assert_eq!(alpha.rooms[0].draft.text, "alpha 的草稿");
     // 损坏的文件只影响它自己：不崩溃、不清空其他会话，也不在空稿时被悄悄覆盖。
@@ -175,11 +180,11 @@ fn drafts_follow_the_account_key_not_the_slot_and_damaged_files_stay_isolated() 
     // 用户重新输入后以新内容替换损坏文件，并且能被下一次启动读回。
     alpha.rooms[1].draft.text = "重新写".into();
     drafts::flush(&mut alpha);
-    let mut check = chat_with(vec![room(11, 3, -300)], &root, &[(3, "alpha")]);
+    let mut check = per_room(chat_with(vec![room(11, 3, -300)], &root, &[(3, "alpha")]));
     drafts::open(&mut check, 0);
     assert_eq!(check.rooms[0].draft.text, "重新写");
 
-    let mut beta = chat_with(vec![room(12, 5, -100)], &root, &[(5, "beta")]);
+    let mut beta = per_room(chat_with(vec![room(12, 5, -100)], &root, &[(5, "beta")]));
     drafts::open(&mut beta, 0);
     assert_eq!(beta.rooms[0].draft.text, "beta 的草稿");
     fs::remove_dir_all(root).unwrap();
@@ -196,11 +201,11 @@ fn super_face_intent_survives_restart_and_keeps_the_same_outgoing_payload() {
         text: "原话".into(),
         ..Default::default()
     };
-    let mut before_chat = chat_with(
+    let mut before_chat = per_room(chat_with(
         vec![room(1, 1, -100), room(2, 1, -200)],
         &root,
         &[(1, "alpha")],
-    );
+    ));
     let before_room = &mut before_chat.rooms[0];
     before_room.messages.push(source.clone());
     before_room.reply = Some(source.as_reference());
@@ -219,11 +224,11 @@ fn super_face_intent_survives_restart_and_keeps_the_same_outgoing_payload() {
     drafts::flush(&mut before_chat);
 
     // 重启后界面键和消息本地编号都变了，引用原消息加载出来后才能重新校准。
-    let mut after_chat = chat_with(
+    let mut after_chat = per_room(chat_with(
         vec![room(70, 1, -100), room(71, 1, -200)],
         &root,
         &[(1, "alpha")],
-    );
+    ));
     after_chat.rooms[0]
         .messages
         .push(Message { id: 55, ..source });
@@ -291,21 +296,30 @@ fn typing(root: &Path) -> Harness<Typing> {
 #[test]
 fn typing_autosaves_switching_flushes_and_sending_or_clearing_removes_the_copy() {
     let root = temp_root("lifecycle");
-    let path = root.join("alpha").join("-100.json");
+    let path = root.join("alpha").join("carry.json");
     let mut h = typing(&root);
     h.type_text("还没发出去的草稿");
     h.advance(Duration::from_millis(600));
     assert!(path.is_file(), "停止输入后应把草稿写入磁盘");
     h.type_text("，再补一句");
-    // 切走会话前同步写完当前会话，不等节流；切回仍保留同一份草稿。
+    // 默认平移：切到另一会话时草稿跟着走，账号级挂盘文件保持最新内容。
     h.app.chat.select(1);
     h.frame();
+    let text = "还没发出去的草稿，再补一句";
+    assert_eq!(
+        h.app.chat.rooms[1].draft.text, text,
+        "草稿应随切换进入新会话"
+    );
+    assert!(
+        h.app.chat.rooms[0].draft.is_empty(),
+        "原会话不再保留这份草稿"
+    );
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["text"], "还没发出去的草稿，再补一句");
+    assert_eq!(saved["text"], text);
     h.app.chat.select(0);
     h.frame();
-    let text = "还没发出去的草稿，再补一句";
     assert_eq!(h.app.chat.room().draft.text, text);
+    assert!(h.app.chat.rooms[1].draft.is_empty());
 
     // 发送成功：输入区清空，落盘副本同时删除。
     h.click(Role::Button, "发送消息");

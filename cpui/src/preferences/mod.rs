@@ -320,7 +320,15 @@ pub fn update(ui: &mut Ui<'_>, chat: &mut Chat, mut change: impl FnMut(&mut Sett
         return false;
     }
     if committed_changed {
+        let old_carry = chat.preferences.committed_reading().carry_draft;
         settings.apply(chat);
+        if old_carry != settings.reading.carry_draft {
+            crate::chat::composer::drafts::mode_changed(
+                chat,
+                old_carry,
+                settings.reading.carry_draft,
+            );
+        }
         if settings.display != before.display {
             settings.display.apply(ui);
         }
