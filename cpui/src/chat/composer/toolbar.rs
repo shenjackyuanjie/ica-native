@@ -186,8 +186,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
         &editor,
     );
     focus |= closed;
-    if let Some((uid, cmd)) = pending_cmd {
-        chat.send_command(uid, cmd);
+    if let Some((_, cmd)) = pending_cmd {
+        let _ = chat.dispatch_account(account, cmd);
     }
     chat.rooms[index].draft.picking = picking && !focus;
     (send && !picking, focus)

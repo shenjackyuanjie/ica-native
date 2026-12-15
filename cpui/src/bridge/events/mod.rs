@@ -3,6 +3,7 @@
 mod apply;
 mod connection;
 mod messages;
+pub use messages::invalidate_summary;
 mod rooms;
 
 use crate::bridge::gateway::Gateway;
@@ -69,7 +70,6 @@ fn should_route(event: &BridgeEvent) -> bool {
             | "setMessages"
             | "appendOlderMessages"
             | "addMessage"
-            | "renewMessage"
     )
 }
 

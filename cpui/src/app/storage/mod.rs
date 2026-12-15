@@ -109,16 +109,16 @@ pub fn on_renewal(chat: &mut Chat, renewal: &crate::bridge::patch::Renewal) {
 }
 
 /// 批量删除成功回执：把 ACK 确认删掉的远端 ID 从本账号镜像里移除。
-pub fn on_removed(chat: &mut Chat, uin: i64, ids: &[String]) {
-    sync::on_removed(chat, uin, ids);
+pub fn on_removed(chat: &mut Chat, uin: i64, room: i64, ids: &[String]) {
+    sync::on_removed(chat, uin, room, ids);
 }
 
 /// 本地隐藏/恢复/撤回标记同步到镜像库；失败写入状态栏，不回滚 Bridge 操作。
-pub fn mark_local(chat: &mut Chat, account: usize, id: &str, event: &str) {
+pub fn mark_local(chat: &mut Chat, account: usize, room: i64, id: &str, event: &str) {
     let Some(uin) = chat.account_uid(account) else {
         return;
     };
-    if let Err(error) = sync::on_local_mark(chat, uin, id, event) {
+    if let Err(error) = sync::on_local_mark(chat, uin, room, id, event) {
         chat.status = format!("本地历史同步失败：{error}");
     }
 }

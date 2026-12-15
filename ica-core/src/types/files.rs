@@ -11,13 +11,16 @@ pub struct MessageFile {
     #[serde(rename = "type")]
     pub file_type: String,
     /// 文件地址；历史文件消息在 URL 尚未解析出来时会省略该字段。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "url")]
     pub url: String,
     /// 文件大小（字节），缺失时为 None。
+    #[serde(default, deserialize_with = "size")]
     pub size: Option<i64>,
     /// 文件名。
+    #[serde(default, deserialize_with = "text")]
     pub name: Option<String>,
     /// 文件 ID，部分操作（如下载、转发）需要它。
+    #[serde(default, deserialize_with = "text")]
     pub fid: Option<String>,
     /// 在正文中的 UTF-16 偏移。错误的可选元数据不能导致整张图丢失。
     #[serde(
@@ -56,6 +59,25 @@ pub struct MessageFile {
     pub sub_type: bool,
 }
 
+fn url<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_str()
+        .unwrap_or_default()
+        .to_owned())
+}
+fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(match value {
+        serde_json::Value::String(s) => Some(s),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    })
+}
+fn size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value.as_i64().or_else(|| value.as_str()?.parse().ok()))
+}
+
 fn number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
         .as_u64()
@@ -80,6 +102,13 @@ fn sticker<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
 }
 
 impl MessageFile {
+    pub fn is_image(&self) -> bool {
+        self.file_type.eq_ignore_ascii_case("image")
+            || self
+                .file_type
+                .get(..6)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"))
+    }
     /// 完整消息和局部补丁都接受 files 数组或旧版 file；同一附件不重复入列。
     pub fn decode_list(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Self> {
         let mut files = match fields.get("files") {
@@ -90,8 +119,8 @@ impl MessageFile {
             Some(item) => Self::deserialize(item).ok().into_iter().collect(),
             None => Vec::new(),
         };
-        if let Some(file) = fields.get("file").and_then(|v| Self::deserialize(v).ok())
-            && !files.contains(&file)
+        if files.is_empty()
+            && let Some(file) = fields.get("file").and_then(|v| Self::deserialize(v).ok())
         {
             files.push(file);
         }

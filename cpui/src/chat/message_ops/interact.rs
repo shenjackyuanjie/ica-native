@@ -36,9 +36,8 @@ pub fn toggle_reaction(
 
     if chat.bridge.is_some() && !remote_msg.is_empty() {
         let remote_room = chat.rooms[index].remote_id;
-        let account_uid = chat.account_uid(chat.rooms[index].account);
-        if !chat.send_command(
-            account_uid,
+        if !chat.submit_to_room(
+            index,
             IcaCommand::SocketApiCall {
                 event: "setMessageReaction".into(),
                 args: vec![json!({
@@ -93,9 +92,8 @@ pub fn send_rps(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, choice: u8) {
     let choice = choice.clamp(1, 3);
     if chat.bridge.is_some() {
         let remote_id = chat.rooms[index].remote_id;
-        let account_uid = chat.account_uid(chat.rooms[index].account);
-        if chat.send_command(
-            account_uid,
+        if chat.submit_to_room(
+            index,
             IcaCommand::SendRawMessage {
                 room_id: remote_id,
                 content: json!([{"type": "rps", "data": {"id": choice}}]),
@@ -126,9 +124,8 @@ pub fn send_dice(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, value: u8) {
     let value = value.clamp(1, 6);
     if chat.bridge.is_some() {
         let remote_id = chat.rooms[index].remote_id;
-        let account_uid = chat.account_uid(chat.rooms[index].account);
-        if chat.send_command(
-            account_uid,
+        if chat.submit_to_room(
+            index,
             IcaCommand::SendRawMessage {
                 room_id: remote_id,
                 content: json!([{"type": "dice", "data": {"id": value}}]),
@@ -155,9 +152,8 @@ pub fn send_dice(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, value: u8) {
 pub fn send_shake(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     if chat.bridge.is_some() {
         let remote_id = chat.rooms[index].remote_id;
-        let account_uid = chat.account_uid(chat.rooms[index].account);
-        if chat.send_command(
-            account_uid,
+        if chat.submit_to_room(
+            index,
             IcaCommand::SendRawMessage {
                 room_id: remote_id,
                 content: json!([{"type": "shake"}]),
@@ -204,9 +200,8 @@ pub fn send_poke(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, target_id: i64,
         })
         .is_ok()
     } else {
-        let uid = chat.account_uid(room.account);
-        chat.send_command(
-            uid,
+        chat.submit_to_room(
+            index,
             IcaCommand::SocketApiCall {
                 event: "sendPoke".into(),
                 args: vec![json!(target_id), json!(target_id)],

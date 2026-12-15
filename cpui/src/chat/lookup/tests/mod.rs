@@ -300,13 +300,9 @@ fn live_search(cursor: bool) -> (Chat, tokio::sync::mpsc::UnboundedReceiver<IcaC
         &mut chat.status,
         &mut chat.groups,
     );
-    chat.rooms = vec![Room {
-        id: bridge.local_room_id(1, -10).unwrap(),
-        remote_id: -10,
-        account: 1,
-        ..Default::default()
-    }];
+    chat.rooms.clear();
     chat.bridge = Some(bridge);
+    chat.open_room(1, -10, "测试".into()).unwrap();
     let mut commands = commands.remove(0);
     while commands.try_recv().is_ok() {}
     (chat, commands)
@@ -380,7 +376,7 @@ fn sender_search_pages_past_filtered_dates_into_unlisted_private_archive() {
     chat.bridge
         .as_mut()
         .unwrap()
-        .remember_removed(1, Some(-10), &["same".into()]);
+        .remember_removed(1, Some(-10), &["same".into()], &mut chat.rooms);
     archive::request(&mut chat, 0, Tab::Sender, false);
     let IcaCommand::SearchMessages(first) = commands.try_recv().unwrap() else {
         panic!()

@@ -30,6 +30,9 @@ pub fn resolve_download_dir_in(download_dir: &str, paths: &DataPaths) -> PathBuf
 }
 
 fn rules_path() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
     DataPaths::current()
         .room_downloads_file()
         .map(Path::to_path_buf)
@@ -85,12 +88,12 @@ pub fn toggle_room_auto_download(ui: &mut Ui<'_>, chat: &mut Chat, index: usize)
     if !rule.path.is_empty() {
         room.download_path = Some(rule.path.clone());
     }
+    room.mirror.changed();
     save_rules(&chat.transfers);
 
     if chat.bridge.is_some() {
-        let uid = chat.account_uid(account);
-        let _ = chat.send_command(
-            uid,
+        let _ = chat.submit_to_room(
+            index,
             IcaCommand::SocketApiCall {
                 event: "setRoomAutoDownload".into(),
                 args: vec![json!(remote_id), json!(next)],
@@ -117,12 +120,12 @@ pub fn set_room_download_path(chat: &mut Chat, index: usize, folder: PathBuf) {
     let key = (account, remote_id);
     let rule = chat.transfers.rules.entry(key).or_default();
     rule.path = path_str.clone();
+    room.mirror.changed();
     save_rules(&chat.transfers);
 
     if chat.bridge.is_some() {
-        let uid = chat.account_uid(account);
-        let _ = chat.send_command(
-            uid,
+        let _ = chat.submit_to_room(
+            index,
             IcaCommand::SocketApiCall {
                 event: "setRoomAutoDownloadPath".into(),
                 args: vec![json!(remote_id), json!(path_str)],

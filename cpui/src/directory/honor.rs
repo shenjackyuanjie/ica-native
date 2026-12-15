@@ -34,9 +34,8 @@ pub fn fetch_honor(chat: &mut Chat, key: Key) {
     let Some(gin) = group_gin(key.remote) else {
         return;
     };
-    let uid = chat.account_uid(chat.rooms[index].account);
-    if chat.send_command(
-        uid,
+    if chat.submit_to_room(
+        index,
         IcaCommand::SocketApiCall {
             event: "getGroupHonorInfo".into(),
             args: vec![json!(gin), json!("all")],

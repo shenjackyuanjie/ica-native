@@ -52,15 +52,19 @@ impl EventRecord {
     }
 }
 
+/// 旁路和镜像按 Socket 接收顺序消费，补丁只解析一次。
+pub enum Delivery {
+    Event(BridgeEvent),
+    Renewal(Box<patch::Renewal>),
+}
+
 pub struct Bridge {
     pub lang: Option<String>,
     /// 同步自已保存偏好的「切换会话时自动获取历史」；默认开启以兼容旧行为。
     pub fetch_history_on_open: bool,
     pub avatars: crate::media::avatars::Avatars,
     pub updates: Vec<Update>,
-    raw_events: VecDeque<(usize, i64, BridgeEvent)>,
-    /// 已解析的 renewMessage 补丁，由 Chat 在同一帧统一分发到界面/索引/镜像。
-    renewals: VecDeque<patch::Renewal>,
+    raw_events: VecDeque<(usize, i64, Delivery)>,
     sessions: HashMap<usize, Session>,
     incoming: mpsc::Receiver<BridgeEvent>,
     #[cfg(test)]
@@ -189,7 +193,6 @@ impl Bridge {
             avatars: crate::media::avatars::Avatars::default(),
             updates: Vec::new(),
             raw_events: VecDeque::new(),
-            renewals: VecDeque::new(),
             sessions: HashMap::new(),
             incoming,
             #[cfg(test)]
@@ -366,43 +369,40 @@ impl Bridge {
             .map_or(0, |session| session.generation)
     }
 
-    /// 本地乐观隐藏：先登记遮蔽墓碑再应用到已加载房间，后续历史/回推也不能复活原文。
-    pub fn hide_local_redaction(
-        &mut self,
-        account: usize,
-        remote_room: i64,
-        id: &str,
-        room: &mut Room,
-    ) -> bool {
-        let Some(session) = self.sessions.get_mut(&account) else {
-            return false;
-        };
-        session.redactions.remember_recall(
-            Some(remote_room),
-            id,
-            crate::model::Redaction::Hidden,
-            None,
-        );
-        session.redactions.apply(remote_room, room);
-        true
+    pub fn stage_visibility(&mut self, room: &mut Room, id: &str, reveal: bool) {
+        if let Some(session) = self.sessions.get_mut(&room.account) {
+            session.redactions.stage(room.remote_id, id, reveal);
+            self.media_changed |= session.redactions.apply(room.remote_id, room);
+        }
     }
 
-    pub fn reveal_local(&mut self, account: usize, remote_room: i64, id: &str) -> bool {
-        let Some(session) = self.sessions.get_mut(&account) else {
-            return false;
-        };
-        session.redactions.reveal(remote_room, id);
-        true
+    pub fn finish_visibility(&mut self, room: &mut Room, id: &str, commit: bool) -> Option<bool> {
+        let session = self.sessions.get_mut(&room.account)?;
+        let reveal = session.redactions.finish(room.remote_id, id, commit)?;
+        self.media_changed |= session.redactions.apply(room.remote_id, room);
+        Some(reveal)
+    }
+
+    pub fn take_visibility(&mut self) -> Vec<(usize, Option<i64>, String, bool)> {
+        let mut updates = Vec::new();
+        for (&account, session) in &mut self.sessions {
+            for (room, id) in std::mem::take(&mut session.redactions.changed) {
+                let blocked = session
+                    .redactions
+                    .reason(room.unwrap_or_default(), &id)
+                    .is_some();
+                updates.push((account, room, id, blocked));
+            }
+        }
+        updates
+    }
+
+    pub fn take_media_change(&mut self) -> bool {
+        std::mem::take(&mut self.media_changed)
     }
 
     pub fn redactions(&self, account: usize) -> Option<&messages::Redactions> {
         Some(&self.sessions.get(&account)?.redactions)
-    }
-
-    pub fn restore_visibility(&mut self, account: usize, remote_room: i64, message: &Message) {
-        if let Some(session) = self.sessions.get_mut(&account) {
-            session.redactions.restore(remote_room, message);
-        }
     }
 
     /// Noticer 当前运行状态；用于界面状态行与测试观察。
@@ -505,50 +505,30 @@ impl Bridge {
             .map_err(|_| "连接已关闭，操作未提交")
     }
 
-    /// 按账号 UIN 通过当前活跃代际 BridgeHandle 派发任意协议命令；
-    /// 传入 `None` 时回退到序号最小的已确认活跃连接。
-    pub fn send_command(&mut self, account: Option<i64>, command: IcaCommand) -> bool {
-        let session = match account {
-            Some(uin) => self
-                .sessions
-                .values()
-                .find(|s| s.ready && s.identity_confirmed && s.user == Some(uin)),
-            None => self
-                .accounts()
-                .into_iter()
-                .next()
-                .and_then(|id| self.session(id)),
-        };
-        session.is_some_and(|s| s.handle.send(command).is_ok())
+    pub fn drain_raw_events(&mut self) -> Vec<(usize, i64, Delivery)> {
+        self.raw_events.drain(..).collect()
     }
 
-    /// 取出本帧已通过身份门禁的协议事件副本（按账号 UIN 标记），供各独立模块消费。
-    pub fn drain_raw_events(&mut self) -> Vec<(i64, BridgeEvent)> {
-        self.raw_events
-            .drain(..)
-            .map(|(_, uin, event)| (uin, event))
-            .collect()
-    }
-
-    /// 取出本帧已通过身份门禁并解析完成的 renewMessage 补丁。
-    pub fn drain_renewals(&mut self) -> Vec<patch::Renewal> {
-        self.renewals.drain(..).collect()
-    }
-
-    fn push_raw_event(&mut self, account: usize, uin: i64, event: BridgeEvent) {
+    fn push_raw_event(&mut self, account: usize, uin: i64, event: Delivery) {
         if self.raw_events.len() >= MAX_RAW_EVENTS {
             self.raw_events.pop_front();
         }
         self.raw_events.push_back((account, uin, event));
     }
 
-    pub fn local_room_id(&mut self, account: usize, remote_id: i64) -> Result<i64, &'static str> {
+    pub fn local_room_id(
+        &mut self,
+        account: usize,
+        remote_id: i64,
+        slot: usize,
+        mirror: &mut crate::app::storage::RoomMirror,
+    ) -> Result<i64, &'static str> {
         let session = self
             .sessions
             .get_mut(&account)
             .filter(|s| s.ready && s.identity_confirmed)
             .ok_or("账号未连接")?;
-        Ok(session
+        let id = session
             .rooms
             .entry(remote_id)
             .or_insert_with(|| {
@@ -558,7 +538,9 @@ impl Bridge {
                     ..Default::default()
                 }
             })
-            .local_id)
+            .local_id;
+        mirror.bind(&session.changes, id, slot);
+        Ok(id)
     }
 
     /// 通讯录中的联系人可能还没有本地会话，仍必须属于已确认的登录账号。
@@ -574,9 +556,25 @@ impl Bridge {
             .is_some_and(|room| room.local_id == local)
     }
 
-    pub fn remember_removed(&mut self, account: usize, room: Option<i64>, ids: &[String]) {
+    pub fn remember_removed(
+        &mut self,
+        account: usize,
+        room: Option<i64>,
+        ids: &[String],
+        rooms: &mut [Room],
+    ) {
         if let Some(session) = self.sessions.get_mut(&account) {
             session.redactions.remove(room, ids);
+            for target in rooms
+                .iter_mut()
+                .filter(|r| r.account == account && room.is_none_or(|remote| remote == r.remote_id))
+            {
+                if target.snapshot.is_some() {
+                    events::invalidate_summary(target);
+                }
+                session.redactions.apply(target.remote_id, target);
+            }
+            self.media_changed = true;
         }
     }
 

@@ -250,6 +250,10 @@ fn spawn_download(job: &mut TransferJob, ui: &Ui<'_>) {
 }
 
 fn spawn_download_silent(job: &mut TransferJob) {
+    // 回归用例只验证入队和归属，不启动真实网络或磁盘任务。
+    if cfg!(test) {
+        return;
+    }
     let Some(url) = job.url.clone() else {
         return;
     };
@@ -276,7 +280,7 @@ fn spawn_download_silent(job: &mut TransferJob) {
         .ok();
 }
 
-pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
+pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     ensure_rules_loaded(&mut chat.transfers);
     // 回包要按账号落到自己的队列：事件里的 bridge_key 就是账号序号。
     let account = event.bridge_key.parse::<usize>().ok();
@@ -285,10 +289,25 @@ pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
     let data = payload.get(0).unwrap_or(payload);
 
     if name == "addMessage" {
-        let remote_room = data.get("roomId").and_then(Value::as_i64);
-        let msg = data.get("message").unwrap_or(data);
-        if let Some(remote_id) = remote_room
-            && let Some(room) = chat.rooms.iter().find(|r| r.remote_id == remote_id)
+        let Some(account) = account.filter(|&owner| chat.account_uid(owner) == Some(uin)) else {
+            return;
+        };
+        let Some(id) = crate::ica::types::message::message_id(&data["message"]["_id"]) else {
+            return;
+        };
+        if let Some(remote_id) = data["roomId"].as_i64()
+            && let Some(room) = chat
+                .rooms
+                .iter()
+                .find(|room| room.account == account && room.remote_id == remote_id)
+            && let Some(message) = room
+                .messages
+                .iter()
+                .find(|m| m.remote_id == id && !m.system && !m.hidden)
+            && chat
+                .bridge
+                .as_ref()
+                .is_some_and(|b| !b.redacted(account, remote_id, &id))
         {
             let rule = chat.transfers.rules.get(&(room.account, room.remote_id));
             let enabled = room
@@ -305,38 +324,29 @@ pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
                             .filter(|s| !s.trim().is_empty())
                     })
                     .map_or_else(|| default_download_dir(chat), PathBuf::from);
-                if let Some(files) = msg.get("files").and_then(Value::as_array) {
-                    for f in files {
-                        if let Ok(mf) = serde_json::from_value::<MessageFile>(f.clone()) {
-                            let kind = mf.file_type.to_ascii_lowercase();
-                            if kind != "image"
-                                && !kind.starts_with("image/")
-                                && !mf.url.trim().is_empty()
-                                && storage::validate(&mf.url).is_ok()
-                            {
-                                chat.transfers.next_id += 1;
-                                let mut job = TransferJob {
-                                    id: chat.transfers.next_id,
-                                    account: room.account,
-                                    file_name: mf
-                                        .name
-                                        .clone()
-                                        .filter(|s| storage::safe_name(s))
-                                        .unwrap_or_else(|| "auto-file.bin".into()),
-                                    url: Some(mf.url),
-                                    folder: folder.clone(),
-                                    saved_name: None,
-                                    expected_size: mf.size.filter(|&n| n > 0).map(|n| n as u64),
-                                    progress: Arc::new(AtomicU64::new(0)),
-                                    status: JobStatus::Downloading,
-                                    error: None,
-                                    open_after: false,
-                                    rx: None,
-                                };
-                                spawn_download_silent(&mut job);
-                                chat.transfers.jobs.insert(0, job);
-                            }
-                        }
+                for mf in &message.downloads {
+                    if storage::validate(&mf.url).is_ok() {
+                        chat.transfers.next_id += 1;
+                        let mut job = TransferJob {
+                            id: chat.transfers.next_id,
+                            account: room.account,
+                            file_name: mf
+                                .name
+                                .clone()
+                                .filter(|s| storage::safe_name(s))
+                                .unwrap_or_else(|| "auto-file.bin".into()),
+                            url: Some(mf.url.clone()),
+                            folder: folder.clone(),
+                            saved_name: None,
+                            expected_size: mf.size.filter(|&n| n > 0).map(|n| n as u64),
+                            progress: Arc::new(AtomicU64::new(0)),
+                            status: JobStatus::Downloading,
+                            error: None,
+                            open_after: false,
+                            rx: None,
+                        };
+                        spawn_download_silent(&mut job);
+                        chat.transfers.jobs.insert(0, job);
                     }
                 }
             }
@@ -443,17 +453,6 @@ pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
                 chat.status = "刷新视频地址失败：未获取到有效地址".into();
             }
         }
-        "renewMessage" => {
-            if let Some(renewal) = crate::bridge::patch::RenewalPatch::from_payload(data) {
-                apply_renewal_video(
-                    chat,
-                    account,
-                    renewal.room_id,
-                    &renewal.message_id,
-                    renewal.patch.files.as_deref(),
-                );
-            }
-        }
         _ => {}
     }
 }
@@ -487,12 +486,14 @@ fn apply_renewal_video(
     if !matched {
         return;
     }
-    let Some(file) = files.and_then(|files| files.iter().find(|file| !file.url.trim().is_empty()))
-    else {
-        return;
-    };
-    if let Some(video) = chat.transfers.video.as_mut() {
-        video.file = file.clone();
+    if let Some(files) = files
+        && let Some(video) = chat.transfers.video.as_mut()
+    {
+        if let Some(file) = files.iter().find(|file| same_video_file(file, &video.file)) {
+            video.file = file.clone();
+        } else {
+            chat.transfers.video = None;
+        }
     }
 }
 

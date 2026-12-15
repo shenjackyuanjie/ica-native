@@ -84,8 +84,8 @@ impl Action {
                 })?;
             }
             Self::Kick(target_id, reject) => {
-                if !chat.send_command(
-                    Some(uid),
+                if !chat.submit_to_room(
+                    index,
                     IcaCommand::SocketApiCall {
                         event: "setGroupKick".into(),
                         args: vec![
@@ -100,8 +100,8 @@ impl Action {
                 }
             }
             Self::Leave(dismiss) => {
-                if !chat.send_command(
-                    Some(uid),
+                if !chat.submit_to_room(
+                    index,
                     IcaCommand::SocketApiCall {
                         event: "setGroupLeave".into(),
                         args: vec![json!(key.remote.unsigned_abs()), json!(dismiss)],

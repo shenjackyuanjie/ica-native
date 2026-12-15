@@ -24,7 +24,6 @@ impl Bridge {
                 *owner != account
             }
         });
-        self.renewals.retain(|renewal| renewal.account != account);
         self.raw_events.retain(|(owner, _, _)| *owner != account);
         self.updates.push(Update::Reset(account, removed));
     }
@@ -111,7 +110,10 @@ impl Bridge {
         let raw = ((ready || matches!(event.kind, Event::OnlineData(_)))
             && !matches!(
                 event.kind,
-                Event::SetAllRooms(_) | Event::UpdateRoom(_) | Event::SetAllChatGroups(_)
+                Event::SetAllRooms(_)
+                    | Event::UpdateRoom(_)
+                    | Event::SetAllChatGroups(_)
+                    | Event::RenewMessage(_)
             ))
         .then(|| event.clone());
         self.apply_event(
@@ -125,21 +127,21 @@ impl Bridge {
             &gateway,
             renewal.as_ref(),
         );
-        if let Some(ev) = raw
-            && let Some(uin) = self.account_uid(account)
-        {
-            if matches!(ev.kind, Event::RenewMessage(_)) {
-                if let Some(parsed) = renewal {
-                    self.renewals.push_back(crate::bridge::patch::Renewal {
+        if let Some(uin) = self.account_uid(account) {
+            if let Some(parsed) = renewal {
+                self.push_raw_event(
+                    account,
+                    uin,
+                    crate::bridge::Delivery::Renewal(Box::new(crate::bridge::patch::Renewal {
                         account,
                         uin,
                         room_id: parsed.room_id,
                         message_id: parsed.message_id,
                         patch: parsed.patch,
-                    });
-                }
-            } else {
-                self.push_raw_event(account, uin, ev);
+                    })),
+                );
+            } else if let Some(event) = raw {
+                self.push_raw_event(account, uin, crate::bridge::Delivery::Event(event));
             }
         }
     }

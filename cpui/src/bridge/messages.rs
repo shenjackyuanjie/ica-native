@@ -19,17 +19,29 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{Local, TimeZone};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 #[derive(Clone, Default)]
 struct Marker {
+    pending: Option<bool>,
     flags: Visibility,
     recall: Option<RecallInfo>,
 }
 
+impl Marker {
+    fn visible_flags(&self) -> Visibility {
+        let mut flags = self.flags;
+        if let Some(show) = self.pending {
+            flags.hide |= !show;
+            flags.reveal = show;
+        }
+        flags
+    }
+}
+
 #[derive(Default)]
 pub struct Redactions {
+    pub changed: HashSet<(Option<i64>, String)>,
     // 彻底删除不同于可恢复的隐藏：旧页、定位和图库都不得再展示。
     removed: HashMap<Option<i64>, HashSet<String>>,
     // 老协议单发消息 ID；携带房间号的载荷必须严格限定在原房间。
@@ -69,21 +81,30 @@ impl Redactions {
         if self.removed(room, id) {
             return Some(Redaction::Removed);
         }
-        self.entry(room, id)?.flags.redaction()
+        self.entry(room, id)?.visible_flags().redaction()
     }
 
-    pub fn restore(&mut self, room: i64, msg: &Message) {
-        self.rooms.entry(room).or_default().insert(
-            msg.remote_id.clone(),
-            Marker {
-                flags: msg.visibility,
-                recall: msg.recall_info.clone(),
-            },
-        );
+    /// 只覆盖显示投影，仍接收真实的撤回/闪照；回滚不写旧的协议事实。
+    pub fn stage(&mut self, room: i64, id: &str, reveal: bool) {
+        let marker = self
+            .rooms
+            .entry(room)
+            .or_default()
+            .entry(id.to_owned())
+            .or_insert_with(|| self.account.get(id).cloned().unwrap_or_default());
+        marker.pending = Some(reveal);
+        self.changed.insert((Some(room), id.to_owned()));
     }
 
-    pub fn reveal(&mut self, room: i64, id: &str) {
-        self.update(Some(room), id, Visibility::default(), Some(true), None);
+    pub fn finish(&mut self, room: i64, id: &str, commit: bool) -> Option<bool> {
+        let marker = self.rooms.get_mut(&room)?.get_mut(id)?;
+        let reveal = marker.pending.take()?;
+        if commit {
+            marker.flags.hide |= !reveal;
+            marker.flags.reveal = reveal;
+        }
+        self.changed.insert((Some(room), id.to_owned()));
+        Some(reveal)
     }
 
     /// 未携带 reveal 的迟到正文不改变已有显隐决定；显式 false 必须覆盖先前的 true。
@@ -101,12 +122,15 @@ impl Redactions {
             reveal: Option<bool>,
             recall: Option<RecallInfo>,
         ) {
-            let new_hide = flags.hide && !entry.flags.hide;
-            let new_recall = flags.deleted && !entry.flags.deleted;
-            entry.flags.deleted |= flags.deleted;
-            entry.flags.hide |= flags.hide;
-            entry.flags.flash |= flags.flash;
-            entry.flags.reveal = reveal.unwrap_or(entry.flags.reveal && !new_hide && !new_recall);
+            if entry.pending == Some(true)
+                && (reveal == Some(false)
+                    || flags.flash
+                    || (flags.deleted && !entry.flags.deleted)
+                    || (flags.hide && !entry.flags.hide))
+            {
+                entry.pending = None;
+            }
+            entry.flags.merge(flags, reveal);
             if let Some(recall) = recall {
                 let current = entry.recall.get_or_insert_default();
                 current.time = recall.time.or(current.time);
@@ -128,11 +152,16 @@ impl Redactions {
             let entry = entries
                 .entry(id.to_owned())
                 .or_insert_with(|| self.account.get(id).cloned().unwrap_or_default());
-            let old_flags = entry.flags;
+            let old_flags = entry.visible_flags();
             let old_recall = entry.recall.clone();
             merge(entry, flags, reveal, recall);
-            old_flags != entry.flags || old_recall != entry.recall
+            let changed = old_flags != entry.visible_flags() || old_recall != entry.recall;
+            if changed {
+                self.changed.insert((Some(room), id.to_owned()));
+            }
+            changed
         } else {
+            self.changed.insert((None, id.to_owned()));
             for entries in self.rooms.values_mut() {
                 if let Some(entry) = entries.get_mut(id) {
                     merge(entry, flags, reveal, recall.clone());
@@ -155,6 +184,16 @@ impl Redactions {
             .extend(ids.iter().cloned());
     }
 
+    /// 先于建房到达的撤回没有摘要 ID，只能暂时弃用第一份未核实的摘要。
+    pub fn has_masked_message(&self, room: i64) -> bool {
+        self.removed.contains_key(&Some(room))
+            || self.rooms.get(&room).is_some_and(|entries| {
+                entries
+                    .values()
+                    .any(|m| m.visible_flags().redaction().is_some())
+            })
+    }
+
     pub fn removed(&self, room: i64, id: &str) -> bool {
         [None, Some(room)]
             .iter()
@@ -165,7 +204,7 @@ impl Redactions {
             .wire
             .as_ref()
             .and_then(|raw| raw.get("reveal"))
-            .and_then(Value::as_bool)
+            .and_then(crate::ica::types::message::protocol_bool)
             .or(msg.reveal.then_some(true));
         self.update(
             Some(remote),
@@ -178,10 +217,7 @@ impl Redactions {
 
     fn project(&self, room: i64, message: &mut Message, mut flags: Visibility) {
         if let Some(marker) = self.entry(room, &message.remote_id) {
-            flags.deleted |= marker.flags.deleted;
-            flags.hide |= marker.flags.hide;
-            flags.flash |= marker.flags.flash;
-            flags.reveal = marker.flags.reveal;
+            flags = marker.visible_flags();
             if marker.recall.is_some() {
                 message.recall_info.clone_from(&marker.recall);
             }
@@ -192,7 +228,11 @@ impl Redactions {
         }
         message.set_visibility(flags);
         // 受保护隐藏沿用定点重新获取；闪照不留可加载入口。撤回保留完整载荷供防撤回显示。
-        if matches!(
+        if self.entry(room, &message.remote_id).is_none_or(|marker| {
+            marker.pending != Some(false)
+                || marker.flags.flash
+                || marker.flags.redaction() == Some(Redaction::Hidden)
+        }) && matches!(
             flags.redaction(),
             Some(Redaction::Hidden | Redaction::Flash)
         ) {
@@ -618,33 +658,14 @@ pub fn picture(url: &str, remaining: &mut usize) -> Picture {
     }
 }
 
-// 诊断日志只写来源形态：长路径段折叠为长度，查询串只保留参数名，避免写入签名或号码。
+// 只记录结构，不记录用户信息、路径、查询串或解析失败的原文。
 fn warn_rejected_source(raw: &str) {
-    let (base, query) = raw.split_once('?').unwrap_or((raw, ""));
-    let mut summary = String::new();
-    for (index, part) in base.split('/').enumerate() {
-        if index > 0 {
-            summary.push('/');
-        }
-        if index > 2 && part.len() > 24 {
-            let _ = write!(summary, "<{} chars>", part.chars().count());
-        } else if index > 2 && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) {
-            summary.push_str("<digits>");
-        } else {
-            summary.push_str(part);
-        }
-    }
-    if !query.is_empty() {
-        summary.push('?');
-        let keys: Vec<_> = query
-            .split('&')
-            .filter_map(|pair| pair.split_once('=').map(|(key, _)| key))
-            .collect();
-        summary.push_str(&keys.join("&"));
-    }
-    let summary: String = summary.chars().take(240).collect();
-    eprintln!("[WARN] 不支持的图片来源: {summary}");
-    tracing::warn!(source = %summary, "不支持的图片来源");
+    let parsed = reqwest::Url::parse(raw).ok();
+    let host = parsed
+        .as_ref()
+        .and_then(reqwest::Url::host_str)
+        .unwrap_or("未知");
+    tracing::warn!(host, length = raw.len(), "不支持的图片来源");
 }
 
 pub fn parse_reactions(value: Option<&Value>) -> Vec<Reaction> {
@@ -819,8 +840,7 @@ pub fn apply_files(msg: &mut Message, attachments: Vec<MessageFile>) {
     let mut files = Vec::new();
     let mut omitted = 0;
     for mut file in attachments {
-        let kind = file.file_type.to_ascii_lowercase();
-        if kind == "image" || kind.starts_with("image/") {
+        if file.is_image() {
             if msg.images.len() >= MAX_IMAGES {
                 omitted += 1;
                 continue;

@@ -43,7 +43,11 @@ impl MessagePatch {
             .get("recallInfo")
             .or_else(|| fields.get("recall_info"));
         let recall_info = parse_recall_info(recall_value);
-        let flag = |key: &str| fields.get(key).and_then(Value::as_bool);
+        let flag = |key: &str| {
+            fields
+                .get(key)
+                .and_then(crate::ica::types::message::protocol_bool)
+        };
         Some(Self {
             content,
             files,
@@ -117,11 +121,7 @@ impl RenewalPatch {
     pub fn from_payload(payload: &Value) -> Option<Self> {
         let data = payload.get(0).unwrap_or(payload);
         let object = data.as_object()?;
-        let message_id = match object.get("messageId")? {
-            Value::String(id) if !id.is_empty() => id.clone(),
-            Value::Number(id) => id.to_string(),
-            _ => return None,
-        };
+        let message_id = crate::ica::types::message::message_id(object.get("messageId")?)?;
         let room_id = object.get("roomId").and_then(|value| {
             value
                 .as_i64()

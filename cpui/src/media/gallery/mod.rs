@@ -146,11 +146,66 @@ impl Gallery {
             .owner
             .is_some_and(|(a, _, r)| a == account && room.is_none_or(|target| target == r))
         {
-            self.seen_remote.insert(id.to_owned());
-            self.remote.messages.retain(|m| m.remote_id != id);
-            self.changed = true;
+            self.seen_remote.remove(id);
+            if let Some(index) = self.remote.messages.iter().position(|m| m.remote_id == id) {
+                self.inline_bytes = self
+                    .inline_bytes
+                    .saturating_sub(inline_size(&self.remote.messages.remove(index)));
+                self.changed = true;
+            }
         }
     }
+
+    pub fn renew(&mut self, renewal: &crate::bridge::patch::Renewal) {
+        let Some(files) = &renewal.patch.files else {
+            return;
+        };
+        if self
+            .owner
+            .is_none_or(|(a, _, r)| a != renewal.account || Some(r) != renewal.room_id)
+        {
+            return;
+        }
+        let Some(message) = self
+            .remote
+            .messages
+            .iter_mut()
+            .find(|m| m.remote_id == renewal.message_id)
+        else {
+            return;
+        };
+        self.inline_bytes = self.inline_bytes.saturating_sub(inline_size(message));
+        message.images = gallery_images(files, &mut self.inline_bytes);
+        self.changed = true;
+        if message.images.is_empty() {
+            self.discard(renewal.account, renewal.room_id, &renewal.message_id);
+        }
+    }
+}
+
+fn inline_size(message: &Message) -> usize {
+    message
+        .images
+        .iter()
+        .filter(|pic| pic.remote.is_none())
+        .filter_map(|pic| pic.bytes.as_ref())
+        .map(|bytes| bytes.len())
+        .sum()
+}
+
+fn gallery_images(
+    files: &[crate::ica::types::files::MessageFile],
+    used: &mut usize,
+) -> Vec<Picture> {
+    let mut remaining = MAX_TOTAL_BYTES.saturating_sub(*used);
+    let images = files
+        .iter()
+        .filter(|file| file.is_image())
+        .take(MAX_IMAGES)
+        .map(|file| crate::bridge::messages::file_picture(file, &mut remaining))
+        .collect();
+    *used = MAX_TOTAL_BYTES - remaining;
+    images
 }
 
 /// 图库有独立的消息命名空间和限额，不把远端历史混进聊天、未读数或检索结果。
@@ -445,11 +500,6 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
             };
             apply_page(chat, owner_acc, owner_remote, items);
         }
-        "deleteMessage" | "hideMessage" => {
-            if let Some(id) = data.as_str().or_else(|| data["messageId"].as_str()) {
-                chat.gallery.discard(owner_acc, data["roomId"].as_i64(), id);
-            }
-        }
         "commandFailed"
             if data["kind"].as_str() == Some("socketApiCall")
                 && data["event"].as_str() == Some("fetchImageMessages") =>
@@ -465,7 +515,7 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     }
 }
 
-/// 游标取返回顺序中最后成功解析的消息；旧桥只接受数字，必须计入原始 ACK 中的坏行。
+/// 按原始页长推进；尾行缺少有效游标或游标未前进时回退 offset。
 fn apply_page(chat: &mut Chat, account: usize, room: i64, items: &[Value]) {
     let Some(bridge) = chat.bridge.as_ref() else {
         return;
@@ -476,8 +526,6 @@ fn apply_page(chat: &mut Chat, account: usize, room: i64, items: &[Value]) {
         gallery.notice = Some("没有更多远端图片记录".into());
         return;
     }
-    let mut parsed = 0;
-    let mut last = None;
     for item in items {
         if item
             .get("roomId")
@@ -491,8 +539,6 @@ fn apply_page(chat: &mut Chat, account: usize, room: i64, items: &[Value]) {
         if wire.msg_id.is_empty() {
             continue;
         }
-        parsed += 1;
-        last = Some(item);
         if crate::model::Visibility::from_wire(&wire)
             .redaction()
             .is_some()
@@ -502,22 +548,11 @@ fn apply_page(chat: &mut Chat, account: usize, room: i64, items: &[Value]) {
         {
             continue;
         }
-        let mut remaining = MAX_TOTAL_BYTES.saturating_sub(gallery.inline_bytes);
-        let mut images = Vec::new();
-        for file in &wire.files {
-            let kind = file.file_type.to_ascii_lowercase();
-            if kind != "image" && !kind.starts_with("image/") {
-                continue;
-            }
-            images.push(crate::bridge::messages::file_picture(file, &mut remaining));
-            if images.len() == MAX_IMAGES {
-                break;
-            }
-        }
+        let images = gallery_images(&wire.files, &mut gallery.inline_bytes);
         if images.is_empty() {
+            gallery.seen_remote.remove(&wire.msg_id);
             continue;
         }
-        gallery.inline_bytes = MAX_TOTAL_BYTES - remaining;
         gallery.serial += 1;
         gallery.remote.messages.push(Message {
             id: gallery.serial,
@@ -529,13 +564,21 @@ fn apply_page(chat: &mut Chat, account: usize, room: i64, items: &[Value]) {
             ..Default::default()
         });
     }
-    let tail = last.filter(|item| item["time"].as_i64().is_some_and(|t| t != 0));
-    let use_cursor = bridge.capabilities(account).history_cursor && tail.is_some();
-    gallery.remote_offset =
+    gallery.remote_offset = gallery.remote_offset.saturating_add(items.len());
+    let next = items.last().filter(|item|{
+        bridge.capabilities(account).history_cursor
+            && item["time"].as_i64().is_some_and(|t| t!=0)
+            && crate::ica::types::message::message_id(&item["_id"]).is_some()
+            && item.get("roomId").is_none_or(|rid|rid.as_i64()==Some(room))
+    }).map(|item| {
+        json!({"id":item["_id"],"time":item["time"],"roomId":room,"offset":gallery.remote_offset})
+    });
+    gallery.cursor = next.filter(|page| {
         gallery
-            .remote_offset
-            .saturating_add(if use_cursor { parsed } else { items.len() });
-    gallery.cursor = tail.filter(|_| use_cursor).map(|item|json!({"id":item["_id"],"time":item["time"],"roomId":room,"offset":gallery.remote_offset}));
+            .cursor
+            .as_ref()
+            .is_none_or(|old| old["id"] != page["id"] || old["time"] != page["time"])
+    });
     gallery.remote_has_more = true;
 }
 

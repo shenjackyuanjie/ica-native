@@ -664,30 +664,25 @@ fn stale_history_and_replayed_messages_cannot_restore_hidden_media_or_quotes() {
 }
 
 #[test]
-fn send_command_and_raw_events_respect_identity_account_selection_and_queue_bound() {
+fn room_dispatch_never_borrows_another_connection_and_delivery_is_bounded() {
     let mut f = Fixture::new();
     let _ = f.first.try_recv();
     let _ = f.second.try_recv();
     let initial = f.chat.bridge.as_mut().unwrap().drain_raw_events();
     assert!(!initial.is_empty());
 
-    // 按 UIN 精准派发、None 确定性回退到最小活跃序号、未知 UIN 拒绝。
-    assert!(f.chat.send_command(Some(2), IcaCommand::FetchMessages(-20)));
+    let index = f
+        .chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 2)
+        .unwrap();
+    assert!(f.chat.submit_to_room(index, IcaCommand::FetchMessages(-20)));
     assert!(matches!(
         f.second.try_recv(),
         Ok(IcaCommand::FetchMessages(-20))
     ));
     assert!(f.first.try_recv().is_err());
-    assert!(f.chat.send_command(None, IcaCommand::FetchMessages(-10)));
-    assert!(matches!(
-        f.first.try_recv(),
-        Ok(IcaCommand::FetchMessages(-10))
-    ));
-    assert!(
-        !f.chat
-            .send_command(Some(999), IcaCommand::FetchMessages(-99))
-    );
-
     // 队列受 MAX_RAW_EVENTS 上限保护，且断线会清掉对应账号的待消费事件并拒绝派发。
     for i in 0..(MAX_RAW_EVENTS + 5) {
         let event = BridgeEvent::from_protocol("2", "customNotice", json!({"seq": i}));
@@ -703,11 +698,21 @@ fn send_command_and_raw_events_respect_identity_account_selection_and_queue_boun
     let drained = f.chat.bridge.as_mut().unwrap().drain_raw_events();
     assert_eq!(drained.len(), MAX_RAW_EVENTS);
     assert_eq!(drained[0].0, 2);
-    assert_eq!(drained[0].1.payload()["seq"], json!(5));
+    let Delivery::Event(first) = &drained[0].2 else {
+        panic!()
+    };
+    assert_eq!(first.payload()["seq"], json!(5));
 
     f.emit(2, "customNotice", json!({"seq": "before-disconnect"}));
     f.emit(2, "socketDisconnected", Value::Null);
-    assert!(!f.chat.send_command(Some(2), IcaCommand::FetchMessages(-21)));
+    assert!(!f.chat.submit_to_room(
+        index,
+        IcaCommand::SendRawMessage {
+            room_id: -20,
+            content: json!([])
+        }
+    ));
+    assert!(f.first.try_recv().is_err());
     assert!(
         f.chat
             .bridge
@@ -715,7 +720,7 @@ fn send_command_and_raw_events_respect_identity_account_selection_and_queue_boun
             .unwrap()
             .drain_raw_events()
             .iter()
-            .all(|(uin, _)| *uin != 2)
+            .all(|(_, uin, _)| *uin != 2)
     );
 }
 
@@ -936,4 +941,69 @@ fn shared_gateway_tracks_directory_submits_handles_and_publishes_confirmed_inbou
         }
     }
     assert!(redelivered, "重连后应重新安装可提交的当前代际句柄");
+}
+
+#[test]
+fn early_recall_then_removal_clears_snapshot_reply_and_retained_media() {
+    let mut f = Fixture::new();
+    let mut rooms = sample_rooms();
+    rooms[0]["lastMessage"] = json!({"content":"未验证的摘要"});
+    f.emit(1, "setAllRooms", json!([rooms]));
+    assert!(f.chat.room().snapshot.is_some());
+    f.emit(
+        1,
+        "renewMessage",
+        json!({"roomId":-7,"messageId":8,"message":{"deleted":1,"reveal":0}}),
+    );
+    assert!(f.chat.room().snapshot.is_none());
+    let mut body = wire("8", 1);
+    body["_id"] = json!(8);
+    body["files"] = json!([{"type":"image/png","url":"data:image/png;base64,AQID","order":0}]);
+    body["file"] = json!({"type":"image/png","url":"data:image/png;base64,AQID"});
+    f.emit(1, "setMessages", json!([{"roomId":-7,"messages":[body]}]));
+    assert!(f.chat.room().messages[0].recalled());
+    f.emit(1, "revealMessage", json!({"roomId":-7,"messageId":8}));
+    assert_eq!(f.chat.room().messages[0].images.len(), 1);
+    let mut quote = wire("9", 2);
+    quote["replyMessage"] = json!({"_id":8,"username":"甲","content":"引用原文"});
+    f.emit(1, "addMessage", json!([{"roomId":-7,"message":quote}]));
+    f.chat.room_mut().reply = Some(f.chat.room().messages[0].as_reference());
+    assert!(f.chat.room().messages[1].quote.is_some());
+    f.emit(1, "removeMessages", json!({"roomId":-7,"messageIds":[8]}));
+    f.chat.route_updates();
+    let room = f.chat.room();
+    assert!(room.reply.is_none() && room.messages.len() == 1 && room.messages[0].quote.is_none());
+}
+
+#[test]
+fn failed_hide_retains_intervening_recall_and_resets_inflight_image() {
+    let mut f = Fixture::new();
+    let mut photo = wire("pic", 1);
+    photo["file"] = json!({"type":"image/jpeg","url":"https://gchat.qpic.cn/download?fileid=demo"});
+    f.emit(1, "addMessage", json!([{"roomId":-7,"message":photo}]));
+    let index = f.chat.selected;
+    let room = &mut f.chat.rooms[index];
+    room.messages[0].images[0].loading = true;
+    f.chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .stage_visibility(room, "pic", false);
+    f.emit(
+        1,
+        "renewMessage",
+        json!({"roomId":-7,"messageId":"pic","message":{"deleted":1,"reveal":0}}),
+    );
+    let room = &mut f.chat.rooms[index];
+    f.chat
+        .bridge
+        .as_mut()
+        .unwrap()
+        .finish_visibility(room, "pic", false);
+    let row = &room.messages[0];
+    assert!(row.can_reveal_recall() && !row.images[0].loading);
+    f.emit(1, "revealMessage", json!("pic"));
+    assert!(crate::chat::history::auto_ready(
+        &f.chat.room().messages[0].images[0]
+    ));
 }

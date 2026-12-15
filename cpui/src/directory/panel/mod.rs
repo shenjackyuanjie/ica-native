@@ -61,12 +61,9 @@ pub fn open(chat: &mut Chat) {
 }
 
 pub fn request_user_profile(chat: &mut Chat, account: usize, remote_id: i64) {
-    if chat.bridge.is_some()
-        && remote_id > 0
-        && let Some(uid) = chat.account_uid(account)
-    {
-        let _ = chat.send_command(
-            Some(uid),
+    if chat.bridge.is_some() && remote_id > 0 {
+        let _ = chat.dispatch_account(
+            account,
             IcaCommand::SocketApiCall {
                 event: "getUserProfile".into(),
                 args: vec![json!(remote_id)],

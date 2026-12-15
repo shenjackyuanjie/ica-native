@@ -222,8 +222,7 @@ pub fn upload_time_text(seconds: i64) -> Option<String> {
 
 /// 下发一条已确认的写操作；一律按会话定位连接，账号离线或会话消失时直接报错。
 ///
-/// 不能用 `account_uid` 拼 UIN 走全局派发：账号离线时它返回 None，
-/// `send_command` 会退回到别的已确认连接，把 A 的群文件操作发到 B 上。
+/// 按账号槽位派发，避免同 UIN 多条连接或离线回退造成群文件操作串号。
 pub fn submit(chat: &mut Chat, key: Key, write: FileWrite) -> Result<(), String> {
     let index = guard(chat, key)?;
     let (event, args) = write.command();

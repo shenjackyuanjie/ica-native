@@ -84,6 +84,25 @@ pub struct Pending {
     pub unread: Option<(i64, usize, bool)>,
 }
 
+impl Pending {
+    pub fn rollback_unread(&self, rooms: &mut [Room]) {
+        if let Some((remote, count, manual)) = self.unread
+            && let Some(room) = rooms.iter_mut().find(|r| {
+                r.account == self.request.account
+                    && r.remote_id == remote
+                    && r.unread_request == Some(self.request.request_id)
+            })
+        {
+            room.unread_request = None;
+            if room.manual_unread && room.unread == count.max(1) {
+                room.manual_unread = manual;
+                room.unread = count;
+                room.mirror.changed();
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Navigation {
     back: Vec<Target>,
@@ -412,7 +431,11 @@ pub fn next_wake(chat: &Chat) -> Option<Duration> {
         .syncing
         .iter()
         .map(|entry| (entry.started + SYNC_TIMEOUT).saturating_duration_since(now));
-    removals.chain(syncs).min()
+    let pending = navigation
+        .pending
+        .iter()
+        .map(|p| (p.request.started + SYNC_TIMEOUT).saturating_duration_since(now));
+    removals.chain(syncs).chain(pending).min()
 }
 
 /// 每帧收尾：已从会话列表消失的清理视为 Bridge 已确认；换连接、账号或超时的清理恢复显示，
@@ -458,8 +481,16 @@ pub fn reconcile_at(chat: &mut Chat, now: Instant) {
         true
     });
     navigation.pending.retain(|p| {
-        generation(p.request.account) == p.request.generation
-            && now.saturating_duration_since(p.request.started) < SYNC_TIMEOUT
+        let keep = generation(p.request.account) == p.request.generation
+            && now.saturating_duration_since(p.request.started) < SYNC_TIMEOUT;
+        if !keep && p.unread.is_some() {
+            p.rollback_unread(rooms);
+            notices.push(format!(
+                "账号 {} · 未读状态未能同步，请核对当前未读",
+                p.request.account
+            ));
+        }
+        keep
     });
     navigation.syncing.retain(|entry| {
         // 新连接或离线后的配置属于新代际，旧连接的等待作废。
