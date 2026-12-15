@@ -111,40 +111,19 @@ fn divider(ui: &mut Ui<'_>) {
     ui.row().w(1).h(16).bg(t.border);
 }
 
-fn account_identity(chat: &Chat, account: usize, tr: &crate::app::i18n::Text) -> String {
-    if let Some(bridge) = &chat.bridge {
-        let label = bridge.account_label(account);
-        if !label.is_empty() {
-            return label;
-        }
-        return format!("{} {account}", tr.account);
-    }
-    if chat.is_read_only()
-        && let Some(uid) = chat.account_uid(account)
-    {
-        return format!("QQ {uid}");
-    }
-    if account == 0 {
-        tr.shell_offline_demo.to_owned()
-    } else {
-        format!("{} {account}", tr.account)
-    }
-}
-
 fn context(ui: &mut Ui<'_>, chat: &mut Chat, tr: &crate::app::i18n::Text) {
     let selected = chat.selected;
     let Some(room) = chat.rooms.get(selected) else {
         ui.text(tr.topbar_no_room).text_sm().muted().w_fill();
         return;
     };
-    let account = account_identity(chat, room.account, tr);
     let name = groups::room_name(room, chat.preferences.reading().clean_group_names);
     let room_name = if room.group && room.remote_id != 0 {
         format!("{} ({})", name, room.remote_id.unsigned_abs())
     } else {
         name.into_owned()
     };
-    let label = format!("{account} · {room_name}");
+    let label = room_name;
     let quick = actions::is_quick(chat, room);
     let identity = (room.account, room.id, room.remote_id);
     let chevron = ui.theme().muted_foreground;

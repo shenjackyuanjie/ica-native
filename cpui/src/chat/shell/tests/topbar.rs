@@ -787,6 +787,8 @@ fn all_bad_ignored_rows_keep_local_list_but_valid_empty_array_clears_it() {
 fn topbar_current_session_opens_room_actions() {
     let dir = isolated_dir("room-actions");
     let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
+    assert!(h.find(Role::Label, "读书 (123456789)").is_some());
+    assert!(h.find(Role::Label, "离线演示 · 读书 (123456789)").is_none());
     for label in ["最小化", "最大化", "关闭窗口"] {
         assert!(
             h.find(Role::Button, label).is_none(),
