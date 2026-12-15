@@ -25,11 +25,21 @@ use crate::{
     model::{Chat, Message, Room},
 };
 
+pub const EXTERNAL_DIALOG: &str = "external-image";
+
+#[derive(Clone, Copy)]
+struct ExternalConfirm {
+    room: i64,
+    message: u64,
+    slot: usize,
+}
+
 #[derive(Default)]
 pub struct History {
     positions: HashMap<i64, Position>,
     /// 启动/登录完成后自动补拉历史的进度。
     pub auto: auto_fetch::State,
+    external_confirm: Option<ExternalConfirm>,
 }
 
 #[derive(Default)]
@@ -121,6 +131,14 @@ impl UnreadBoundary {
 }
 
 impl History {
+    pub fn confirm_external(&mut self, room: i64, message: u64, slot: usize) {
+        self.external_confirm = Some(ExternalConfirm {
+            room,
+            message,
+            slot,
+        });
+    }
+
     /// 切换会话时重建未读边界，不修改未读计数。
     pub fn begin_room(&mut self, room: &Room) {
         let position = self.positions.entry(room.id).or_default();
@@ -524,6 +542,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if let Some((row, action)) = command {
         actions::handle(ui, chat, room_index, row, action);
     }
+    external_dialog(ui, chat, room_index);
     if let Some((message_id, slot)) = requests.clicked {
         chat.load_picture(room_index, message_id, slot);
     }
@@ -537,6 +556,70 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     crate::media::viewer::service_system_open(ui, chat);
     if load {
         chat.load_older_at(room_index);
+    }
+}
+
+fn external_dialog(ui: &mut Ui<'_>, chat: &mut Chat, room_index: usize) {
+    let Some(confirm) = chat.history.external_confirm else {
+        return;
+    };
+    if confirm.room != chat.rooms[room_index].id {
+        ui.close_dialog(EXTERNAL_DIALOG);
+        chat.history.external_confirm = None;
+        return;
+    }
+    let raw = chat.rooms[room_index]
+        .messages
+        .iter()
+        .find(|message| message.id == confirm.message)
+        .and_then(|message| message.images.get(confirm.slot))
+        .filter(|picture| picture.remote.is_none())
+        .and_then(|picture| picture.external.clone());
+    let Some(raw) = raw else {
+        ui.close_dialog(EXTERNAL_DIALOG);
+        chat.history.external_confirm = None;
+        return;
+    };
+    let result = ui
+        .dialog(EXTERNAL_DIALOG)
+        .title("手动显示外部图片？")
+        .children(|ui| {
+            ui.text("将直接向下面这个外部地址请求图片，可能访问本机、内网或第三方服务，请确认来源可信。")
+                .w_fill()
+                .text_sm()
+                .muted()
+                .line_clamp(3);
+            ui.text(&raw)
+                .w_fill()
+                .text_sm()
+                .line_clamp(5)
+                .selectable();
+            ui.row().w_fill().gap(6).children(|ui| {
+                if ui.button("复制链接").ghost().clicked() {
+                    ui.copy_text(&raw);
+                    ui.toast("已复制链接");
+                }
+                ui.spacer();
+                let cancel = ui.button("取消").clicked();
+                let confirm = ui.button("确认显示").primary().clicked();
+                (cancel, confirm)
+            })
+        });
+    if ui.dialog_dismissed(EXTERNAL_DIALOG) || result.is_none() {
+        chat.history.external_confirm = None;
+        return;
+    }
+    match result {
+        Some((true, _)) => {
+            ui.close_dialog(EXTERNAL_DIALOG);
+            chat.history.external_confirm = None;
+        }
+        Some((_, true)) => {
+            ui.close_dialog(EXTERNAL_DIALOG);
+            chat.history.external_confirm = None;
+            actions::load_external(ui, chat, room_index, confirm.message, confirm.slot);
+        }
+        _ => {}
     }
 }
 

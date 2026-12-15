@@ -333,35 +333,15 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         }
         Action::Profile(user) => directory::profile(ui, chat, index, user),
         Action::LoadExternal(slot) => {
-            if chat.bridge.is_none() {
-                ui.toast("当前未连接，无法加载外链图片").warning();
-                return;
-            }
-            let raw = chat.rooms[index]
+            let available = chat.rooms[index]
                 .messages
                 .get(row)
                 .and_then(|message| message.images.get(slot))
-                .and_then(|picture| picture.external.clone());
-            let loaded = raw
-                .as_deref()
-                .and_then(crate::media::Remote::parse_external)
-                .is_some_and(|remote| {
-                    let Some(picture) = chat.rooms[index]
-                        .messages
-                        .get_mut(row)
-                        .and_then(|message| message.images.get_mut(slot))
-                    else {
-                        return false;
-                    };
-                    picture.remote = Some(remote);
-                    picture.error = None;
-                    picture.loading = false;
-                    true
-                });
-            if loaded {
-                chat.load_picture(index, msg.id, slot);
-            } else {
-                ui.toast("外链图片地址无效").warning();
+                .is_some_and(|picture| picture.remote.is_none() && picture.external.is_some());
+            if available {
+                let room = chat.rooms[index].id;
+                chat.history.confirm_external(room, msg.id, slot);
+                ui.open_dialog(super::EXTERNAL_DIALOG);
             }
         }
         Action::Favorite(slot) => {
@@ -592,6 +572,39 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             }
         }
     }
+}
+
+pub fn load_external(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64, slot: usize) {
+    if chat.bridge.is_none() {
+        ui.toast("当前未连接，无法加载外链图片").warning();
+        return;
+    }
+    let raw = chat.rooms[index]
+        .messages
+        .iter()
+        .find(|message| message.id == message_id)
+        .and_then(|message| message.images.get(slot))
+        .filter(|picture| picture.remote.is_none())
+        .and_then(|picture| picture.external.clone());
+    let Some(remote) = raw
+        .as_deref()
+        .and_then(crate::media::Remote::parse_external)
+    else {
+        ui.toast("外链图片地址无效").warning();
+        return;
+    };
+    let Some(picture) = chat.rooms[index]
+        .messages
+        .iter_mut()
+        .find(|message| message.id == message_id)
+        .and_then(|message| message.images.get_mut(slot))
+    else {
+        return;
+    };
+    picture.remote = Some(remote);
+    picture.error = None;
+    picture.loading = false;
+    chat.load_picture(index, message_id, slot);
 }
 
 /// 正文、图片或附件至少有一项，才值得复制到编辑区。

@@ -49,17 +49,17 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
     }
     assert!(Remote::parse("https://gzc-download.ftn.qq.com/other/abc").is_none());
 
-    // 第三方外链只在用户手动操作时解析：允许公网 HTTP(S) 域名，拒绝本机/IP、端口、用户信息与已知官方域名。
+    // 第三方外链只在用户二次确认后解析：确认后允许任意 HTTP(S) 地址，仍拒绝非 HTTP(S) 与非法文本。
     let external = "https://p1.music.126.net/demo/cover.jpg?imageView=1&type=webp";
     assert!(Remote::parse_external(external).is_some());
     assert!(Remote::parse_external(&external.replace("https:", "http:")).is_some());
-    assert!(Remote::parse_external("https://127.0.0.1/a.png").is_none());
-    assert!(Remote::parse_external("http://localhost/a.png").is_none());
-    assert!(Remote::parse_external("https://printer.local/a.png").is_none());
-    assert!(Remote::parse_external("https://test@example.com/a.png").is_none());
-    assert!(Remote::parse_external("https://example.com:8443/a.png").is_none());
+    assert!(Remote::parse_external("https://127.0.0.1/a.png").is_some());
+    assert!(Remote::parse_external("http://localhost/a.png").is_some());
+    assert!(Remote::parse_external("https://printer.local/a.png").is_some());
+    assert!(Remote::parse_external("https://test@example.com/a.png").is_some());
+    assert!(Remote::parse_external("https://example.com:8443/a.png").is_some());
     assert!(Remote::parse_external("file:///C:/a.png").is_none());
-    assert!(Remote::parse_external(UGC).is_none());
+    assert!(Remote::parse_external("https://example.com/a b.png").is_none());
 }
 
 #[test]
