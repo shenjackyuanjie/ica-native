@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use cpui::{Align, Color, IconName, Response, Shortcut, Theme, Ui};
 
-use crate::chat::shell::AvatarShapeUi as _;
 use crate::{chat::group_editor, chat::groups::Filter, ica::IcaCommand, model::Chat};
 
 pub const WIDTH: f32 = 68.;
@@ -220,14 +219,6 @@ pub fn account_button(
         accounts.entry(room.account).or_insert(i);
     }
     let t = ui.theme();
-    let avatar = chat
-        .account_uid(account)
-        .and_then(|uid| chat.avatar(account, uid, false));
-    let name = if avatar.is_some() || account == 0 {
-        tr.rail_me.to_owned()
-    } else {
-        account.to_string()
-    };
     let label = |number| {
         let identity = chat
             .bridge
@@ -240,22 +231,18 @@ pub fn account_button(
         }
     };
     let single = accounts.len() == 1;
-    let trigger = ui.row().size(size, size).center().children(|ui| {
-        chat.preferences
-            .reading()
-            .avatar_shape
-            .show(ui, &name, 0x2f9eb4, size, avatar.as_ref());
-        ui.row()
-            .absolute()
-            .bottom(-2)
-            .right(-2)
-            .size(14, 14)
-            .rounded_full()
-            .bg(t.surface)
-            .center()
-            .children(|ui| {
-                ui.icon(IconName::ChevronDown).size(12);
-            });
+    let name = if account == 0 {
+        tr.rail_me.to_owned()
+    } else {
+        label(account)
+    };
+    let trigger = ui.row().h(size).px(4).items_center().gap(2).children(|ui| {
+        ui.row().max_w(140).children(|ui| {
+            ui.text(&name).text_size(13).font_medium().truncate();
+        });
+        ui.icon(IconName::ChevronDown)
+            .size(12)
+            .text_color(t.muted_foreground);
         ui.with_theme(
             Theme {
                 control_height: size,

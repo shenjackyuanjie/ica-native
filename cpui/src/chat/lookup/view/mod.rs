@@ -92,7 +92,7 @@ pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat, key: (usize, i64)) {
                 windows::open_at(ui, chat, target);
             } else {
                 chat.shell.list_open = false;
-                ui.open_window(Window::MAIN, Options::new("Icalingua · CPUI"));
+                ui.open_window(Window::MAIN, Options::new("Icalingua++"));
             }
         } else {
             ui.toast("目标会话已不可用").warning();
