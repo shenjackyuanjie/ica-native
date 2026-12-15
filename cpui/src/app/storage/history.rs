@@ -194,7 +194,7 @@ fn load_page(chat: &mut Chat, index: usize, older: bool) -> Result<Option<String
         };
         for value in &raw_messages {
             if let Some(id) = reply_id(value) {
-                quoted.push((id.clone(), db::message_flags(&history.conn, &id)?));
+                quoted.push((id.clone(), db::message_flags(&history.conn, remote, &id)?));
             }
         }
     }
@@ -231,6 +231,7 @@ fn load_page(chat: &mut Chat, index: usize, older: bool) -> Result<Option<String
     );
     // 新登记的键可能命中更早加载页里的引用正文：立刻回扫整个会话，把引用里的原文摘掉。
     history.redactions.apply(remote, room);
+    history.redactions.changed.clear();
     match &cursor {
         Some(next) => {
             history.cursors.insert(remote, next.clone());
@@ -245,10 +246,5 @@ fn load_page(chat: &mut Chat, index: usize, older: bool) -> Result<Option<String
     Ok((skipped > 0).then(|| format!("本地历史有 {skipped} 条记录无法解析，已跳过")))
 }
 fn reply_id(value: &Value) -> Option<String> {
-    let reply = value.get("replyMessage")?;
-    match reply.get("_id")? {
-        Value::String(id) if !id.is_empty() => Some(id.clone()),
-        Value::Number(id) => Some(id.to_string()),
-        _ => None,
-    }
+    crate::ica::types::message::message_id(value.get("replyMessage")?.get("_id")?)
 }

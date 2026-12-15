@@ -153,9 +153,8 @@ pub fn tick(chat: &mut Chat) {
                 chat.rooms[index].lookup.invalidate();
             } else if !remote_id.is_empty() {
                 let remote_room = chat.rooms[index].remote_id;
-                let account_uid = chat.account_uid(chat.rooms[index].account);
-                chat.send_command(
-                    account_uid,
+                chat.submit_to_room(
+                    index,
                     IcaCommand::DeleteMessage(DeleteMessage::new(remote_room, remote_id)),
                 );
             }

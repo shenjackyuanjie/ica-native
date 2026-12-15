@@ -107,21 +107,25 @@ impl cpui::App for App {
             }
         }
         let previous = chat.rooms.get(chat.selected).map(|room| room.id);
-        if let Some(bridge) = &mut chat.bridge
-            && bridge.poll(
+        let media_changed = chat.bridge.as_mut().is_some_and(|bridge| {
+            bridge.poll(
                 &mut chat.rooms,
                 &mut chat.selected,
                 &mut chat.status,
                 &mut chat.groups,
             )
-            && !chat.viewer.gallery
-        {
-            chat.viewer.sync(app, &chat.rooms);
-        }
+        });
         if previous != chat.rooms.get(chat.selected).map(|room| room.id) {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        let changed = chat
+            .bridge
+            .as_mut()
+            .is_some_and(bridge::Bridge::take_media_change);
+        if (media_changed || changed) && !chat.viewer.gallery {
+            chat.viewer.sync(app, &chat.rooms);
+        }
         crate::media::gallery::update(chat, app);
         // 独立关系网窗口被系统关闭时停止加载调度；打开时按账号同步数据并刷新图。
         crate::features::relation::sync_window(

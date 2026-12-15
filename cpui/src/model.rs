@@ -92,6 +92,14 @@ impl Redaction {
 }
 
 impl Visibility {
+    /// 新隐藏/撤回会撤销旧显示决定；重复历史行只在明确给出 reveal 时改变决定。
+    pub fn merge(&mut self, incoming: Self, reveal: Option<bool>) {
+        let masked = (incoming.hide && !self.hide) || (incoming.deleted && !self.deleted);
+        self.hide |= incoming.hide;
+        self.deleted |= incoming.deleted;
+        self.flash |= incoming.flash;
+        self.reveal = reveal.unwrap_or(self.reveal && !masked);
+    }
     pub fn from_wire(m: &crate::ica::types::message::Message) -> Self {
         Self {
             deleted: m.deleted,
@@ -227,6 +235,11 @@ impl Message {
         } else if previous.is_some() {
             self.text = self.original_text.take().unwrap_or_default();
         }
+        if next.is_some() {
+            for picture in &mut self.images {
+                picture.loading = false;
+            }
+        }
         self.visibility = flags;
         self.hidden = next == Some(Redaction::Hidden);
         self.system = self.protocol_system || next.is_some();
@@ -268,6 +281,7 @@ pub struct Room {
     pub muted: bool,
     pub hidden: bool,
     pub manual_unread: bool,
+    pub unread_request: Option<u64>,
     /// 设置广播 updateRoom(room,false) 不触发贴底自动已读。
     pub suppress_auto_read: bool,
     pub mirror: crate::app::storage::RoomMirror,
@@ -462,7 +476,19 @@ impl Chat {
                 }
             }
         }
-        for (uin, event) in raw_events {
+        for (_, uin, delivery) in raw_events {
+            let event = match delivery {
+                crate::bridge::Delivery::Event(event) => event,
+                crate::bridge::Delivery::Renewal(renewal) => {
+                    let renewal = renewal.as_ref();
+                    crate::chat::lookup::on_renewal(self, renewal);
+                    crate::media::transfers::on_renewal(self, renewal);
+                    self.gallery.renew(renewal);
+                    crate::app::storage::on_renewal(self, renewal);
+
+                    continue;
+                }
+            };
             crate::chat::message_ops::on_event(self, uin, &event);
             crate::chat::lookup::on_event(self, uin, &event);
             crate::media::gallery::on_event(self, uin, &event);
@@ -474,19 +500,22 @@ impl Chat {
             // 本地历史库镜像（G14）：只写已确认账号自己的库，失败写状态栏。
             crate::app::storage::on_event(self, uin, &event);
         }
-        // renewMessage 是补丁：界面已在桥接层应用，这里把同一份解析结果分发到检索索引、传输预览与本地镜像。
-        let renewals = self
-            .bridge
-            .as_mut()
-            .map_or_default(|bridge| bridge.drain_renewals());
-        for renewal in &renewals {
-            crate::chat::lookup::on_renewal(self, renewal);
-            crate::media::transfers::on_renewal(self, renewal);
-            if renewal.patch.redaction_reason().is_some() || renewal.patch.files.is_some() {
-                self.gallery
-                    .discard(renewal.account, renewal.room_id, &renewal.message_id);
+        // 只有发生显隐变化的键才需要跨视图失效；以当前最终投影为准。
+        let visibility = self.bridge.as_mut().map_or_default(|b| b.take_visibility());
+        for (account, room, id, blocked) in visibility {
+            if blocked {
+                crate::chat::lookup::on_removed(self, account, room, std::slice::from_ref(&id));
+                self.gallery.discard(account, room, &id);
+                if self.transfers.video.as_ref().is_some_and(|video| {
+                    video.account == account
+                        && room.is_none_or(|r| r == video.remote_room)
+                        && video.remote_msg_id == id
+                }) {
+                    self.transfers.video = None;
+                }
+            } else {
+                crate::chat::lookup::on_revealed(self, account, room, &id);
             }
-            crate::app::storage::on_renewal(self, renewal);
         }
         // 合并同批事件和 UI 变更，只落盘有改动的房间及权威分组。
         crate::app::storage::sync(self);
@@ -561,10 +590,9 @@ impl Chat {
             .dispatch_account(account, command)
     }
 
-    pub fn send_command(&mut self, account: Option<i64>, command: IcaCommand) -> bool {
-        self.bridge
-            .as_mut()
-            .is_some_and(|bridge| bridge.send_command(account, command))
+    /// 只允许目标房间所属连接派发，失联或身份未确认时不借用其他账号。
+    pub fn submit_to_room(&self, index: usize, command: IcaCommand) -> bool {
+        self.dispatch(index, |_| command).is_ok()
     }
 
     pub fn avatar(&self, account: usize, remote: i64, group: bool) -> Option<cpui::Bitmap> {
@@ -611,8 +639,9 @@ impl Chat {
         {
             i
         } else {
+            let mut mirror = Default::default();
             let id = if let Some(bridge) = &mut self.bridge {
-                bridge.local_room_id(account, remote_id)?
+                bridge.local_room_id(account, remote_id, self.rooms.len(), &mut mirror)?
             } else {
                 if !self.rooms.iter().any(|r| r.account == account) {
                     return Err("账号不可用");
@@ -621,6 +650,7 @@ impl Chat {
             };
             let avatar = name.chars().take(1).collect();
             self.rooms.push(Room {
+                mirror,
                 id,
                 account,
                 remote_id,

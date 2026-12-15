@@ -188,9 +188,8 @@ pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
             {
                 chat.favorites.stickers.sync_token = Some(token.to_owned());
                 if let Some(acc) = chat.favorites.stickers.sync_account {
-                    let uid = chat.account_uid(acc);
-                    let _ = chat.send_command(
-                        uid,
+                    let _ = chat.dispatch_account(
+                        acc,
                         IcaCommand::SocketApiCall {
                             event: "stickerSync:manifest".into(),
                             args: vec![],
@@ -289,9 +288,8 @@ fn start_bidirectional_sync(
         .cloned()
         .collect();
     if !missing_dirs.is_empty() {
-        let uid = chat.account_uid(account);
-        let _ = chat.send_command(
-            uid,
+        let _ = chat.dispatch_account(
+            account,
             IcaCommand::SocketApiCall {
                 event: "stickerSync:mkdir".into(),
                 args: vec![json!({ "dirs": missing_dirs })],

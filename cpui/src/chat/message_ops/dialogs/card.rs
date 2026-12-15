@@ -80,10 +80,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                     };
                     if chat.bridge.is_some() {
                         let remote_id = chat.rooms[index].remote_id;
-                        let account_uid = chat.account_uid(chat.rooms[index].account);
                         let raw = json!([{"type": kind_str, "data": {"data": trimmed}}]);
-                        if chat.send_command(
-                            account_uid,
+                        if chat.submit_to_room(
+                            index,
                             IcaCommand::SendRawMessage {
                                 room_id: remote_id,
                                 content: raw,

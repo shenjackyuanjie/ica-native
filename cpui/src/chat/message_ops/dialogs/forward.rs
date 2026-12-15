@@ -137,14 +137,13 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
             for msg in &messages {
                 if online && let Some(raw) = &msg.raw_msg {
                     let target_remote = chat.rooms[target_idx].remote_id;
-                    let account_uid = chat.account_uid(chat.rooms[target_idx].account);
                     let content = match raw {
                         Value::Array(_) => raw.clone(),
                         Value::Object(_) => json!([raw]),
                         _ => continue,
                     };
-                    if chat.send_command(
-                        account_uid,
+                    if chat.submit_to_room(
+                        target_idx,
                         IcaCommand::SendRawMessage {
                             room_id: target_remote,
                             content,
@@ -178,9 +177,8 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
         let mut sent_targets = 0usize;
         for &target_idx in &targets {
             let target_remote = chat.rooms[target_idx].remote_id;
-            let account_uid = chat.account_uid(chat.rooms[target_idx].account);
-            if chat.send_command(
-                account_uid,
+            if chat.submit_to_room(
+                target_idx,
                 IcaCommand::SendMergedForward {
                     nodes: nodes.clone(),
                     direct_message: target_remote > 0,

@@ -29,9 +29,8 @@ pub fn plus_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64)
         };
         if !content.is_null() {
             let remote_id = chat.rooms[index].remote_id;
-            let account_uid = chat.account_uid(chat.rooms[index].account);
-            if chat.send_command(
-                account_uid,
+            if chat.submit_to_room(
+                index,
                 IcaCommand::SendRawMessage {
                     room_id: remote_id,
                     content,
@@ -91,10 +90,9 @@ pub fn recall_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
         return;
     }
     let remote_room = chat.rooms[index].remote_id;
-    let account_uid = chat.account_uid(chat.rooms[index].account);
     let remote_msg = msg.remote_id.clone();
-    if chat.send_command(
-        account_uid,
+    if chat.submit_to_room(
+        index,
         IcaCommand::DeleteMessage(DeleteMessage::new(remote_room, remote_msg.clone())),
     ) {
         chat.rooms[index].selection.extra.pending.insert(
@@ -318,9 +316,17 @@ pub fn set_hidden(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
         ui.toast("该消息缺少远端 ID").warning();
         return;
     }
-    let remote_room = chat.rooms[index].remote_id;
-    let account = chat.rooms[index].account;
     let remote_id = msg.remote_id.clone();
+    if chat.rooms[index]
+        .selection
+        .extra
+        .pending
+        .get(&remote_id)
+        .is_some_and(|p| matches!(p.action, Action::Hide | Action::Reveal))
+    {
+        ui.toast("正在更新此消息，请稍后再试");
+        return;
+    }
     let command_id = remote_id.clone();
     let sent = if hide {
         chat.dispatch(index, move |room_id| IcaCommand::HideMessage {
@@ -338,65 +344,28 @@ pub fn set_hidden(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u6
         return;
     }
     let rollback = events::capture_rollback(&chat.rooms[index], &msg);
-    if hide {
-        if let Some(bridge) = chat.bridge.as_mut() {
-            bridge.hide_local_redaction(account, remote_room, &remote_id, &mut chat.rooms[index]);
-        }
-        chat.rooms[index].lookup.invalidate();
-        crate::bridge::messages::sync_subtitle(&mut chat.rooms[index]);
-        crate::app::storage::mark_local(chat, account, &remote_id, "hideMessage");
-        chat.rooms[index].selection.extra.pending.insert(
-            remote_id.clone(),
-            events::Pending {
-                local: msg.id,
-                action: Action::Hide,
-                edit: String::new(),
-                rollback: Some(Box::new(rollback)),
-                needs_fetch: false,
-                fetching: false,
-            },
-        );
-        ui.toast("已隐藏消息");
-    } else {
-        if let Some(bridge) = chat.bridge.as_mut() {
-            bridge.reveal_local(account, remote_room, &remote_id);
-        }
-        crate::app::storage::mark_local(chat, account, &remote_id, "revealMessage");
-        let needs_fetch = !msg.has_payload();
-        if !needs_fetch
-            && let Some(message) = chat.rooms[index]
-                .messages
-                .iter_mut()
-                .find(|message| message.id == msg.id)
-        {
-            message.set_visibility(crate::model::Visibility {
-                reveal: true,
-                ..message.visibility
-            });
-            chat.rooms[index].lookup.invalidate();
-            crate::bridge::messages::sync_subtitle(&mut chat.rooms[index]);
-        }
-        chat.rooms[index].selection.extra.pending.insert(
-            remote_id.clone(),
-            events::Pending {
-                local: msg.id,
-                action: Action::Reveal,
-                edit: String::new(),
-                rollback: Some(Box::new(rollback)),
-                needs_fetch,
-                fetching: false,
-            },
-        );
-        if needs_fetch && events::start_reveal_fetch(chat, index, &remote_id) {
-            ui.toast("正在恢复显示…");
-        } else {
-            ui.toast(if needs_fetch {
-                "恢复显示失败：无法获取原消息内容，请稍后重试"
-            } else {
-                "已恢复显示"
-            });
-        }
+    let needs_fetch = !hide && !msg.has_payload();
+    if let Some(bridge) = chat.bridge.as_mut() {
+        bridge.stage_visibility(&mut chat.rooms[index], &remote_id, !hide);
     }
+    chat.rooms[index].selection.extra.pending.insert(
+        remote_id,
+        events::Pending {
+            local: msg.id,
+            action: if hide { Action::Hide } else { Action::Reveal },
+            edit: String::new(),
+            rollback: Some(Box::new(rollback)),
+            needs_fetch,
+            fetching: false,
+        },
+    );
+    ui.toast(if hide {
+        "已隐藏消息"
+    } else if needs_fetch {
+        "正在恢复显示…"
+    } else {
+        "已恢复显示"
+    });
 }
 
 /// 防撤回「显示」：与原版一致立即恢复本地原文，发送失败时按同一套回滚提示恢复撤回状态。
@@ -410,43 +379,9 @@ pub fn reveal_recalled(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usiz
         return;
     };
     if chat.is_live() {
-        if msg.remote_id.is_empty() {
-            ui.toast("该消息缺少远端 ID，无法显示").warning();
-            return;
+        if msg.can_reveal_recall() {
+            set_hidden(ui, chat, index, msg.id, false);
         }
-        let account = chat.rooms[index].account;
-        let remote_room = chat.rooms[index].remote_id;
-        let remote_id = msg.remote_id.clone();
-        let command_id = remote_id.clone();
-        if let Err(error) = chat.dispatch(index, move |room_id| IcaCommand::RevealMessage {
-            room_id,
-            message_id: command_id,
-        }) {
-            ui.toast(format!("显示请求发送失败：{error}")).warning();
-            return;
-        }
-        let rollback = events::capture_rollback(&chat.rooms[index], &msg);
-        if let Some(bridge) = chat.bridge.as_mut() {
-            bridge.reveal_local(account, remote_room, &remote_id);
-        }
-        if let Some(message) = chat.rooms[index].messages.get_mut(row)
-            && message.show_recalled()
-        {
-            chat.rooms[index].lookup.invalidate();
-            crate::bridge::messages::sync_subtitle(&mut chat.rooms[index]);
-        }
-        crate::app::storage::mark_local(chat, account, &remote_id, "revealMessage");
-        chat.rooms[index].selection.extra.pending.insert(
-            remote_id,
-            events::Pending {
-                local: msg.id,
-                action: Action::Reveal,
-                edit: String::new(),
-                rollback: Some(Box::new(rollback)),
-                needs_fetch: false,
-                fetching: false,
-            },
-        );
     } else if let Some(message) = chat.rooms[index].messages.get_mut(row)
         && message.show_recalled()
     {

@@ -4,7 +4,7 @@ use crate::bridge::events::EventEffect;
 use crate::bridge::patch::RenewalPatch;
 use crate::bridge::{Session, messages};
 use crate::ica::BridgeEventKind as Event;
-use crate::ica::types::message::{Message as WireMessage, parse_recall_info};
+use crate::ica::types::message::{Message as WireMessage, message_id, parse_recall_info};
 use crate::model::{Redaction, Room, Visibility};
 use serde::Deserialize;
 use serde_json::Value;
@@ -61,6 +61,13 @@ pub fn apply_history(
     EventEffect::Continue
 }
 
+pub fn invalidate_summary(room: &mut Room) {
+    room.mirror.drop_summary();
+    room.snapshot = None;
+    room.snapshot_floor_ms = room.snapshot_floor_ms.max(room.activity_ms);
+    room.subtitle = if room.group { "群聊" } else { "好友" }.into();
+}
+
 pub fn apply_redaction(
     session: &mut Session,
     account: usize,
@@ -69,9 +76,10 @@ pub fn apply_redaction(
     rooms: &mut [Room],
     media_changed: &mut bool,
 ) -> EventEffect {
-    let Some(id) = data.as_str().or_else(|| data.get("messageId")?.as_str()) else {
+    let Some(key) = message_id(data.get("messageId").unwrap_or(data)) else {
         return EventEffect::Ignore;
     };
+    let id = key.as_str();
     let scope = data.get("roomId").and_then(Value::as_i64);
     if data.is_object() && scope.is_none() {
         return EventEffect::Ignore;
@@ -104,10 +112,7 @@ pub fn apply_redaction(
         if snapshot_room.is_none_or(|remote| remote == room.remote_id)
             && (room.snapshot.is_some() || (scope.is_some() && room.messages.is_empty()))
         {
-            room.mirror.drop_summary();
-            room.snapshot = None;
-            room.snapshot_floor_ms = room.snapshot_floor_ms.max(room.activity_ms);
-            room.subtitle = if room.group { "群聊" } else { "好友" }.into();
+            invalidate_summary(room);
         }
         *media_changed |= session.redactions.apply(room.remote_id, room);
     }
@@ -120,18 +125,24 @@ pub fn apply_reveal(
     data: &Value,
     rooms: &mut [Room],
 ) -> EventEffect {
-    let Some(id) = data.as_str().or_else(|| data.get("messageId")?.as_str()) else {
+    let Some(key) = message_id(data.get("messageId").unwrap_or(data)) else {
         return EventEffect::Ignore;
     };
+    let id = key.as_str();
     let scope = data.get("roomId").and_then(Value::as_i64);
     if data.is_object() && scope.is_none() {
         return EventEffect::Ignore;
     }
+    session
+        .redactions
+        .update(scope, id, Visibility::default(), Some(true), None);
     for room in rooms
         .iter_mut()
         .filter(|r| r.account == account && scope.is_none_or(|target| r.remote_id == target))
     {
-        session.redactions.reveal(room.remote_id, id);
+        if session.redactions.removed(room.remote_id, id) {
+            continue;
+        }
         if let Some(index) = room.messages.iter().position(|m| m.remote_id == id) {
             let message = &mut room.messages[index];
             if !message.hidden {
@@ -159,9 +170,6 @@ pub fn apply_renewal(
     let Some(remote) = renewal.room_id else {
         return EventEffect::Ignore;
     };
-    let Some((_, room)) = session.find(&serde_json::json!({ "roomId": remote }), rooms) else {
-        return EventEffect::Ignore;
-    };
     let id = &renewal.message_id;
     let patch = &renewal.patch;
     let changed = session.redactions.update(
@@ -173,6 +181,17 @@ pub fn apply_renewal(
             .or_else(|| patch.redaction_reason().map(|_| false)),
         patch.recall_info.clone(),
     );
+    let Some(local) = session.rooms.get(&remote).map(|s| s.local_id) else {
+        return EventEffect::Continue;
+    };
+    let Some(room) = rooms.iter_mut().find(|r| r.id == local) else {
+        return EventEffect::Continue;
+    };
+    if session.redactions.reason(remote, id).is_some()
+        && (room.snapshot.is_some() || room.messages.is_empty())
+    {
+        invalidate_summary(room);
+    }
     if changed {
         *media_changed |= session.redactions.apply(remote, room);
     }
@@ -227,7 +246,9 @@ pub fn apply_sync_read(session: &Session, data: &Value, rooms: &mut [Room]) -> E
         && let Some(room) = rooms.iter_mut().find(|r| r.id == c.local_id)
     {
         room.read_through_ms = room.read_through_ms.max(room.activity_ms);
-        room.unread = usize::from(room.manual_unread);
+        room.unread_request = None;
+        room.manual_unread = false;
+        room.unread = 0;
         room.at_me = false;
         room.at_all = false;
         room.mirror.read();

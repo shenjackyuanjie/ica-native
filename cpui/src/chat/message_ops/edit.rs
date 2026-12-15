@@ -78,7 +78,6 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     }
 
     let remote_room = chat.rooms[index].remote_id;
-    let account_uid = chat.account_uid(chat.rooms[index].account);
     let mut images = Vec::with_capacity(parts.images.len());
     let mut total = 0usize;
     for pic in &parts.images {
@@ -108,7 +107,7 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         images,
         message_id: editing.remote_id.clone(),
     };
-    if chat.send_command(account_uid, cmd) {
+    if chat.submit_to_room(index, cmd) {
         if let Some(ed) = &mut chat.rooms[index].draft.editing {
             ed.sending = true;
         }

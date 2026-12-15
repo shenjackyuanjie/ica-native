@@ -62,7 +62,7 @@ impl Panel {
             .and_then(|r| r.find(uid))
             .map_or(0, |m| m.role_rank());
         self.group_header(ui, chat, key, index, room_name);
-        self.group_actions(ui, chat, key, index, uid, self_rank);
+        self.group_actions(ui, chat, key, index, self_rank);
         self.member_list(ui, chat, key, index);
     }
 
@@ -139,7 +139,6 @@ impl Panel {
         chat: &mut Chat,
         key: Key,
         index: usize,
-        uid: i64,
         self_rank: u8,
     ) {
         // 群名片(E03) / 群备注(B15) / 全员禁言(E05) / 退群解散(E07)
@@ -157,8 +156,8 @@ impl Panel {
             {
                 let nick = self.nick_input.trim().to_owned();
                 if chat.bridge.is_some() {
-                    let _ = chat.send_command(
-                        Some(uid),
+                    let _ = chat.submit_to_room(
+                        index,
                         IcaCommand::SocketApiCall {
                             event: "setGroupNick".into(),
                             args: vec![json!(key.remote.unsigned_abs()), json!(nick)],
@@ -183,8 +182,8 @@ impl Panel {
             {
                 let remark = self.remark_input.trim().to_owned();
                 if chat.bridge.is_some() {
-                    let _ = chat.send_command(
-                        Some(uid),
+                    let _ = chat.submit_to_room(
+                        index,
                         IcaCommand::SocketApiCall {
                             event: "setGroupRemark".into(),
                             args: vec![json!(key.remote.unsigned_abs()), json!(remark)],
@@ -347,11 +346,9 @@ impl Panel {
 
     fn save_friend_remark(&mut self, ui: &mut Ui<'_>, chat: &mut Chat, key: Key, index: usize) {
         let remark = self.remark_input.trim().to_owned();
-        if chat.bridge.is_some()
-            && let Some(uid) = chat.account_uid(key.account)
-        {
-            let _ = chat.send_command(
-                Some(uid),
+        if chat.bridge.is_some() {
+            let _ = chat.submit_to_room(
+                index,
                 IcaCommand::SocketApiCall {
                     event: "setFriendRemark".into(),
                     args: vec![json!(key.remote), json!(remark)],

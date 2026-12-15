@@ -756,21 +756,21 @@ fn quotes_to_deleted_or_only_retracted_messages_are_redacted_even_when_not_loade
     )
     .unwrap();
     // q1 从未入库，只留下撤回墓碑；q2 入库后被删除；q3 入库后被隐藏。
-    db::mark_message(&conn, "q1", db::MessageMark::Deleted).unwrap();
+    db::mark_message(&conn, None, "q1", db::MessageMark::Deleted).unwrap();
     db::upsert_message(
         &conn,
         room,
         &posted("q2", 1001, "甲", "被删除的原文", 1_500),
     )
     .unwrap();
-    db::remove_messages(&conn, &["q2".to_owned()]).unwrap();
+    db::remove_messages_in_room(&conn, None, &["q2".to_owned()]).unwrap();
     db::upsert_message(
         &conn,
         room,
         &posted("q3", 1001, "甲", "被隐藏的原文", 1_600),
     )
     .unwrap();
-    db::mark_message(&conn, "q3", db::MessageMark::Hidden).unwrap();
+    db::mark_message(&conn, None, "q3", db::MessageMark::Hidden).unwrap();
     let quote = |id: &str, text: &str| json!({"_id": id, "content": text, "username": "甲"});
     for (id, text, time, quoted, secret) in [
         ("r1", "回复一", 2_000, "q1", "机密原文一"),
@@ -910,6 +910,12 @@ fn room_deltas_preserve_wire_columns_and_do_not_rewrite_other_rows_or_unready_gr
     storage::sync(&mut app.chat);
     let row = &db::load_rooms(&db).unwrap()[0];
     assert_eq!((row.unread, row.at_message_id.as_ref()), (0, None));
+    first["unreadCount"] = json!(2);
+    first["at"] = json!(false);
+    first["atMessageId"] = Value::Null;
+    inject(&mut app, 1, "updateRoom", json!([first, false]));
+    assert_eq!(app.chat.room().unread, 2, "另一端主动标未读应越过旧水位");
+    assert_eq!(db::load_rooms(&db).unwrap()[0].unread, 2);
     inject(
         &mut app,
         1,
@@ -925,4 +931,134 @@ fn room_deltas_preserve_wire_columns_and_do_not_rewrite_other_rows_or_unready_gr
     assert!(db::load_groups(&db).unwrap().is_empty());
     drop((app, db));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn contact_history_and_same_frame_renewal_keep_online_and_offline_in_order() {
+    let dir = temp_dir("contact");
+    let (bridge, _commands) = Bridge::simulated(1);
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    storage::enable_at(&mut app.chat, dir.clone());
+    inject(
+        &mut app,
+        1,
+        "onlineData",
+        json!([{"uin":101,"online":true}]),
+    );
+    app.chat.open_room(1, 42, "联系人".into()).unwrap();
+    let first = posted("x", 42, "甲", "初始", 1_700_000_000_000);
+    inject(
+        &mut app,
+        1,
+        "setMessages",
+        json!([{"roomId":42,"messages":[first]}]),
+    );
+    assert_eq!(texts_of(&offline_at(&dir, 101), 42), ["初始"]);
+    let b = app.chat.bridge.as_ref().unwrap();
+    b.inject(BridgeEvent::from_protocol(
+        "1",
+        "renewMessage",
+        json!({"roomId":42,"messageId":"x","message":{"content":"旧补丁"}}),
+    ));
+    let latest = posted("x", 42, "甲", "新回显", 1_700_000_000_000);
+    inject(
+        &mut app,
+        1,
+        "addMessage",
+        json!([{"roomId":42,"message":latest}]),
+    );
+    assert_eq!(texts_of(&app.chat, 42), ["新回显"]);
+    assert_eq!(texts_of(&offline_at(&dir, 101), 42), ["新回显"]);
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn scoped_markers_survive_old_page_and_do_not_cross_rooms() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE cpuiRedactions(_id TEXT PRIMARY KEY,deleted INTEGER,hide INTEGER,reveal INTEGER,flash INTEGER); INSERT INTO cpuiRedactions VALUES ('a',1,NULL,0,NULL);").unwrap();
+    db::create_schema(&conn).unwrap();
+    db::remove_messages_in_room(&conn, Some(-8), &["a".to_owned()]).unwrap();
+    let msg = posted("a", 42, "甲", "原文", 1_700_000_000_000);
+    db::upsert_message(&conn, -7, &msg).unwrap();
+    let page = || {
+        db::load_messages(&conn, -7, None, 1)
+            .unwrap()
+            .messages
+            .pop()
+            .unwrap()
+    };
+    assert_eq!(page()["deleted"], true, "旧表无作用域墓碑仍有效");
+    db::mark_message(&conn, Some(-7), "a", db::MessageMark::Revealed).unwrap();
+    let mut hidden = msg;
+    hidden["hide"] = json!(1);
+    db::upsert_message(&conn, -7, &hidden).unwrap();
+    assert_eq!(page()["reveal"], false, "新隐藏不能继承旧显示决定");
+    let patch =
+        crate::bridge::patch::MessagePatch::parse(&json!({"reveal":1,"content":"错误会话"}))
+            .unwrap();
+    db::apply_message_patch(&conn, Some(-8), "a", &patch).unwrap();
+    assert_eq!(page()["content"], "原文");
+    let patch = crate::bridge::patch::MessagePatch::parse(&json!({"hide":0,"deleted":0})).unwrap();
+    db::apply_message_patch(&conn, Some(-7), "a", &patch).unwrap();
+    assert_eq!(
+        (page()["hide"].as_bool(), page()["deleted"].as_bool()),
+        (Some(true), Some(true))
+    );
+}
+
+#[test]
+fn versioned_legacy_database_remains_upgradable_by_electron() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE dbVersion(dbVersion INTEGER); INSERT INTO dbVersion VALUES(14);CREATE TABLE messages(_id TEXT PRIMARY KEY);").unwrap();
+    assert!(db::create_schema(&conn).is_err());
+    // 原版 v14 -> v15 无条件补列，不能由镜像抢先创建。
+    conn.execute("ALTER TABLE messages ADD COLUMN recallInfo TEXT", [])
+        .unwrap();
+    assert!(!db::table_exists(&conn, "cpuiRemoved").unwrap());
+}
+
+#[test]
+fn disconnect_during_protected_reveal_preserves_hidden_history() {
+    use cpui_test::{Harness, Role, Setup};
+    let dir = temp_dir("visibility");
+    let (bridge, mut commands) = Bridge::simulated(1);
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    storage::enable_at(&mut app.chat, dir.clone());
+    inject(
+        &mut app,
+        1,
+        "onlineData",
+        json!([{"uin":101,"online":true}]),
+    );
+    inject(&mut app, 1, "setAllRooms", listed(-7, "测试", 100));
+    let mut msg = posted("hide", 42, "甲", "合成测试消息", 1_700_000_000_000);
+    msg["hide"] = json!(1);
+    msg["reveal"] = json!(0);
+    inject(
+        &mut app,
+        1,
+        "setMessages",
+        json!([{"roomId":-7,"messages":[msg]}]),
+    );
+    let mut h = Harness::with(Setup::new().size(1000, 700), app);
+    h.click(Role::Button, "恢复显示");
+    inject(
+        &mut h.app,
+        1,
+        "messageVisibilityResult",
+        json!({"kind":"revealMessage","roomId":-7,"messageId":"hide","sent":true}),
+    );
+    assert!(std::iter::from_fn(||commands[0].try_recv().ok()).any(|cmd|matches!(cmd,crate::ica::IcaCommand::SocketApiCallTracked{event,..} if event=="fetchMessagesAround")));
+    inject(&mut h.app, 1, "socketDisconnected", Value::Null);
+    assert!(h.app.chat.room().messages[0].hidden);
+    assert_eq!(texts_of(&offline_at(&dir, 101), -7), ["消息已隐藏"]);
+    drop(h);
+    std::fs::remove_dir_all(dir).unwrap();
 }

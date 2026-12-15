@@ -154,7 +154,7 @@ fn remote_page_loads_only_trusted_slots_without_chat_history_and_uses_negotiated
         {"type":"application/pdf","url":""},
         {"type":"image/png","url":"https://gchat.qpic.cn/download?fileid=demo"},
         {"type":"image/png","url":"https://example.org/untrusted.png"}]},
-        {"_id":7,"username":"乙","content":"","time":999,"deleted":true},{}]]);
+        {},{"_id":7,"username":"乙","content":"","time":999,"deleted":1}]]);
     let ack = |chat: &mut Chat, id| {
         super::on_event(
             chat,
@@ -168,7 +168,7 @@ fn remote_page_loads_only_trusted_slots_without_chat_history_and_uses_negotiated
     };
     ack(&mut app.chat, first);
     let (cursor, second) = next(&mut app.chat);
-    assert_eq!(cursor, json!({"time":999,"id":7,"roomId":-7,"offset":2}));
+    assert_eq!(cursor, json!({"time":999,"id":7,"roomId":-7,"offset":3}));
     ack(&mut app.chat, first);
     assert_eq!(
         app.chat.gallery.pending.as_ref().unwrap().request_id,

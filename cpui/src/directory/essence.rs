@@ -48,9 +48,8 @@ pub fn fetch_essence(chat: &mut Chat, key: Key, page: usize) {
     let Some(gin) = group_gin(key.remote) else {
         return;
     };
-    let uid = chat.account_uid(chat.rooms[index].account);
-    if chat.send_command(
-        uid,
+    if chat.submit_to_room(
+        index,
         IcaCommand::SocketApiCall {
             event: "getGroupEssenceMessages".into(),
             args: vec![json!(gin), json!(page), json!(20)],
@@ -110,13 +109,12 @@ pub fn set_essence_with_seq(
     let Some(gin) = group_gin(room.remote_id) else {
         return false;
     };
-    let uid = chat.account_uid(room.account);
     let mut args = vec![json!(gin), json!(trimmed), json!(enable)];
     if let Some(seq) = msg_seq.filter(|&s| s > 0) {
         args.push(json!(seq));
     }
-    let sent = chat.send_command(
-        uid,
+    let sent = chat.submit_to_room(
+        index,
         IcaCommand::SocketApiCall {
             event: "setGroupEssence".into(),
             args,

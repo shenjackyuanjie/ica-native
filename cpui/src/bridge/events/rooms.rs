@@ -11,7 +11,7 @@ use serde_json::Value;
 
 /// Bridge 只把「提醒」折算成高优先级，其余三档一律落到 1；反向推断只能回到最接近的一档。
 pub fn notify_mode_from_priority(priority: u8) -> u8 {
-    if priority < 3 { 4 } else { 1 }
+    if priority <= 1 { 4 } else { 1 }
 }
 
 pub fn retain_rooms(
@@ -70,6 +70,12 @@ pub fn apply_rooms(
         });
         let room = &mut rooms[i];
         room.mirror.bind(&session.changes, room.id, i);
+        if room.activity_ms == 0
+            && room.messages.is_empty()
+            && session.redactions.has_masked_message(wire.room_id)
+        {
+            room.snapshot_floor_ms = room.snapshot_floor_ms.max(wire.utime);
+        }
         room.mirror.snapshot(
             raw,
             wire.utime >= room.activity_ms,
@@ -117,7 +123,10 @@ fn update_room(room: &mut Room, wire: WireRoom, raw: &Value, user: Option<i64>) 
     } else if inferred_mode {
         room.notify_mode = notify_mode_from_priority(wire.priority);
     }
-    if let Some(ad) = raw.get("autoDownload").and_then(Value::as_bool) {
+    if let Some(ad) = raw
+        .get("autoDownload")
+        .and_then(crate::ica::types::message::protocol_bool)
+    {
         room.auto_download = Some(ad);
     }
     if let Some(dp) = raw.get("downloadPath").and_then(Value::as_str) {
@@ -133,6 +142,15 @@ fn update_room(room: &mut Room, wire: WireRoom, raw: &Value, user: Option<i64>) 
         room.activity_ms = wire.utime;
         room.at_me = matches!(wire.at, At::Bool(true));
         room.at_all = matches!(wire.at, At::All);
+        room.unread_request = None;
+        // 设置增量可以在最后消息时间未变时主动标未读，不能按旧已读水位截掉。
+        if room.suppress_auto_read {
+            if wire.unread_count > 0 {
+                room.read_through_ms = room.read_through_ms.min(wire.utime.saturating_sub(1));
+            } else {
+                room.manual_unread = false;
+            }
+        }
         let unread = if wire.utime > 0 && wire.utime <= room.read_through_ms {
             room.at_me = false;
             room.at_all = false;

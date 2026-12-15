@@ -286,3 +286,21 @@ fn resolution_never_borrows_another_account_or_drops_it_on_disconnect() {
         Some("https://example.invalid/b")
     );
 }
+
+#[test]
+fn automatic_download_only_uses_the_visible_message_in_the_receiving_account() {
+    let (mut app, _commands) = two_accounts();
+    let packet = |id: &str, hide: bool| json!([{"roomId":-7,"message":{"_id":id,"username":"甲","content":"附件","hide":hide,"file":{"type":"file","name":"测试.txt","url":"https://files.qq.com/test"},"files":[{"type":"file","name":"测试.txt","url":"https://files.qq.com/test"}]}}]);
+    for room in &mut app.chat.rooms {
+        room.auto_download = Some(room.account == 1);
+        room.download_path = Some(format!("测试目录{}", room.account));
+    }
+    inject(&mut app, 2, "addMessage", packet("B", false));
+    inject(&mut app, 1, "addMessage", packet("隐藏", true));
+    assert!(app.chat.transfers.jobs.is_empty());
+    inject(&mut app, 1, "addMessage", packet("A", false));
+    let jobs = &app.chat.transfers.jobs;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].account, 1);
+    assert_eq!(jobs[0].folder, PathBuf::from("测试目录1"));
+}

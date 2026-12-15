@@ -17,6 +17,31 @@ use serde::{
 use serde_json::{Value as JsonValue, json};
 use std::fmt;
 
+/// SQLite Bridge 原样下发 0/1；绝不能把缺失的 reveal 当成显式 false。
+pub fn protocol_bool(value: &JsonValue) -> Option<bool> {
+    value.as_bool().or_else(|| match value.as_i64()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    })
+}
+
+pub fn message_id(value: &JsonValue) -> Option<String> {
+    match value {
+        JsonValue::String(s) if !s.is_empty() => Some(s.clone()),
+        JsonValue::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn reply_id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    message_id(&JsonValue::deserialize(d)?).ok_or_else(|| de::Error::custom("无效的引用 ID"))
+}
+
+fn reply_file<'de, D: Deserializer<'de>>(d: D) -> Result<Option<MessageFile>, D::Error> {
+    Ok(MessageFile::deserialize(JsonValue::deserialize(d)?).ok())
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum At {
     /// @全体成员。
@@ -111,12 +136,16 @@ pub struct LastMessage {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReplyMessage {
     /// 被回复的消息 ID。
-    #[serde(rename = "_id")]
+    #[serde(rename = "_id", deserialize_with = "reply_id")]
     pub msg_id: String,
     /// 被回复消息的内容。
     pub content: String,
     /// 被回复消息带的单个文件。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "reply_file",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub file: Option<MessageFile>,
     /// 被回复消息带的文件列表。
     #[serde(default, deserialize_with = "deserialize_message_files")]
@@ -302,12 +331,10 @@ impl<'de> Deserialize<'de> for Message {
         let json = JsonValue::deserialize(deserializer)?;
 
         // 消息 id，必须存在
-        let msg_id = match json.get("_id") {
-            Some(JsonValue::String(value)) => value.clone(),
-            Some(JsonValue::Number(value)) => value.to_string(),
-            _ => return Err(de::Error::custom("缺少或无效的 _id")),
-        };
-
+        let msg_id = json
+            .get("_id")
+            .and_then(message_id)
+            .ok_or_else(|| de::Error::custom("缺少或无效的 _id"))?;
         // 发送者 id (Optional)
         let sender_id = json.get("senderId").and_then(|v| v.as_i64()).unwrap_or(-1);
 
@@ -352,20 +379,6 @@ impl<'de> Deserialize<'de> for Message {
             .as_object()
             .map(MessageFile::decode_list)
             .unwrap_or_default();
-        for file in &files {
-            let file_type = file.file_type.to_ascii_lowercase();
-            if (file_type == "image" || file_type.starts_with("image/"))
-                && file.url.trim().is_empty()
-            {
-                tracing::warn!(
-                    "图片文件缺少 URL: msg_id={} sender={} raw_file={}",
-                    msg_id,
-                    sender_name,
-                    serde_json::to_string(file).unwrap_or_else(|_| "<序列化失败>".to_string())
-                );
-            }
-        }
-
         // 回复的消息
         let reply: Option<ReplyMessage> = match json.get("replyMessage") {
             Some(value) => {
@@ -383,26 +396,17 @@ impl<'de> Deserialize<'de> for Message {
             .unwrap_or(At::None);
 
         // 是否已撤回
-        let deleted = json
-            .get("deleted")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let deleted = json.get("deleted").and_then(protocol_bool).unwrap_or(false);
         let recall_info =
             parse_recall_info(json.get("recallInfo").or_else(|| json.get("recall_info")));
         // 是否是系统消息
-        let system = json
-            .get("system")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let system = json.get("system").and_then(protocol_bool).unwrap_or(false);
         // Mirai 扩展数据
         let mirai = json.get("mirai").cloned().unwrap_or(JsonValue::Null);
         // 是否已主动显示
-        let reveal = json
-            .get("reveal")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let reveal = json.get("reveal").and_then(protocol_bool).unwrap_or(false);
         // 是否为闪照
-        let flash = json.get("flash").and_then(|v| v.as_bool()).unwrap_or(false);
+        let flash = json.get("flash").and_then(protocol_bool).unwrap_or(false);
         // "群主授予的头衔"
         let title = json
             .get("title")
@@ -412,7 +416,7 @@ impl<'de> Deserialize<'de> for Message {
         // 匿名消息 ID
         let anonymous_id = json.get("anonymousId").and_then(|v| v.as_i64());
         // 是否已被隐藏
-        let hide = json.get("hide").and_then(|v| v.as_bool()).unwrap_or(false);
+        let hide = json.get("hide").and_then(protocol_bool).unwrap_or(false);
         // 气泡 id
         let bubble_id = json.get("bubble_id").and_then(|v| v.as_i64()).unwrap_or(1);
         // 子? id

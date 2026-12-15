@@ -19,7 +19,6 @@ pub fn next_delete_request() -> u64 {
 /// 隐藏/恢复乐观更新前的快照：失败或断线时恢复原消息、引用与摘要状态。
 #[derive(Clone)]
 pub struct VisibilityRollback {
-    pub message: Message,
     pub quotes: Vec<QuoteSnapshot>,
     pub reply: Option<Message>,
 }
@@ -213,16 +212,15 @@ pub fn event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
         },
         _ => return,
     };
-    let Some(id) = data
-        .as_str()
-        .or_else(|| data.get("messageId")?.as_str())
-        .filter(|s| !s.is_empty())
+    let Some(key) = crate::ica::types::message::message_id(data.get("messageId").unwrap_or(data))
     else {
         return;
     };
+    let id = key.as_str();
     let scope = data.get("roomId").and_then(|v| v.as_i64());
     if scope.is_none()
         && !(data.is_string()
+            || data.is_number()
             || (failure && action == Action::Recall && data.get("roomId").is_none()))
     {
         return;
@@ -274,7 +272,7 @@ pub fn event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
         return;
     }
     if pending.action != action {
-        if !failure && action == Action::Recall {
+        if !failure && action == Action::Recall && pending.action == Action::Edit {
             ops.extra.pending.remove(id);
         }
         return;
@@ -425,18 +423,12 @@ fn take_pending_delete(
     Some((index, pending))
 }
 
-fn removed_id(value: &Value) -> Option<String> {
-    match value {
-        Value::String(id) if !id.is_empty() => Some(id.clone()),
-        Value::Number(id) => Some(id.to_string()),
-        _ => None,
-    }
-}
-
 fn removed_ids(data: &Value) -> Vec<String> {
-    data["messageIds"]
-        .as_array()
-        .map_or_else(Vec::new, |ids| ids.iter().filter_map(removed_id).collect())
+    data["messageIds"].as_array().map_or_else(Vec::new, |ids| {
+        ids.iter()
+            .filter_map(crate::ica::types::message::message_id)
+            .collect()
+    })
 }
 
 /// 跨端广播 removeMessages：按账号与可选 roomId 限定，只移除对应消息，重复到达幂等。
@@ -449,16 +441,29 @@ fn handle_remove_broadcast(chat: &mut Chat, uin: i64, event: &BridgeEvent, data:
         return;
     }
     let room_id = data["roomId"].as_i64().filter(|room| *room != 0);
+    remove_from_chat(chat, account, room_id, &ids);
+}
+
+fn remove_from_chat(chat: &mut Chat, account: usize, room_id: Option<i64>, ids: &[String]) {
     if let Some(bridge) = chat.bridge.as_mut() {
-        bridge.remember_removed(account, room_id, &ids);
+        bridge.remember_removed(account, room_id, ids, &mut chat.rooms);
     }
-    for id in &ids {
+    crate::chat::lookup::on_removed(chat, account, room_id, ids);
+    for id in ids {
         chat.gallery.discard(account, room_id, id);
     }
     for room in chat.rooms.iter_mut().filter(|room| room.account == account) {
         if room_id.is_some_and(|remote| remote != room.remote_id) {
             continue;
         }
+        room.selection
+            .extra
+            .pending
+            .retain(|id, _| !ids.contains(id));
+        room.selection
+            .extra
+            .fetches
+            .retain(|_, f| !ids.contains(&f.remote_message));
         let mut local_ids = Vec::new();
         room.messages.retain(|message| {
             let keep = !ids.contains(&message.remote_id);
@@ -500,7 +505,11 @@ fn handle_remove_response(chat: &mut Chat, uin: i64, event: &BridgeEvent, data: 
     let removed: Vec<String> = ack
         .and_then(|v| v.get("removedIds"))
         .and_then(Value::as_array)
-        .map_or_else(Vec::new, |ids| ids.iter().filter_map(removed_id).collect());
+        .map_or_else(Vec::new, |ids| {
+            ids.iter()
+                .filter_map(crate::ica::types::message::message_id)
+                .collect()
+        });
     let Some(account) = response_account(chat, uin, event) else {
         return;
     };
@@ -533,39 +542,10 @@ fn handle_remove_response(chat: &mut Chat, uin: i64, event: &BridgeEvent, data: 
         chat.status = "删除回执没有确认任何消息，本地记录保持不变".into();
         return;
     }
-    let mut local_ids = Vec::new();
     let before = chat.rooms[idx].messages.len();
-    chat.rooms[idx].messages.retain(|message| {
-        let keep = !confirmed.contains(&message.remote_id);
-        if !keep {
-            local_ids.push(message.id);
-        }
-        keep
-    });
+    remove_from_chat(chat, account, Some(pending.remote_room), &confirmed);
     let removed = before - chat.rooms[idx].messages.len();
-    for local in local_ids {
-        chat.rooms[idx].selection.ids.remove(&local);
-        chat.rooms[idx].selection.extra.edits.remove(&local);
-        if chat.rooms[idx]
-            .selection
-            .dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.local == local)
-        {
-            chat.rooms[idx].selection.dialog = None;
-        }
-    }
-    chat.rooms[idx].lookup.invalidate();
-    crate::bridge::messages::sync_subtitle(&mut chat.rooms[idx]);
-    // 本地历史镜像只移除 ACK.removedIds 确认的 ID；跨端广播 removeMessages 由独立事件处理。
-    if let Some(bridge) = chat.bridge.as_mut() {
-        bridge.remember_removed(account, Some(pending.remote_room), &confirmed);
-    }
-    for id in &confirmed {
-        chat.gallery.discard(account, Some(pending.remote_room), id);
-    }
-    crate::app::storage::on_removed(chat, uin, &confirmed);
-    crate::chat::lookup::on_removed(chat, account, Some(pending.remote_room), &confirmed);
+    crate::app::storage::on_removed(chat, uin, pending.remote_room, &confirmed);
     chat.status = format!("已删除 {removed} 条消息");
 }
 
@@ -698,9 +678,8 @@ pub fn capture_rollback(room: &Room, message: &Message) -> VisibilityRollback {
         })
         .collect();
     VisibilityRollback {
-        message: message.clone(),
         quotes,
-        reply: room.reply.clone(),
+        reply: room.reply.clone().filter(|reply| reply.remote_id == remote),
     }
 }
 
@@ -711,11 +690,7 @@ fn find_visibility_target(
     data: &Value,
 ) -> Option<(usize, u64, String)> {
     let account = response_account(chat, uin, event)?;
-    let id = data
-        .as_str()
-        .or_else(|| data.get("messageId")?.as_str())
-        .filter(|id| !id.is_empty())?
-        .to_owned();
+    let id = crate::ica::types::message::message_id(data.get("messageId").unwrap_or(data))?;
     let scope = data.get("roomId").and_then(Value::as_i64);
     let mut found = None;
     for (index, room) in chat.rooms.iter().enumerate() {
@@ -734,33 +709,22 @@ fn find_visibility_target(
 }
 
 fn restore_rollback(chat: &mut Chat, index: usize, remote_id: &str, rollback: VisibilityRollback) {
-    let account = chat.rooms[index].account;
-    let remote_room = chat.rooms[index].remote_id;
-    let mark = match rollback.message.visibility.redaction() {
-        Some(crate::model::Redaction::Hidden) => "hideMessage",
-        Some(crate::model::Redaction::Recalled) => "deleteMessage",
-        Some(crate::model::Redaction::Flash | crate::model::Redaction::Removed) => return,
-        None => "revealMessage",
+    let room = &mut chat.rooms[index];
+    let Some(bridge) = chat.bridge.as_mut() else {
+        return;
     };
-    {
-        let room = &mut chat.rooms[index];
-        let local = rollback.message.id;
-        let Some(target) = room
-            .messages
-            .iter_mut()
-            .find(|message| message.id == local && message.remote_id == remote_id)
-        else {
-            return;
-        };
-        *target = rollback.message;
-        if let Some(bridge) = chat.bridge.as_mut() {
-            bridge.restore_visibility(account, remote_room, target);
-        }
+    if bridge.finish_visibility(room, remote_id, false).is_none() {
+        return;
+    }
+    let Some(markers) = bridge.redactions(room.account) else {
+        return;
+    };
+    if markers.reason(room.remote_id, remote_id).is_none() {
         for snapshot in rollback.quotes {
             if let Some(message) = room
                 .messages
                 .iter_mut()
-                .find(|message| message.id == snapshot.id)
+                .find(|m| m.id == snapshot.id && m.quote_id.is_none() && !m.system)
             {
                 message.quote = snapshot.quote;
                 message.quote_author = snapshot.quote_author;
@@ -770,10 +734,28 @@ fn restore_rollback(chat: &mut Chat, index: usize, remote_id: &str, rollback: Vi
         if room.reply.is_none() {
             room.reply = rollback.reply;
         }
-        room.lookup.invalidate();
-        crate::bridge::messages::sync_subtitle(room);
     }
-    crate::app::storage::mark_local(chat, account, remote_id, mark);
+    markers.apply(room.remote_id, room);
+}
+
+/// 只持久化已成功发送（受保护内容还须已取回）的操作。断线时丢弃投影即可。
+fn commit_visibility(chat: &mut Chat, index: usize, id: &str) {
+    let room = &mut chat.rooms[index];
+    room.selection.extra.pending.remove(id);
+    let (account, remote) = (room.account, room.remote_id);
+    if let Some(show) = chat
+        .bridge
+        .as_mut()
+        .and_then(|b| b.finish_visibility(room, id, true))
+    {
+        crate::app::storage::mark_local(
+            chat,
+            account,
+            remote,
+            id,
+            if show { "revealMessage" } else { "hideMessage" },
+        );
+    }
 }
 
 fn visibility_success(
@@ -799,7 +781,7 @@ fn visibility_success(
         start_reveal_fetch(chat, index, &remote_id);
         return;
     }
-    chat.rooms[index].selection.extra.pending.remove(&remote_id);
+    commit_visibility(chat, index, &remote_id);
     if !matches!(event.kind, Event::HideMessage(_) | Event::RevealMessage(_)) {
         chat.status = match action {
             Action::Hide => "已隐藏消息".into(),
@@ -1001,11 +983,7 @@ fn handle_visibility_fetch(chat: &mut Chat, uin: i64, event: &BridgeEvent, data:
         }
     }
     if restored {
-        chat.rooms[index]
-            .selection
-            .extra
-            .pending
-            .remove(&fetch.remote_message);
+        commit_visibility(chat, index, &fetch.remote_message);
         chat.status = "已恢复显示".into();
     } else {
         finish_visibility_fetch_failure(chat, index, fetch, "未能获取原消息内容，请稍后重试");

@@ -107,6 +107,7 @@ pub fn mark_read(chat: &mut Chat, index: usize) -> Result<(), &'static str> {
     let room = &mut chat.rooms[index];
     room.read_through_ms = room.read_through_ms.max(room.activity_ms);
     room.manual_unread = false;
+    room.unread_request = None;
     room.unread = 0;
     room.mirror.read();
     room.at_me = false;
@@ -598,6 +599,7 @@ fn execute(
                     ],
                     expect_ack: false,
                 })?;
+                chat.rooms[index].unread_request = Some(request.request_id);
                 chat.shell.navigation.await_reply(Pending {
                     request,
                     unread: Some((remote, previous.0, previous.1)),
@@ -612,18 +614,20 @@ fn execute(
             if !(1..=4).contains(&mode) {
                 return Err("通知模式无效");
             }
+            let priority = if mode != 1 {
+                1
+            } else if room.group {
+                3
+            } else {
+                4
+            };
             if room.notify_mode == mode {
                 return Ok(());
             }
             if let Some(bridge) = chat.bridge.as_ref() {
                 if !bridge.capabilities(room.account).notify_mode {
                     return match mode {
-                        1 | 4 => execute(
-                            ui,
-                            chat,
-                            index,
-                            Action::Priority(if mode == 1 { 3 } else { 1 }),
-                        ),
+                        1 | 4 => execute(ui, chat, index, Action::Priority(priority)),
                         _ => Err("当前 Bridge 不支持此通知模式，请升级后重试"),
                     };
                 }
@@ -646,7 +650,7 @@ fn execute(
                 // 离线演示没有回包：本机按同一映射落到优先级与免打扰。
                 let room = &mut chat.rooms[index];
                 room.notify_mode = mode;
-                room.priority = if mode == 1 { 3 } else { 1 };
+                room.priority = priority;
                 room.muted = mode != 1;
             }
         }
@@ -813,7 +817,13 @@ fn apply_ignored_chats(chat: &mut Chat, account: usize, payload: &serde_json::Va
     // 设置类请求发出去了就不再回滚；真正的失败走带 kind=commandFailed 的分支。
     if matches!(event, "setRoomNotifyMode" | "updateRoom") {
         let generation = chat.bridge.as_ref().map_or(0, |b| b.generation(account));
-        chat.shell.navigation.take_reply(account, generation, data);
+        if let Some(pending) = chat.shell.navigation.take_reply(account, generation, data)
+            && let Some((remote, _, _)) = pending.unread
+            && let Some(room) = room_of(chat, account, remote)
+            && room.unread_request == Some(pending.request.request_id)
+        {
+            room.unread_request = None;
+        }
         return;
     }
     if event == "syncNotificationSettings" {
@@ -913,15 +923,8 @@ fn report_failed_setting(chat: &mut Chat, account: usize, data: &serde_json::Val
     let Some(request) = chat.shell.navigation.take_reply(account, generation, data) else {
         return;
     };
-    let hint = if let Some((remote, unread, manual)) = request.unread {
-        if let Some(room) = room_of(chat, account, remote)
-            && room.manual_unread
-            && room.unread == unread.max(1)
-        {
-            room.mirror.changed();
-            room.unread = unread;
-            room.manual_unread = manual;
-        }
+    let hint = if request.unread.is_some() {
+        request.rollback_unread(&mut chat.rooms);
         "未读状态未能同步，请核对当前未读"
     } else {
         "通知设置未能提交，已保留当前设置"

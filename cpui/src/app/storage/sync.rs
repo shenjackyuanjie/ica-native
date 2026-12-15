@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::app::storage::db::{self, GroupRow, MessageMark, RoomRow};
-use crate::bridge::patch::{MessagePatch, Renewal, RenewalPatch};
+use crate::bridge::patch::{MessagePatch, Renewal};
 use crate::ica::BridgeEvent;
 use crate::model::{Chat, Room};
 
@@ -157,22 +157,21 @@ fn apply_event(conn: &Connection, event: &str, data: &Value) -> Result<(), Strin
             };
             upsert_page(conn, room, list)
         }
-        "renewMessage" => {
-            let Some(renewal) = RenewalPatch::from_payload(data) else {
-                return Ok(());
-            };
-            db::apply_message_patch(conn, renewal.room_id, &renewal.message_id, &renewal.patch)
-        }
         "deleteMessage" | "hideMessage" | "revealMessage" => {
-            let Some(id) = message_id(data) else {
+            let Some(id) =
+                crate::ica::types::message::message_id(data.get("messageId").unwrap_or(data))
+            else {
                 return Ok(());
             };
+            if data.is_object() && data["roomId"].as_i64().is_none() {
+                return Ok(());
+            }
             let change = match event {
                 "deleteMessage" => MessageMark::Deleted,
                 "hideMessage" => MessageMark::Hidden,
                 _ => MessageMark::Revealed,
             };
-            db::mark_message(conn, &id, change)
+            db::mark_message(conn, data["roomId"].as_i64(), &id, change)
         }
         // 跨端广播与本地 ACK 确认的删除都落到同一套墓碑删除上；重复到达是幂等的。
         "removeMessages" => {
@@ -180,34 +179,13 @@ fn apply_event(conn: &Connection, event: &str, data: &Value) -> Result<(), Strin
                 return Ok(());
             };
             let room_id = data["roomId"].as_i64().filter(|room| *room != 0);
-            db::remove_messages_in_room(conn, room_id, &ids_of(list))
+            let ids: Vec<_> = list
+                .iter()
+                .filter_map(crate::ica::types::message::message_id)
+                .collect();
+            db::remove_messages_in_room(conn, room_id, &ids)
         }
         _ => Ok(()),
-    }
-}
-
-fn ids_of(list: &[Value]) -> Vec<String> {
-    list.iter()
-        .filter_map(|value| {
-            value
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| value.as_i64().map(|n| n.to_string()))
-        })
-        .collect()
-}
-
-/// 撤回/隐藏/重新显示事件的消息 ID 有两种形状：裸字符串（账号级）或 `{roomId, messageId}`。
-fn message_id(data: &Value) -> Option<String> {
-    match data {
-        Value::String(id) if !id.is_empty() => Some(id.clone()),
-        Value::Number(id) => Some(id.to_string()),
-        Value::Object(map) => match map.get("messageId")? {
-            Value::String(id) if !id.is_empty() => Some(id.clone()),
-            Value::Number(id) => Some(id.to_string()),
-            _ => None,
-        },
-        _ => None,
     }
 }
 
@@ -226,11 +204,10 @@ pub fn attach(chat: &mut Chat, dir: PathBuf) {
     chat.storage.mirror = Some(Mirror::new(dir));
 }
 
-const MIRRORED: [&str; 8] = [
+const MIRRORED: [&str; 7] = [
     "addMessage",
     "setMessages",
     "appendOlderMessages",
-    "renewMessage",
     "deleteMessage",
     "hideMessage",
     "revealMessage",
@@ -242,21 +219,6 @@ const MIRRORED: [&str; 8] = [
 pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     let name = event.name();
     if !MIRRORED.contains(&name) {
-        return;
-    }
-    if name == "renewMessage" {
-        let Some(renewal) = RenewalPatch::from_payload(event.payload()) else {
-            return;
-        };
-        let outcome = {
-            let Some(mirror) = chat.storage.mirror.as_mut() else {
-                return;
-            };
-            mirror.apply_renewal(uin, renewal.room_id, &renewal.message_id, &renewal.patch)
-        };
-        if let Err(error) = outcome {
-            chat.status = format!("本地历史同步失败：{error}");
-        }
         return;
     }
     let outcome = {
@@ -291,41 +253,49 @@ pub fn on_renewal(chat: &mut Chat, renewal: &Renewal) {
 }
 
 /// 批量删除成功回执：只把 ACK 确认删掉的 ID 从镜像里移除；跨端 removeMessages 广播走 on_event 的墓碑删除。
-pub fn on_removed(chat: &mut Chat, uin: i64, ids: &[String]) {
+pub fn on_removed(chat: &mut Chat, uin: i64, room: i64, ids: &[String]) {
     let outcome = {
         let Some(mirror) = chat.storage.mirror.as_mut() else {
             return;
         };
         mirror
             .writer(uin)
-            .and_then(|conn| db::remove_messages(conn, ids))
+            .and_then(|conn| db::remove_messages_in_room(conn, Some(room), ids))
     };
     if let Err(error) = outcome {
         chat.status = format!("本地历史同步失败：{error}");
     }
 }
 
-/// 本地已发出/乐观应用的隐藏、恢复或撤回标记：按同一套墓碑规则立即写入当前账号镜像。
-pub fn on_local_mark(chat: &mut Chat, uin: i64, id: &str, event: &str) -> Result<(), String> {
+/// 已确认发送的显隐操作复用服务端事件的落库规则。
+pub fn on_local_mark(
+    chat: &mut Chat,
+    uin: i64,
+    room: i64,
+    id: &str,
+    event: &str,
+) -> Result<(), String> {
     let Some(mirror) = chat.storage.mirror.as_mut() else {
         return Ok(());
     };
-    mirror.apply(uin, event, &json!({ "messageId": id }))
+    mirror.apply(uin, event, &json!({ "roomId":room,"messageId": id }))
 }
 
 fn room_row(room: &Room) -> RoomRow {
     let last_message = if room.snapshot.is_some() || room.messages.is_empty() {
         room.mirror.summary.clone()
     } else {
-        room.latest().map(|message| {
-            json!({
-                "content": message.text.as_str(),
-                "timestamp": message.time,
-                "username": message.author,
-                "userId": message.sender_id,
+        room.latest()
+            .filter(|m| !room.selection.revealing(&m.remote_id))
+            .map(|message| {
+                json!({
+                    "content": message.text.as_str(),
+                    "timestamp": message.time,
+                    "username": message.author,
+                    "userId": message.sender_id,
+                })
+                .to_string()
             })
-            .to_string()
-        })
     };
     let at = if room.at_all {
         "\"all\""
