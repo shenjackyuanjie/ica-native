@@ -16,7 +16,7 @@ use crate::id::Id;
 use crate::input::{Key, KeySet, Shortcut};
 use crate::layout::{FLOAT_GAP, Place, Side};
 use crate::platform::Instant;
-use crate::style::{Align, Edges, Sizing, Style};
+use crate::style::{Align, Edges, Length, Sizing, Style};
 
 /// How long the pointer rests on a widget before its tooltip shows.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(100);
@@ -538,6 +538,7 @@ impl<'a> Ui<'a> {
             ui: self,
             id: dialog_id(key),
             title: None,
+            width: None,
         }
     }
 
@@ -1448,6 +1449,7 @@ pub struct Dialog<'u, 'a> {
     ui: &'u mut Ui<'a>,
     id: Id,
     title: Option<Range<u32>>,
+    width: Option<f32>,
 }
 
 impl<'a> Dialog<'_, 'a> {
@@ -1464,6 +1466,23 @@ impl<'a> Dialog<'_, 'a> {
     /// ```
     pub fn title(mut self, title: impl Display) -> Self {
         self.title = Some(self.ui.push_text(title));
+        self
+    }
+
+    /// The panel width, 512 logical pixels by default, grown with the text scale and kept
+    /// inside the window with its margins.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// ui.dialog("details").title("Details").w(560).children(|ui| {
+    ///     ui.text("A wider dialog for wide content.");
+    /// });
+    /// # });
+    /// ```
+    pub fn w(mut self, width: impl Length) -> Self {
+        self.width = Some(width.px().max(0.0));
         self
     }
 
@@ -1491,7 +1510,8 @@ impl<'a> Dialog<'_, 'a> {
         if shown <= 0.0 {
             return None;
         }
-        let panel = ui.dialog_panel(ui.ctx.theme.wider(DIALOG_WIDTH), shown);
+        let width = self.width.unwrap_or(DIALOG_WIDTH);
+        let panel = ui.dialog_panel(ui.ctx.theme.wider(width), shown);
         let result = ui.modal(panel, (self.title, None), (open, shown), f).0;
         open.then_some(result)
     }
