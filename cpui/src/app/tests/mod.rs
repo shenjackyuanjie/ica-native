@@ -91,10 +91,17 @@ fn loading_older_messages_preserves_the_view_until_following_live_messages_again
     let first = messages[0].text.clone();
     let count = messages.len();
     let mut h = Harness::with(Setup::new().size(520, 680), app);
+    h.app.chat.preferences.reading.optimize_method = crate::preferences::OptimizeMethod::None;
+    h.frame();
     h.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
     h.settle();
+    assert_eq!(h.app.chat.room().messages.len(), count);
     let before = h.get(Role::Label, &first).rect().y;
-    h.click(Role::Button, "加载更早消息");
+    h.scroll_at((240.0, 260.0), 0.0, 400.0);
+    h.settle();
+    h.app.chat.preferences.reading.optimize_method = crate::preferences::OptimizeMethod::Scroll;
+    h.frame();
+    h.scroll_at((240.0, 260.0), 0.0, -400.0);
     h.settle();
     assert!(h.app.chat.room().messages.len() > count);
     let after = h.get(Role::Label, &first).rect().y;

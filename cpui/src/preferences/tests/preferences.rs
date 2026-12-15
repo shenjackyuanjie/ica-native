@@ -525,39 +525,31 @@ fn select_marks_read_only_when_the_preference_is_on_and_still_advances_the_water
 }
 
 #[test]
-fn legacy_preload_older_flag_migrates_into_the_three_history_loading_modes() {
+fn legacy_history_loading_modes_migrate_to_scroll_by_default() {
     use super::{OptimizeMethod, Reading};
     let read = |value: serde_json::Value| serde_json::from_value::<Reading>(value).unwrap();
-    // 缺省是原版默认的稳定分页；旧布尔 true 曾表示滚动自动补页，迁到 scroll。
+    // 默认与旧布尔值都使用滚动自动加载；仅显式 none 关闭。
     assert_eq!(
         read(serde_json::json!({})).optimize_method,
-        OptimizeMethod::InfiniteLoading
-    );
-    assert_eq!(
-        read(serde_json::json!({"preload_older": true})).optimize_method,
         OptimizeMethod::Scroll
     );
-    assert_eq!(
-        read(serde_json::json!({"preload_older": false})).optimize_method,
-        OptimizeMethod::InfiniteLoading
-    );
-    // 新格式沿用原版 optimizeMethod 的三个字符串值；未知值退回分页加载。
-    for (name, expected) in [
-        ("infinite-loading", OptimizeMethod::InfiniteLoading),
-        ("scroll", OptimizeMethod::Scroll),
-        ("none", OptimizeMethod::None),
-        ("future-mode", OptimizeMethod::InfiniteLoading),
-    ] {
+    for legacy in [true, false] {
         assert_eq!(
-            read(serde_json::json!({"optimize_method": name})).optimize_method,
-            expected
+            read(serde_json::json!({"preload_older": legacy})).optimize_method,
+            OptimizeMethod::Scroll
         );
     }
-    let saved = serde_json::to_value(Reading {
-        optimize_method: OptimizeMethod::Scroll,
-        ..Reading::default()
-    })
-    .unwrap();
+    for name in ["infinite-loading", "scroll", "future-mode"] {
+        assert_eq!(
+            read(serde_json::json!({"optimize_method": name})).optimize_method,
+            OptimizeMethod::Scroll
+        );
+    }
+    assert_eq!(
+        read(serde_json::json!({"optimize_method": "none"})).optimize_method,
+        OptimizeMethod::None
+    );
+    let saved = serde_json::to_value(Reading::default()).unwrap();
     assert_eq!(saved["optimize_method"], "scroll");
     assert!(saved.get("preload_older").is_none());
 }
