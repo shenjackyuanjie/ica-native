@@ -171,7 +171,6 @@ fn context(ui: &mut Ui<'_>, chat: &mut Chat, tr: &crate::app::i18n::Text) {
                         .absolute()
                         .inset(0)
                         .aria_label(tr.topbar_room_actions)
-                        .tooltip(format!("{label} · {}", tr.topbar_room_actions))
                         .response()
                 },
             )
