@@ -58,7 +58,7 @@ pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat, key: (usize, i64)) {
             },
             Some(action) => {
                 if let Action::Sender(id, name) = &action {
-                    let form = &mut state.sender.form;
+                    let form = &mut state.sender_filter;
                     form.selected_id = (*id > 0).then_some(*id);
                     form.selected_name.clone_from(name);
                     form.query = if *id > 0 {
@@ -73,21 +73,21 @@ pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat, key: (usize, i64)) {
                     state.reset_results = true;
                     state.picking_sender = false;
                 }
-                match state.tab {
-                    Tab::Room => archive::request_room(chat, index, more),
-                    Tab::Global => archive::request_global(chat, index),
-                    Tab::Sender => archive::request_sender(chat, index, more),
-                    Tab::Roam => unreachable!(),
-                }
+                let tab = state.tab;
+                archive::request(chat, index, tab, more);
             }
             None => return,
         }
         ui.request_repaint();
     });
     if let Some(hit) = jump {
-        let detached = windows::is_open(ui, hit.room_id);
+        let detached = chat
+            .rooms
+            .iter()
+            .find(|r| r.account == hit.account && r.remote_id == hit.remote_room_id)
+            .is_some_and(|r| windows::is_open(ui, r.id));
         if let Some(target) = archive::jump_to_hit(chat, &hit, detached) {
-            chat.rooms[index].lookup.located = Some((hit.room_id, hit.target));
+            chat.rooms[index].lookup.located = Some((hit.remote_room_id, hit.target));
             if detached {
                 windows::open_at(ui, chat, target);
             } else {

@@ -213,6 +213,12 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 - **F07**：[Windows 托盘](../cpui/src/app/desktop/tray.rs) 支持连接后隐藏、原窗口恢复与彻底退出，未读会话直达和其他平台仍未覆盖。
 - [聊天图片](../cpui/src/chat/history/media.rs) 默认按可见行自动请求，可关闭；纯文本和 QQ 2008 默认自己靠右。发图的候选回显与原图核对见[发送副本](../cpui/src/bridge/outbox.rs)，不是服务端逐条 ACK。
 
+### 基线后的检索进展（不回填基线分数）
+
+- **C04 / C05**：[聊天记录窗口](../cpui/src/chat/lookup/view/mod.rs) 可按关键词、日期或两者组合查找；全局检索限定当前账号，通过 `searchMessages(0, …)` 查询全部会话，包括列表外的存档。命中按返回的 `roomId` 定位到原会话。只读历史仅检索已加载内容。
+- **C06**：[发言人筛选](../cpui/src/chat/lookup/view/toolbar.rs) 支持本会话或全部会话（含私聊），可叠加关键词和日期。输入 QQ 号或能唯一匹配的昵称才发起远端查询；其他昵称仅匹配本地消息。旧桥的本会话纯发言记录沿用 `fetchMessagesBySender`。
+- [分页](../cpui/src/chat/lookup/archive/page.rs) 用原始末行生成 `searchCursor` 游标，旧桥按原始行数累计偏移。整页已在本地命中或均被过滤时仍可加载更多；结果按账号、房间和消息 ID 去重，隐藏、撤回、恢复和删除与会话同步。见[检索回归](../cpui/src/chat/lookup/tests/mod.rs)。
+
 ### 基线后的图片浏览进展（不回填基线分数）
 
 - **D13 / D14 / D15**：对照 Icalingua++ `5317e0a0`。[图片分类](../cpui/src/media/visual.rs) 识别协议表情标记、表情地址及 GIF/WebP 尺寸；[相册](../cpui/src/media/gallery/mod.rs) 的普通图片与表情分开筛选，动图分类仍可交叉查看。月份和分类也限制批量保存及相册翻页范围。

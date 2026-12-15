@@ -2,7 +2,7 @@
 
 use super::context::CommandContext;
 use super::{ack_payload_values, history, normalize_ack_list};
-use crate::command::emit_ui_event;
+use crate::command::{SearchRequest, emit_ui_event};
 use crate::types::RoomId;
 use futures_util::future::BoxFuture;
 use rust_socketio::Payload;
@@ -109,13 +109,29 @@ pub async fn fetch_messages_by_sender(
     .await
 }
 
-/// 在会话内按关键词检索消息（15 秒 ACK），结果以 `searchMessagesResponse` 返回。
-pub async fn search_messages(
-    ctx: CommandContext<'_>,
-    room_id: RoomId,
-    keyword: String,
-    offset: usize,
-) {
+/// 原版固定六个参数，旧桥只将第三个参数降级为累计偏移。
+pub fn search_args(request: &SearchRequest) -> Vec<JsonValue> {
+    let pagination = match &request.cursor {
+        Some(cursor) => json!({
+            "time": cursor.time,
+            "roomId": cursor.room_id,
+            "id": cursor.id,
+            "offset": request.offset,
+        }),
+        None => json!(request.offset),
+    };
+    vec![
+        json!(request.room_id),
+        json!(request.keyword),
+        pagination,
+        json!(request.sender_id),
+        json!(request.start_time),
+        json!(request.end_time),
+    ]
+}
+
+/// 搜索结果与失败都携带相同的本地请求号，避免旧查询影响新窗口。
+pub async fn search_messages(ctx: CommandContext<'_>, request: SearchRequest) {
     let CommandContext {
         client,
         event_tx,
@@ -124,23 +140,24 @@ pub async fn search_messages(
     } = ctx;
     let tx = event_tx.clone();
     let bridge_id = bridge_key.to_string();
-    let keyword_for_event = keyword.clone();
+    let args = search_args(&request);
+    let SearchRequest {
+        request_id,
+        room_id,
+        keyword,
+        offset,
+        sender_id,
+        ..
+    } = request;
     if let Err(e) = client
         .emit_with_ack(
             "searchMessages",
-            vec![
-                json!(room_id),
-                json!(keyword),
-                json!(offset),
-                JsonValue::Null,
-                JsonValue::Null,
-                JsonValue::Null,
-            ],
+            args,
             Duration::from_secs(15),
             move |payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
                 let tx = tx.clone();
                 let bridge_id = bridge_id.clone();
-                let keyword = keyword_for_event.clone();
+                let keyword = keyword.clone();
                 Box::pin(async move {
                     emit_ui_event(
                         &tx,
@@ -148,6 +165,8 @@ pub async fn search_messages(
                         "searchMessagesResponse",
                         json!({
                             "roomId": room_id,
+                            "requestId": request_id,
+                            "senderId": sender_id,
                             "keyword": keyword,
                             "offset": offset,
                             "messages": normalize_ack_list(ack_payload_values(&payload)),
@@ -164,6 +183,7 @@ pub async fn search_messages(
             "commandFailed",
             json!({
                 "kind": "searchMessages",
+                "requestId": request_id,
                 "roomId": room_id,
                 "message": e.to_string(),
             }),

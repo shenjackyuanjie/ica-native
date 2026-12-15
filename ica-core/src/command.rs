@@ -51,6 +51,28 @@ pub enum ConnectionSignal {
     Authenticated,
 }
 
+/// 使用原始末行的时间、房间和 ID 定位，数字 ID 不转换成字符串。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SearchCursor {
+    pub time: i64,
+    pub room_id: RoomId,
+    pub id: JsonValue,
+}
+
+/// Bridge 的全局与会话检索共用一个接口。请求号只用于客户端关联回包。
+#[derive(Debug)]
+pub struct SearchRequest {
+    pub request_id: u64,
+    /// 0 表示本账号的全部会话（含私聊和不在会话列表中的存档）。
+    pub room_id: RoomId,
+    pub keyword: String,
+    pub offset: usize,
+    pub cursor: Option<SearchCursor>,
+    pub sender_id: Option<i64>,
+    pub start_time: Option<i64>,
+    pub end_time: Option<i64>,
+}
+
 /// GUI 侧发起、由 IO 线程执行的一条命令。
 ///
 /// 约定：
@@ -295,15 +317,8 @@ pub enum IcaCommand {
         /// 原始内容，按字符串塞进 `sendMessage` 的 `content` 字段。
         content: JsonValue,
     },
-    /// 在会话内按关键词检索消息。
-    SearchMessages {
-        /// 目标会话。
-        room_id: RoomId,
-        /// 关键词。
-        keyword: String,
-        /// 分页偏移（跳过多少条）。
-        offset: usize,
-    },
+    /// 按关键词、发送者或日期检索聊天存档。
+    SearchMessages(SearchRequest),
     /// 拉取合并转发消息的节点内容。
     FetchForwardMessages {
         /// 请求 id，用于把响应对应回界面。

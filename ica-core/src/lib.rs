@@ -27,7 +27,7 @@ pub mod wav;
 
 pub use command::{
     BridgeHandle, GROUP_BAN_MAX_DURATION, ICA_PROTOCOL_VERSION, IcaCommand, NoticerImage,
-    NoticerSendPayload,
+    NoticerSendPayload, SearchCursor, SearchRequest,
 };
 use command::{
     ConnectionSignal, MAX_RECONNECT_ATTEMPTS, emit_ui_event, json_preview, payload_to_json,
