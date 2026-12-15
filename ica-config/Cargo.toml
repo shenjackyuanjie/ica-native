@@ -10,7 +10,7 @@ ica-core = { path = "../ica-core" }
 anyhow = "1.0"
 hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
-toml = "1.1"
+toml = "1.2"
 tracing = "0.1"
 
 [dev-dependencies]
