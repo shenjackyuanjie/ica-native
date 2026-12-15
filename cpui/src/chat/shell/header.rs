@@ -4,12 +4,12 @@ use cpui::{IconName, Ui};
 
 use crate::chat::groups;
 use crate::chat::shell::actions::options;
-use crate::chat::shell::room_row::room_kind;
 use crate::chat::shell::{room_avatar, status_line};
 use crate::model::Chat;
-use crate::{app::windows, chat::lookup};
+use crate::{app::windows, chat::lookup, directory};
 
 pub fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
+    directory::ensure_group_info(chat, chat.selected);
     let tr = crate::app::i18n::text(ui);
     let t = ui.theme();
     ui.row()
@@ -33,17 +33,14 @@ pub fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
             }
             let room = chat.room();
             let name = groups::room_name(room, chat.preferences.reading().clean_group_names);
+            let subtitle = directory::room_subtitle(chat, room, tr);
             room_avatar(ui, chat, room, 38.0);
             ui.column().w_fill().gap(3).children(|ui| {
                 ui.text(name.as_ref())
                     .text_size(17)
                     .font_semibold()
                     .truncate();
-                if chat.bridge.is_some() {
-                    ui.text(room_kind(room, tr)).text_sm().muted();
-                } else if !room.subtitle.is_empty() {
-                    ui.text(&room.subtitle).text_sm().muted().truncate();
-                }
+                ui.text(subtitle).text_sm().muted().truncate();
             });
             ui.row().gap(2).children(|ui| {
                 if !windows::detached(ui, chat) {

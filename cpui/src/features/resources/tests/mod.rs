@@ -259,6 +259,10 @@ fn panel_asks_before_submitting_the_request() {
             ..Default::default()
         },
     );
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::FetchGroupInfo { .. })
+    ));
     h.settle();
     assert!(
         h.find(Role::Button, "同意").is_some(),

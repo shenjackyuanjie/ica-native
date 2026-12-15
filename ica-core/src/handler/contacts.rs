@@ -31,17 +31,20 @@ fn contact_ack_items(payload: &Payload) -> serde_json::Value {
     normalize_ack_list(ack_payload_values(payload))
 }
 
-/// 拉取一个联系人部件（好友或群）并上报结果。
+/// 拉取一个列表类元数据请求并上报结果。
 ///
-/// `part` 是界面可见的部件名，`event` 是对应的 Bridge 事件名；ACK 回调里
-/// 只负责发事件、不轮询共享状态，超时未回由后台任务补发失败事件。
-async fn fetch_contact_part(
+/// 联系人部件带 `part` 字段；群资料只有 `items`。ACK 回调里只负责发事件、
+/// 不轮询共享状态，超时未回由后台任务补发失败事件。
+#[allow(clippy::too_many_arguments)]
+async fn fetch_list(
     client: &Client,
     event_tx: &Option<UnboundedSender<BridgeEvent>>,
     bridge_key: &str,
     request_id: u64,
-    part: &'static str,
     event: &'static str,
+    response_event: &'static str,
+    failed_event: &'static str,
+    part: Option<&'static str>,
 ) {
     let ack_received = Arc::new(AtomicBool::new(false));
     let ack_received_cb = ack_received.clone();
@@ -59,32 +62,28 @@ async fn fetch_contact_part(
                 let bridge_id = bridge_id.clone();
                 Box::pin(async move {
                     ack_received.store(true, Ordering::SeqCst);
-                    emit_ui_event(
-                        &tx,
-                        &bridge_id,
-                        "contactsPartResponse",
-                        json!({
-                            "requestId": request_id,
-                            "part": part,
-                            "items": contact_ack_items(&payload),
-                        }),
-                    );
+                    let mut data = json!({
+                        "requestId": request_id,
+                        "items": contact_ack_items(&payload),
+                    });
+                    if let Some(part) = part {
+                        data["part"] = json!(part);
+                    }
+                    emit_ui_event(&tx, &bridge_id, response_event, data);
                 })
             },
         )
         .await;
 
     if let Err(error) = result {
-        emit_ui_event(
-            event_tx,
-            bridge_key,
-            "contactsPartFailed",
-            json!({
-                "requestId": request_id,
-                "part": part,
-                "message": error.to_string(),
-            }),
-        );
+        let mut data = json!({
+            "requestId": request_id,
+            "message": error.to_string(),
+        });
+        if let Some(part) = part {
+            data["part"] = json!(part);
+        }
+        emit_ui_event(event_tx, bridge_key, failed_event, data);
         return;
     }
 
@@ -93,18 +92,60 @@ async fn fetch_contact_part(
     tokio::spawn(async move {
         tokio::time::sleep(CONTACTS_TIMEOUT).await;
         if !ack_received.load(Ordering::SeqCst) {
-            emit_ui_event(
-                &tx,
-                &bridge_id,
-                "contactsPartFailed",
-                json!({
-                    "requestId": request_id,
-                    "part": part,
-                    "message": format!("{event} 请求超时"),
-                }),
-            );
+            let mut data = json!({
+                "requestId": request_id,
+                "message": format!("{event} 请求超时"),
+            });
+            if let Some(part) = part {
+                data["part"] = json!(part);
+            }
+            emit_ui_event(&tx, &bridge_id, failed_event, data);
         }
     });
+}
+
+/// 拉取一个联系人部件（好友或群）并上报结果。
+///
+/// `part` 是界面可见的部件名，`event` 是对应的 Bridge 事件名。
+async fn fetch_contact_part(
+    client: &Client,
+    event_tx: &Option<UnboundedSender<BridgeEvent>>,
+    bridge_key: &str,
+    request_id: u64,
+    part: &'static str,
+    event: &'static str,
+) {
+    fetch_list(
+        client,
+        event_tx,
+        bridge_key,
+        request_id,
+        event,
+        "contactsPartResponse",
+        "contactsPartFailed",
+        Some(part),
+    )
+    .await;
+}
+
+/// 只拉取群列表元数据（成员数等），不拉取好友与群成员列表。
+pub async fn fetch_group_info(
+    client: &Client,
+    event_tx: &Option<UnboundedSender<BridgeEvent>>,
+    bridge_key: &str,
+    request_id: u64,
+) {
+    fetch_list(
+        client,
+        event_tx,
+        bridge_key,
+        request_id,
+        "getGroups",
+        "groupInfoResponse",
+        "groupInfoFailed",
+        None,
+    )
+    .await;
 }
 
 /// 依次拉取好友与群两个部件，共用同一个 `request_id` 供界面归并结果。

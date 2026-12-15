@@ -1,5 +1,6 @@
 //! 仅通过内存命令通道与合成的 Bridge 事件验证。
 mod group_files;
+mod group_info;
 
 use super::*;
 use crate::{App, bridge::Bridge};
@@ -46,6 +47,10 @@ fn header_opens_group_notices_only_for_the_active_account_in_both_widths() {
     for width in [1100, 400] {
         let (app, mut commands) = fixture();
         let mut h = Harness::with(Setup::new().size(width, 680), app);
+        assert!(matches!(
+            commands[0].try_recv(),
+            Ok(IcaCommand::FetchGroupInfo { .. })
+        ));
         if width == 400 {
             h.click(Role::Button, "会话选项");
             h.click(Role::MenuItem, "群公告");
@@ -92,6 +97,10 @@ fn combined_directory_rejects_wrong_account_and_stale_parts_before_opening_a_new
         json!({"requestId":new,"part":"friends","items":[{"user_id":"88","nickname":"新朋友","remark":"同学"},{"uin":88}]}),
     );
     let mut h = Harness::with(Setup::new().size(380, 480), app);
+    assert!(matches!(
+        rx[0].try_recv(),
+        Ok(IcaCommand::FetchGroupInfo { .. })
+    ));
     h.click(Role::Button, "同学 · 88");
     let r = h.app.chat.room();
     assert_eq!((r.account, r.remote_id), (1, 88));

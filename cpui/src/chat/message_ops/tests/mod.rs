@@ -118,6 +118,10 @@ fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
             ..Default::default()
         },
     );
+    assert!(matches!(
+        cmds[0].try_recv(),
+        Ok(IcaCommand::FetchGroupInfo { .. })
+    ));
     h.click(Role::Button, "发送消息");
     h.frame();
     assert!(matches!(

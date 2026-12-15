@@ -165,6 +165,11 @@ pub enum IcaCommand {
         /// 请求 id，用于把分片响应对应回界面。
         request_id: u64,
     },
+    /// 拉取群列表元数据（群成员数等），不拉取群成员列表。
+    FetchGroupInfo {
+        /// 请求 id，用于把群资料响应对应回界面。
+        request_id: u64,
+    },
     /// 新增一个会话（本地 room 元数据写入 Bridge）。
     AddRoom(Room),
     /// 置顶或取消置顶会话。

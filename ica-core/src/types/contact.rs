@@ -65,6 +65,24 @@ where
     }
 }
 
+/// 群成员数属于可选的展示元数据：旧 Bridge 不下发、值异常或为负都按未知处理，
+/// 不能因此丢掉整条群联系人。
+fn deserialize_optional_count<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let Some(value) = Option::<JsonValue>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    Ok(parse_i64(value)
+        .ok()
+        .and_then(|value| u64::try_from(value).ok())
+        .filter(|&value| value > 0))
+}
+
 /// 好友联系人的线上表示，兼容不同 Bridge 的字段名。
 #[derive(Deserialize)]
 struct FriendContactWire {
@@ -160,6 +178,9 @@ pub struct GroupContact {
     /// 群备注。
     #[serde(default, deserialize_with = "deserialize_string_or_default")]
     pub group_remark: String,
+    /// 真实群成员数；旧 payload 缺失或值无效时为 None。
+    #[serde(default, deserialize_with = "deserialize_optional_count")]
+    pub member_count: Option<u64>,
 }
 
 impl GroupContact {

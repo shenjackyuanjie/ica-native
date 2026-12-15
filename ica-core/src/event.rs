@@ -174,6 +174,8 @@ bridge_event_kinds! {
     SetSystemMessages => "setSystemMessages",
     ContactsPartResponse => "contactsPartResponse",
     ContactsPartFailed => "contactsPartFailed",
+    GroupInfoResponse => "groupInfoResponse",
+    GroupInfoFailed => "groupInfoFailed",
     CommandFailed => "commandFailed",
     SearchMessagesResponse => "searchMessagesResponse",
     ForwardMessagesResponse => "forwardMessagesResponse",
