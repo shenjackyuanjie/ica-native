@@ -110,7 +110,7 @@ pub fn show(
                     }
                     if let Some(bitmap) = faces::bitmap(*id) {
                         let name = faces::name(*id).unwrap_or(raw);
-                        ui.image(&bitmap).size(side, side).alt(name).tooltip(name);
+                        ui.image(&bitmap).size(side, side).alt(name);
                     } else {
                         ui.text(raw);
                     }
@@ -333,8 +333,7 @@ fn super_face(
     let ((), image) = ui.row().children_with_response(|ui| {
         ui.image(&bitmap)
             .size(w as f32 * scale, h as f32 * scale)
-            .alt(detail.clone())
-            .tooltip(detail);
+            .alt(detail.clone());
     });
     menu(ui, &image);
     None
