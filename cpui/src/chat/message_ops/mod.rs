@@ -145,21 +145,10 @@ pub fn tick(chat: &mut Chat) {
                     .iter_mut()
                     .find(|m| m.id == local_id)
                 {
-                    m.text = "消息已撤回".into();
-                    m.system = true;
-                    m.recalled = true;
-                    m.recall_info = Some(crate::ica::types::message::RecallInfo {
+                    m.mark_recalled(Some(crate::ica::types::message::RecallInfo {
                         time: Some(chrono::Utc::now().timestamp_millis()),
                         operator: "我".into(),
-                    });
-                    m.quote = None;
-                    m.quote_author = None;
-                    m.quote_id = None;
-                    m.reply_files.clear();
-                    m.images.clear();
-                    m.downloads.clear();
-                    m.forward = None;
-                    m.file = None;
+                    }));
                 }
                 chat.rooms[index].lookup.invalidate();
             } else if !remote_id.is_empty() {

@@ -115,6 +115,38 @@ pub fn apply_redaction(
     EventEffect::Continue
 }
 
+pub fn apply_reveal(
+    session: &mut Session,
+    account: usize,
+    data: &Value,
+    rooms: &mut [Room],
+) -> EventEffect {
+    let Some(id) = data.as_str().or_else(|| data.get("messageId")?.as_str()) else {
+        return EventEffect::Ignore;
+    };
+    let scope = data.get("roomId").and_then(Value::as_i64);
+    if data.is_object() && scope.is_none() {
+        return EventEffect::Ignore;
+    }
+    for room in rooms
+        .iter_mut()
+        .filter(|r| r.account == account && scope.is_none_or(|target| r.remote_id == target))
+    {
+        session.redactions.forget(room.remote_id, id);
+        for message in &mut room.messages {
+            if message.remote_id != id {
+                continue;
+            }
+            if message.recalled {
+                message.show_recalled();
+            }
+            message.hidden = false;
+        }
+        room.lookup.invalidate();
+    }
+    EventEffect::Continue
+}
+
 pub fn apply_renewal(
     session: &mut Session,
     data: &Value,

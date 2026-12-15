@@ -1,9 +1,10 @@
 //! 无气泡的聊天记录：两种排版共用引用、附件、正文和单条消息操作。
 
-use cpui::{Color, Ui};
+use cpui::{Color, IconName, Ui};
 
 use crate::chat::history::card::{
-    Action, Actions, content, game_badge, message_text, struct_card_preview, timestamp,
+    Action, Actions, content, game_badge, message_text, recall_label, struct_card_preview,
+    timestamp,
 };
 use crate::preferences::{Density, Reading};
 
@@ -17,6 +18,25 @@ pub fn show(
     let msg = actions.message;
     // 纯文本布局默认把自己说的话靠到右边，别人留在左边；关闭偏好后整行恢复左对齐。
     let right = msg.mine && !reading.left_align_self;
+    if msg.recalled {
+        let (label, _) = ui
+            .row()
+            .w_fill()
+            .when(right, |row| row.justify_end())
+            .items_center()
+            .gap(6)
+            .children_with_response(|ui| {
+                let ink = ui.theme().muted_foreground;
+                ui.icon(IconName::Ban).size(15).text_color(ink);
+                ui.text(recall_label(msg))
+                    .text_color(ink)
+                    .selectable()
+                    .response()
+            });
+        actions.context(ui, &label, None);
+        actions.more(ui);
+        return;
+    }
     if reading.density == Density::Qq2008 {
         ui.column()
             .w_fill()
