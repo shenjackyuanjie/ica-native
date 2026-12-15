@@ -141,6 +141,11 @@ fn notification_sync_is_disabled_offline_and_guards_busy_online_sync() {
 
     let now = chrono::Utc::now().timestamp_millis();
     let (bridge, mut commands) = crate::bridge::Bridge::simulated(1);
+    bridge.inject(crate::ica::BridgeEvent::from_protocol(
+        "1",
+        "authSucceed",
+        serde_json::json!([{"notifyMode":true,"syncNotificationSettings":true}]),
+    ));
     bridge.inject(BridgeEvent::from_protocol(
         "1",
         "onlineData",
@@ -185,7 +190,7 @@ fn notification_sync_is_disabled_offline_and_guards_busy_online_sync() {
         .filter(|command| {
             matches!(
                 command,
-                IcaCommand::SocketApiCall { event, expect_ack: true, .. }
+                IcaCommand::SocketApiCallTracked { event, expect_ack: true, .. }
                     if event == "syncNotificationSettings"
             )
         })
@@ -215,7 +220,7 @@ fn notification_sync_is_disabled_offline_and_guards_busy_online_sync() {
             "1",
             "socketApiResponse",
             serde_json::json!({
-                "event": "syncNotificationSettings",
+                "event": "syncNotificationSettings", "requestId":h.app.chat.shell.navigation.syncing[0].request_id,
                 "ack": [{ "ok": true, "syncedGroups": 2 }]
             }),
         ));

@@ -169,6 +169,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
         .flatten();
     // 本地贴图排序与面板布局跟随阅读设置（含未保存的预览），与历史列表的展示偏好一致。
     let reading = chat.preferences.reading();
+    chat.favorites.stickers.sync_supported = chat
+        .bridge
+        .as_ref()
+        .is_some_and(|bridge| bridge.capabilities(account).sticker_sync);
     chat.favorites.stickers.sticker_sort = reading.sticker_sort;
     chat.favorites.sticker_panel = reading.sticker_panel;
     chat.favorites.super_face = !reading.disable_super_face;

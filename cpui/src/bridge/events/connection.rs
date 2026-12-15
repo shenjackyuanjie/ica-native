@@ -50,6 +50,9 @@ pub fn apply_connection(
             _ => {}
         },
         Event::AuthSucceed(_) | Event::SetOnline(_) => {
+            if matches!(kind, Event::AuthSucceed(_)) {
+                session.capabilities = crate::ica::event::Capabilities::from_auth(data);
+            }
             session.ready = true;
             refresh = true;
             gateway.install_handle(account, session.handle.clone());

@@ -75,6 +75,7 @@ pub struct StickerHub {
     dl_rx: Option<mpsc::Receiver<StickerDownloadResult>>,
 
     // G15: Bridge 同步状态
+    pub sync_supported: bool,
     pub sync_busy: bool,
     pub sync_token: Option<String>,
     pub sync_account: Option<usize>,

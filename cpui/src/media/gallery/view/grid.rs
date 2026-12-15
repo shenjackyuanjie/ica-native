@@ -23,7 +23,13 @@ pub fn show(
         .fill()
         .row_key(|idx| {
             let entry = &visible[idx];
-            (entry.local_msg_id, &entry.remote_msg_id, entry.slot, idx)
+            (
+                entry.from_loaded,
+                entry.message,
+                &entry.remote_msg_id,
+                entry.slot,
+                idx,
+            )
         })
         .show(|ui, idx| row(ui, chat, visible, idx, online, intents));
 }
@@ -63,7 +69,16 @@ fn row(
             .children(|ui| {
                 thumbnail(ui, chat, entry);
                 meta(ui, entry);
-                preview::controls(ui, entry, online, intents);
+                preview::controls(ui, entry, idx, online, intents);
+                if !entry.from_loaded
+                    && !chat.preferences.committed_reading().manual_images
+                    && entry
+                        .picture
+                        .as_ref()
+                        .is_some_and(crate::chat::history::auto_ready)
+                {
+                    intents.auto.push(idx);
+                }
             });
     });
 }

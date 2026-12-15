@@ -21,8 +21,10 @@ pub struct Intents {
     pub fetch_more: bool,
     pub jump_local: Option<u64>,
     pub jump_remote: Option<String>,
-    pub open_viewer: Option<(u64, usize)>,
-    pub load_pic: Option<(u64, usize)>,
+    pub open_viewer: Option<usize>,
+    pub load_pic: Option<usize>,
+    pub auto: Vec<usize>,
+    pub refresh: bool,
     pub trigger_batch_save: bool,
 }
 
@@ -65,7 +67,7 @@ fn prepare(ui: &mut Ui<'_>, chat: &mut Chat) -> Option<usize> {
 
 /// 汇总当前会话条目、月份列表与筛选后的可见条目。
 fn entries(chat: &mut Chat, index: usize) -> (Vec<Entry>, Vec<String>) {
-    let entries = collect_entries(&chat.rooms[index], &chat.gallery.remote_entries);
+    let entries = collect_entries(&chat.rooms[index], &chat.gallery.remote.messages);
     let mut months = BTreeSet::new();
     for entry in &entries {
         months.insert(entry.month.clone());
@@ -124,11 +126,14 @@ fn body(
 /// 弹窗关闭后统一落地：只有这里会改动会话、窗口和查看器状态。
 fn apply(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, visible: &[Entry], intents: &Intents) {
     preview::open_viewer(ui, chat, index, visible, intents);
-    preview::load_picture(chat, index, intents);
+    preview::load_picture(ui, chat, index, visible, intents);
     if intents.trigger_batch_save {
         save::trigger(ui, chat, index);
     }
-    if intents.fetch_more {
+    if intents.refresh {
+        chat.gallery.clear_remote();
+    }
+    if intents.fetch_more || intents.refresh {
         crate::media::gallery::request_more(chat, index);
     }
     let room_id = chat.rooms[index].id;
@@ -142,6 +147,9 @@ fn apply(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, visible: &[Entry], inte
     }
     if close || !ui.is_dialog_open(DIALOG) {
         chat.gallery.open = false;
+        chat.gallery.confirm = None;
+        chat.gallery.pending = None;
+        chat.gallery.remote_loading = false;
         ui.close_dialog(DIALOG);
     }
 }

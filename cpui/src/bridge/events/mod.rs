@@ -88,8 +88,10 @@ impl Session {
         // 新代际开始：旧连接的收发记录不再属于当前窗口。
         self.generation = self.generation.wrapping_add(1);
         self.ready = false;
+        self.capabilities = Default::default();
         self.identity_confirmed = false;
         self.waiting.clear();
+        self.changes.reset();
         // 同步清空共享网关的就绪状态与当前代际句柄；新连接会重新安装句柄。
         gateway.reset_connection(account, true);
         for state in self.rooms.values_mut() {

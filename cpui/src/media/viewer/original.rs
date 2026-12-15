@@ -56,8 +56,12 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
     if preview.loading {
         return Ok(());
     }
-    let room = chat
-        .rooms
+    let rooms = if chat.viewer.gallery {
+        std::slice::from_mut(&mut chat.gallery.remote)
+    } else {
+        chat.rooms.as_mut_slice()
+    };
+    let room = rooms
         .iter_mut()
         .find(|r| r.account == origin.account && r.id == origin.room)
         .ok_or("原会话已关闭")?;
@@ -69,22 +73,29 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
         .filter(|p| preview.matches(p) && p.preview.is_some())
         .ok_or("图片已失效")?;
     if !pic.loading {
-        chat.bridge.as_mut().ok_or("当前不在线")?.load_picture(
-            room,
-            Request {
-                message: origin.message,
-                index: *slot,
-                quality: Quality::Original,
-            },
-        )?;
+        let bridge = chat.bridge.as_mut().ok_or("当前不在线")?;
+        let request = Request {
+            message: origin.message,
+            index: *slot,
+            quality: Quality::Original,
+        };
+        if chat.viewer.gallery {
+            bridge.load_detached_picture(&mut chat.gallery.loader, room, request)?;
+        } else {
+            bridge.load_picture(room, request)?;
+        }
     }
     preview.loading = true;
     Ok(())
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
-    chat.viewer
-        .show(ui, &chat.rooms, chat.preferences.reading());
+    let rooms = if chat.viewer.gallery {
+        std::slice::from_ref(&chat.gallery.remote)
+    } else {
+        &chat.rooms
+    };
+    chat.viewer.show(ui, rooms, chat.preferences.reading());
     if std::mem::take(&mut chat.viewer.request_original) {
         if let Err(error) = request(chat) {
             ui.toast(error).warning();
@@ -101,6 +112,22 @@ pub fn locate(ui: &mut Ui<'_>, chat: &mut Chat) {
     let Some(origin) = chat.viewer.opened.as_ref().map(|opened| opened.origin) else {
         return;
     };
+    if chat.viewer.gallery {
+        if let Some(msg) = origin.find(std::slice::from_ref(&chat.gallery.remote))
+            && let Some(index) = chat
+                .rooms
+                .iter()
+                .position(|r| r.account == origin.account && r.id == origin.room)
+        {
+            let remote = msg.remote_id.clone();
+            chat.gallery.open = false;
+            chat.select(index);
+            crate::chat::lookup::jump_remote(chat, index, remote);
+            ui.close_window();
+            ui.request_repaint();
+        }
+        return;
+    }
     let Some((index, message)) = crate::media::viewer::locate_target(&chat.rooms, origin) else {
         ui.toast("原消息已不在本地会话中").warning();
         return;
