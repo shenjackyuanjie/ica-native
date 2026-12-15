@@ -173,8 +173,13 @@ impl cpui::App for App {
         }
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
         let main_window = ui.window() == Window::MAIN;
-        // 主窗在系统标题栏下方有应用内顶栏；独立窗没有这层应用顶栏，不额外下移提示条。
-        if main_window && !preferences::dialog_open(ui) {
+        // 只有实际绘制主窗应用顶栏时才下移提示条；启动、锁定、等待与空会话没有这层工具栏。
+        let topbar = main_window
+            && !preferences::dialog_open(ui)
+            && self.connect.is_none()
+            && !self.chat.rooms.is_empty()
+            && !(self.chat.bridge.is_some() && self.chat.room().account == 0);
+        if topbar {
             ui.set_toast_insets(cpui::Edges {
                 top: chat::shell::topbar::height(),
                 ..cpui::Edges::default()

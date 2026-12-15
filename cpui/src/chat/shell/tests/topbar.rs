@@ -817,3 +817,19 @@ fn topbar_current_session_opens_room_actions() {
     assert!(h.find(Role::MenuItem, "取消置顶").is_some());
     cleanup(&dir);
 }
+
+#[test]
+fn topbar_room_menu_closes_when_the_open_room_changes() {
+    let dir = isolated_dir("room-menu-identity");
+    let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
+    h.click(Role::Button, "当前会话操作");
+    assert!(h.find(Role::MenuItem, "置顶").is_some());
+    h.app.chat.select(1);
+    h.frame();
+    assert!(
+        h.find(Role::MenuItem, "置顶").is_none(),
+        "切房后旧会话菜单必须关闭"
+    );
+    assert!(!h.app.chat.rooms[1].pinned);
+    cleanup(&dir);
+}
