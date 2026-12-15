@@ -729,6 +729,7 @@ pub fn ignored_chats(data: &serde_json::Value) -> Option<Vec<(i64, String)>> {
         _ => ack,
     };
     let mut list = Vec::with_capacity(rows.len());
+    let mut valid = 0usize;
     for row in rows {
         let id = match row {
             serde_json::Value::Number(number) => number.as_i64(),
@@ -740,6 +741,7 @@ pub fn ignored_chats(data: &serde_json::Value) -> Option<Vec<(i64, String)>> {
         let Some(id) = id else {
             continue;
         };
+        valid += 1;
         let name = row
             .get("name")
             .or_else(|| row.get("roomName"))
@@ -748,6 +750,11 @@ pub fn ignored_chats(data: &serde_json::Value) -> Option<Vec<(i64, String)>> {
             .filter(|name| !name.is_empty())
             .map_or_else(|| id.to_string(), str::to_owned);
         list.push((id, name));
+    }
+    // 合法空数组才代表权威空名单；非空但没有任何可识别条目视为畸形回包，
+    // 不能拿它清空本机已有忽略记录。
+    if !rows.is_empty() && valid == 0 {
+        return None;
     }
     Some(list)
 }
@@ -770,10 +777,14 @@ fn apply_ignored_chats(chat: &mut Chat, account: usize, payload: &serde_json::Va
     if event != "getIgnoredChats" {
         return;
     }
+    let Some(request_id) = data["requestId"].as_u64() else {
+        return;
+    };
     if let Some(rows) = ignored_chats(data) {
-        chat.shell.navigation.apply_ignored(account, rows);
-    } else {
-        chat.shell.navigation.finish_ignored(account);
+        chat.shell
+            .navigation
+            .apply_ignored(account, request_id, rows);
+    } else if chat.shell.navigation.finish_ignored(account, request_id) {
         chat.status = format!("账号 {account} · 忽略名单回包无法解析，已保留本地列表");
     }
 }
@@ -932,8 +943,11 @@ pub fn event(chat: &mut Chat, account: usize, event: &crate::ica::BridgeEvent) {
     {
         match event {
             "getIgnoredChats" => {
-                chat.shell.navigation.finish_ignored(account);
-                chat.status = format!("账号 {account} · 忽略名单同步失败，已保留本地列表");
+                if let Some(request_id) = data["requestId"].as_u64()
+                    && chat.shell.navigation.finish_ignored(account, request_id)
+                {
+                    chat.status = format!("账号 {account} · 忽略名单同步失败，已保留本地列表");
+                }
             }
             "syncNotificationSettings" => {
                 let reason = if data["message"]

@@ -122,8 +122,9 @@ pub struct Navigation {
     /// 本连接代际已尝试同步忽略名单的账号：成功或失败都记下，避免逐帧重发；
     /// 断线重置时清理，重连后的新代际可重新获取权威名单。
     pub ignored_synced: Vec<(usize, u64)>,
-    /// 正在等忽略名单回包的（账号, 连接代际）。
-    pub ignored_pending: Vec<(usize, u64)>,
+    /// 正在等忽略名单回包的原请求。
+    pub ignored_pending: Vec<IgnoredPending>,
+    ignored_seq: u64,
     /// 已发出、等回执的会话设置；只保留最近的若干条，断线后不会无限增长。
     pub pending: Vec<Pending>,
     /// 已发出 removeChat、尚未在 Bridge 会话快照里确认移除的会话。
@@ -145,6 +146,15 @@ pub struct Removal {
     pub name: String,
     pub generation: u64,
     pub started: Instant,
+}
+
+/// 一次忽略名单请求的关联信息：回执必须同时匹配账号与唯一请求号，
+/// 旧连接迟到的成功/失败回执不能结算新连接发出的请求。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IgnoredPending {
+    pub account: usize,
+    pub generation: u64,
+    pub request_id: u64,
 }
 
 /// 同步前的会话通知设置快照，失败时按账号与协议房间号回滚。
@@ -262,53 +272,68 @@ impl Navigation {
     pub fn ignored_attempted(&self, account: usize, generation: u64) -> bool {
         self.ignored_synced
             .iter()
-            .chain(self.ignored_pending.iter())
             .any(|&(owner, expected)| owner == account && expected == generation)
+            || self
+                .ignored_pending
+                .iter()
+                .any(|entry| entry.account == account && entry.generation == generation)
     }
 
-    /// 发起忽略名单请求：记录在途代际；本地派发失败也调用此函数。
-    pub fn start_ignored(&mut self, account: usize, generation: u64) {
-        if !self.ignored_attempted(account, generation) {
-            self.ignored_pending.push((account, generation));
-        }
+    /// 发起忽略名单请求并返回唯一关联号；本地派发失败也调用此函数。
+    pub fn start_ignored(&mut self, account: usize, generation: u64) -> u64 {
+        self.ignored_seq = self.ignored_seq.wrapping_add(1);
+        let request_id = self.ignored_seq;
+        self.ignored_pending.push(IgnoredPending {
+            account,
+            generation,
+            request_id,
+        });
+        request_id
     }
 
     /// 断线或账号重置：清掉该账号的忽略名单在途/已尝试标记，让新连接重新取证。
     pub fn reset_account(&mut self, account: usize) {
-        self.ignored_pending.retain(|&(owner, _)| owner != account);
+        self.ignored_pending
+            .retain(|entry| entry.account != account);
         self.ignored_synced.retain(|&(owner, _)| owner != account);
     }
 
-    /// 用 Bridge 回包替换某个账号的忽略名单；没有对应在途请求的迟到回包直接忽略。
-    pub fn apply_ignored(&mut self, account: usize, rows: Vec<(i64, String)>) -> bool {
+    /// 用 Bridge 回包替换某个账号的忽略名单；关联号不属于当前在途请求的迟到回包直接忽略。
+    pub fn apply_ignored(
+        &mut self,
+        account: usize,
+        request_id: u64,
+        rows: Vec<(i64, String)>,
+    ) -> bool {
         let Some(pos) = self
             .ignored_pending
             .iter()
-            .position(|&(owner, _)| owner == account)
+            .position(|entry| entry.account == account && entry.request_id == request_id)
         else {
             return false;
         };
-        let (_, generation) = self.ignored_pending.remove(pos);
+        let pending = self.ignored_pending.remove(pos);
         self.ignored.retain(|entry| entry.account != account);
         for (remote, name) in rows {
             self.ignore(account, remote, name);
         }
-        self.mark_ignored_synced(account, generation);
+        self.mark_ignored_synced(account, pending.generation);
         true
     }
 
     /// 异步失败、畸形回包或本地派发失败：结算当前在途代际并记为本代际已尝试；
     /// 保留现有名单，避免菜单每帧重发，断线重连后仍可重新请求。
-    pub fn finish_ignored(&mut self, account: usize) {
+    pub fn finish_ignored(&mut self, account: usize, request_id: u64) -> bool {
         let Some(pos) = self
             .ignored_pending
             .iter()
-            .position(|&(owner, _)| owner == account)
+            .position(|entry| entry.account == account && entry.request_id == request_id)
         else {
-            return;
+            return false;
         };
-        let (_, generation) = self.ignored_pending.remove(pos);
-        self.mark_ignored_synced(account, generation);
+        let pending = self.ignored_pending.remove(pos);
+        self.mark_ignored_synced(account, pending.generation);
+        true
     }
 
     fn mark_ignored_synced(&mut self, account: usize, generation: u64) {
@@ -685,19 +710,20 @@ fn menu_content(
         .map_or(0, |bridge| bridge.generation(account));
     let ask = connected && !chat.shell.navigation.ignored_attempted(account, generation);
     if ask {
-        chat.shell.navigation.start_ignored(account, generation);
+        let request_id = chat.shell.navigation.start_ignored(account, generation);
         let request = chat.dispatch_account(
             account,
-            IcaCommand::SocketApiCall {
+            IcaCommand::SocketApiCallTracked {
                 event: "getIgnoredChats".into(),
                 args: Vec::new(),
                 expect_ack: true,
+                request_id,
             },
         );
         if let Err(error) = request {
             // 本地派发失败也记为本代际已尝试，避免菜单持续打开时逐帧重发；
             // 断线重连进入新代际后仍会重新获取。
-            chat.shell.navigation.finish_ignored(account);
+            chat.shell.navigation.finish_ignored(account, request_id);
             ui.toast(error).warning();
         }
     }
