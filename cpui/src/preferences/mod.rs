@@ -18,7 +18,7 @@ use crate::{
     chat::shell,
     model::{Chat, Room},
 };
-pub use dialog::{show, show_window, window};
+pub use dialog::{open, show, show_window, window};
 pub use ica_config::RelationNetworkSetting;
 pub use ica_config::cpui::{
     Alerts, Density, Display, Font, ImageQuality, Language, OptimizeMethod, Reading, SendKey,
@@ -300,6 +300,30 @@ pub fn toggle_theme(ui: &mut Ui<'_>, chat: &mut Chat) {
     });
 }
 
+/// 顶栏等快捷入口修改已保存偏好：立即应用、写回当前模式配置并刷新界面。
+/// 返回设置是否真的发生了变化；偏好缺省不可写时由 Store 给出一次提示，运行态仍生效。
+pub fn update(ui: &mut Ui<'_>, chat: &mut Chat, change: impl FnOnce(&mut Settings)) -> bool {
+    let before = Settings::current(chat);
+    let mut settings = before.clone();
+    change(&mut settings);
+    settings.normalize();
+    if settings == before {
+        return false;
+    }
+    settings.apply(chat);
+    if settings.display != before.display {
+        settings.display.apply(ui);
+    }
+    chat.preferences.store.save(ui, settings);
+    ui.request_repaint();
+    true
+}
+
+#[cfg(test)]
+pub fn bind_storage(chat: &mut Chat, dir: Option<std::path::PathBuf>, connected: bool) {
+    storage::bind(chat, dir, connected);
+}
+
 /// 实时来信与系统通知共用同一道提醒门槛。
 pub fn alerts(chat: &Chat, index: usize, hour: u32) -> bool {
     chat.rooms
@@ -361,4 +385,9 @@ pub fn button(ui: &mut Ui<'_>) {
     {
         dialog::open(ui);
     }
+}
+
+/// 偏好模态是否正在主窗显示；顶栏提示条避开顶栏，但模态打开时不挤占对话框顶部操作区。
+pub fn dialog_open(ui: &Ui<'_>) -> bool {
+    ui.is_dialog_open(DIALOG)
 }

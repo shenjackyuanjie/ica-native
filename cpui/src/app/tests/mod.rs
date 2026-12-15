@@ -467,3 +467,28 @@ fn tray_hidden_update_driver_can_still_send_through_in_process_noticer() {
     assert_eq!(body["status"], "ok");
     assert_eq!(body["room"], "notice");
 }
+
+#[test]
+fn main_window_owns_one_title_area_and_startup_keeps_caption_controls() {
+    let options = crate::options();
+    if cfg!(target_os = "macos") {
+        assert!(options.decorations && options.integrated_title_bar);
+    } else {
+        assert!(
+            !options.decorations && !options.integrated_title_bar,
+            "非 macOS 主窗不再保留系统标题栏，避免与应用顶栏叠成两层"
+        );
+    }
+    let mut app = App::default();
+    app.connect = Some(crate::app::startup::Startup::Pending(
+        std::path::PathBuf::from("未连接配置"),
+    ));
+    let h = Harness::with(Setup::new().size(720, 560), app);
+    h.get(Role::Button, "离线体验");
+    if !cfg!(target_os = "macos") {
+        // 启动页早于偏好同步，测试夹具保持默认英文界面。
+        for name in ["Minimize", "Maximize", "Close window"] {
+            h.get(Role::Button, name);
+        }
+    }
+}

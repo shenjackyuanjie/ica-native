@@ -575,9 +575,253 @@ fn eligible(room: &Room, operation: Operation, age: Age, now: i64) -> bool {
     }
 }
 
-pub fn button(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::app::socket::SocketUi) {
-    let account = chat.room().account;
+#[derive(Default)]
+struct MenuOutcome {
+    batch: Option<Batch>,
+    target: Option<usize>,
+    restore: Option<(usize, i64)>,
+    sync: bool,
+    preferences: bool,
+}
+
+/// 会话管理按钮与顶栏「选项」共用的下拉菜单；`include_preferences` 只给顶栏入口加偏好设置。
+pub fn dropdown(
+    ui: &mut Ui<'_>,
+    trigger: &cpui::Response,
+    chat: &mut Chat,
+    socket: &mut crate::app::socket::SocketUi,
+    include_preferences: bool,
+) {
     chat.shell.navigation.ensure_loaded(&chat.groups);
+    let outcome = ui
+        .dropdown_menu(trigger)
+        .children(|ui| menu_content(ui, chat, socket, include_preferences))
+        .unwrap_or_default();
+    apply_outcome(ui, chat, outcome);
+}
+
+fn menu_content(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    socket: &mut crate::app::socket::SocketUi,
+    include_preferences: bool,
+) -> MenuOutcome {
+    let account = chat.rooms.get(chat.selected).map_or(0, |room| room.account);
+    let mut outcome = MenuOutcome::default();
+    if include_preferences {
+        if ui
+            .menu_item(crate::app::i18n::text(ui).preferences_title)
+            .icon(IconName::Settings)
+            .shortcut(Shortcut::command(','))
+            .clicked()
+        {
+            outcome.preferences = true;
+        }
+        ui.menu_separator();
+    }
+    // 打开会话管理时按需向 Bridge 要一次权威忽略名单：被忽略的会话本来就不在 setAllRooms
+    // 里，只有这样才能在重启后把名单列出来恢复。回包前不重复发送。
+    let ask = chat.bridge.is_some()
+        && !chat.shell.navigation.ignored_synced.contains(&account)
+        && !chat.shell.navigation.ignored_pending.contains(&account);
+    if ask {
+        chat.shell.navigation.ignored_pending.push(account);
+        let request = chat.dispatch_account(
+            account,
+            IcaCommand::SocketApiCall {
+                event: "getIgnoredChats".into(),
+                args: Vec::new(),
+                expect_ack: true,
+            },
+        );
+        if let Err(error) = request {
+            chat.shell.navigation.finish_ignored(account);
+            ui.toast(error).warning();
+        }
+    }
+    ui.menu_label("当前账号");
+    if ui
+        .menu_item(crate::app::i18n::text(ui).account_resources)
+        .icon(IconName::Inbox)
+        .clicked()
+    {
+        crate::features::resources::open(chat);
+    }
+    if ui.menu_item("全群自动签到").icon(IconName::Timer).clicked() {
+        crate::features::auto_sign::open(chat);
+    }
+    if ui.menu_item("QQ 关系网").clicked() {
+        crate::features::relation::open(ui, chat);
+    }
+    // 与原版设置页的「同步 QQ 通知设置」同一个 Bridge 事件；离线演示没有可同步的账号。
+    let busy = chat.shell.navigation.is_syncing(account);
+    if ui
+        .menu_item(if busy {
+            "正在同步 QQ 通知设置…"
+        } else {
+            "同步 QQ 通知设置"
+        })
+        .icon(IconName::Sync)
+        .disabled(chat.bridge.is_none() || busy)
+        .clicked()
+    {
+        outcome.sync = true;
+    }
+    if ui
+        .menu_item("Socket.IO 状态")
+        .icon(IconName::Info)
+        .clicked()
+    {
+        socket.open();
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    for (action, age, label, icon) in [
+        (Operation::Read, Age::Any, "全部已读", IconName::Check),
+        (
+            Operation::Cleanup,
+            Age::Any,
+            "清理所有未置顶会话",
+            IconName::Trash,
+        ),
+        (
+            Operation::Cleanup,
+            Age::Days(7),
+            "清理 7 天无新消息的会话",
+            IconName::Timer,
+        ),
+        (
+            Operation::Cleanup,
+            Age::Days(30),
+            "清理 30 天无新消息的会话",
+            IconName::Timer,
+        ),
+        (
+            Operation::Restore,
+            Age::Any,
+            "恢复所有隐藏会话",
+            IconName::Eye,
+        ),
+    ] {
+        let matches = |r: &Room| {
+            r.account == account
+                && eligible(r, action, age, now)
+                && !chat.shell.navigation.removing(r)
+        };
+        // 只读历史库不允许清理会话：菜单项直接禁用，点不到。
+        let allowed = action != Operation::Cleanup || !chat.is_read_only();
+        if ui
+            .menu_item(label)
+            .icon(icon)
+            .disabled(!allowed || !chat.rooms.iter().any(matches))
+            .clicked()
+        {
+            let rooms = chat
+                .rooms
+                .iter()
+                .filter(|r| matches(r))
+                .map(|room| (Target::of(room), room.activity_ms, room.unread))
+                .collect();
+            outcome.batch = Some(Batch {
+                operation: action,
+                age,
+                rooms,
+            });
+        }
+    }
+    ui.menu_separator();
+    if ui
+        .menu_item("后退")
+        .icon(IconName::ArrowLeft)
+        .shortcut(Shortcut::new(Key::Left).alt())
+        .disabled(
+            !chat
+                .shell
+                .navigation
+                .back
+                .iter()
+                .any(|key| key.index(chat).is_some_and(|i| i != chat.selected)),
+        )
+        .clicked()
+    {
+        travel(ui, chat, true);
+    }
+    if ui
+        .menu_item("前进")
+        .icon(IconName::ArrowRight)
+        .shortcut(Shortcut::new(Key::Right).alt())
+        .disabled(
+            !chat
+                .shell
+                .navigation
+                .forward
+                .iter()
+                .any(|key| key.index(chat).is_some_and(|i| i != chat.selected)),
+        )
+        .clicked()
+    {
+        travel(ui, chat, false);
+    }
+    if quick_targets(chat, &chat.groups).next().is_some() {
+        ui.menu_label("快捷会话");
+        for (digit, index) in ('1'..='9').zip(quick_targets(chat, &chat.groups)) {
+            if ui
+                .menu_item(&chat.rooms[index].name)
+                .shortcut(Shortcut::new(digit).alt())
+                .clicked()
+            {
+                outcome.target = Some(index);
+            }
+        }
+    }
+    let ignored: Vec<Ignored> = chat
+        .shell
+        .navigation
+        .ignored
+        .iter()
+        .filter(|entry| entry.account == account)
+        .cloned()
+        .collect();
+    if !ignored.is_empty() {
+        ui.menu_separator();
+        ui.menu_label(format_args!("已忽略的会话 · {}", ignored.len()));
+        for entry in ignored {
+            if ui
+                .menu_item(format_args!("恢复 {}", entry.name))
+                .icon(IconName::Eye)
+                .clicked()
+            {
+                outcome.restore = Some((entry.account, entry.remote));
+            }
+        }
+    }
+    outcome
+}
+
+fn apply_outcome(ui: &mut Ui<'_>, chat: &mut Chat, outcome: MenuOutcome) {
+    let account = chat.rooms.get(chat.selected).map_or(0, |room| room.account);
+    if outcome.preferences {
+        crate::preferences::open(ui);
+    }
+    if let Some(index) = outcome.target {
+        actions::apply(ui, chat, index, Action::Open);
+    }
+    if let Some((owner, remote)) = outcome.restore
+        && let Err(error) = actions::unignore(ui, chat, owner, remote)
+    {
+        ui.toast(error).warning();
+    }
+    if outcome.sync
+        && let Err(error) = actions::sync_notifications(ui, chat, account)
+    {
+        ui.toast(error).warning();
+    }
+    if let Some(batch) = outcome.batch {
+        chat.shell.navigation.batch = Some(batch);
+        ui.open_dialog("chat-batch");
+    }
+}
+
+pub fn button(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::app::socket::SocketUi) {
     let trigger = ui
         .button("会话管理")
         .icon(IconName::More)
@@ -585,202 +829,7 @@ pub fn button(ui: &mut Ui<'_>, chat: &mut Chat, socket: &mut crate::app::socket:
         .icon_only()
         .tooltip("会话管理与快捷导航")
         .response();
-    let mut batch = None;
-    let mut target = None;
-    let mut restore = None;
-    let mut sync = false;
-    ui.dropdown_menu(&trigger).children(|ui| {
-        // 打开会话管理时按需向 Bridge 要一次权威忽略名单：被忽略的会话本来就不在 setAllRooms
-        // 里，只有这样才能在重启后把名单列出来恢复。回包前不重复发送。
-        let ask = chat.bridge.is_some()
-            && !chat.shell.navigation.ignored_synced.contains(&account)
-            && !chat.shell.navigation.ignored_pending.contains(&account);
-        if ask {
-            chat.shell.navigation.ignored_pending.push(account);
-            let request = chat.dispatch_account(
-                account,
-                IcaCommand::SocketApiCall {
-                    event: "getIgnoredChats".into(),
-                    args: Vec::new(),
-                    expect_ack: true,
-                },
-            );
-            if let Err(error) = request {
-                chat.shell.navigation.finish_ignored(account);
-                ui.toast(error).warning();
-            }
-        }
-        ui.menu_label("当前账号");
-        if ui
-            .menu_item(crate::app::i18n::text(ui).account_resources)
-            .icon(IconName::Inbox)
-            .clicked()
-        {
-            crate::features::resources::open(chat);
-        }
-        if ui.menu_item("全群自动签到").icon(IconName::Timer).clicked() {
-            crate::features::auto_sign::open(chat);
-        }
-        if ui.menu_item("QQ 关系网").clicked() {
-            crate::features::relation::open(ui, chat);
-        }
-        // 与原版设置页的「同步 QQ 通知设置」同一个 Bridge 事件；离线演示没有可同步的账号。
-        let busy = chat.shell.navigation.is_syncing(account);
-        if ui
-            .menu_item(if busy {
-                "正在同步 QQ 通知设置…"
-            } else {
-                "同步 QQ 通知设置"
-            })
-            .icon(IconName::Sync)
-            .disabled(chat.bridge.is_none() || busy)
-            .clicked()
-        {
-            sync = true;
-        }
-        if ui
-            .menu_item("Socket.IO 状态")
-            .icon(IconName::Info)
-            .clicked()
-        {
-            socket.open();
-        }
-        let now = chrono::Utc::now().timestamp_millis();
-        for (action, age, label, icon) in [
-            (Operation::Read, Age::Any, "全部已读", IconName::Check),
-            (
-                Operation::Cleanup,
-                Age::Any,
-                "清理所有未置顶会话",
-                IconName::Trash,
-            ),
-            (
-                Operation::Cleanup,
-                Age::Days(7),
-                "清理 7 天无新消息的会话",
-                IconName::Timer,
-            ),
-            (
-                Operation::Cleanup,
-                Age::Days(30),
-                "清理 30 天无新消息的会话",
-                IconName::Timer,
-            ),
-            (
-                Operation::Restore,
-                Age::Any,
-                "恢复所有隐藏会话",
-                IconName::Eye,
-            ),
-        ] {
-            let matches = |r: &Room| {
-                r.account == account
-                    && eligible(r, action, age, now)
-                    && !chat.shell.navigation.removing(r)
-            };
-            // 只读历史库不允许清理会话：菜单项直接禁用，点不到。
-            let allowed = action != Operation::Cleanup || !chat.is_read_only();
-            if ui
-                .menu_item(label)
-                .icon(icon)
-                .disabled(!allowed || !chat.rooms.iter().any(matches))
-                .clicked()
-            {
-                let rooms = chat
-                    .rooms
-                    .iter()
-                    .filter(|r| matches(r))
-                    .map(|room| (Target::of(room), room.activity_ms, room.unread))
-                    .collect();
-                batch = Some(Batch {
-                    operation: action,
-                    age,
-                    rooms,
-                });
-            }
-        }
-        ui.menu_separator();
-        if ui
-            .menu_item("后退")
-            .icon(IconName::ArrowLeft)
-            .shortcut(Shortcut::new(Key::Left).alt())
-            .disabled(
-                !chat
-                    .shell
-                    .navigation
-                    .back
-                    .iter()
-                    .any(|key| key.index(chat).is_some_and(|i| i != chat.selected)),
-            )
-            .clicked()
-        {
-            travel(ui, chat, true);
-        }
-        if ui
-            .menu_item("前进")
-            .icon(IconName::ArrowRight)
-            .shortcut(Shortcut::new(Key::Right).alt())
-            .disabled(
-                !chat
-                    .shell
-                    .navigation
-                    .forward
-                    .iter()
-                    .any(|key| key.index(chat).is_some_and(|i| i != chat.selected)),
-            )
-            .clicked()
-        {
-            travel(ui, chat, false);
-        }
-        if quick_targets(chat, &chat.groups).next().is_some() {
-            ui.menu_label("快捷会话");
-            for (digit, index) in ('1'..='9').zip(quick_targets(chat, &chat.groups)) {
-                if ui
-                    .menu_item(&chat.rooms[index].name)
-                    .shortcut(Shortcut::new(digit).alt())
-                    .clicked()
-                {
-                    target = Some(index);
-                }
-            }
-        }
-        let ignored: Vec<Ignored> = chat
-            .shell
-            .navigation
-            .ignored
-            .iter()
-            .filter(|entry| entry.account == account)
-            .cloned()
-            .collect();
-        if !ignored.is_empty() {
-            ui.menu_separator();
-            ui.menu_label(format_args!("已忽略的会话 · {}", ignored.len()));
-            for entry in ignored {
-                if ui
-                    .menu_item(format_args!("恢复 {}", entry.name))
-                    .icon(IconName::Eye)
-                    .clicked()
-                {
-                    restore = Some((entry.account, entry.remote));
-                }
-            }
-        }
-    });
-    if let Some(index) = target {
-        actions::apply(ui, chat, index, Action::Open);
-    }
-    if let Some((owner, remote)) = restore
-        && let Err(error) = actions::unignore(ui, chat, owner, remote)
-    {
-        ui.toast(error).warning();
-    }
-    if sync && let Err(error) = actions::sync_notifications(ui, chat, account) {
-        ui.toast(error).warning();
-    }
-    if let Some(batch) = batch {
-        chat.shell.navigation.batch = Some(batch);
-        ui.open_dialog("chat-batch");
-    }
+    dropdown(ui, &trigger, chat, socket, false);
 }
 
 pub fn confirm(ui: &mut Ui<'_>, chat: &mut Chat) {

@@ -208,6 +208,7 @@ pub fn waiting(ui: &mut Ui<'_>, app: &mut App) -> bool {
     {
         return false;
     }
+    crate::chat::shell::topbar::chrome(ui);
     let back = ui.column().fill().center().gap(16).px(24).children(|ui| {
         ui.icon(IconName::MessageCircle).size(36);
         ui.text(&chat.status).font_medium();
@@ -242,6 +243,8 @@ pub fn show(ui: &mut Ui<'_>, app: &mut App) {
         _ => {}
     }
     let (w, h) = ui.window_size();
+    // 无边框主窗顶部由应用顶栏占用，启动卡片按剩余高度居中，窄窗不溢出。
+    let h = (h - crate::chat::shell::topbar::CHROME_HEIGHT).max(0.0);
     let wide = w >= 770.0 && h >= 510.0;
     let width = (w - 32.0).min(412.0);
     let theme = ui.theme();
