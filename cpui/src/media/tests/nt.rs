@@ -26,10 +26,28 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
     assert!(Remote::parse(&format!("{CLASSIC}?term=1&term=2")).is_none());
     // QQ 小程序预览图：固定官方主机与 /v1 两段标识，不接受查询串、额外路径或相似域名。
     assert!(Remote::parse(UGC).is_some());
+    assert!(Remote::parse(&UGC.replace("/v1/", "/fg/v1/")).is_some());
     assert!(Remote::parse(&UGC.replace("https:", "http:")).is_none());
     assert!(Remote::parse(&UGC.replace("qq.ugcimg.cn", "qq.ugcimg.cn.invalid")).is_none());
     assert!(Remote::parse(&UGC.replace("/v1/", "/v1/../")).is_none());
     assert!(Remote::parse(&format!("{UGC}?sign=1")).is_none());
+    // 官方图片/文件 CDN 与静态资源允许 HTTPS，第三方套图与外部域名仍拒绝。
+    for url in [
+        "https://qqbot.ugcimg.cn/102076836/adbfbd43/adbfbd43",
+        "https://pic.ugcimg.cn/cfd628b62aa309183649c875391e9cec/jpg1",
+        "https://mmocgame.qpic.cn/wechatgame/u7rpbMopeACIjHGIhiayoNWQ2qD360nnRYWpRpSk7sG2J7zN2vObKjxarSUhBdWxc/0",
+        "https://gzc-download.ftn.qq.com/ftn_handler/abc/?fname=cover.png",
+        "https://year.gamecenter.qq.com/xgame/hb2027/collection/biz/4466820/card/5/ark_ask.png?_bid=6098",
+        "https://q.qlogo.cn/qqapp/102013125/adbfbd43/100",
+        "https://tvax4.sinaimg.cn/crop.0.0.1018.1018.180/demo.jpg",
+    ] {
+        assert_eq!(
+            Remote::parse(url).is_some(),
+            !url.contains("sinaimg"),
+            "{url}"
+        );
+    }
+    assert!(Remote::parse("https://gzc-download.ftn.qq.com/other/abc").is_none());
 }
 
 #[test]
