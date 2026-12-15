@@ -40,13 +40,7 @@ pub fn excerpt(text: &str) -> String {
 /// 群聊预览的发言人前缀。私聊、系统消息、隐藏消息和空名不显示。
 pub fn speaker(message: Option<&Message>, group: bool) -> Option<String> {
     let message = message?;
-    (group
-        && !message.system
-        && !message.hidden
-        && !message.recalled
-        && !message.recall_revealed
-        && !message.author.is_empty())
-    .then(|| {
+    (group && !message.system && !message.hidden && !message.author.is_empty()).then(|| {
         let mut name: String = message.author.chars().take(SPEAKER_CHARS).collect();
         if message.author.chars().count() > SPEAKER_CHARS {
             name.push('…');
@@ -60,8 +54,8 @@ pub fn summary(message: Option<&Message>, fallback: &str, tr: &Text) -> String {
     let Some(last) = message else {
         return excerpt(fallback);
     };
-    if last.recalled || last.recall_revealed {
-        return "消息已撤回".into();
+    if let Some(reason) = last.visibility.redaction() {
+        return reason.label().into();
     }
     let mut s = String::new();
     if last.images.len() > 1 {

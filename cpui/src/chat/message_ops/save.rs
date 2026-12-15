@@ -20,7 +20,7 @@ pub fn poll_single(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                 && let Some(bytes) = chat.rooms[index]
                     .messages
                     .iter()
-                    .find(|m| m.id == msg_id)
+                    .find(|m| m.id == msg_id && !m.system && !m.hidden)
                     .and_then(|m| m.images.get(slot))
                     .and_then(|p| p.bytes.as_deref())
             {

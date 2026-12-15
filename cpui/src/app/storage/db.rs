@@ -357,19 +357,16 @@ ON CONFLICT(_id) DO UPDATE SET senderId = excluded.senderId, username = excluded
   deleted = MAX(COALESCE(messages.deleted, 0), COALESCE(excluded.deleted, 0)),
   system = excluded.system, mirai = excluded.mirai,
   flash = MAX(COALESCE(messages.flash, 0), COALESCE(excluded.flash, 0)),
-  hide = CASE
-    WHEN COALESCE(messages.hide, 0) = 1 AND COALESCE(excluded.reveal, 0) = 0 THEN 1
-    WHEN COALESCE(messages.reveal, 0) = 1 THEN 0
-    ELSE COALESCE(excluded.hide, 0)
-  END,
+  hide = MAX(COALESCE(messages.hide, 0), COALESCE(excluded.hide, 0)),
   reveal = CASE
-    WHEN COALESCE(messages.hide, 0) = 1 AND COALESCE(excluded.reveal, 0) = 0 THEN 0
-    WHEN COALESCE(messages.reveal, 0) = 1 THEN 1
-    ELSE COALESCE(excluded.reveal, 0)
+    WHEN excluded.reveal IS NOT NULL THEN excluded.reveal
+    WHEN excluded.hide = 1 AND COALESCE(messages.hide, 0) = 0 THEN 0
+    WHEN excluded.deleted = 1 AND COALESCE(messages.deleted, 0) = 0 THEN 0
+    ELSE COALESCE(messages.reveal, 0)
   END,
   title = excluded.title, roomId = excluded.roomId,
   anonymousId = excluded.anonymousId, anonymousflag = excluded.anonymousflag,
-  bubble_id = excluded.bubble_id, subid = excluded.subid, recallInfo = excluded.recallInfo,
+  bubble_id = excluded.bubble_id, subid = excluded.subid, recallInfo = COALESCE(excluded.recallInfo, messages.recallInfo),
   markdown = excluded.markdown, button_rows = excluded.button_rows,
   emoji_reactions = excluded.emoji_reactions
 ";
@@ -423,6 +420,13 @@ pub fn upsert_message(conn: &Connection, room_id: i64, msg: &Value) -> Result<()
         ],
     )
     .map_err(db_err)?;
+    if let Some(reveal) = bool_int(msg.get("reveal")) {
+        conn.execute(
+            "UPDATE cpuiRedactions SET reveal = ?2 WHERE _id = ?1 AND reveal IS NOT ?2",
+            params![&id, reveal],
+        )
+        .map_err(db_err)?;
+    }
     apply_tombstone(conn, &id)
 }
 
@@ -472,10 +476,9 @@ pub fn patch_message(conn: &Connection, id: &str, update: &Value) -> Result<(), 
             put(key, text(key));
         }
     }
-    if fields.contains_key("files") {
+    if fields.contains_key("files") || fields.contains_key("file") {
+        // 两列表示同一组附件，替换时不能让旧的单附件在离线解码时复活。
         put("files", raw("files"));
-    }
-    if fields.contains_key("file") {
         put("file", raw("file"));
     }
     if fields.contains_key("replyMessage") {
@@ -548,14 +551,23 @@ pub fn apply_message_patch(
     id: &str,
     patch: &MessagePatch,
 ) -> Result<(), String> {
-    if let Some(reason) = patch.redaction_reason() {
-        let change = match reason {
-            "消息已撤回" => MessageMark::Deleted,
-            "消息已隐藏" => MessageMark::Hidden,
-            _ => MessageMark::Flash,
-        };
-        let recall = patch.recall_text();
-        return mark_message_with_recall(conn, id, change, recall.as_deref());
+    // 先记遮蔽事实，再合并同一补丁的正文/附件；只给 reveal 的补丁也必须覆盖旧墓碑。
+    let recall = patch.recall_text();
+    for (flag, mark) in [
+        (patch.deleted, MessageMark::Deleted),
+        (patch.hide, MessageMark::Hidden),
+        (patch.flash, MessageMark::Flash),
+    ] {
+        if flag == Some(true) {
+            mark_message_with_recall(conn, id, mark, recall.as_deref())?;
+        }
+    }
+    if let Some(reveal) = patch.reveal {
+        conn.execute(
+            "UPDATE cpuiRedactions SET reveal = ?2 WHERE _id = ?1",
+            params![id, reveal],
+        )
+        .map_err(db_err)?;
     }
     let exists: bool = conn
         .query_row(
@@ -623,7 +635,7 @@ pub fn mark_message_with_recall(
             params![id, recall],
         ),
         MessageMark::Revealed => conn.execute(
-            "INSERT INTO cpuiRedactions (_id, hide, reveal) VALUES (?1, 0, 1) ON CONFLICT(_id) DO UPDATE SET hide = 0, reveal = 1",
+            "INSERT INTO cpuiRedactions (_id, reveal) VALUES (?1, 1) ON CONFLICT(_id) DO UPDATE SET reveal = 1",
             params![id],
         ),
     }
@@ -631,14 +643,7 @@ pub fn mark_message_with_recall(
     apply_tombstone(conn, id)
 }
 
-/// 一条消息当前的撤回/隐藏标记，供只读历史预先登记被引用消息的脱敏原因。
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub struct Flags {
-    pub deleted: bool,
-    pub hide: bool,
-    pub reveal: bool,
-    pub flash: bool,
-}
+pub type Flags = crate::model::Visibility;
 
 /// 同时看 messages 行与 CPUI 墓碑表：已删除（cpuiRemoved）或正文还没入库就已撤回/隐藏
 /// （cpuiRedactions）的原消息也能命中，引用它的正文会被摘掉。旧库没有扩展表时只按
@@ -684,6 +689,7 @@ pub fn message_flags(conn: &Connection, id: &str) -> Result<Option<Flags>, Strin
         if removed {
             let mut value = flags.unwrap_or_default();
             value.deleted = true;
+            value.reveal = false;
             return Ok(Some(value));
         }
     }

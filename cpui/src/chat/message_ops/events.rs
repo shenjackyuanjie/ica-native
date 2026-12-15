@@ -722,23 +722,25 @@ fn find_visibility_target(
 fn restore_rollback(chat: &mut Chat, index: usize, remote_id: &str, rollback: VisibilityRollback) {
     let account = chat.rooms[index].account;
     let remote_room = chat.rooms[index].remote_id;
-    let mut recalled = false;
-    let mut hidden = false;
-    let mut recall_revealed = false;
-    let mut recall_info = None;
+    let mark = match rollback.message.visibility.redaction() {
+        Some(crate::model::Redaction::Hidden) => "hideMessage",
+        Some(crate::model::Redaction::Recalled) => "deleteMessage",
+        Some(crate::model::Redaction::Flash) => return,
+        None => "revealMessage",
+    };
     {
         let room = &mut chat.rooms[index];
         let local = rollback.message.id;
-        if let Some(target) = room
+        let Some(target) = room
             .messages
             .iter_mut()
             .find(|message| message.id == local && message.remote_id == remote_id)
-        {
-            *target = rollback.message;
-            recalled = target.recalled;
-            hidden = target.hidden;
-            recall_revealed = target.recall_revealed;
-            recall_info = target.recall_info.clone();
+        else {
+            return;
+        };
+        *target = rollback.message;
+        if let Some(bridge) = chat.bridge.as_mut() {
+            bridge.restore_visibility(account, remote_room, target);
         }
         for snapshot in rollback.quotes {
             if let Some(message) = room
@@ -757,28 +759,6 @@ fn restore_rollback(chat: &mut Chat, index: usize, remote_id: &str, rollback: Vi
         room.lookup.invalidate();
         crate::bridge::messages::sync_subtitle(room);
     }
-    if let Some(bridge) = chat.bridge.as_mut() {
-        if recalled && !recall_revealed {
-            bridge.remember_local_redaction(
-                account,
-                remote_room,
-                remote_id,
-                "消息已撤回",
-                recall_info,
-            );
-        } else if hidden {
-            bridge.remember_local_redaction(account, remote_room, remote_id, "消息已隐藏", None);
-        } else {
-            bridge.forget_local_redaction(account, remote_room, remote_id);
-        }
-    }
-    let mark = if recalled && !recall_revealed {
-        "deleteMessage"
-    } else if hidden {
-        "hideMessage"
-    } else {
-        "revealMessage"
-    };
     crate::app::storage::mark_local(chat, account, remote_id, mark);
 }
 
@@ -990,9 +970,19 @@ fn handle_visibility_fetch(chat: &mut Chat, uin: i64, event: &BridgeEvent, data:
             if wire.msg_id != fetch.remote_message {
                 continue;
             }
-            if let Some(room) = chat.rooms.get_mut(index) {
-                restored |=
-                    crate::bridge::messages::restore_from_wire(room, wire, mine, fetch.remote_room);
+            if let Some(room) = chat.rooms.get_mut(index)
+                && let Some(blocked) = chat
+                    .bridge
+                    .as_ref()
+                    .and_then(|bridge| bridge.redactions(account))
+            {
+                restored |= crate::bridge::messages::restore_from_wire(
+                    room,
+                    wire,
+                    mine,
+                    fetch.remote_room,
+                    blocked,
+                );
             }
         }
     }

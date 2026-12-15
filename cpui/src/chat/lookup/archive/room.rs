@@ -124,6 +124,10 @@ impl Archive {
         self.error = Some(reason.into());
     }
 
+    pub fn note_revealed(&mut self, id: &str) {
+        self.redacted.remove(id);
+    }
+
     pub fn note_redacted(&mut self, msg_id: &str) {
         if msg_id.is_empty() {
             return;
@@ -199,7 +203,8 @@ impl Archive {
         let count = page.len();
         let before = self.seen_remote.len();
         for m in &page {
-            if m.deleted || m.flash || (m.hide && !m.reveal) || is_redacted_in_room(room, &m.msg_id)
+            if crate::model::Visibility::from_wire(m).redaction().is_some()
+                || is_redacted_in_room(room, &m.msg_id)
             {
                 self.note_redacted(&m.msg_id);
                 self.seen_remote.insert(m.msg_id.clone());

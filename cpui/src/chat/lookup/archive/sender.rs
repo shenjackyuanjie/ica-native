@@ -97,6 +97,10 @@ impl SenderSearch {
         }
     }
 
+    pub fn note_revealed(&mut self, room: i64, id: &str) {
+        self.redacted.remove(&(room, id.to_owned()));
+    }
+
     pub fn note_redacted(&mut self, remote_room_id: i64, msg_id: &str) {
         if msg_id.is_empty() {
             return;
@@ -433,7 +437,11 @@ pub fn apply_sender_response(s: &mut SenderSearch, data: &Value) -> bool {
     let count = page.len();
     let before = s.seen_remote.len();
     for m in page {
-        if m.deleted || m.flash || (m.hide && !m.reveal) {
+        if s.redacted.contains(&(req.remote_id, m.msg_id.clone()))
+            || crate::model::Visibility::from_wire(&m)
+                .redaction()
+                .is_some()
+        {
             s.note_redacted(req.remote_id, &m.msg_id);
             continue;
         }

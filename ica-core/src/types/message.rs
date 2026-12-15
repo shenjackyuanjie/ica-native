@@ -348,24 +348,10 @@ impl<'de> Deserialize<'de> for Message {
             .to_string();
 
         // 文件列表
-        let value_files = json
-            .get("files")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_else(Vec::new);
-        let mut files = Vec::with_capacity(value_files.len());
-        for file in &value_files {
-            if let Ok(file) = serde_json::from_value::<MessageFile>(file.clone()) {
-                files.push(file);
-            }
-        }
-        if let Some(file_value) = json.get("file")
-            && !file_value.is_null()
-            && let Ok(file) = serde_json::from_value::<MessageFile>(file_value.clone())
-            && !files.iter().any(|existing| existing == &file)
-        {
-            files.push(file);
-        }
+        let files = json
+            .as_object()
+            .map(MessageFile::decode_list)
+            .unwrap_or_default();
         for file in &files {
             let file_type = file.file_type.to_ascii_lowercase();
             if (file_type == "image" || file_type.starts_with("image/"))

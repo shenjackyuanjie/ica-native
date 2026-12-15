@@ -276,10 +276,10 @@ fn continues(previous: &Message, current: &Message) -> bool {
         || previous.author != current.author
         || previous.hidden
         || previous.system
-        || previous.recalled
+        || previous.recalled()
         || current.hidden
         || current.system
-        || current.recalled
+        || current.recalled()
         || current.quote.is_some()
         || current.quote_id.is_some()
         || previous.timestamp_ms <= 0
@@ -464,7 +464,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         && continues(&room.messages[index - 1], message);
                     let avatar = if reading.show_avatar()
                         && !joined
-                        && (!message.system || message.recalled)
+                        && (!message.system || message.recalled())
                         && !message.hidden
                     {
                         crate::media::avatars::for_room(
@@ -610,7 +610,7 @@ fn external_dialog(ui: &mut Ui<'_>, chat: &mut Chat, room_index: usize) {
     let raw = chat.rooms[room_index]
         .messages
         .iter()
-        .find(|message| message.id == confirm.message)
+        .find(|message| message.id == confirm.message && !message.system && !message.hidden)
         .and_then(|message| message.images.get(confirm.slot))
         .filter(|picture| picture.remote.is_none())
         .and_then(|picture| picture.external.clone());

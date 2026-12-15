@@ -39,7 +39,7 @@ pub fn show(
         voice_stage,
     } = opts;
     let msg = actions.message;
-    if msg.hidden || (msg.system && !msg.recalled) {
+    if msg.hidden || (msg.system && !msg.recalled()) {
         ui.row()
             .w_fill()
             .px(20)
@@ -165,7 +165,9 @@ pub fn show(
                             voice_stage,
                             photo,
                         );
-                        reactions_bar(ui, &mut actions, cap);
+                        if !msg.system {
+                            reactions_bar(ui, &mut actions, cap);
+                        }
                     });
                 if joined && !msg.mine {
                     actions.more(ui);
@@ -178,10 +180,58 @@ pub fn show(
     actions.pending
 }
 
+/// 按 UTF-16 偏移稳定排序，返回 UTF-8 字节边界和原图槽位。缺字段、越界、
+/// 拆开代理对或混有普通文件时整条回退到旧布局，不显示半条消息。
+fn image_positions(msg: &Message) -> Option<Vec<(usize, usize)>> {
+    if msg.text.is_empty()
+        || msg.images.is_empty()
+        || msg.file.is_some()
+        || msg.forward.is_some()
+        || msg.images.len() != msg.reply_files.len()
+    {
+        return None;
+    }
+    let mut slots = Vec::with_capacity(msg.images.len());
+    for (slot, file) in msg.reply_files.iter().enumerate() {
+        slots.push((file.order? as usize, slot));
+    }
+    slots.sort_by_key(|&(order, _)| order);
+    let mut chars = msg.text.chars();
+    let (mut units, mut bytes) = (0, 0);
+    for (order, _) in &mut slots {
+        while units < *order {
+            let c = chars.next()?;
+            units += c.len_utf16();
+            bytes += c.len_utf8();
+        }
+        if units != *order {
+            return None;
+        }
+        *order = bytes;
+    }
+    Some(slots)
+}
+
 fn message_text(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading) {
-    if let Some(id) = body::show(ui, actions.message, actions.group, reading, |ui, target| {
-        actions.context(ui, target, None);
-    }) {
+    text_part(ui, actions, reading, 0..actions.message.text.len());
+}
+
+fn text_part(
+    ui: &mut Ui<'_>,
+    actions: &mut Actions<'_>,
+    reading: Reading,
+    range: std::ops::Range<usize>,
+) {
+    if let Some(id) = body::show(
+        ui,
+        actions.message,
+        range,
+        actions.group,
+        reading,
+        |ui, target| {
+            actions.context(ui, target, None);
+        },
+    ) {
         actions.pending = Some(Action::Profile(id));
     }
 }
@@ -332,13 +382,14 @@ fn bubble(
         .px(padding)
         .py(if compact { 6 } else { 10 })
         .gap(7)
-        .bg(if msg.recalled { theme.muted } else { color })
+        .bg(if msg.recalled() { theme.muted } else { color })
         .rounded(14)
         .when(msg.mine, |c| c.rounded_tr(4))
         .when(!msg.mine, |c| c.rounded_tl(4))
         .shadow(3, 1, theme.shadow)
         .children_with_response(|ui| {
-            if !msg.recalled {
+            let mut mixed = false;
+            if !msg.recalled() {
                 if let Some(quote) = &msg.quote {
                     let (author, body) = quote_parts(msg.quote_author.as_deref(), quote);
                     let dark = theme.is_dark();
@@ -397,10 +448,28 @@ fn bubble(
                     ))
                     .muted()
                     .text_sm();
-                } else if let Some(photo) = photo {
-                    photo.show(ui, msg, cap - 2.0 * padding, |ui, target, slot| {
-                        actions.context(ui, target, Some(slot));
-                    });
+                } else if let Some(mut photo) = photo {
+                    let width = cap - 2.0 * padding;
+                    if let Some(slots) = image_positions(msg) {
+                        let mut cursor = 0;
+                        for (offset, slot) in slots {
+                            if cursor < offset {
+                                text_part(ui, actions, reading, cursor..offset);
+                            }
+                            photo.show(ui, msg, width, Some(slot), |ui, target, slot| {
+                                actions.context(ui, target, Some(slot));
+                            });
+                            cursor = offset;
+                        }
+                        if cursor < msg.text.len() {
+                            text_part(ui, actions, reading, cursor..msg.text.len());
+                        }
+                        mixed = true;
+                    } else {
+                        photo.show(ui, msg, width, None, |ui, target, slot| {
+                            actions.context(ui, target, Some(slot));
+                        });
+                    }
                 }
                 if !msg.downloads.is_empty() {
                     attachments_card(ui, actions, voice_stage, reading);
@@ -439,7 +508,10 @@ fn bubble(
                         });
                 }
             }
-            if msg.recalled {
+            if mixed {
+                return;
+            }
+            if msg.recalled() {
                 let (label, _) = ui.row().items_center().gap(6).children_with_response(|ui| {
                     let ink = theme.muted_foreground;
                     ui.icon(IconName::Ban).size(15).text_color(ink);

@@ -115,9 +115,6 @@ pub fn parse(wire: &Wire) -> Option<Card> {
 }
 
 pub fn nested(wire: &Wire, parent: Option<&str>) -> Option<Card> {
-    if wire.deleted || wire.flash || (wire.hide && !wire.reveal) {
-        return None;
-    }
     let (_, value, inner) = marker(&wire.content)?;
     let mut data = Resource::metadata(&wire.code);
     if inner {

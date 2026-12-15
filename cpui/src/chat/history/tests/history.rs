@@ -158,19 +158,52 @@ fn group_message_menu_triggers_set_essence_only_for_remote_group_messages() {
 }
 
 #[test]
+fn media_follows_utf16_offsets_without_splitting_emoji_or_renumbering_slots() {
+    let mut chat = Chat::connecting();
+    let mut msg = message(1);
+    msg.text = "前😀后".into();
+    msg.images = vec![
+        Picture {
+            error: Some("尾图"),
+            ..Default::default()
+        },
+        Picture {
+            sticker: true,
+            error: Some("表情"),
+            ..Default::default()
+        },
+    ];
+    msg.reply_files = [4, 3]
+        .map(|order| MessageFile {
+            order: Some(order),
+            ..Default::default()
+        })
+        .into();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![msg],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(520, 800), Timeline(chat));
+    let y = |label: &str| h.get(Role::Label, label).rect().y;
+    assert!(y("前😀") < y("表情") && y("表情") < y("后") && y("后") < y("尾图"));
+    // 指向代理对中间必须整条回退，不能吞字或截断。
+    h.app.0.room_mut().messages[0].reply_files[1].order = Some(2);
+    h.frame();
+    assert!(h.get(Role::Label, "尾图").rect().y < h.get(Role::Label, "前😀后").rect().y);
+}
+
+#[test]
 fn recalled_message_keeps_sender_and_shows_recall_details() {
     let mut chat = Chat::connecting();
     let mut recalled = message(1);
     recalled.remote_id = "recalled-1".into();
     recalled.author = "吃♡".into();
     recalled.avatar = "吃".into();
-    recalled.text = "消息已撤回".into();
-    recalled.system = true;
-    recalled.recalled = true;
-    recalled.recall_info = Some(crate::ica::types::message::RecallInfo {
+    recalled.mark_recalled(Some(crate::ica::types::message::RecallInfo {
         time: Some(1_797_315_276_660),
         operator: "吃♡(1366348913)".into(),
-    });
+    }));
     chat.rooms.push(Room {
         id: 1,
         remote_id: -7,
@@ -405,6 +438,7 @@ fn an_undownloaded_file_message_leaves_the_editor_alone() {
         size: Some(1024),
         name: Some("报告.pdf".into()),
         fid: None,
+        ..Default::default()
     }];
     chat.rooms.push(Room {
         id: 1,
@@ -444,6 +478,7 @@ fn video_message(id: u64, url: &str) -> Message {
         size: Some(2048),
         name: Some("clip.mp4".into()),
         fid: Some("fid-1".into()),
+        ..Default::default()
     }];
     video
 }

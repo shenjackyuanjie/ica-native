@@ -28,17 +28,23 @@ pub struct Photo<'a> {
 
 impl Photo<'_> {
     pub fn show(
-        self,
+        &mut self,
         ui: &mut Ui<'_>,
         message: &Message,
         width: f32,
+        single: Option<usize>,
         mut menu: impl FnMut(&mut Ui<'_>, &Response, usize),
     ) {
         let count = message.images.len();
         if count == 0 {
             return;
         }
-        let cols = match count {
+        // 混排只绘制本段的单张，查看器、右键和请求仍使用原始槽位。
+        let images = match single {
+            Some(slot) => &message.images[slot..=slot],
+            None => &message.images,
+        };
+        let cols = match images.len() {
             1 => 1,
             2 | 4 => 2,
             _ if width < 290.0 => 2,
@@ -47,10 +53,10 @@ impl Photo<'_> {
         let gap = 5.0;
         let cell = ((width.min(420.0) + gap) / cols as f32 - gap).min(320.0);
         ui.column().gap(gap).children(|ui| {
-            for (row, pics) in message.images.chunks(cols).enumerate() {
+            for (row, pics) in images.chunks(cols).enumerate() {
                 ui.row().gap(gap).children(|ui| {
                     for (col, pic) in pics.iter().enumerate() {
-                        let slot = row * cols + col;
+                        let slot = single.unwrap_or(row * cols + col);
                         ui.key(slot, |ui| {
                             let image = pic.display_bytes().and_then(|b| {
                                 self.viewer.frame(ui, b).or_else(|| self.images.get(b))
@@ -58,7 +64,7 @@ impl Photo<'_> {
                             let has_image = image.is_some();
                             // 占位阶段保持固定槽位，避免加载抖动；单图一旦有可显示的 bitmap，
                             // 无论本地、远程预览还是原图，都按真实宽高比收进宽度与 240 高上限。
-                            let (w, h) = if count == 1
+                            let (w, h) = if images.len() == 1
                                 && let Some(img) = &image
                             {
                                 fitted(img, cell, 240.0)

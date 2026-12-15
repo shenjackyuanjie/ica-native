@@ -272,6 +272,7 @@ fn enqueue_flash(ui: &mut Ui<'_>, chat: &mut Chat) {
             size: download.bytes(),
             name: Some(download.file_name()),
             fid: None,
+            ..Default::default()
         };
         crate::media::transfers::start_download(
             ui,

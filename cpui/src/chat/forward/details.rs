@@ -32,16 +32,9 @@ pub fn populate(room: &mut Room, rows: &[Value], parent: &str) -> State {
             time: format!("{} {}", wire.date_text, wire.time_text),
             ..Default::default()
         };
-        if wire.deleted || wire.flash || (wire.hide && !wire.reveal) {
+        if let Some(reason) = crate::model::Visibility::from_wire(&wire).redaction() {
             msg.system = true;
-            msg.text = if wire.deleted {
-                "消息已撤回"
-            } else if wire.flash {
-                "闪照不支持查看"
-            } else {
-                "消息已隐藏"
-            }
-            .into();
+            msg.text = reason.label().into();
         } else {
             msg.forward = card::nested(&wire, Some(parent));
             msg.author = wire.sender_name;
@@ -52,7 +45,8 @@ pub fn populate(room: &mut Room, rows: &[Value], parent: &str) -> State {
                 let kind = file.file_type.to_ascii_lowercase();
                 if kind == "image" || kind.starts_with("image/") {
                     if msg.images.len() < MAX_IMAGES {
-                        msg.images.push(bridge::picture(&file.url, &mut remaining));
+                        msg.images
+                            .push(bridge::messages::file_picture(&file, &mut remaining));
                     }
                 } else {
                     files.push(file.name.unwrap_or_else(|| {

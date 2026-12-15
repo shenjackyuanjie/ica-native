@@ -1,6 +1,7 @@
 //! 对齐 Icalingua++ imageVisualKind：优先使用协议标记，尺寸只用于 GIF/WebP 兜底。
 //! 只读取已有元数据和本地文件头，分类不触发网络请求。
 
+use crate::ica::types::files::MessageFile;
 use serde_json::Value;
 use std::io::Cursor;
 
@@ -25,26 +26,12 @@ fn small_animation(gif: bool, webp: bool, side: Option<u32>) -> bool {
     (gif && side.is_none_or(|n| n <= 640)) || (webp && side.is_some_and(|n| n <= 512))
 }
 
-fn marked(value: &Value, flag: &str) -> bool {
-    value.as_u64() == Some(1)
-        || value.as_str().is_some_and(|s| {
-            let s = s.trim();
-            s == "1" || s.eq_ignore_ascii_case(flag)
-        })
-}
-
-fn sticker(file: &Value) -> bool {
-    let url = file["url"].as_str().unwrap_or_default().trim();
+pub fn sticker(file: &MessageFile) -> bool {
+    let url = file.url.trim();
     if url.is_empty() {
         return false;
     }
-    if ["isFace", "asface"]
-        .iter()
-        .any(|&key| file[key] == true || marked(&file[key], "true"))
-        || ["sub_type", "subType"]
-            .iter()
-            .any(|&key| marked(&file[key], "sticker"))
-    {
+    if file.is_face == Some(true) || file.asface == Some(true) || file.sub_type {
         return true;
     }
     if !url.starts_with("data:") {
@@ -61,19 +48,16 @@ fn sticker(file: &Value) -> bool {
             return true;
         }
     }
-    let dimension = |key: &str| {
-        file[key]
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .filter(|&n| n > 0)
-    };
-    let side = dimension("width")
-        .zip(dimension("height"))
+    let side = file
+        .width
+        .zip(file.height)
+        .filter(|&(w, h)| w > 0 && h > 0)
         .map(|(w, h)| w.max(h));
-    let mime = file["type"].as_str().unwrap_or_default();
+    let mime = &file.file_type;
     let gif = mime.eq_ignore_ascii_case("image/gif")
-        || file["name"]
-            .as_str()
+        || file
+            .name
+            .as_deref()
             .is_some_and(|name| name.to_ascii_lowercase().ends_with(".gif"));
     small_animation(gif, mime.eq_ignore_ascii_case("image/webp"), side)
 }
@@ -91,5 +75,6 @@ pub fn stickers(raw: &Value) -> impl Iterator<Item = bool> + '_ {
                 kind == "image" || kind.starts_with("image/")
             })
         })
-        .map(sticker)
+        .filter_map(|file| <MessageFile as serde::Deserialize>::deserialize(file).ok())
+        .map(|file| sticker(&file))
 }

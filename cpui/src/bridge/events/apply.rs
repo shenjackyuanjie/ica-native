@@ -308,24 +308,6 @@ impl Bridge {
         let Some((state, room)) = session.find(data, rooms) else {
             return EventEffect::Ignore;
         };
-        // 先摘出入站旁路需要的字段；回复原文只随消息进入内存旁路，不写日志。
-        let inbound = InboundMessage {
-            account,
-            generation: gateway.generation(account),
-            msg_id: new.msg.msg_id.clone(),
-            room_id: new.room_id,
-            sender_id: new.msg.sender_id,
-            sender_name: new.msg.sender_name.clone(),
-            content: new.msg.content.clone(),
-            reply: new.msg.reply.as_ref().map(|reply| InboundReply {
-                msg_id: reply.msg_id.clone(),
-                content: reply.content.clone(),
-                sender_name: reply.sender_name.clone(),
-            }),
-            recalled: new.msg.deleted,
-            hidden: new.msg.hide,
-            system: new.msg.system,
-        };
         let own_media = mine == Some(new.msg.sender_id) && !new.msg.files.is_empty();
         if mine == Some(new.msg.sender_id) {
             state.pending.echo(room, &new.msg);
@@ -334,6 +316,35 @@ impl Bridge {
         if session.redactions.record(remote, &new.msg) {
             self.media_changed |= session.redactions.apply(remote, room);
         }
+        let reason = session.redactions.reason(remote, &new.msg.msg_id);
+        // 先摘出入站旁路需要的字段；回复原文只随消息进入内存旁路，不写日志。
+        let inbound = InboundMessage {
+            account,
+            generation: gateway.generation(account),
+            msg_id: new.msg.msg_id.clone(),
+            room_id: new.room_id,
+            sender_id: new.msg.sender_id,
+            sender_name: new.msg.sender_name.clone(),
+            content: reason.map_or_else(|| new.msg.content.clone(), |r| r.label().to_owned()),
+            reply: new
+                .msg
+                .reply
+                .as_ref()
+                .filter(|reply| {
+                    reason.is_none() && session.redactions.reason(remote, &reply.msg_id).is_none()
+                })
+                .map(|reply| InboundReply {
+                    msg_id: reply.msg_id.clone(),
+                    content: reply.content.clone(),
+                    sender_name: reply.sender_name.clone(),
+                }),
+            recalled: reason == Some(crate::model::Redaction::Recalled),
+            hidden: matches!(
+                reason,
+                Some(crate::model::Redaction::Hidden | crate::model::Redaction::Flash)
+            ),
+            system: new.msg.system,
+        };
         let before = room.messages.len();
         self.media_changed |= messages::push(
             room,
@@ -345,9 +356,6 @@ impl Bridge {
         );
         if own_media && let Some(state) = session.rooms.get_mut(&remote) {
             state.pending.verify(room);
-        }
-        if let Some(raw_msg) = data.get("message") {
-            messages::apply_extras(room, std::slice::from_ref(raw_msg));
         }
         if room.messages.len() > before
             && room.messages.last().is_some_and(|m| !m.mine && !m.system)
