@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use cpui::Key;
 use cpui::accesskit::Toggled;
+use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
 
 use crate::App;
@@ -22,6 +22,11 @@ fn isolated_dir(case: &str) -> std::path::PathBuf {
 
 fn cleanup(dir: &std::path::Path) {
     let _ = std::fs::remove_dir_all(dir);
+}
+
+fn saved(dir: &std::path::Path) -> ica_config::IcaCfg {
+    let text = std::fs::read_to_string(dir.join("ica_native.toml")).unwrap();
+    toml::from_str(&text).unwrap()
 }
 
 fn demo_app(dir: &std::path::Path) -> App {
@@ -170,16 +175,20 @@ fn notification_sync_is_disabled_offline_and_guards_busy_online_sync() {
     h.click(Role::Button, "通知设置");
     h.click(Role::MenuItem, "同步 QQ 通知设置");
     h.advance(Duration::from_millis(300));
-    let mut request = None;
-    while let Ok(command) = commands[0].try_recv() {
-        request = Some(command);
-    }
-    assert!(
-        matches!(
-            request,
-            Some(IcaCommand::SocketApiCall { event, expect_ack: true, .. }) if event == "syncNotificationSettings"
-        ),
-        "通知设置菜单复用 syncNotificationSettings 请求"
+    let sent: Vec<_> = std::iter::from_fn(|| commands[0].try_recv().ok()).collect();
+    let sync_requests = sent
+        .iter()
+        .filter(|command| {
+            matches!(
+                command,
+                IcaCommand::SocketApiCall { event, expect_ack: true, .. }
+                    if event == "syncNotificationSettings"
+            )
+        })
+        .count();
+    assert_eq!(
+        sync_requests, 1,
+        "通知设置菜单只发送一次 syncNotificationSettings 请求"
     );
     assert!(h.app.chat.shell.navigation.is_syncing(1));
     assert!(h.app.chat.status.contains("正在同步"));
@@ -278,9 +287,201 @@ fn topbar_drag_double_click_and_window_menu_leave_button_clicks_to_buttons() {
         "双击顶栏空白处交给系统最大化或还原"
     );
     let menu = h.secondary_click(Role::Label, "Icalingua");
-    assert!(menu.window_menu.is_some(), "右键顶栏空白处弹出系统窗口菜单");
+    if cfg!(windows) {
+        assert!(
+            menu.window_menu.is_some(),
+            "Windows 右键顶栏空白处弹出系统窗口菜单"
+        );
+    }
     let opened = h.click(Role::Button, "通知设置");
     assert!(!opened.drag_window, "通知设置按钮优先接收点击，不触发拖动");
     assert!(h.find(Role::MenuItem, "同步 QQ 通知设置").is_some());
+    cleanup(&dir);
+}
+
+#[test]
+fn topbar_notifications_survive_finishing_an_open_preferences_draft() {
+    let dir = isolated_dir("notify-popped");
+    let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
+    let both = [Window::MAIN, pop];
+    h.ctx.set_windows(Window::MAIN, &both);
+    h.settle();
+    h.ctx.set_windows(pop, &both);
+    h.settle();
+
+    // 独立偏好窗口里先改一项无关偏好，不保存。
+    h.click(Role::Switch, "隐藏聊天图片");
+    assert!(!h.app.chat.preferences.hide_images);
+
+    // 回到主窗用顶栏改通知设置，快捷修改立即落盘。
+    h.ctx.set_windows(Window::MAIN, &both);
+    h.settle();
+    h.click(Role::Button, "通知设置");
+    h.click(Role::MenuItem, "新消息提醒");
+    h.click(Role::MenuItem, "仅私聊");
+    h.click(Role::Button, "通知设置");
+    h.click(Role::MenuItem, "提醒最低优先级");
+    h.click(Role::MenuItem, "5 级");
+    h.settle();
+    let demo = saved(&dir).cpui.demo.expect("快捷设置立即写回配置");
+    assert_eq!(demo.alerts, Alerts::Direct);
+    assert_eq!(demo.reading.notify_level, 5);
+
+    // 返回独立偏好窗口点完成：保留快捷通知修改，同时保存无关偏好编辑。
+    h.ctx.set_windows(pop, &both);
+    h.settle();
+    assert!(h.click(Role::Button, "完成").close_window);
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+    h.settle();
+    let demo = saved(&dir).cpui.demo.expect("完成保存整份草稿");
+    assert!(demo.hide_images, "无关的未保存编辑仍然生效");
+    assert_eq!(demo.alerts, Alerts::Direct, "顶栏通知范围不被旧草稿覆盖");
+    assert_eq!(demo.reading.notify_level, 5, "提醒优先级不被旧草稿覆盖");
+
+    let restarted = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
+    let loaded = Settings::current(&restarted.app.chat);
+    assert_eq!(loaded.alerts, Alerts::Direct);
+    assert_eq!(loaded.reading.notify_level, 5);
+    assert!(restarted.app.chat.preferences.hide_images);
+    cleanup(&dir);
+}
+
+#[test]
+fn disconnected_account_disables_sync_and_does_not_mark_ignored_list_synced() {
+    let dir = isolated_dir("disconnected");
+    let now = chrono::Utc::now().timestamp_millis();
+    let (bridge, mut commands) = crate::bridge::Bridge::simulated(1);
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        serde_json::json!([{"uin": 1001, "online": true}]),
+    ));
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "setAllRooms",
+        serde_json::json!([[{
+            "roomId": -7,
+            "roomName": "示例群",
+            "index": 0,
+            "unreadCount": 0,
+            "priority": 3,
+            "utime": now,
+            "lastMessage": {},
+            "notifyMode": 1
+        }]]),
+    ));
+    let mut chat = Chat::new(Some(bridge));
+    for _ in 0..200 {
+        pump(&mut chat);
+        if chat.rooms.iter().any(|room| room.account == 1) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    chat.route_updates();
+    chat.bridge
+        .as_ref()
+        .unwrap()
+        .inject(BridgeEvent::from_protocol(
+            "1",
+            "setOffline",
+            serde_json::json!([]),
+        ));
+    pump(&mut chat);
+    chat.route_updates();
+    assert!(chat.rooms.iter().any(|room| room.account == 1));
+    assert!(chat.account_uid(1).is_none(), "断线后账号身份不再就绪");
+    while commands[0].try_recv().is_ok() {}
+    let status = chat.status.clone();
+    let mut h = Harness::with(
+        Setup::new().size(1000, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+
+    h.click(Role::Button, "通知设置");
+    assert!(
+        h.get(Role::MenuItem, "同步 QQ 通知设置").node.is_disabled(),
+        "Bridge 对象仍在但当前账号断线时不能同步"
+    );
+    h.click(Role::MenuItem, "同步 QQ 通知设置");
+    h.settle();
+    assert!(commands[0].try_recv().is_err());
+    assert!(h.app.chat.shell.navigation.syncing.is_empty());
+    assert_eq!(h.app.chat.status, status);
+    h.key(Key::Escape);
+    h.settle();
+
+    h.click(Role::Button, "选项");
+    h.settle();
+    assert!(
+        h.get(Role::MenuItem, "同步 QQ 通知设置").node.is_disabled(),
+        "选项菜单复用同一账号就绪判断"
+    );
+    assert!(h.app.chat.shell.navigation.ignored_pending.is_empty());
+    assert!(
+        h.app.chat.shell.navigation.ignored_synced.is_empty(),
+        "断线时请求失败不能把账号标记为已同步忽略名单"
+    );
+    assert!(
+        commands[0].try_recv().is_err(),
+        "断线账号打开选项不应派发忽略名单请求"
+    );
+    cleanup(&dir);
+}
+
+#[test]
+fn minimum_window_at_double_zoom_keeps_topbar_menus_and_window_controls_reachable() {
+    let dir = isolated_dir("zoom");
+    let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
+    h.click(Role::Button, "偏好设置");
+    h.settle();
+    h.click(Role::RadioButton, "200%");
+    h.settle();
+    h.click(Role::Button, "完成");
+    h.settle();
+    assert_eq!(h.ctx.zoom(), 2.0);
+    h.resize(380, 480);
+    h.settle();
+    let view_width = 380.0 / h.ctx.zoom();
+
+    let mut names = vec!["更多"];
+    if !cfg!(target_os = "macos") {
+        names.extend(["最小化", "最大化", "关闭窗口"]);
+    }
+    for name in names {
+        let rect = h.get(Role::Button, name).rect();
+        assert!(
+            rect.x >= 0.0
+                && rect.right() <= view_width + 0.5
+                && rect.y >= 0.0
+                && rect.bottom() <= topbar::HEIGHT,
+            "{name} 在 200% 缩放的最小窗口内仍可点：{rect:?}，有效宽度 {view_width}"
+        );
+    }
+
+    h.click(Role::Button, "更多");
+    h.settle();
+    h.click(Role::MenuItem, "通知设置");
+    h.settle();
+    assert!(h.get(Role::MenuItem, "同步 QQ 通知设置").node.is_disabled());
+    drop(h);
+
+    // 另起一份加载已保存 200% 缩放的应用，验证同一紧凑入口里的选项子菜单。
+    let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
+    h.settle();
+    assert_eq!(h.ctx.zoom(), 2.0);
+    h.resize(380, 480);
+    h.settle();
+    h.click(Role::Button, "更多");
+    h.settle();
+    h.click(Role::MenuItem, "选项");
+    h.settle();
+    assert!(h.find(Role::MenuItem, "偏好设置").is_some());
     cleanup(&dir);
 }

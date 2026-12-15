@@ -336,13 +336,16 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
     let payload = event.payload();
     let data = payload.get(0).unwrap_or(payload);
     if matches!(name, "contactsPartResponse" | "contactsPartFailed") {
+        let request_id = data["requestId"].as_u64();
         let groups = chat
             .directory
             .contacts
             .get_mut(&account)
             .and_then(|book| book.receive(data, name == "contactsPartFailed"));
-        if let Some(rows) = groups {
-            chat.directory.group_info.apply(account, rows);
+        if let (Some(rows), Some(request_id)) = (groups, request_id) {
+            chat.directory
+                .group_info
+                .apply_at(account, request_id, rows);
         }
         return;
     }

@@ -172,10 +172,11 @@ impl cpui::App for App {
             return;
         }
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
-        // 提示条避开主窗应用内顶栏，不盖住通知/选项与窗口按钮。
-        if !preferences::dialog_open(ui) {
+        let main_window = ui.window() == Window::MAIN;
+        // 只有主窗有应用内顶栏；独立窗继续使用系统标题栏，不额外下移提示条。
+        if main_window && !preferences::dialog_open(ui) {
             ui.set_toast_insets(cpui::Edges {
-                top: chat::shell::topbar::CHROME_HEIGHT,
+                top: chat::shell::topbar::height(ui),
                 ..cpui::Edges::default()
             });
         } else {
@@ -185,7 +186,9 @@ impl cpui::App for App {
         self.chat.desktop.set_locked(self.lock.is_locked());
         // 锁定页先于一切业务绘制：启动、主窗、独立聊天窗与查看器都只显示解锁界面。
         if self.lock.is_locked() {
-            chat::shell::topbar::chrome(ui);
+            if main_window {
+                chat::shell::topbar::chrome(ui);
+            }
             app::lock::screen(ui, &mut self.lock);
             return;
         }
@@ -193,7 +196,9 @@ impl cpui::App for App {
         app::lock::settings(ui, &mut self.lock);
         if self.connect.is_some() {
             // 启动页不驻留托盘，关闭主窗口直接退出。
-            chat::shell::topbar::chrome(ui);
+            if main_window {
+                chat::shell::topbar::chrome(ui);
+            }
             app::desktop::show(ui, &mut self.chat);
             app::startup::show(ui, self);
             return;

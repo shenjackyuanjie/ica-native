@@ -198,7 +198,6 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     messages: ["消息", "訊息", "Messages", "メッセージ", "메시지"],
     room_group: ["群聊", "群聊", "Group", "グループ", "그룹"],
     room_private: ["私聊", "私聊", "Direct", "個人チャット", "개인 채팅"],
-    room_friend: ["好友", "好友", "Friend", "友だち", "친구"],
     room_members: ["名成员", "名成員", "members", "人", "명"],
     shell_contacts: ["通讯录", "通訊錄", "Contacts", "連絡先", "연락처"],
     shell_contacts_tooltip: ["通讯录 · Ctrl+Shift+C", "通訊錄 · Ctrl+Shift+C", "Contacts · Ctrl+Shift+C", "連絡先 · Ctrl+Shift+C", "연락처 · Ctrl+Shift+C"],
@@ -234,6 +233,8 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     topbar_restore: ["还原", "還原", "Restore", "元に戻す", "이전 크기로"],
     topbar_close: ["关闭窗口", "關閉視窗", "Close window", "ウィンドウを閉じる", "창 닫기"],
     topbar_no_room: ["尚未打开会话", "尚未開啟聊天", "No chat open", "チャットが開かれていません", "열린 채팅 없음"],
+    topbar_more: ["更多", "更多", "More", "その他", "더보기"],
+    topbar_more_tooltip: ["通知设置与选项", "通知設定與選項", "Notifications and options", "通知設定とオプション", "알림 설정 및 옵션"],
 
     account: ["账号", "帳號", "Account", "アカウント", "계정"],
     unread_suffix: ["条未读", "則未讀", "unread", "件の未読", "개 읽지 않음"],

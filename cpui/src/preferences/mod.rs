@@ -301,20 +301,31 @@ pub fn toggle_theme(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 /// 顶栏等快捷入口修改已保存偏好：立即应用、写回当前模式配置并刷新界面。
-/// 返回设置是否真的发生了变化；偏好缺省不可写时由 Store 给出一次提示，运行态仍生效。
-pub fn update(ui: &mut Ui<'_>, chat: &mut Chat, change: impl FnOnce(&mut Settings)) -> bool {
+/// 若独立偏好窗口正开着草稿，同一字段也同步写入草稿，避免之后「完成」用旧值盖回；
+/// 草稿里其他未保存的编辑保持不变。返回是否实际改动了已保存值或草稿。
+pub fn update(ui: &mut Ui<'_>, chat: &mut Chat, mut change: impl FnMut(&mut Settings)) -> bool {
     let before = Settings::current(chat);
     let mut settings = before.clone();
     change(&mut settings);
     settings.normalize();
-    if settings == before {
+    let committed_changed = settings != before;
+    let mut draft_changed = false;
+    if let Some(editor) = chat.preferences.editor.as_mut() {
+        let draft_before = editor.draft.clone();
+        change(&mut editor.draft);
+        editor.draft.normalize();
+        draft_changed = editor.draft != draft_before;
+    }
+    if !committed_changed && !draft_changed {
         return false;
     }
-    settings.apply(chat);
-    if settings.display != before.display {
-        settings.display.apply(ui);
+    if committed_changed {
+        settings.apply(chat);
+        if settings.display != before.display {
+            settings.display.apply(ui);
+        }
+        chat.preferences.store.save(ui, settings);
     }
-    chat.preferences.store.save(ui, settings);
     ui.request_repaint();
     true
 }

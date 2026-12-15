@@ -274,6 +274,11 @@ impl Navigation {
         }
     }
 
+    /// 本地派发失败：只撤销等待标记，不把账号记为已同步，恢复连接后仍可重试。
+    pub fn cancel_ignored(&mut self, account: usize) {
+        self.ignored_pending.retain(|owner| *owner != account);
+    }
+
     pub fn ignore(&mut self, account: usize, remote: i64, name: String) {
         if self
             .ignored
@@ -576,7 +581,7 @@ fn eligible(room: &Room, operation: Operation, age: Age, now: i64) -> bool {
 }
 
 #[derive(Default)]
-struct MenuOutcome {
+pub struct MenuOutcome {
     batch: Option<Batch>,
     target: Option<usize>,
     restore: Option<(usize, i64)>,
@@ -592,12 +597,22 @@ pub fn dropdown(
     socket: &mut crate::app::socket::SocketUi,
     include_preferences: bool,
 ) {
-    chat.shell.navigation.ensure_loaded(&chat.groups);
     let outcome = ui
         .dropdown_menu(trigger)
-        .children(|ui| menu_content(ui, chat, socket, include_preferences))
+        .children(|ui| section(ui, chat, socket, include_preferences))
         .unwrap_or_default();
     apply_outcome(ui, chat, outcome);
+}
+
+/// 只绘制管理菜单内容并返回待结算动作，供顶栏的紧凑合并菜单复用。
+pub fn section(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    socket: &mut crate::app::socket::SocketUi,
+    include_preferences: bool,
+) -> MenuOutcome {
+    chat.shell.navigation.ensure_loaded(&chat.groups);
+    menu_content(ui, chat, socket, include_preferences)
 }
 
 fn menu_content(
@@ -621,7 +636,8 @@ fn menu_content(
     }
     // 打开会话管理时按需向 Bridge 要一次权威忽略名单：被忽略的会话本来就不在 setAllRooms
     // 里，只有这样才能在重启后把名单列出来恢复。回包前不重复发送。
-    let ask = chat.bridge.is_some()
+    let connected = chat.bridge.is_some() && chat.account_uid(account).is_some();
+    let ask = connected
         && !chat.shell.navigation.ignored_synced.contains(&account)
         && !chat.shell.navigation.ignored_pending.contains(&account);
     if ask {
@@ -635,7 +651,7 @@ fn menu_content(
             },
         );
         if let Err(error) = request {
-            chat.shell.navigation.finish_ignored(account);
+            chat.shell.navigation.cancel_ignored(account);
             ui.toast(error).warning();
         }
     }
@@ -662,7 +678,7 @@ fn menu_content(
             "同步 QQ 通知设置"
         })
         .icon(IconName::Sync)
-        .disabled(chat.bridge.is_none() || busy)
+        .disabled(!connected || busy)
         .clicked()
     {
         outcome.sync = true;
@@ -797,7 +813,7 @@ fn menu_content(
     outcome
 }
 
-fn apply_outcome(ui: &mut Ui<'_>, chat: &mut Chat, outcome: MenuOutcome) {
+pub fn apply_outcome(ui: &mut Ui<'_>, chat: &mut Chat, outcome: MenuOutcome) {
     let account = chat.rooms.get(chat.selected).map_or(0, |room| room.account);
     if outcome.preferences {
         crate::preferences::open(ui);

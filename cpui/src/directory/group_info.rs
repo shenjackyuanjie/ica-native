@@ -16,6 +16,9 @@ use crate::model::{Chat, Room};
 pub struct GroupInfo {
     counts: HashMap<(usize, i64), usize>,
     loads: HashMap<usize, Load>,
+    /// 每个账号最近一次应用到缓存的请求号；联系人群列表与群资料共用同一递增序号，
+    /// 两路并发逆序返回时忽略较旧结果。
+    latest: HashMap<usize, u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -29,6 +32,7 @@ impl GroupInfo {
     pub fn reset(&mut self, account: usize) {
         self.counts.retain(|(owner, _), _| *owner != account);
         self.loads.remove(&account);
+        self.latest.remove(&account);
     }
 
     pub fn count(&self, account: usize, remote: i64) -> Option<usize> {
@@ -49,6 +53,21 @@ impl GroupInfo {
         }
     }
 
+    /// 按请求序号应用群列表结果；较旧来源的迟到回包不能覆盖较新的成员数。
+    pub fn apply_at(
+        &mut self,
+        account: usize,
+        request_id: u64,
+        rows: impl IntoIterator<Item = (i64, Option<usize>)>,
+    ) {
+        let latest = self.latest.entry(account).or_default();
+        if request_id < *latest {
+            return;
+        }
+        *latest = request_id;
+        self.apply(account, rows);
+    }
+
     /// 收到带请求号的群资料回执；晚到的旧回执或非在途请求一律忽略。
     pub fn receive(&mut self, account: usize, name: &str, data: &Value) {
         let Some(Load::Pending(expected)) = self.loads.get(&account).copied() else {
@@ -60,7 +79,7 @@ impl GroupInfo {
         let next = if name == "groupInfoResponse" {
             match parse_counts(data["items"].as_array()) {
                 Some(rows) => {
-                    self.apply(account, rows);
+                    self.apply_at(account, expected, rows);
                     Load::Done
                 }
                 None => Load::Failed,
@@ -110,6 +129,11 @@ pub fn ensure(chat: &mut Chat, index: usize) {
     let (account, remote) = (room.account, room.remote_id);
     if chat.directory.group_info.count(account, remote).is_some()
         || chat.directory.group_info.loads.contains_key(&account)
+        || chat
+            .directory
+            .contacts
+            .get(&account)
+            .is_some_and(|book| book.groups.waiting)
     {
         return;
     }
@@ -120,21 +144,22 @@ pub fn ensure(chat: &mut Chat, index: usize) {
         return;
     }
     let request_id = chat.directory.request();
-    if chat
-        .dispatch_account(account, IcaCommand::FetchGroupInfo { request_id })
-        .is_ok()
-    {
-        chat.directory
-            .group_info
-            .loads
-            .insert(account, Load::Pending(request_id));
-    }
+    // 本地派发失败也结算为已尝试，避免下一帧反复撞已关闭的连接。
+    let next = match chat.dispatch_account(account, IcaCommand::FetchGroupInfo { request_id }) {
+        Ok(()) => Load::Pending(request_id),
+        Err(_) => Load::Failed,
+    };
+    chat.directory.group_info.loads.insert(account, next);
 }
 
-/// 头部副标题：群聊优先显示真实成员数，未知回退通用群聊；好友固定显示好友。
+/// 头部副标题：实时群聊优先显示真实成员数，未知回退通用群聊；其余沿用原有语义。
 pub fn subtitle(chat: &Chat, room: &Room, tr: &Text) -> String {
+    if chat.bridge.is_none() && !room.subtitle.is_empty() {
+        // 离线演示与只读历史保留各自已有的房间描述（示例群副标题、只读库的会话类型）。
+        return room.subtitle.clone();
+    }
     if !room.group {
-        return tr.room_friend.to_owned();
+        return tr.room_private.to_owned();
     }
     match chat
         .directory

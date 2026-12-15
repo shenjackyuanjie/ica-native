@@ -167,7 +167,7 @@ fn main_and_detached_group_headers_show_loaded_members_without_repeating_request
     h.click(Role::Button, "好友甲");
     h.frame();
     assert!(group_info_request(&take_commands(&mut rx[0])).is_none());
-    assert!(h.find(Role::Label, "好友").is_some());
+    assert_eq!(labels_named(&h, "私聊"), 2);
     h.click(Role::Button, "示例群");
     h.frame();
     assert!(group_info_request(&take_commands(&mut rx[0])).is_none());
@@ -294,5 +294,45 @@ fn reset_discards_counts_and_rejects_late_responses_from_the_old_request() {
     );
     h.frame();
     assert_eq!(count(&h.app, 1, -7), Some(200));
+    assert!(h.find(Role::Label, "200 名成员").is_some());
+}
+
+#[test]
+fn older_group_info_response_does_not_overwrite_newer_contacts_counts() {
+    let (app, mut rx) = fixture();
+    let mut h = Harness::with(Setup::new().size(960, 660), app);
+    let stale = group_info_request(&take_commands(&mut rx[0])).expect("首帧应请求群资料");
+
+    contacts::fetch(&mut h.app.chat, 1, true).unwrap();
+    let IcaCommand::FetchContacts { request_id: fresh } = rx[0].try_recv().unwrap() else {
+        panic!("expected FetchContacts");
+    };
+    inject(
+        &mut h.app,
+        1,
+        "contactsPartResponse",
+        json!({
+            "requestId": fresh,
+            "part": "groups",
+            "items": [{"group_id": 7, "group_name": "示例群", "member_count": 200}]
+        }),
+    );
+    assert_eq!(count(&h.app, 1, -7), Some(200));
+
+    inject(
+        &mut h.app,
+        1,
+        "groupInfoResponse",
+        json!({
+            "requestId": stale,
+            "items": [{"group_id": 7, "group_name": "示例群", "member_count": 150}]
+        }),
+    );
+    h.frame();
+    assert_eq!(
+        count(&h.app, 1, -7),
+        Some(200),
+        "较早发出的群资料回包不能覆盖较新联系人回包写入的成员数"
+    );
     assert!(h.find(Role::Label, "200 名成员").is_some());
 }
