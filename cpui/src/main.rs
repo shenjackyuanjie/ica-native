@@ -191,6 +191,9 @@ impl cpui::App for App {
         self.chat.desktop.set_locked(self.lock.is_locked());
         // 锁定页先于一切业务绘制：启动、主窗、独立聊天窗与查看器都只显示解锁界面。
         if self.lock.is_locked() {
+            if main_window {
+                ui.set_title("Icalingua++");
+            }
             app::lock::screen(ui, &mut self.lock);
             return;
         }
@@ -198,6 +201,9 @@ impl cpui::App for App {
         app::lock::settings(ui, &mut self.lock);
         if self.connect.is_some() {
             // 启动页不驻留托盘，关闭主窗口直接退出。
+            if main_window {
+                ui.set_title("Icalingua++");
+            }
             app::desktop::show(ui, &mut self.chat);
             app::startup::show(ui, self);
             return;
@@ -234,6 +240,9 @@ impl cpui::App for App {
             return;
         }
         if app::startup::waiting(ui, self) {
+            if main_window {
+                ui.set_title("Icalingua++");
+            }
             return;
         }
         // 只读历史库沿用无桥接的界面，但不能被离线演示的定时来信写入。
@@ -257,6 +266,9 @@ impl cpui::App for App {
                 app::account::Restart::Reconnect(path) => Startup::Pending(path),
                 app::account::Restart::Welcome => Startup::Welcome,
             });
+            if main_window {
+                ui.set_title("Icalingua++");
+            }
             // 旧 Bridge 已随 Chat 丢弃：必须唤醒宿主 update，否则不会重连或切到启动页。
             ui.request_repaint();
             ui.waker().wake();
@@ -270,11 +282,18 @@ impl cpui::App for App {
         features::resources::show(ui, &mut self.chat);
         media::transfers::show(ui, &mut self.chat);
         media::voice::show(ui, &mut self.chat);
+        if main_window {
+            ui.set_title(if self.lock.is_locked() {
+                "Icalingua++".to_owned()
+            } else {
+                chat::shell::window_title(&self.chat)
+            });
+        }
     }
 }
 
 fn options_with(geometry: bridge::config::WindowGeometry) -> Options {
-    let mut options = Options::new("Icalingua · CPUI")
+    let mut options = Options::new("Icalingua++")
         .size(geometry.width, geometry.height)
         .min_size(380, 480)
         .appearance(Appearance::System)

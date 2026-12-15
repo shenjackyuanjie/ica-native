@@ -72,6 +72,31 @@ pub struct Host<'a> {
     pub lock: &'a mut crate::app::lock::Lock,
 }
 
+/// 主窗标题对齐原版：当前会话名加应用名，有未读会话时前置未读数与最近未读会话。
+pub fn window_title(chat: &Chat) -> String {
+    let reading = chat.preferences.reading();
+    let title = chat
+        .rooms
+        .get(chat.selected)
+        .filter(|room| chat.bridge.is_none() || room.account != 0)
+        .map(|room| groups::room_name(room, reading.clean_group_names).into_owned())
+        .filter(|name| !name.is_empty())
+        .map_or_else(
+            || "Icalingua++".to_owned(),
+            |name| format!("{name} — Icalingua++"),
+        );
+    let unread = chat
+        .rooms
+        .iter()
+        .filter(|room| assistant::counts_unread(room, reading));
+    let count = unread.clone().count();
+    let Some(latest) = unread.max_by_key(|room| room.activity_ms) else {
+        return title;
+    };
+    let latest = groups::room_name(latest, reading.clean_group_names);
+    format!("({count} : {latest}) {title}")
+}
+
 pub fn show(
     ui: &mut Ui<'_>,
     chat: &mut Chat,
