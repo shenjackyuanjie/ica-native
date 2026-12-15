@@ -2,7 +2,6 @@
 //! 只读取已有元数据和本地文件头，分类不触发网络请求。
 
 use crate::ica::types::files::MessageFile;
-use serde_json::Value;
 use std::io::Cursor;
 
 pub fn local_sticker(bytes: &[u8]) -> bool {
@@ -60,21 +59,4 @@ pub fn sticker(file: &MessageFile) -> bool {
             .as_deref()
             .is_some_and(|name| name.to_ascii_lowercase().ends_with(".gif"));
     small_animation(gif, mime.eq_ignore_ascii_case("image/webp"), side)
-}
-
-/// 与消息解码顺序一致：files 在前，旧版 file 在后，非图片不消耗图片槽。
-pub fn stickers(raw: &Value) -> impl Iterator<Item = bool> + '_ {
-    raw["files"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .chain(raw.get("file"))
-        .filter(|file| {
-            file["type"].as_str().is_some_and(|kind| {
-                let kind = kind.to_ascii_lowercase();
-                kind == "image" || kind.starts_with("image/")
-            })
-        })
-        .filter_map(|file| <MessageFile as serde::Deserialize>::deserialize(file).ok())
-        .map(|file| sticker(&file))
 }

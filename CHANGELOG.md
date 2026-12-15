@@ -14,6 +14,11 @@
 
 - **移除 0.1 / egui 旧配置兼容**：`IcaCfg` 只保留 `lang`、`bridges`、`noticer`、`[cpui.demo]` / `[cpui.bridge]` 与 `[screen]` 主窗初始几何（`width`、`height`、`centered`，默认对齐 CPUI 为 1180×780 居中）；删除 `[custom_chat]`、`[ui_setting]`、旧 `screen.renderer`/`wgpu_backend`/`vsync`、顶层 `sticker_path`/`cache_path`/`image_cache_max_bytes`/`disk_image_cache_max_bytes`/`tokio_rt_work_thread` 字段，以及旧 egui 映射、继承与回写。旧顶层字段会被 serde 忽略，并在下一次偏好保存重写整份配置时移除；启动页配置编辑器仍按原文保存。一次性数据迁移保留，其中尚未完成的贴图迁移仍从原始 TOML 局部读取遗留 `sticker_path` 作为候选。
 - **移除旧 CPUI JSON 偏好迁移与配置内旧别名**：不再读取、迁移或改写 `ica-cpui/preferences/demo.json` / `bridge.json`；`[cpui.<mode>]` 存在时直接应用，缺失时使用当前默认值，首次保存只写当前模式段。删除 `compact` 与 `reading` 布尔回退、`newest_stickers`、`preload_older`、`optimize_method = "infinite-loading"` 与 `display.zoom` 的 `Small`/`Normal`/`Large` 别名；历史加载只保留 `scroll`/`none`，贴图排序保留 `default`/`newest`/`oldest`，缩放保留百分比字符串。**升级影响**：旧偏好不会自动迁移，旧别名配置会因严格字段校验而解析失败；请在升级后使用当前 `[cpui.<mode>]` 段或偏好设置重新配置。
+- **消息可见性与显示状态分离**：撤回、隐藏、闪照与 `reveal` 作为协议事实独立保存，界面占位、可交互性与摘要遮挡由统一规则派生，不再从中文占位文案反推状态；修正历史先撤回后补正文时丢失附件/引用、空撤回行回填与显式 `reveal:false` 重新遮蔽，检索、转发、图库、摘要和离线镜像共用同一可见性判断。
+- **附件元数据保留与协议顺序混排**：解码附件时保留 `order`、表情标记与尺寸等字段，历史、离线、实时与补丁共用一次转换，不再回扫整个会话补全贴图信息；渲染按 UTF-16 `order` 混排图片、表情与文字，元数据缺失或异常时回退旧布局并保持图片安全检查。
+- **房间/分组增量同步与本地镜像**：身份确认后直接消费 `setAllRooms`、`setAllChatGroups`、`updateRoom` 权威快照/增量，按账号与房间增量写入并取消逐帧全量重建和整表 upsert；修正 `index`、`users`、`atMessageId` 等列映射，兼容旧库缺列迁移，并补强墓碑防止迟到历史页或图库复活已删除消息。
+- **Bridge 能力协商与设置同步请求关联**：主连接声明 `supportsRoomSettings` 并解析 `authSucceed` 五项能力，`updateRoom(room,false)` 不触发自动已读；通知设置与同步按账号、连接代际和请求号匹配回执，失败/超时不再整态回滚覆盖另一端权威更新，旧桥保留兼容回退。
+- **服务端相册远端条目直接查看**：远端相册使用独立图槽与受限图片加载器，不依赖聊天已加载对应消息即可查看缩略图、大图、原图升级、复制、保存与定位；按实际返回页推进游标，取消固定页长假设，官方图源自动加载并保持第三方外链手动确认。
 
 ### Fixed
 

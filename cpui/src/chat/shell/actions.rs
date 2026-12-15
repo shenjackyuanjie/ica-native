@@ -1,10 +1,8 @@
 //! 主窗与独立窗共用会话菜单。菜单定位用本地稳定键，协议目标由 Chat 核验后构造。
 
-use std::time::Instant;
-
 use cpui::{IconName, Ui, Window};
 
-use crate::chat::shell::manage::{Pending, Sync, SyncRoom, restore_sync};
+use crate::chat::shell::manage::Pending;
 use crate::ica::IcaCommand;
 use crate::model::{Chat, Room};
 use crate::{app::windows, chat::lookup, directory, media::gallery, media::transfers};
@@ -110,6 +108,7 @@ pub fn mark_read(chat: &mut Chat, index: usize) -> Result<(), &'static str> {
     room.read_through_ms = room.read_through_ms.max(room.activity_ms);
     room.manual_unread = false;
     room.unread = 0;
+    room.mirror.read();
     room.at_me = false;
     room.at_all = false;
     if online
@@ -152,6 +151,7 @@ pub fn ignore(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) -> Result<(), &'st
     room.hidden = true;
     room.manual_unread = false;
     room.unread = 0;
+    room.mirror.read();
     Ok(())
 }
 
@@ -183,7 +183,13 @@ pub fn unignore(
     Ok(())
 }
 
-/// 向当前账号的 Bridge 请求同步 QQ 群通知设置。快照用于失败时回滚期间落地的变化。
+pub fn can_sync(chat: &Chat, account: usize) -> bool {
+    chat.bridge
+        .as_ref()
+        .is_some_and(|bridge| bridge.capabilities(account).sync_notification_settings)
+}
+
+/// 只请求服务端执行同步，房间变化由权威推送驱动。
 pub fn sync_notifications(
     ui: &mut Ui<'_>,
     chat: &mut Chat,
@@ -198,36 +204,23 @@ pub fn sync_notifications(
     if chat.shell.navigation.is_syncing(account) {
         return Err("正在同步 QQ 通知设置，请稍候");
     }
-    let generation = bridge.generation(account);
-    let rooms: Vec<SyncRoom> = chat
-        .rooms
-        .iter()
-        .filter(|room| room.account == account)
-        .map(|room| SyncRoom {
-            remote: room.remote_id,
-            notify_mode: room.notify_mode,
-            priority: room.priority,
-            muted: room.muted,
-            version: chat
-                .shell
-                .navigation
-                .config_version(account, room.remote_id),
-        })
-        .collect();
+    if !can_sync(chat, account) {
+        return Err("当前 Bridge 不支持同步 QQ 通知设置");
+    }
+    let request = chat
+        .shell
+        .navigation
+        .request(account, bridge.generation(account));
     chat.dispatch_account(
         account,
-        IcaCommand::SocketApiCall {
+        IcaCommand::SocketApiCallTracked {
+            request_id: request.request_id,
             event: "syncNotificationSettings".into(),
             args: Vec::new(),
             expect_ack: true,
         },
     )?;
-    chat.shell.navigation.syncing.push(Sync {
-        account,
-        generation,
-        started: Instant::now(),
-        rooms,
-    });
+    chat.shell.navigation.syncing.push(request);
     chat.status = format!("账号 {account} · 正在同步 QQ 通知设置…");
     ui.toast("已请求同步 QQ 通知设置");
     Ok(())
@@ -549,7 +542,6 @@ fn execute(
         Action::Mute => {
             let muted = !room.muted;
             let priority = if muted { 1 } else { 3 };
-            let (owner, target) = (room.account, room.remote_id);
             if connected {
                 chat.dispatch(index, |room_id| IcaCommand::SetRoomPriority {
                     room_id,
@@ -561,10 +553,8 @@ fn execute(
                 room.muted = muted;
                 room.priority = priority;
             }
-            chat.shell.navigation.bump_config(owner, target);
         }
         Action::Priority(level) => {
-            let (owner, target) = (room.account, room.remote_id);
             if !(1..=5).contains(&level) {
                 return Err("提醒级别无效");
             }
@@ -586,7 +576,6 @@ fn execute(
                 // 同步后图标不会跳变。
                 room.muted = level < 3;
             }
-            chat.shell.navigation.bump_config(owner, target);
         }
         Action::Read if room.unread > 0 => mark_read(chat, index)?,
         Action::Read => {
@@ -595,8 +584,13 @@ fn execute(
             let previous = (room.unread, room.manual_unread);
             let account = room.account;
             let remote = room.remote_id;
-            if connected {
-                chat.dispatch(index, |room_id| IcaCommand::SocketApiCall {
+            if let Some(bridge) = chat.bridge.as_ref() {
+                let request = chat
+                    .shell
+                    .navigation
+                    .request(account, bridge.generation(account));
+                chat.dispatch(index, |room_id| IcaCommand::SocketApiCallTracked {
+                    request_id: request.request_id,
                     event: "updateRoom".into(),
                     args: vec![
                         serde_json::json!(room_id),
@@ -604,37 +598,48 @@ fn execute(
                     ],
                     expect_ack: false,
                 })?;
-            }
-            chat.rooms[index].manual_unread = true;
-            chat.rooms[index].unread = previous.0.max(1);
-            if connected {
-                chat.shell.navigation.await_reply(Pending::Unread {
-                    account,
-                    remote,
-                    previous,
+                chat.shell.navigation.await_reply(Pending {
+                    request,
+                    unread: Some((remote, previous.0, previous.1)),
                 });
             }
+            chat.rooms[index].manual_unread = true;
+            chat.rooms[index].mirror.changed();
+            chat.rooms[index].unread = previous.0.max(1);
         }
 
         Action::NotifyMode(mode) => {
-            let (owner, target) = (room.account, room.remote_id);
             if !(1..=4).contains(&mode) {
                 return Err("通知模式无效");
             }
             if room.notify_mode == mode {
                 return Ok(());
             }
-            if connected {
-                // 与提醒级别一致：只提交命令，界面等 Bridge 回包再改。
-                chat.dispatch(index, |room_id| IcaCommand::SocketApiCall {
+            if let Some(bridge) = chat.bridge.as_ref() {
+                if !bridge.capabilities(room.account).notify_mode {
+                    return match mode {
+                        1 | 4 => execute(
+                            ui,
+                            chat,
+                            index,
+                            Action::Priority(if mode == 1 { 3 } else { 1 }),
+                        ),
+                        _ => Err("当前 Bridge 不支持此通知模式，请升级后重试"),
+                    };
+                }
+                let request = chat
+                    .shell
+                    .navigation
+                    .request(room.account, bridge.generation(room.account));
+                chat.dispatch(index, |room_id| IcaCommand::SocketApiCallTracked {
+                    request_id: request.request_id,
                     event: "setRoomNotifyMode".into(),
                     args: vec![serde_json::json!(room_id), serde_json::json!(mode)],
                     expect_ack: false,
                 })?;
-                chat.shell.navigation.await_reply(Pending::Notify {
-                    account: room.account,
-                    remote: room.remote_id,
-                    previous: (room.notify_mode, room.priority, room.muted),
+                chat.shell.navigation.await_reply(Pending {
+                    request,
+                    unread: None,
                 });
                 ui.toast("已请求更新消息通知模式");
             } else {
@@ -644,7 +649,6 @@ fn execute(
                 room.priority = if mode == 1 { 3 } else { 1 };
                 room.muted = mode != 1;
             }
-            chat.shell.navigation.bump_config(owner, target);
         }
         Action::Ignore => ignore(ui, chat, index)?,
         Action::Hide => {
@@ -808,7 +812,8 @@ fn apply_ignored_chats(chat: &mut Chat, account: usize, payload: &serde_json::Va
     };
     // 设置类请求发出去了就不再回滚；真正的失败走带 kind=commandFailed 的分支。
     if matches!(event, "setRoomNotifyMode" | "updateRoom") {
-        chat.shell.navigation.take_reply(account, event);
+        let generation = chat.bridge.as_ref().map_or(0, |b| b.generation(account));
+        chat.shell.navigation.take_reply(account, generation, data);
         return;
     }
     if event == "syncNotificationSettings" {
@@ -831,14 +836,14 @@ fn apply_ignored_chats(chat: &mut Chat, account: usize, payload: &serde_json::Va
 }
 
 /// 通知同步的回执：只认本账号且仍在等回执的那一次；过期代际或没有等待时忽略。
-/// 失败按同步前快照回滚期间收到的通知设置变化，提示里不回显服务端原文。
+/// 失败不回滚服务端已广播的权威设置。
 fn apply_notification_sync(chat: &mut Chat, account: usize, data: &serde_json::Value) {
     let generation = chat
         .bridge
         .as_ref()
         .map_or(0, |bridge| bridge.generation(account));
     // 只认本账号、本连接代际的等待；旧连接的迟到回执不会消费新连接的等待或改新配置。
-    let Some(sync) = chat.shell.navigation.take_sync(account, generation) else {
+    let Some(_) = chat.shell.navigation.take_sync(account, generation, data) else {
         return;
     };
     match sync_reply(data) {
@@ -846,45 +851,12 @@ fn apply_notification_sync(chat: &mut Chat, account: usize, data: &serde_json::V
             chat.status = format!("账号 {account} · 已同步 QQ 通知设置（更新 {synced} 个群聊）");
         }
         SyncReply::Failed(error) => {
-            let kept = restore_sync(
-                &mut chat.rooms,
-                &sync,
-                &chat.shell.navigation.config_versions,
-            );
-            let tail = if kept {
-                "已保留同步后的设置修改"
-            } else {
-                "已恢复原设置"
-            };
             chat.status = format!(
-                "账号 {account} · 同步 QQ 通知设置失败：{}，{tail}",
+                "账号 {account} · 同步 QQ 通知设置失败：{}，已保留当前设置",
                 sync_reason(error.as_deref())
             );
         }
     }
-}
-
-/// 同步失败收尾：命令失败或超时只回滚同账号、同代际且同步后没被用户改过的会话；
-/// 旧代际或没有等待时忽略迟到回执。
-fn fail_notification_sync(chat: &mut Chat, account: usize, reason: &str) {
-    let generation = chat
-        .bridge
-        .as_ref()
-        .map_or(0, |bridge| bridge.generation(account));
-    let Some(sync) = chat.shell.navigation.take_sync(account, generation) else {
-        return;
-    };
-    let kept = restore_sync(
-        &mut chat.rooms,
-        &sync,
-        &chat.shell.navigation.config_versions,
-    );
-    let tail = if kept {
-        "已保留同步后的设置修改"
-    } else {
-        "已恢复原设置"
-    };
-    chat.status = format!("账号 {account} · 同步 QQ 通知设置失败：{reason}，{tail}");
 }
 
 /// Bridge 的同步结果：`{ ok, syncedGroups, error? }`，ACK 可能多包一层数组。
@@ -936,31 +908,27 @@ fn sync_reason(error: Option<&str>) -> &'static str {
     }
 }
 
-/// 设置类请求提交失败：没有 roomId 时按账号 + 事件名找回待确认操作并退回快照，
-/// 找不到具体操作也至少给这条账号一次可读提示；不回显服务端原始 message。
-fn report_failed_setting(chat: &mut Chat, account: usize, event: &str) {
-    let hint = match chat.shell.navigation.take_reply(account, event) {
-        Some(Pending::Unread {
-            remote, previous, ..
-        }) => {
-            if let Some(room) = room_of(chat, account, remote) {
-                room.unread = previous.0;
-                room.manual_unread = previous.1;
-            }
-            "未读状态未能同步，已恢复原状"
+fn report_failed_setting(chat: &mut Chat, account: usize, data: &serde_json::Value) {
+    let generation = chat.bridge.as_ref().map_or(0, |b| b.generation(account));
+    let Some(request) = chat.shell.navigation.take_reply(account, generation, data) else {
+        return;
+    };
+    let hint = if let Some((remote, unread, manual)) = request.unread {
+        if let Some(room) = room_of(chat, account, remote)
+            && room.manual_unread
+            && room.unread == unread.max(1)
+        {
+            room.mirror.changed();
+            room.unread = unread;
+            room.manual_unread = manual;
         }
-        Some(Pending::Notify {
-            remote, previous, ..
-        }) => {
-            if let Some(room) = room_of(chat, account, remote) {
-                (room.notify_mode, room.priority, room.muted) = previous;
-            }
-            "通知设置未能提交，已保留原设置"
-        }
-        None => "通知设置未能提交，请稍后重试",
+        "未读状态未能同步，请核对当前未读"
+    } else {
+        "通知设置未能提交，已保留当前设置"
     };
     chat.status = format!("账号 {account} · {hint}");
 }
+
 fn room_of(chat: &mut Chat, account: usize, remote: i64) -> Option<&mut Room> {
     chat.rooms
         .iter_mut()
@@ -999,9 +967,18 @@ pub fn event(chat: &mut Chat, account: usize, event: &crate::ica::BridgeEvent) {
                 } else {
                     "请求未能完成"
                 };
-                fail_notification_sync(chat, account, reason);
+                let generation = chat.bridge.as_ref().map_or(0, |b| b.generation(account));
+                if chat
+                    .shell
+                    .navigation
+                    .take_sync(account, generation, data)
+                    .is_some()
+                {
+                    chat.status =
+                        format!("账号 {account} · 同步 QQ 通知设置失败：{reason}，已保留当前设置");
+                }
             }
-            _ => report_failed_setting(chat, account, event),
+            _ => report_failed_setting(chat, account, data),
         }
         return;
     }

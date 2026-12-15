@@ -1,10 +1,10 @@
 //! Bridge 实时事件镜像（G14）：每个身份已确认的账号写自己的 `<uin>.db`。
 //! 写入失败只写可读提示到状态栏，不打断聊天，也不把错误账号的数据混进来。
 
-use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::{Rc, Weak};
 
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -14,33 +14,90 @@ use crate::bridge::patch::{MessagePatch, Renewal, RenewalPatch};
 use crate::ica::BridgeEvent;
 use crate::model::{Chat, Room};
 
-/// 尚未开库时最多缓存的账号事件数；超出后丢弃最旧的。
-const MAX_PENDING: usize = 4096;
-/// 内部事件名：删除成功 ACK 后的回放标记，不是 Bridge 事件。
-const REMOVED: &str = "cpuiRemoved";
-
-enum PendingUpdate {
-    Event(String, Value),
-    Renewal {
-        room_id: Option<i64>,
-        message_id: String,
-        patch: Box<MessagePatch>,
-    },
+/// 每个会话代际独享的写集。键为稳定本地 ID，下标只是 O(1) 快速路径。
+#[derive(Default)]
+pub struct Changes {
+    rooms: Rc<RefCell<HashMap<i64, usize>>>,
+    groups: Option<Vec<GroupRow>>,
 }
 
-/// 一个账号一份库文件；`fingerprint` 记录上次落盘的房间与分组快照，没变就不写。
+impl Changes {
+    pub fn set_groups(&mut self, groups: &[crate::chat_groups::ChatGroup], raw: &Value) {
+        self.groups = Some(group_rows(groups, raw));
+    }
+
+    pub fn reset(&mut self) {
+        self.rooms.borrow_mut().clear();
+        self.groups = None;
+    }
+}
+
+/// UI 模型没有的协议字段不从置顶布尔值或渲染后的文本反推。
+#[derive(Default)]
+pub struct RoomMirror {
+    queue: Weak<RefCell<HashMap<i64, usize>>>,
+    local: i64,
+    slot: usize,
+    index: i64,
+    users: Option<String>,
+    at_message_id: Option<String>,
+    at_id_supplied: bool,
+    notify_mode: Option<i64>,
+    summary: Option<String>,
+}
+
+impl RoomMirror {
+    pub fn bind(&mut self, changes: &Changes, local: i64, slot: usize) {
+        self.queue = Rc::downgrade(&changes.rooms);
+        self.local = local;
+        self.slot = slot;
+        self.changed();
+    }
+
+    pub fn snapshot(&mut self, raw: &Value, fresh: bool, summary: bool) {
+        self.index = raw["index"].as_i64().unwrap_or_default();
+        if let Some(users) = raw.get("users") {
+            self.users = Some(users.to_string());
+        }
+        if let Some(mode) = raw["notifyMode"].as_i64() {
+            self.notify_mode = Some(mode);
+        }
+        if fresh {
+            if let Some(at) = raw.get("atMessageId") {
+                self.at_id_supplied = true;
+                self.at_message_id = match at {
+                    Value::String(id) => Some(id.clone()),
+                    Value::Number(id) => Some(id.to_string()),
+                    _ => None,
+                };
+            }
+            if summary {
+                self.summary = Some(raw["lastMessage"].to_string());
+            }
+        }
+    }
+
+    pub fn drop_summary(&mut self) {
+        self.summary = None;
+        self.changed();
+    }
+
+    pub fn read(&mut self) {
+        self.at_id_supplied = true;
+        self.at_message_id = None;
+        self.changed();
+    }
+
+    pub fn changed(&self) {
+        if let Some(queue) = self.queue.upgrade() {
+            queue.borrow_mut().insert(self.local, self.slot);
+        }
+    }
+}
+
 pub struct Mirror {
-    pub dir: PathBuf,
-    accounts: HashMap<i64, Account>,
-    /// 库还没打开前先到的编辑/撤回/删除：按到达顺序缓存，开库后原样回放。
-    pending: HashMap<i64, Vec<PendingUpdate>>,
-    /// 收到过 `setAllChatGroups` 的账号：只有分组快照真的到了，才允许整表清空重写。
-    groups_ready: HashSet<i64>,
-}
-
-struct Account {
-    conn: Connection,
-    fingerprint: Option<u64>,
+    dir: PathBuf,
+    accounts: HashMap<i64, Connection>,
 }
 
 impl Mirror {
@@ -48,130 +105,34 @@ impl Mirror {
         Self {
             dir,
             accounts: HashMap::new(),
-            pending: HashMap::new(),
-            groups_ready: HashSet::new(),
         }
     }
 
-    /// 打开账号库；第一次打开时按到达顺序回放还没有落盘的更新。
-    fn ensure(&mut self, uin: i64) -> Result<(), String> {
-        if !self.accounts.contains_key(&uin) {
-            let path = crate::app::storage::database_path(&self.dir, uin);
-            let conn = db::open_writer(&path)?;
-            self.accounts.insert(
-                uin,
-                Account {
-                    conn,
-                    fingerprint: None,
-                },
-            );
-            if let Some(buffered) = self.pending.remove(&uin) {
-                for update in buffered {
-                    let account = self
-                        .accounts
-                        .get_mut(&uin)
-                        .ok_or_else(|| "本地历史库连接丢失".to_owned())?;
-                    match update {
-                        PendingUpdate::Event(event, data) => {
-                            apply_event(&account.conn, &event, &data)?;
-                        }
-                        PendingUpdate::Renewal {
-                            room_id,
-                            message_id,
-                            patch,
-                        } => {
-                            db::apply_message_patch(&account.conn, room_id, &message_id, &patch)?;
-                        }
-                    }
-                }
+    /// 原始事件已经过身份门禁。即使删除、撤回是第一条事件也要立即写墓碑，
+    /// 不能再假定每帧有一次房间快照会顺带开库。
+    fn writer(&mut self, uin: i64) -> Result<&Connection, String> {
+        use std::collections::hash_map::Entry;
+        match self.accounts.entry(uin) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => {
+                let path = crate::app::storage::database_path(&self.dir, uin);
+                Ok(entry.insert(db::open_writer(&path)?))
             }
         }
-        Ok(())
-    }
-
-    fn buffer(&mut self, uin: i64, event: &str, data: &Value) {
-        let queue = self.pending.entry(uin).or_default();
-        if queue.len() >= MAX_PENDING {
-            queue.remove(0);
-        }
-        queue.push(PendingUpdate::Event(event.to_owned(), data.clone()));
     }
 
     fn apply_renewal(
         &mut self,
         uin: i64,
         room_id: Option<i64>,
-        message_id: &str,
+        id: &str,
         patch: &MessagePatch,
     ) -> Result<(), String> {
-        if let Some(account) = self.accounts.get_mut(&uin) {
-            return db::apply_message_patch(&account.conn, room_id, message_id, patch);
-        }
-        let queue = self.pending.entry(uin).or_default();
-        if queue.len() >= MAX_PENDING {
-            queue.remove(0);
-        }
-        queue.push(PendingUpdate::Renewal {
-            room_id,
-            message_id: message_id.to_owned(),
-            patch: Box::new(patch.clone()),
-        });
-        Ok(())
-    }
-
-    fn sync_snapshot(
-        &mut self,
-        uin: i64,
-        rooms: &[RoomRow],
-        groups: &[GroupRow],
-    ) -> Result<(), String> {
-        self.ensure(uin)?;
-        // 分组快照没到之前不动分组表，也不能把空列表当成“服务端说分组空了”。
-        let ready = self.groups_ready.contains(&uin);
-        let stamp = snapshot_fingerprint(rooms, ready.then_some(groups));
-        let account = self
-            .accounts
-            .get_mut(&uin)
-            .ok_or_else(|| "本地历史库连接丢失".to_owned())?;
-        if account.fingerprint == Some(stamp) {
-            return Ok(());
-        }
-        db::write_snapshot(&account.conn, rooms, groups, ready)?;
-        account.fingerprint = Some(stamp);
-        Ok(())
-    }
-
-    fn mark_groups_ready(&mut self, uin: i64) {
-        self.groups_ready.insert(uin);
+        db::apply_message_patch(self.writer(uin)?, room_id, id, patch)
     }
 
     fn apply(&mut self, uin: i64, event: &str, data: &Value) -> Result<(), String> {
-        if matches!(event, "addMessage" | "setMessages" | "appendOlderMessages") {
-            // 正文事件会触发开库（并回放之前缓存的更新），之后的正文才不会丢掉先到的撤回。
-            self.ensure(uin)?;
-            let account = self
-                .accounts
-                .get_mut(&uin)
-                .ok_or_else(|| "本地历史库连接丢失".to_owned())?;
-            return apply_event(&account.conn, event, data);
-        }
-        if let Some(account) = self.accounts.get_mut(&uin) {
-            return apply_event(&account.conn, event, data);
-        }
-        // 库还没打开：撤回/编辑/删除先排队，等开库时按序回放，不能直接丢。
-        self.buffer(uin, event, data);
-        Ok(())
-    }
-
-    fn remove_ids(&mut self, uin: i64, ids: &[String]) -> Result<(), String> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        if let Some(account) = self.accounts.get_mut(&uin) {
-            return db::remove_messages(&account.conn, ids);
-        }
-        self.buffer(uin, REMOVED, &json!({ "messageIds": ids }));
-        Ok(())
+        apply_event(self.writer(uin)?, event, data)
     }
 }
 
@@ -214,14 +175,11 @@ fn apply_event(conn: &Connection, event: &str, data: &Value) -> Result<(), Strin
             db::mark_message(conn, &id, change)
         }
         // 跨端广播与本地 ACK 确认的删除都落到同一套墓碑删除上；重复到达是幂等的。
-        "removeMessages" | REMOVED => {
+        "removeMessages" => {
             let Some(list) = data["messageIds"].as_array() else {
                 return Ok(());
             };
-            let room_id = (event == "removeMessages")
-                .then(|| data["roomId"].as_i64())
-                .flatten()
-                .filter(|room| *room != 0);
+            let room_id = data["roomId"].as_i64().filter(|room| *room != 0);
             db::remove_messages_in_room(conn, room_id, &ids_of(list))
         }
         _ => Ok(()),
@@ -283,12 +241,6 @@ const MIRRORED: [&str; 8] = [
 /// 把一条已通过身份门禁的原始事件镜像进对应账号的库。
 pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     let name = event.name();
-    if name == "setAllChatGroups" {
-        if let Some(mirror) = chat.storage.mirror.as_mut() {
-            mirror.mark_groups_ready(uin);
-        }
-        return;
-    }
     if !MIRRORED.contains(&name) {
         return;
     }
@@ -344,7 +296,9 @@ pub fn on_removed(chat: &mut Chat, uin: i64, ids: &[String]) {
         let Some(mirror) = chat.storage.mirror.as_mut() else {
             return;
         };
-        mirror.remove_ids(uin, ids)
+        mirror
+            .writer(uin)
+            .and_then(|conn| db::remove_messages(conn, ids))
     };
     if let Err(error) = outcome {
         chat.status = format!("本地历史同步失败：{error}");
@@ -360,15 +314,19 @@ pub fn on_local_mark(chat: &mut Chat, uin: i64, id: &str, event: &str) -> Result
 }
 
 fn room_row(room: &Room) -> RoomRow {
-    let last_message = room.latest().map(|message| {
-        json!({
-            "content": message.text.as_str(),
-            "timestamp": message.time,
-            "username": message.author,
-            "userId": message.sender_id,
+    let last_message = if room.snapshot.is_some() || room.messages.is_empty() {
+        room.mirror.summary.clone()
+    } else {
+        room.latest().map(|message| {
+            json!({
+                "content": message.text.as_str(),
+                "timestamp": message.time,
+                "username": message.author,
+                "userId": message.sender_id,
+            })
+            .to_string()
         })
-        .to_string()
-    });
+    };
     let at = if room.at_all {
         "\"all\""
     } else if room.at_me {
@@ -380,10 +338,13 @@ fn room_row(room: &Room) -> RoomRow {
         room_id: room.remote_id.to_string(),
         // 界面名已直接使用协议房间名；不能再剥 `[序号] `，否则真实群名会被误删前缀。
         name: room.name.clone(),
-        index: i64::from(room.pinned),
+        index: room.mirror.index,
+        users: room.mirror.users.clone(),
+        at_message_id: room.mirror.at_message_id.clone(),
+        at_id_supplied: room.mirror.at_id_supplied,
         unread: i64::try_from(room.unread).unwrap_or(i64::MAX),
         priority: i64::from(room.priority),
-        notify_mode: (room.notify_mode != 0).then_some(i64::from(room.notify_mode)),
+        notify_mode: room.mirror.notify_mode,
         utime: room.activity_ms,
         last_message,
         at: Some(at.to_owned()),
@@ -392,68 +353,49 @@ fn room_row(room: &Room) -> RoomRow {
     }
 }
 
-fn group_rows(groups: &[crate::chat_groups::ChatGroup]) -> Vec<GroupRow> {
+fn group_rows(groups: &[crate::chat_groups::ChatGroup], raw: &Value) -> Vec<GroupRow> {
     groups
         .iter()
         .enumerate()
         .map(|(index, group)| GroupRow {
             name: group.name.clone(),
-            index: i64::try_from(index).unwrap_or(i64::MAX),
+            index: raw[index]["index"].as_i64().unwrap_or(index as i64),
             rooms: serde_json::to_string(&group.rooms).unwrap_or_else(|_| "[]".into()),
             include_all_personal: group.include_all_personal,
         })
         .collect()
 }
 
-/// 房间永远参与指纹；分组只在快照就绪后参与，未就绪与空列表不会混淆。
-fn snapshot_fingerprint(rooms: &[RoomRow], groups: Option<&[GroupRow]>) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    rooms.hash(&mut hasher);
-    match groups {
-        Some(groups) => {
-            true.hash(&mut hasher);
-            groups.hash(&mut hasher);
-        }
-        None => false.hash(&mut hasher),
-    }
-    hasher.finish()
-}
-
-/// 每帧在事件分发之后调用：只有身份确认的账号才写库，按账号号隔离文件。
+/// 只取通过身份门禁的会话写集；空帧既不遍历房间，也不构造摘要或分组行。
 pub fn sync(chat: &mut Chat) {
-    let Chat {
-        storage,
-        bridge,
-        rooms,
-        groups,
-        status,
-        ..
-    } = chat;
-    if storage.mirror.is_none() {
-        return;
-    }
-    let Some(bridge) = bridge.as_ref() else {
+    let (Some(mirror), Some(bridge)) = (chat.storage.mirror.as_mut(), chat.bridge.as_mut()) else {
         return;
     };
-    let mut failure: Option<String> = None;
-    for account in bridge.accounts() {
-        let Some(uin) = bridge.account_uid(account) else {
-            continue;
-        };
-        let room_rows: Vec<RoomRow> = rooms
-            .iter()
-            .filter(|room| room.account == account)
-            .map(room_row)
-            .collect();
-        let group_rows = group_rows(groups.custom(account));
-        let Some(mirror) = storage.mirror.as_mut() else {
-            break;
-        };
-        if let Err(error) = mirror.sync_snapshot(uin, &room_rows, &group_rows) {
-            failure = Some(error);
+    bridge.for_each_change(|account, uin, changes| {
+        let mut dirty = changes.rooms.borrow_mut();
+        if dirty.is_empty() && changes.groups.is_none() {
+            return;
         }
-    }
-    if let Some(error) = failure {
-        *status = format!("本地历史同步失败：{error}");
-    }
+        let mut rows = Vec::with_capacity(dirty.len());
+        for (&id, &hint) in dirty.iter() {
+            let room = chat
+                .rooms
+                .get(hint)
+                .filter(|r| r.id == id)
+                .or_else(|| chat.rooms.iter().find(|r| r.id == id));
+            if let Some(room) = room.filter(|r| r.account == account && r.remote_id != 0) {
+                rows.push(room_row(room));
+            }
+        }
+        let outcome = mirror
+            .writer(uin)
+            .and_then(|conn| db::write_changes(conn, &rows, changes.groups.as_deref()));
+        match outcome {
+            Ok(()) => {
+                *dirty = HashMap::new();
+                changes.groups = None;
+            }
+            Err(error) => chat.status = format!("本地历史同步失败：{error}"),
+        }
+    });
 }

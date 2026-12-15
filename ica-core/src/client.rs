@@ -160,10 +160,14 @@ async fn sign_with_key(
     // 使用 ed25519 签名
     let signing_key = SigningKey::from_bytes(&array_key);
     let signature: Signature = signing_key.sign(salt.as_slice());
-    let sign_bytes = signature.to_bytes().to_vec();
-
-    // 发送签名到服务端 (auth)
-    match client.emit("auth", sign_bytes).await {
+    // noble/ed25519 接受十六进制签名。用多参数事件声明主连接支持增量房间设置。
+    let signature = hex::encode(signature.to_bytes());
+    let auth = vec![
+        serde_json::json!(signature),
+        serde_json::json!("main"),
+        serde_json::json!(true),
+    ];
+    match client.emit("auth", auth).await {
         Ok(_) => {
             event!(Level::INFO, bridge = %bridge_key, socket = "main", "sign_with_key: auth signed & sent");
         }

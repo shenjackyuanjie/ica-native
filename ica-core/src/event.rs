@@ -17,6 +17,28 @@ mod tests;
 
 use serde_json::Value as JsonValue;
 
+/// 主连接 authSucceed 声明的可选能力。旧桥未声明或字段非布尔值时按不支持处理。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Capabilities {
+    pub history_cursor: bool,
+    pub search_cursor: bool,
+    pub notify_mode: bool,
+    pub sync_notification_settings: bool,
+    pub sticker_sync: bool,
+}
+
+impl Capabilities {
+    pub fn from_auth(data: &JsonValue) -> Self {
+        Self {
+            history_cursor: data["historyCursor"] == true,
+            search_cursor: data["searchCursor"] == true,
+            notify_mode: data["notifyMode"] == true,
+            sync_notification_settings: data["syncNotificationSettings"] == true,
+            sticker_sync: data["stickerSync"] == true,
+        }
+    }
+}
+
 /// 携带来源 bridge 标识的事件。
 ///
 /// 多 bridge 场景下同名事件需要按 `bridge_key` 分流，因此标识与事件内容一起传递，

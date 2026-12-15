@@ -13,6 +13,7 @@ mod tests;
 // 会话列表的单行摘要与正文共用同一套 @ 标记解析；发送端复用同一套链接与排版判定。
 pub use body::launch as launch_browser;
 pub use content::{pangu_skipping, readable};
+pub use media::auto_ready;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -225,7 +226,7 @@ impl Position {
             ui.scroll_to_end(list);
         }
         self.anchor = None;
-        ui.window_focused() && room.unread > 0 && !room.manual_unread
+        ui.window_focused() && room.unread > 0 && !room.manual_unread && !room.suppress_auto_read
     }
 
     /// 用户把列表滚到接近顶部时补一页旧消息。
