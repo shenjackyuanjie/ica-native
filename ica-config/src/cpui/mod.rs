@@ -292,6 +292,8 @@ pub struct Reading {
     pub disable_links: bool,
     pub pangu_spacing: bool,
     pub quit_on_close: bool,
+    /// 切会话时把当前输入区草稿带到新会话（原版全局草稿行为），默认开启。
+    pub carry_draft: bool,
     pub left_align_self: bool,
     pub hide_speaker_avatar: bool,
     pub manual_images: bool,
@@ -363,6 +365,7 @@ impl Default for Reading {
             disable_links: false,
             pangu_spacing: false,
             quit_on_close: false,
+            carry_draft: true,
             left_align_self: false,
             hide_speaker_avatar: false,
             manual_images: false,

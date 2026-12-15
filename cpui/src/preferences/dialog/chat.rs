@@ -83,6 +83,12 @@ impl Editor {
             tr.preferences_pangu_send,
             Some(tr.preferences_pangu_send_hint),
         );
+        Self::toggle(
+            ui,
+            &mut s.reading.carry_draft,
+            tr.preferences_carry_draft,
+            Some(tr.preferences_carry_draft_hint),
+        );
         let mut detect = !s.reading.disable_type_detection;
         Self::toggle(ui, &mut detect, tr.preferences_type_detection, None);
         s.reading.disable_type_detection = !detect;

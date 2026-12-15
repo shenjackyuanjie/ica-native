@@ -61,7 +61,11 @@ pub enum Choice {
 
 /// 把草稿应用到运行态并写入当前模式的配置，不结束编辑。
 fn apply(ui: &mut Ui<'_>, chat: &mut Chat, settings: Settings) {
+    let old_carry = chat.preferences.committed_reading().carry_draft;
     settings.apply(chat);
+    if old_carry != settings.reading.carry_draft {
+        crate::chat::composer::drafts::mode_changed(chat, old_carry, settings.reading.carry_draft);
+    }
     settings.display.apply(ui);
     chat.preferences.store.save(ui, settings);
 }

@@ -65,6 +65,14 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// 跨会话平移前清掉只属于原房间的编辑/输入法状态，保留正文、附件与提及。
+    pub fn prepare_carry(&mut self) {
+        self.editing = None;
+        self.editor = None;
+        self.composing = false;
+        self.picking = false;
+    }
+
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
             && self.editing.is_none()
@@ -351,7 +359,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         return;
     }
     // 首次显示某个会话的输入区时先读回上次退出前的草稿。
-    drafts::open(chat, index);
+    let main_window = ui.window() == cpui::Window::MAIN;
+    drafts::open_window(chat, index, main_window);
     let mode = chat.send_key;
     let auto_detect_type = !chat.preferences.committed_reading().disable_type_detection;
     // 发送取已保存设置：未保存的偏好草稿不能改变已发出的正文格式。
@@ -447,7 +456,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         ui.request_repaint();
     }
     // 绘制和发送处理之后再检查草稿：发送成功或手动清空会立即删掉落盘副本。
-    drafts::edited(ui, chat, index);
+    drafts::edited_window(ui, chat, index, main_window);
 }
 
 fn previews(ui: &mut Ui<'_>, room: &mut Room, favorites: &mut Favorites) -> bool {
