@@ -8,16 +8,26 @@ icalingua but native
 
 - 非常感谢以下 AI 在开发过程中的贡献
 - 排名不分先后（想起来谁是谁）
+  - Kimi K2 thinking
   - Kimi K2.5
+  - Kimi K3
   - GPT 5.2
   - GPT 5.5
   - GPT 5.6 Sol
   - GPT 5.6 Luna
+  - GPT 6 Astra
+  - GPT 6.1 Sol
+  - GPT 6.2 Sol
+  - GPT 6.3 Astra
   - DeepSeek V4 Flash Preview
   - DeepSeek V4 Flash 0731
+  - DeepSeek V4 Flash Vision Exp
+  - DeepSeek V4.1 Flash 1017
+  - DeepSeek V4.1 Flash 1214
   - Claude Opus 4.8
   - Claude Fable 5 (只用了一次)
-  - Kimi K2 thinking
+  - Gemini 4 Hydrogen
+  - Gemini 4 Neon
 
 ## 项目结构
 
