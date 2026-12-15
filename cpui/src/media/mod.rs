@@ -136,17 +136,18 @@ impl Loader {
             return Err("图片来源账号不匹配");
         }
         let pic = picture(room, message_id, index).ok_or("消息图片已失效")?;
+        // GIF/表情必须取原图，覆盖在“已有预览就跳过”之前；单帧 GIF 预览被识别升级后仍要能继续拉原图。
+        let quality = if pic.sticker || pic.gif {
+            Quality::Original
+        } else {
+            quality
+        };
         if pic.loading
             || pic.bytes.is_some()
             || (quality == Quality::Preview && pic.preview.is_some())
         {
             return Ok(());
         }
-        let quality = if pic.sticker || pic.gif {
-            Quality::Original
-        } else {
-            quality
-        };
         let remote = pic.remote.clone().ok_or("不支持此图片来源")?;
         // 完成但尚未轮询的字节同样占用名额；取消后仍在解码的工作持有许可。
         let busy = "图片加载繁忙，请稍后重试";
@@ -211,7 +212,14 @@ impl Loader {
                         .retain(|(target, _)| !target.same_slot(&job.target));
                     self.cached.push_back((job.target.clone(), bytes.len()));
                     match quality {
-                        Quality::Preview => pic.preview = Some(bytes),
+                        Quality::Preview => {
+                            // Bridge 的普通图片类型常统一标成 image/jpeg；QQ 的 720 规格预览会把 GIF
+                            // 压成单帧 GIF。看到 GIF 头就标记动图，下一帧自动升级请求原图播放。
+                            if bytes.starts_with(b"GIF8") {
+                                pic.gif = true;
+                            }
+                            pic.preview = Some(bytes);
+                        }
                         Quality::Original => {
                             pic.preview = None;
                             pic.bytes = Some(bytes);

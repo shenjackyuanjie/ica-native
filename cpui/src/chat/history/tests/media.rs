@@ -1,4 +1,5 @@
 use std::io::Cursor;
+use std::sync::Arc;
 
 use cpui::{App, Ui};
 use cpui_test::{Harness, Role, Setup};
@@ -15,6 +16,19 @@ impl App for Timeline {
     }
 }
 
+struct Moving(Chat);
+
+impl App for Moving {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        ui.set_themes(
+            crate::chat::shell::theme(false),
+            crate::chat::shell::theme(true),
+        );
+        crate::preferences::sync(ui, &mut self.0);
+        crate::chat::history::show(ui, &mut self.0);
+    }
+}
+
 fn png(width: u32, height: u32) -> Vec<u8> {
     let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(
         width,
@@ -24,6 +38,85 @@ fn png(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = Cursor::new(Vec::new());
     image.write_to(&mut bytes, ImageFormat::Png).unwrap();
     bytes.into_inner()
+}
+
+fn animated_gif() -> Vec<u8> {
+    use image::{Delay, Frame, codecs::gif::GifEncoder};
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = GifEncoder::new(&mut bytes);
+        for color in [Rgba([220, 30, 30, 255]), Rgba([30, 30, 220, 255])] {
+            encoder
+                .encode_frame(Frame::from_parts(
+                    RgbaImage::from_pixel(32, 32, color),
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(100, 1),
+                ))
+                .unwrap();
+        }
+    }
+    bytes
+}
+
+#[test]
+fn inline_gif_advances_frames_before_opening_the_viewer() {
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![Message {
+            id: 1,
+            author: "Ali".into(),
+            avatar: "A".into(),
+            time: "12:00".into(),
+            text: "gif".into(),
+            images: vec![Picture {
+                gif: true,
+                ..Picture::local(animated_gif())
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(520, 500), Moving(chat));
+    for _ in 0..200 {
+        h.frame();
+        if h.find(Role::Image, "消息图片").is_some() && h.output().wake.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(h.output().wake.is_some(), "动图解码完成后应安排下一帧重绘");
+    let img = h.get(Role::Image, "消息图片").rect();
+    let sample = |h: &Harness<Moving>| {
+        let px = ((img.y + img.h / 2.0) as u32 * h.snapshot().width + (img.x + img.w / 2.0) as u32)
+            as usize;
+        h.snapshot().pixels[px]
+    };
+    let c0 = sample(&h);
+    h.advance(std::time::Duration::from_millis(130));
+    let c1 = sample(&h);
+    assert_ne!(c0, c1, "聊天记录里的 GIF 应自动切到下一帧");
+}
+
+#[test]
+fn gif_preview_auto_upgrades_while_static_preview_stays_put() {
+    let remote = crate::media::Remote::parse(
+        "https://gchat.qpic.cn/download?appid=1407&fileid=demo&rkey=old&spec=0",
+    )
+    .unwrap();
+    let preview = Picture {
+        remote: Some(remote),
+        gif: true,
+        preview: Some(Arc::from(&b"GIF89a"[..])),
+        ..Default::default()
+    };
+    assert!(super::super::media::auto_ready(&preview));
+    let still = Picture {
+        gif: false,
+        ..preview
+    };
+    assert!(!super::super::media::auto_ready(&still));
 }
 
 /// 单张远程图加载前保持占位槽；预览或原图到位后，槽位随真实比例收缩，不再把竖图挤在

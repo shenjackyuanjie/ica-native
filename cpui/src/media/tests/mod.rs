@@ -231,6 +231,61 @@ fn original_retry_keeps_preview_then_replaces_its_cache_entry() {
 }
 
 #[test]
+fn single_frame_gif_preview_is_flagged_and_upgraded_to_original() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut loader = Loader::default();
+    let mut rooms = [room(1)];
+    let (tx, _) = mpsc::unbounded_channel();
+    let handle = BridgeHandle::new("1".into(), tx);
+    loader
+        .request(
+            &rt,
+            handle.clone(),
+            Arc::new(|| {}),
+            &mut rooms[0],
+            Request {
+                message: 1,
+                index: 0,
+                quality: Quality::Preview,
+            },
+        )
+        .unwrap();
+    // QQ 720 规格会返回单帧 GIF 预览；Bridge 给的 type 仍是 image/jpeg。
+    deliver(
+        &mut loader.pending[0],
+        Ok((Arc::from(&b"GIF89a"[..]), Quality::Preview)),
+    );
+    assert!(loader.poll(&mut rooms));
+    let pic = &rooms[0].messages[0].images[0];
+    assert!(pic.gif && pic.preview.is_some() && pic.bytes.is_none());
+    // 自动补图仍按偏好传入 Preview，但已识别的 GIF 必须跳过“已有预览”并拉原图。
+    loader
+        .request(
+            &rt,
+            handle,
+            Arc::new(|| {}),
+            &mut rooms[0],
+            Request {
+                message: 1,
+                index: 0,
+                quality: Quality::Preview,
+            },
+        )
+        .unwrap();
+    let pic = &rooms[0].messages[0].images[0];
+    assert!(pic.loading);
+    deliver(
+        &mut loader.pending[0],
+        Ok((Arc::from(&b"GIF89a-original"[..]), Quality::Original)),
+    );
+    assert!(loader.poll(&mut rooms));
+    let pic = &rooms[0].messages[0].images[0];
+    assert!(pic.gif && pic.bytes.is_some() && pic.preview.is_none());
+}
+
+#[test]
 fn cache_eviction_keeps_the_cap_and_waits_for_a_click() {
     // 上限是硬约束，超出就淘汰。被淘汰的图片留一条标记，自动加载不会立刻把它下回来，
     // 否则可见图片多到装不下时会形成"淘汰 → 再请求"的循环。

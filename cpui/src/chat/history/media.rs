@@ -59,6 +59,7 @@ impl Photo<'_> {
                             let image = pic.display_bytes().and_then(|b| {
                                 self.viewer.frame(ui, b).or_else(|| self.images.get(b))
                             });
+                            let has_image = image.is_some();
                             // 占位阶段保持固定槽位，避免加载抖动；单图一旦有可显示的 bitmap，
                             // 无论本地、远程预览还是原图，都按真实宽高比收进宽度与 240 高上限。
                             let (w, h) = if count == 1
@@ -116,6 +117,10 @@ impl Photo<'_> {
                             } else if self.auto && auto_ready(pic) {
                                 self.requests.auto.push((message.id, slot));
                             }
+                            // GIF 预览先显示静帧，识别后再补拉原图；图片已有预览时也继续自动升级。
+                            if has_image && self.auto && auto_ready(pic) {
+                                self.requests.auto.push((message.id, slot));
+                            }
                         });
                     }
                 });
@@ -131,7 +136,7 @@ pub fn auto_ready(pic: &Picture) -> bool {
         && !pic.loading
         && pic.error.is_none()
         && pic.bytes.is_none()
-        && pic.preview.is_none()
+        && (pic.preview.is_none() || pic.gif)
 }
 
 /// 自动补图与点按共用同一个加载器和 QQ 规格：用户关掉"优先加载缩略图"时取原图，
