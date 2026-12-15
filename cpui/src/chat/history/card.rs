@@ -438,14 +438,16 @@ fn bubble(
                     });
             }
             if msg.recalled {
-                ui.row().items_center().gap(6).children(|ui| {
+                let (label, _) = ui.row().items_center().gap(6).children_with_response(|ui| {
                     let ink = theme.muted_foreground;
                     ui.icon(IconName::Ban).size(15).text_color(ink);
                     ui.text(recall_label(msg))
                         .text_size(if compact { 13 } else { 14 })
                         .text_color(ink)
-                        .selectable();
+                        .selectable()
+                        .response()
                 });
+                actions.context(ui, &label, None);
             } else if let Some(game) = game_badge(msg) {
                 ui.row()
                     .px(10)
