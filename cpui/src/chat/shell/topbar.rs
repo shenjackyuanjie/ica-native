@@ -1,9 +1,5 @@
-//! 主窗顶栏：品牌、当前账号与会话上下文、通知/选项入口，以及应用内的窗口拖动与按钮。
-//!
-//! 非 macOS 主窗使用无系统边框窗口，由本栏承担标题栏职责：空白处可拖动、双击最大化，
-//! Windows 下右键弹出系统窗口菜单；最小化/最大化/关闭按钮优先接收点击，Windows 11 的
-//! 贴靠布局依赖最大化按钮上的 `maximize_button` 标记。macOS 保留系统集成标题栏，
-//! 只按原生按钮安全区留白。
+//! 主窗系统标题栏下方的应用工具栏：品牌、当前账号与会话上下文、通知/选项入口。
+//! 窗口管理与原生标题栏完全交由操作系统，这里不承担拖动、贴靠或窗口按钮职责。
 
 use cpui::{IconName, Response, Theme, Ui};
 
@@ -16,25 +12,12 @@ use crate::preferences::{Alerts, Settings, SettingsExt as _};
 pub const HEIGHT: f32 = 44.;
 const SHOW_BRAND_WIDTH: f32 = 620.;
 const FULL_MENUS_WIDTH: f32 = 760.;
-/// 有效逻辑宽度低于此值时，把通知与选项收进同一个紧凑菜单，并缩小窗口按钮，
-/// 保证 200% 应用缩放叠加最小窗口时仍能点到最后面的关闭按钮。
+/// 有效逻辑宽度低于此值时，把当前会话、通知与选项收进同一个紧凑菜单。
 const COMPACT_MENUS_WIDTH: f32 = 300.;
 
-/// 当前窗口里顶栏实际占用的高度（含底部分隔线）；macOS 集成标题栏更高时随其安全区增长。
-pub fn height(ui: &Ui<'_>) -> f32 {
-    HEIGHT.max(ui.title_bar_insets().height) + 1.
-}
-
-/// 启动、锁定与空会话等没有聊天顶栏内容的阶段：只保留可拖动区域与窗口按钮。
-pub fn chrome(ui: &mut Ui<'_>) {
-    let tr = crate::app::i18n::text(ui);
-    let compact = ui.window_size().0 < COMPACT_MENUS_WIDTH;
-    bar(ui, compact, |ui| {
-        ui.spacer();
-        if !cfg!(target_os = "macos") {
-            window_controls(ui, tr, compact);
-        }
-    });
+/// 应用顶栏实际占用的高度（含底部分隔线）。
+pub fn height() -> f32 {
+    HEIGHT + 1.
 }
 
 /// 主窗正常聊天顶栏；返回账号是否已切换，供会话列表回到顶部。
@@ -71,41 +54,23 @@ pub fn show(
         } else {
             menus(ui, chat, socket, tr, alerts, full_menus);
         }
-        if !cfg!(target_os = "macos") {
-            divider(ui);
-            window_controls(ui, tr, compact);
-        }
     });
     switched
 }
 
 fn bar<R>(ui: &mut Ui<'_>, compact: bool, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
     let t = ui.theme();
-    let insets = ui.title_bar_insets();
-    let height = HEIGHT.max(insets.height);
-    let left = if cfg!(target_os = "macos") {
-        insets.left.max(12.)
-    } else if compact {
-        4.
-    } else {
-        12.
-    };
-    let right = if cfg!(target_os = "macos") {
-        insets.right
-    } else {
-        0.
-    };
+    let padding = if compact { 4. } else { 12. };
     ui.column().w_fill().children(|ui| {
         let result = ui
             .row()
             .w_fill()
-            .h(height)
-            .pl(left)
-            .pr(right)
+            .h(HEIGHT)
+            .pl(padding)
+            .pr(padding)
             .gap(if compact { 4. } else { 8. })
             .items_center()
             .bg(t.surface)
-            .drag_window()
             .children(f);
         ui.row().w_fill().h(1).bg(t.border);
         result
@@ -470,77 +435,4 @@ fn apply_notifications(ui: &mut Ui<'_>, chat: &mut Chat, selected: usize, outcom
             ui.toast(error).warning();
         }
     }
-}
-
-fn window_controls(ui: &mut Ui<'_>, tr: &crate::app::i18n::Text, compact: bool) {
-    let t = ui.theme();
-    let maximized = ui.window_maximized();
-    let control_height = if compact { 30. } else { HEIGHT };
-    ui.row().gap(0).h_fill().items_center().children(|ui| {
-        let minimize = ui.with_theme(
-            Theme {
-                control_height,
-                ..t
-            },
-            |ui| {
-                ui.button(tr.topbar_minimize)
-                    .ghost()
-                    .icon(IconName::Minus)
-                    .icon_only()
-                    .tooltip(tr.topbar_minimize)
-                    .aria_label(tr.topbar_minimize)
-                    .clicked()
-            },
-        );
-        if minimize {
-            ui.minimize_window();
-        }
-        let max_label = if maximized {
-            tr.topbar_restore
-        } else {
-            tr.topbar_maximize
-        };
-        let max_icon = if maximized {
-            IconName::WindowRestore
-        } else {
-            IconName::WindowMaximize
-        };
-        let maximize = ui.with_theme(
-            Theme {
-                control_height,
-                ..t
-            },
-            |ui| {
-                ui.button(max_label)
-                    .ghost()
-                    .icon(max_icon)
-                    .icon_only()
-                    .maximize_button()
-                    .tooltip(max_label)
-                    .aria_label(max_label)
-                    .clicked()
-            },
-        );
-        if maximize {
-            ui.set_window_maximized(!maximized);
-        }
-        let close = ui.with_theme(
-            Theme {
-                control_height,
-                ..t
-            },
-            |ui| {
-                ui.button(tr.topbar_close)
-                    .ghost()
-                    .icon(IconName::Close)
-                    .icon_only()
-                    .tooltip(tr.topbar_close)
-                    .aria_label(tr.topbar_close)
-                    .clicked()
-            },
-        );
-        if close {
-            ui.request_close();
-        }
-    });
 }

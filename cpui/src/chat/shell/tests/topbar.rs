@@ -787,6 +787,12 @@ fn all_bad_ignored_rows_keep_local_list_but_valid_empty_array_clears_it() {
 fn topbar_current_session_opens_room_actions() {
     let dir = isolated_dir("room-actions");
     let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
+    for label in ["最小化", "最大化", "关闭窗口"] {
+        assert!(
+            h.find(Role::Button, label).is_none(),
+            "顶栏不应绘制自绘窗口按钮 {label}"
+        );
+    }
     h.click(Role::Button, "当前会话操作");
     for item in [
         "在独立窗口打开",

@@ -173,10 +173,10 @@ impl cpui::App for App {
         }
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
         let main_window = ui.window() == Window::MAIN;
-        // 只有主窗有应用内顶栏；独立窗继续使用系统标题栏，不额外下移提示条。
+        // 主窗在系统标题栏下方有应用内顶栏；独立窗没有这层应用顶栏，不额外下移提示条。
         if main_window && !preferences::dialog_open(ui) {
             ui.set_toast_insets(cpui::Edges {
-                top: chat::shell::topbar::height(ui),
+                top: chat::shell::topbar::height(),
                 ..cpui::Edges::default()
             });
         } else {
@@ -186,9 +186,6 @@ impl cpui::App for App {
         self.chat.desktop.set_locked(self.lock.is_locked());
         // 锁定页先于一切业务绘制：启动、主窗、独立聊天窗与查看器都只显示解锁界面。
         if self.lock.is_locked() {
-            if main_window {
-                chat::shell::topbar::chrome(ui);
-            }
             app::lock::screen(ui, &mut self.lock);
             return;
         }
@@ -196,9 +193,6 @@ impl cpui::App for App {
         app::lock::settings(ui, &mut self.lock);
         if self.connect.is_some() {
             // 启动页不驻留托盘，关闭主窗口直接退出。
-            if main_window {
-                chat::shell::topbar::chrome(ui);
-            }
             app::desktop::show(ui, &mut self.chat);
             app::startup::show(ui, self);
             return;
@@ -283,14 +277,6 @@ fn options_with(geometry: bridge::config::WindowGeometry) -> Options {
         .themes(chat::shell::theme(false), chat::shell::theme(true));
     if geometry.centered {
         options = options.centered();
-    }
-    // cpui 的 integrated_title_bar 只在 macOS 扩展内容到系统标题栏；Windows/Linux 若保留
-    // 系统边框会与顶栏叠成两层标题区。主窗因此按平台使用系统集成标题栏或应用内标题栏，
-    // 独立聊天窗、偏好窗等仍沿用系统标题栏。
-    if cfg!(target_os = "macos") {
-        options = options.integrated_title_bar(true);
-    } else {
-        options = options.decorations(false);
     }
     options.icon = app::startup::icon();
     options

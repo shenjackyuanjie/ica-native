@@ -89,7 +89,6 @@ pub fn show(
     }
     let t = ui.theme();
     if chat.rooms.is_empty() || (chat.bridge.is_some() && chat.room().account == 0) {
-        topbar::chrome(ui);
         ui.column().fill().center().gap(10).muted().children(|ui| {
             ui.icon(IconName::MessageCircle).size(36);
             ui.text(&chat.status);
