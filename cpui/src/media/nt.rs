@@ -215,31 +215,13 @@ impl Remote {
         self.0.url.as_str()
     }
 
-    /// 仅由用户右键手动加载的第三方外链：限制为公网域名 HTTP(S)，仍拒绝 IP、本机、端口与用户信息。
+    /// 仅由用户右键并经二次确认后手动加载的任意 HTTP(S) 外链；不受自动来源白名单限制。
     pub fn parse_external(raw: &str) -> Option<Self> {
         if !url_text_valid(raw) {
             return None;
         }
         let url = Url::parse(raw).ok()?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.port().is_some()
-            || url.username() != ""
-            || url.password().is_some()
-        {
-            return None;
-        }
-        let host = url.host_str()?.to_ascii_lowercase();
-        if host.len() > 253
-            || !host.contains('.')
-            || host.parse::<std::net::IpAddr>().is_ok()
-            || host.starts_with('[')
-            || host.contains(':')
-            || host == "localhost"
-            || [".local", ".internal", ".localhost", ".home", ".lan"]
-                .iter()
-                .any(|suffix| host.ends_with(suffix))
-            || trusted_media_host(&host)
-        {
+        if !matches!(url.scheme(), "http" | "https") {
             return None;
         }
         Some(Self(Arc::new(Source {
