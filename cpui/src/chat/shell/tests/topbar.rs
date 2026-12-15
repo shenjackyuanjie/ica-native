@@ -782,3 +782,32 @@ fn all_bad_ignored_rows_keep_local_list_but_valid_empty_array_clears_it() {
     );
     cleanup(&dir);
 }
+
+#[test]
+fn topbar_current_session_opens_room_actions() {
+    let dir = isolated_dir("room-actions");
+    let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
+    h.click(Role::Button, "当前会话操作");
+    for item in [
+        "在独立窗口打开",
+        "搜索聊天记录",
+        "群工具",
+        "群资料与成员",
+        "会话相册",
+        "文件传输与自动下载",
+        "置顶",
+        "消息通知",
+        "移除会话",
+    ] {
+        assert!(
+            h.find(Role::MenuItem, item).is_some(),
+            "顶栏会话菜单缺少 {item}"
+        );
+    }
+    h.click(Role::MenuItem, "置顶");
+    h.frame();
+    assert!(h.app.chat.rooms[0].pinned);
+    h.click(Role::Button, "当前会话操作");
+    assert!(h.find(Role::MenuItem, "取消置顶").is_some());
+    cleanup(&dir);
+}

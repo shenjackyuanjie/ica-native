@@ -235,6 +235,7 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     topbar_no_room: ["尚未打开会话", "尚未開啟聊天", "No chat open", "チャットが開かれていません", "열린 채팅 없음"],
     topbar_more: ["更多", "更多", "More", "その他", "더보기"],
     topbar_more_tooltip: ["通知设置与选项", "通知設定與選項", "Notifications and options", "通知設定とオプション", "알림 설정 및 옵션"],
+    topbar_room_actions: ["当前会话操作", "目前聊天操作", "Current chat actions", "現在のチャット操作", "현재 채팅 작업"],
 
     account: ["账号", "帳號", "Account", "アカウント", "계정"],
     unread_suffix: ["条未读", "則未讀", "unread", "件の未読", "개 읽지 않음"],
