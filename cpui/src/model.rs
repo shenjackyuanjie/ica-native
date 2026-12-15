@@ -312,6 +312,7 @@ impl Chat {
                 Update::Reset(account, removed) => {
                     crate::features::auto_sign::reset(self, account);
                     crate::features::relation::reset(self, account);
+                    self.shell.reset_account(account);
                     self.directory.reset(account);
                     self.forward.disconnect(account);
                     self.gallery.reset(account, removed);

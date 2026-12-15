@@ -116,10 +116,18 @@ impl Groups {
     /// 快捷会话按（账号键, 协议房间号）保存：重启后列表下标和账号序号都会变。
     /// 旧版本按账号序号存过，读不进来就整份当损坏丢弃，不猜。
     pub fn shortcuts(&self) -> Vec<(String, i64)> {
+        #[cfg(test)]
+        if let Some(dir) = &self.test_state_dir {
+            return read_shortcuts(Some(dir));
+        }
         read_shortcuts(state_dir().as_deref())
     }
 
     pub fn save_shortcuts(&self, shortcuts: &[(String, i64)]) -> Result<(), String> {
+        #[cfg(test)]
+        if let Some(dir) = &self.test_state_dir {
+            return write_shortcuts(Some(dir), shortcuts);
+        }
         write_shortcuts(state_dir().as_deref(), shortcuts)
     }
 }

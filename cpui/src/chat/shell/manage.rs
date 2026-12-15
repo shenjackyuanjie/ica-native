@@ -119,10 +119,11 @@ pub struct Navigation {
     loaded: bool,
     /// 忽略名单：Bridge 才是权威来源，内存里的只是最近一次同步或本次忽略的结果。
     pub ignored: Vec<Ignored>,
-    /// 已向 Bridge 要过忽略名单的账号：失败也记下，避免每帧重发。
-    pub ignored_synced: Vec<usize>,
-    /// 正在等忽略名单回包的账号。
-    pub ignored_pending: Vec<usize>,
+    /// 本连接代际已尝试同步忽略名单的账号：成功或失败都记下，避免逐帧重发；
+    /// 断线重置时清理，重连后的新代际可重新获取权威名单。
+    pub ignored_synced: Vec<(usize, u64)>,
+    /// 正在等忽略名单回包的（账号, 连接代际）。
+    pub ignored_pending: Vec<(usize, u64)>,
     /// 已发出、等回执的会话设置；只保留最近的若干条，断线后不会无限增长。
     pub pending: Vec<Pending>,
     /// 已发出 removeChat、尚未在 Bridge 会话快照里确认移除的会话。
@@ -257,26 +258,67 @@ impl Navigation {
         Some(self.pending.remove(index))
     }
 
-    /// 用 Bridge 回包替换某个账号的忽略名单；回包前本地忽略的条目在账号列表里一并保留。
-    pub fn apply_ignored(&mut self, account: usize, rows: Vec<(i64, String)>) {
+    /// 本代际是否已请求或已尝试过忽略名单，供菜单单飞判断。
+    pub fn ignored_attempted(&self, account: usize, generation: u64) -> bool {
+        self.ignored_synced
+            .iter()
+            .chain(self.ignored_pending.iter())
+            .any(|&(owner, expected)| owner == account && expected == generation)
+    }
+
+    /// 发起忽略名单请求：记录在途代际；本地派发失败也调用此函数。
+    pub fn start_ignored(&mut self, account: usize, generation: u64) {
+        if !self.ignored_attempted(account, generation) {
+            self.ignored_pending.push((account, generation));
+        }
+    }
+
+    /// 断线或账号重置：清掉该账号的忽略名单在途/已尝试标记，让新连接重新取证。
+    pub fn reset_account(&mut self, account: usize) {
+        self.ignored_pending.retain(|&(owner, _)| owner != account);
+        self.ignored_synced.retain(|&(owner, _)| owner != account);
+    }
+
+    /// 用 Bridge 回包替换某个账号的忽略名单；没有对应在途请求的迟到回包直接忽略。
+    pub fn apply_ignored(&mut self, account: usize, rows: Vec<(i64, String)>) -> bool {
+        let Some(pos) = self
+            .ignored_pending
+            .iter()
+            .position(|&(owner, _)| owner == account)
+        else {
+            return false;
+        };
+        let (_, generation) = self.ignored_pending.remove(pos);
         self.ignored.retain(|entry| entry.account != account);
         for (remote, name) in rows {
             self.ignore(account, remote, name);
         }
-        self.finish_ignored(account);
+        self.mark_ignored_synced(account, generation);
+        true
     }
 
-    /// 回包失败或缺字段：保留现有名单，只记下已经问过，等用户手动重新同步。
+    /// 异步失败、畸形回包或本地派发失败：结算当前在途代际并记为本代际已尝试；
+    /// 保留现有名单，避免菜单每帧重发，断线重连后仍可重新请求。
     pub fn finish_ignored(&mut self, account: usize) {
-        self.ignored_pending.retain(|owner| *owner != account);
-        if !self.ignored_synced.contains(&account) {
-            self.ignored_synced.push(account);
-        }
+        let Some(pos) = self
+            .ignored_pending
+            .iter()
+            .position(|&(owner, _)| owner == account)
+        else {
+            return;
+        };
+        let (_, generation) = self.ignored_pending.remove(pos);
+        self.mark_ignored_synced(account, generation);
     }
 
-    /// 本地派发失败：只撤销等待标记，不把账号记为已同步，恢复连接后仍可重试。
-    pub fn cancel_ignored(&mut self, account: usize) {
-        self.ignored_pending.retain(|owner| *owner != account);
+    fn mark_ignored_synced(&mut self, account: usize, generation: u64) {
+        if !self
+            .ignored_synced
+            .iter()
+            .any(|&(owner, expected)| owner == account && expected == generation)
+        {
+            self.ignored_synced.push((account, generation));
+        }
     }
 
     pub fn ignore(&mut self, account: usize, remote: i64, name: String) {
@@ -637,11 +679,13 @@ fn menu_content(
     // 打开会话管理时按需向 Bridge 要一次权威忽略名单：被忽略的会话本来就不在 setAllRooms
     // 里，只有这样才能在重启后把名单列出来恢复。回包前不重复发送。
     let connected = chat.bridge.is_some() && chat.account_uid(account).is_some();
-    let ask = connected
-        && !chat.shell.navigation.ignored_synced.contains(&account)
-        && !chat.shell.navigation.ignored_pending.contains(&account);
+    let generation = chat
+        .bridge
+        .as_ref()
+        .map_or(0, |bridge| bridge.generation(account));
+    let ask = connected && !chat.shell.navigation.ignored_attempted(account, generation);
     if ask {
-        chat.shell.navigation.ignored_pending.push(account);
+        chat.shell.navigation.start_ignored(account, generation);
         let request = chat.dispatch_account(
             account,
             IcaCommand::SocketApiCall {
@@ -651,7 +695,9 @@ fn menu_content(
             },
         );
         if let Err(error) = request {
-            chat.shell.navigation.cancel_ignored(account);
+            // 本地派发失败也记为本代际已尝试，避免菜单持续打开时逐帧重发；
+            // 断线重连进入新代际后仍会重新获取。
+            chat.shell.navigation.finish_ignored(account);
             ui.toast(error).warning();
         }
     }

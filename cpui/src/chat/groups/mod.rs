@@ -138,6 +138,8 @@ impl AccountGroups {
 pub struct Groups {
     accounts: HashMap<usize, AccountGroups>,
     generation: u64,
+    #[cfg(test)]
+    test_state_dir: Option<std::path::PathBuf>,
     pub disable_chat_group: bool,
     pub disable_chat_group_dot: bool,
     pub count_messages: bool,
@@ -145,6 +147,26 @@ pub struct Groups {
 }
 
 impl Groups {
+    /// 测试入口：用项目内临时目录预存快捷会话并绑定账号文件键，验证真实落盘读写。
+    #[cfg(test)]
+    pub fn bind_shortcuts_for_test(
+        &mut self,
+        account: usize,
+        key: &str,
+        dir: &std::path::Path,
+        shortcuts: &[(String, i64)],
+    ) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join(storage::SHORTCUTS_FILE),
+            serde_json::to_vec(shortcuts).unwrap(),
+        )
+        .unwrap();
+        self.accounts.entry(account).or_default().store =
+            storage::Store::File(std::path::PathBuf::from(key));
+        self.test_state_dir = Some(dir.to_path_buf());
+    }
+
     pub fn demo(rooms: &[Room]) -> Self {
         let mut groups = Self::default();
         let mut seed = vec![

@@ -3,6 +3,7 @@ use std::time::Duration;
 use cpui::accesskit::Toggled;
 use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::App;
 use crate::chat::shell::topbar;
@@ -62,6 +63,63 @@ fn pump(chat: &mut Chat) {
         &mut chat.status,
         &mut chat.groups,
     );
+}
+
+fn online_chat() -> (Chat, Vec<UnboundedReceiver<IcaCommand>>) {
+    let now = chrono::Utc::now().timestamp_millis();
+    let (bridge, commands) = crate::bridge::Bridge::simulated(1);
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        serde_json::json!([{"uin": 1001, "online": true}]),
+    ));
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "setAllRooms",
+        serde_json::json!([[{
+            "roomId": -7,
+            "roomName": "示例群",
+            "index": 0,
+            "unreadCount": 0,
+            "priority": 3,
+            "utime": now,
+            "lastMessage": {},
+            "notifyMode": 1
+        }]]),
+    ));
+    let mut chat = Chat::new(Some(bridge));
+    for _ in 0..200 {
+        pump(&mut chat);
+        if chat.rooms.iter().any(|room| room.account == 1) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    chat.route_updates();
+    (chat, commands)
+}
+
+fn ignore_requests(rx: &mut UnboundedReceiver<IcaCommand>) -> usize {
+    let mut count = 0;
+    while let Ok(command) = rx.try_recv() {
+        if matches!(
+            command,
+            IcaCommand::SocketApiCall { event, expect_ack: true, .. }
+                if event == "getIgnoredChats"
+        ) {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn inject(chat: &mut Chat, name: &str, data: serde_json::Value) {
+    chat.bridge
+        .as_ref()
+        .unwrap()
+        .inject(BridgeEvent::from_protocol("1", name, data));
+    pump(chat);
+    chat.route_updates();
 }
 
 #[test]
@@ -431,6 +489,171 @@ fn disconnected_account_disables_sync_and_does_not_mark_ignored_list_synced() {
     assert!(
         commands[0].try_recv().is_err(),
         "断线账号打开选项不应派发忽略名单请求"
+    );
+    cleanup(&dir);
+}
+
+#[test]
+fn ignored_list_recovers_after_failed_or_interrupted_request_on_reconnect() {
+    let dir = isolated_dir("ignored-reconnect");
+    let (chat, mut commands) = online_chat();
+    while commands[0].try_recv().is_ok() {}
+    let first = chat.bridge.as_ref().unwrap().generation(1);
+    let mut h = Harness::with(
+        Setup::new().size(1000, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+
+    // 第一代连接：请求发出后异步失败，只记本代拒绝逐帧重发。
+    h.click(Role::Button, "选项");
+    h.frame();
+    assert_eq!(ignore_requests(&mut commands[0]), 1);
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored_pending
+            .contains(&(1, first))
+    );
+    h.frame();
+    assert_eq!(ignore_requests(&mut commands[0]), 0);
+    inject(
+        &mut h.app.chat,
+        "commandFailed",
+        serde_json::json!({"kind": "socketApiCall", "event": "getIgnoredChats", "message": "超时"}),
+    );
+    assert!(h.app.chat.shell.navigation.ignored_pending.is_empty());
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored_synced
+            .contains(&(1, first))
+    );
+    assert!(h.app.chat.status.contains("忽略名单同步失败"));
+    h.frame();
+    assert_eq!(
+        ignore_requests(&mut commands[0]),
+        0,
+        "失败后菜单保持打开也不重发"
+    );
+    h.key(Key::Escape);
+    h.frame();
+    assert!(h.find(Role::MenuItem, "当前账号").is_none());
+
+    // 断线重置后重连：新代际自动获取一次并成功更新名单。
+    inject(&mut h.app.chat, "setOffline", serde_json::json!([]));
+    assert!(h.app.chat.shell.navigation.ignored_pending.is_empty());
+    assert!(h.app.chat.shell.navigation.ignored_synced.is_empty());
+    inject(
+        &mut h.app.chat,
+        "onlineData",
+        serde_json::json!([{"uin": 1001, "online": true}]),
+    );
+    let second = h.app.chat.bridge.as_ref().unwrap().generation(1);
+    assert_ne!(second, first);
+    ignore_requests(&mut commands[0]);
+    h.click(Role::Button, "选项");
+    h.frame();
+    assert_eq!(ignore_requests(&mut commands[0]), 1);
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored_pending
+            .contains(&(1, second))
+    );
+    inject(
+        &mut h.app.chat,
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "getIgnoredChats",
+            "ack": [{ "id": -8, "name": "被忽略" }]
+        }),
+    );
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored
+            .iter()
+            .any(|entry| entry.account == 1 && entry.remote == -8)
+    );
+    assert!(h.app.chat.shell.navigation.ignored_pending.is_empty());
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored_synced
+            .contains(&(1, second))
+    );
+    h.frame();
+    assert!(h.find(Role::MenuItem, "恢复 被忽略").is_some());
+
+    // 请求在途断线：重置清掉在途标记，重连后可再次请求且只发一次。
+    h.key(Key::Escape);
+    h.frame();
+    inject(&mut h.app.chat, "setOffline", serde_json::json!([]));
+    inject(
+        &mut h.app.chat,
+        "onlineData",
+        serde_json::json!([{"uin": 1001, "online": true}]),
+    );
+    let third = h.app.chat.bridge.as_ref().unwrap().generation(1);
+    assert_ne!(third, second);
+    ignore_requests(&mut commands[0]);
+    h.click(Role::Button, "选项");
+    h.frame();
+    assert_eq!(ignore_requests(&mut commands[0]), 1);
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored_pending
+            .contains(&(1, third))
+    );
+    h.key(Key::Escape);
+    h.frame();
+
+    inject(&mut h.app.chat, "setOffline", serde_json::json!([]));
+    assert!(h.app.chat.shell.navigation.ignored_pending.is_empty());
+    assert!(h.app.chat.shell.navigation.ignored_synced.is_empty());
+    inject(
+        &mut h.app.chat,
+        "onlineData",
+        serde_json::json!([{"uin": 1001, "online": true}]),
+    );
+    let fourth = h.app.chat.bridge.as_ref().unwrap().generation(1);
+    assert_ne!(fourth, third);
+    ignore_requests(&mut commands[0]);
+    h.click(Role::Button, "选项");
+    h.frame();
+    assert_eq!(ignore_requests(&mut commands[0]), 1);
+    inject(
+        &mut h.app.chat,
+        "socketApiResponse",
+        serde_json::json!({
+            "event": "getIgnoredChats",
+            "ack": [{ "id": -9, "name": "重连后恢复" }]
+        }),
+    );
+    assert!(
+        h.app
+            .chat
+            .shell
+            .navigation
+            .ignored
+            .iter()
+            .any(|entry| entry.account == 1 && entry.remote == -9)
     );
     cleanup(&dir);
 }
