@@ -11,6 +11,7 @@ mod tests;
 use crate::app::windows;
 use crate::ica::{BridgeEvent, IcaCommand};
 use crate::model::{Chat, Message};
+pub use archive::{on_removed, on_revealed};
 use cpui::{IconName, Key, Options, Shortcut, Ui, Window};
 pub use view::show_window;
 
@@ -61,8 +62,9 @@ pub struct Lookup {
     located: Option<(i64, seek::Target)>,
     pub tab: Tab,
     pub archive: archive::Archive,
-    pub global: archive::GlobalSearch,
-    pub sender: archive::SenderSearch,
+    pub global: archive::Archive,
+    pub sender: archive::Archive,
+    pub sender_filter: archive::SenderFilter,
     pub roam: roam::RoamState,
     pub batch: roam::BatchState,
     /// 与当前连续历史存在缺口、需要标出断层的消息本地键。
@@ -105,7 +107,10 @@ impl Lookup {
         }
         let contains = |s: &str| s.contains(&needle) || s.to_lowercase().contains(&needle);
         for m in messages {
-            if !m.system && (contains(&m.text) || m.file.as_deref().is_some_and(contains)) {
+            if !m.system
+                && !m.hidden
+                && (contains(&m.text) || m.file.as_deref().is_some_and(contains))
+            {
                 self.matches.push(m.id);
             }
         }
@@ -238,10 +243,11 @@ pub fn open_tools(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, tab: Tab) {
 
 pub fn open_sender(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, sender_id: i64, name: &str) {
     if let Some(room) = chat.rooms.get_mut(index) {
-        let s = &mut room.lookup.sender;
-        s.form.selected_id = (sender_id > 0).then_some(sender_id);
-        s.form.selected_name = name.to_owned();
-        s.form.query = if sender_id > 0 {
+        room.lookup.sender.form.keyword.clear();
+        let s = &mut room.lookup.sender_filter;
+        s.selected_id = (sender_id > 0).then_some(sender_id);
+        s.selected_name = name.to_owned();
+        s.query = if sender_id > 0 {
             sender_id.to_string()
         } else {
             name.to_owned()
@@ -250,7 +256,7 @@ pub fn open_sender(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, sender_id: i6
         room.lookup.reset_results = true;
         open_tools(ui, chat, index, Tab::Sender);
     }
-    archive::request_sender(chat, index, false);
+    archive::request(chat, index, Tab::Sender, false);
 }
 
 pub fn unread(chat: &mut Chat, index: usize) {
@@ -349,18 +355,13 @@ pub fn on_renewal(chat: &mut Chat, renewal: &crate::bridge::patch::Renewal) {
     archive::on_renewal(chat, renewal);
 }
 
-/// 批量删除广播或 ACK 确认后：同步清除检索结果与遮蔽索引。
-pub fn on_removed(chat: &mut Chat, account: usize, remote_room: Option<i64>, ids: &[String]) {
-    archive::on_removed(chat, account, remote_room, ids);
-}
-
 pub fn on_reset(chat: &mut Chat, account: usize, _removed: bool) {
     crate::chat::history::auto_fetch::on_reset(chat, account);
     for room in chat.rooms.iter_mut().filter(|r| r.account == account) {
         room.lookup.seek = None;
         room.lookup.unread_resolve = None;
         room.lookup.unread_target = None;
-        if room.lookup.archive.loading() {
+        if room.lookup.archive.running() {
             room.lookup.archive.fail("连接已断开，检索中止");
         }
         room.lookup.global.stop();

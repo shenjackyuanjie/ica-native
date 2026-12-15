@@ -15,7 +15,7 @@ pub fn senders(ui: &mut Ui<'_>, chat: &Chat, index: usize) -> Option<Action> {
         .map(|(id, name)| (*id, name.as_str()))
         .collect();
     let members = directory::members(chat, index);
-    let needle = sender.form.query.trim().to_lowercase();
+    let needle = room.lookup.sender_filter.query.trim().to_lowercase();
     let matches = |id: i64, name: &str| {
         needle.is_empty()
             || name.to_lowercase().contains(&needle)

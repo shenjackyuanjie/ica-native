@@ -202,6 +202,7 @@ bridge_event_kinds! {
     GroupInfoFailed => "groupInfoFailed",
     CommandFailed => "commandFailed",
     SearchMessagesResponse => "searchMessagesResponse",
+    MemberHistoryResponse => "memberHistoryResponse",
     ForwardMessagesResponse => "forwardMessagesResponse",
     ForwardMessagesFailed => "forwardMessagesFailed",
     ForwardSendRequested => "forwardSendRequested",

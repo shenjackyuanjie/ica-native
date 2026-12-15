@@ -10,7 +10,7 @@ pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
     let mut stop = false;
     let tab = state.tab;
     let running = match tab {
-        Tab::Room => state.archive.loading(),
+        Tab::Room => state.archive.running(),
         Tab::Global => state.global.running(),
         Tab::Sender => state.sender.running(),
         Tab::Roam => false,
@@ -38,7 +38,7 @@ pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
                                 "全局检索关键词",
                             ),
                             Tab::Sender => (
-                                &mut state.sender.form.query,
+                                &mut state.sender_filter.query,
                                 "搜索发言人昵称或 QQ 号",
                                 "发言人",
                             ),
@@ -61,19 +61,19 @@ pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
                                 && state.archive.form.start.is_empty()
                                 && state.archive.form.end.is_empty()
                             {
-                                state.archive.clear_search();
+                                state.archive = archive::Archive::default();
                                 state.reset_results = true;
                             } else if tab == Tab::Global
                                 && state.global.form.start.is_empty()
                                 && state.global.form.end.is_empty()
                             {
-                                state.global = archive::GlobalSearch::default();
+                                state.global = archive::Archive::default();
                                 state.reset_results = true;
                             }
                         }
                         if input.changed() && tab == Tab::Sender {
-                            state.sender.form.selected_id = None;
-                            state.sender.form.selected_name.clear();
+                            state.sender_filter.selected_id = None;
+                            state.sender_filter.selected_name.clear();
                             state.picking_sender = true;
                         }
                         submit = input.submitted();
@@ -167,7 +167,15 @@ pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
                 }
             }
             if tab == Tab::Sender {
-                let s = &mut state.sender;
+                let s = &mut state.sender_filter;
+                submit |= ui
+                    .text_input(&mut state.sender.form.keyword)
+                    .placeholder("可选：按消息关键词筛选")
+                    .aria_label("发言内容关键词")
+                    .clearable()
+                    .w_fill()
+                    .response()
+                    .submitted();
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
                     if !running {
                         if ui
@@ -176,13 +184,13 @@ pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
                             .aria_label("发言人范围")
                             .children(|g| {
                                 g.item(SenderScope::CurrentRoom, "本会话");
-                                g.item(SenderScope::AllRooms, "跨群");
+                                g.item(SenderScope::AllRooms, "全部会话");
                             })
                         {
                             state.picking_sender = true;
-                            submit = !s.form.query.trim().is_empty();
+                            submit = !s.query.trim().is_empty();
                         }
-                        if s.started()
+                        if state.sender.started()
                             && !state.picking_sender
                             && ui
                                 .button("换人")
@@ -193,12 +201,12 @@ pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
                         {
                             state.picking_sender = true;
                             state.focus_tools = true;
-                            s.form.query.clear();
-                            s.form.selected_name.clear();
-                            s.form.selected_id = None;
+                            s.query.clear();
+                            s.selected_name.clear();
+                            s.selected_id = None;
                         }
                     }
-                    ui.text(&s.form.selected_name)
+                    ui.text(&s.selected_name)
                         .text_sm()
                         .muted()
                         .truncate()

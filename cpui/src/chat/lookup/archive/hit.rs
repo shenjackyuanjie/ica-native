@@ -63,6 +63,27 @@ impl DateRange {
         Ok(Self { start, end })
     }
 
+    /// Bridge 使用毫秒闭区间。按本地日历求边界，避免把夏令时切换日当成固定的 24 小时。
+    pub fn bounds(&self) -> (Option<i64>, Option<i64>) {
+        let start = self.start.and_then(|day| {
+            Some(
+                day.and_hms_opt(0, 0, 0)?
+                    .and_local_timezone(Local)
+                    .earliest()?
+                    .timestamp_millis(),
+            )
+        });
+        let end = self.end.and_then(|day| {
+            Some(
+                day.and_hms_milli_opt(23, 59, 59, 999)?
+                    .and_local_timezone(Local)
+                    .latest()?
+                    .timestamp_millis(),
+            )
+        });
+        (start, end)
+    }
+
     pub fn is_unbounded(&self) -> bool {
         self.start.is_none() && self.end.is_none()
     }

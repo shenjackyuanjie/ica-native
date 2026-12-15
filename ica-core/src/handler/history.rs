@@ -357,6 +357,7 @@ pub async fn fetch_messages_by_sender(
             "commandFailed",
             json!({
                 "kind": "fetchMessagesBySender",
+                "requestId": request_id,
                 "roomId": room_id,
                 "message": error.to_string(),
             }),

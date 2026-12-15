@@ -28,46 +28,38 @@ pub fn results(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) -> Option<Action>
                     .collect::<Vec<_>>();
                 format!("最近 {} 条已加载消息", recent.len())
             };
-            (&a.results, a.loading(), a.more, &a.error, label)
+            (&a.results, a.running(), a.more, &a.error, label)
         }
         Tab::Global => {
             let g = &state.global;
             let label = if g.started() {
                 format!(
-                    "{} / {} 个会话 · {} 条记录{}",
-                    g.searched_rooms,
-                    g.total_rooms,
+                    "找到 {} 条记录{}",
                     g.results.len(),
                     if g.stopped { " · 已停止" } else { "" }
                 )
             } else {
                 "在当前账号的所有会话中搜索".into()
             };
-            (&g.results, g.running(), false, &g.error, label)
+            (&g.results, g.running(), g.more, &g.error, label)
         }
         Tab::Sender => {
             let s = &state.sender;
             if !s.running() && (!s.started() || state.picking_sender) {
                 return senders(ui, chat, index);
             }
-            let label = if s.scope == SenderScope::AllRooms {
-                format!(
-                    "{} / {} 个会话 · {} 条发言{}",
-                    s.searched_rooms,
-                    s.total_rooms,
-                    s.results.len(),
-                    if s.stopped { " · 已停止" } else { "" }
-                )
-            } else {
-                format!("找到 {} 条发言", s.results.len())
-            };
+            let label = format!(
+                "找到 {} 条发言{}",
+                s.results.len(),
+                if s.stopped { " · 已停止" } else { "" }
+            );
             (&s.results, s.running(), s.more, &s.error, label)
         }
         Tab::Roam => unreachable!(),
     };
     let count = hits.len() + recent.len();
-    let cross =
-        tab == Tab::Global || (tab == Tab::Sender && state.sender.scope == SenderScope::AllRooms);
+    let cross = tab == Tab::Global
+        || (tab == Tab::Sender && state.sender_filter.scope == SenderScope::AllRooms);
     ui.row()
         .w_fill()
         .px(20)
@@ -118,7 +110,7 @@ pub fn results(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) -> Option<Action>
                 let located = state
                     .located
                     .as_ref()
-                    .is_some_and(|(id, t)| *id == hit.room_id && t == &hit.target);
+                    .is_some_and(|(id, t)| *id == hit.remote_room_id && t == &hit.target);
                 if hit_row(ui, chat, hit, cross, located) {
                     action = Some(Action::Jump(hit.clone()));
                 }

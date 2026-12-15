@@ -1,4 +1,4 @@
-use super::{archive, roam};
+use super::{Tab, archive, roam};
 use crate::App;
 use crate::bridge::Bridge;
 use crate::ica::{BridgeEvent, IcaCommand};
@@ -258,23 +258,171 @@ fn archive_global_and_sender_search_jump_and_respect_redaction() {
     chat.rooms[0].lookup.archive.form.keyword = "总结".into();
     chat.rooms[0].lookup.archive.form.start = "2026-01-01".into();
     chat.rooms[0].lookup.archive.form.end = "2026-01-31".into();
-    archive::request_room(&mut chat, 0, false);
+    archive::request(&mut chat, 0, Tab::Room, false);
     assert_eq!(chat.rooms[0].lookup.archive.results.len(), 1);
     assert_eq!(chat.rooms[0].lookup.archive.results[0].remote_msg_id, "r11");
 
     chat.rooms[0].lookup.global.form.keyword = "二月".into();
-    archive::request_global(&mut chat, 0);
+    archive::request(&mut chat, 0, Tab::Global, false);
     assert_eq!(chat.rooms[0].lookup.global.results.len(), 1);
     let hit = chat.rooms[0].lookup.global.results[0].clone();
     assert_eq!(archive::jump_to_hit(&mut chat, &hit, false), Some(1));
     assert_eq!(chat.selected, 1);
 
-    chat.rooms[0].lookup.sender.scope = archive::SenderScope::AllRooms;
-    chat.rooms[0].lookup.sender.form.query = "5002".into();
-    archive::request_sender(&mut chat, 0, false);
+    chat.rooms[0].lookup.sender_filter.scope = archive::SenderScope::AllRooms;
+    chat.rooms[0].lookup.sender_filter.query = "5002".into();
+    archive::request(&mut chat, 0, Tab::Sender, false);
     assert_eq!(chat.rooms[0].lookup.sender.results.len(), 1);
-    chat.rooms[0].lookup.sender.note_redacted(-20, "r22");
+    super::on_removed(&mut chat, 0, None, &["r22".into()]);
+    assert!(chat.rooms[0].lookup.global.results.is_empty());
     assert!(chat.rooms[0].lookup.sender.results.is_empty());
+    super::on_revealed(&mut chat, 0, Some(-20), "r22");
+    assert_eq!(chat.rooms[0].lookup.global.results[0].remote_msg_id, "r22");
+    assert_eq!(chat.rooms[0].lookup.sender.results[0].remote_msg_id, "r22");
+}
+
+fn live_search(cursor: bool) -> (Chat, tokio::sync::mpsc::UnboundedReceiver<IcaCommand>) {
+    let (mut bridge, mut commands) = Bridge::simulated(1);
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "authSucceed",
+        json!([{"searchCursor": cursor}]),
+    ));
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        json!([{"uin": 1001, "online": true}]),
+    ));
+    let mut chat = Chat::connecting();
+    bridge.poll(
+        &mut chat.rooms,
+        &mut chat.selected,
+        &mut chat.status,
+        &mut chat.groups,
+    );
+    chat.rooms = vec![Room {
+        id: bridge.local_room_id(1, -10).unwrap(),
+        remote_id: -10,
+        account: 1,
+        ..Default::default()
+    }];
+    chat.bridge = Some(bridge);
+    let mut commands = commands.remove(0);
+    while commands.try_recv().is_ok() {}
+    (chat, commands)
+}
+
+fn search_response(
+    request: &crate::ica::SearchRequest,
+    messages: serde_json::Value,
+) -> BridgeEvent {
+    BridgeEvent::from_protocol(
+        "1",
+        "searchMessagesResponse",
+        json!({
+            "requestId": request.request_id, "roomId": request.room_id, "offset": request.offset,
+            "keyword": request.keyword, "senderId": request.sender_id, "messages": messages,
+        }),
+    )
+}
+
+#[test]
+fn overlapping_local_page_still_advances_legacy_offset_and_repeated_page_stops() {
+    let (mut chat, mut commands) = live_search(false);
+    chat.rooms[0].lookup.archive.form.keyword = "记录".into();
+    let rows: Vec<_> = (1..=20)
+        .map(|id| {
+            chat.rooms[0].messages.push(Message {
+                id,
+                remote_id: id.to_string(),
+                text: "记录".into(),
+                ..Default::default()
+            });
+            json!({"_id": id, "username": "甲", "content": "记录", "time": 1_700_000_000_000_i64})
+        })
+        .collect();
+    archive::request(&mut chat, 0, Tab::Room, false);
+    let IcaCommand::SearchMessages(first) = commands.try_recv().unwrap() else {
+        panic!()
+    };
+    archive::on_event(&mut chat, 1001, &search_response(&first, json!(rows)));
+    assert_eq!(chat.rooms[0].lookup.archive.results.len(), 20);
+    archive::request(&mut chat, 0, Tab::Room, true);
+    let IcaCommand::SearchMessages(second) = commands.try_recv().unwrap() else {
+        panic!()
+    };
+    assert_eq!(second.offset, 20);
+    assert!(second.cursor.is_none());
+    // 上一页的迟到失败不能中断本页，哪怕房间和关键词完全相同。
+    archive::on_event(
+        &mut chat,
+        1001,
+        &BridgeEvent::from_protocol(
+            "1",
+            "commandFailed",
+            json!({"kind":"searchMessages", "requestId":first.request_id, "roomId":-10}),
+        ),
+    );
+    assert!(chat.rooms[0].lookup.archive.running());
+    archive::on_event(&mut chat, 1001, &search_response(&second, json!(rows)));
+    assert!(!chat.rooms[0].lookup.archive.more);
+}
+
+#[test]
+fn sender_search_pages_past_filtered_dates_into_unlisted_private_archive() {
+    let (mut chat, mut commands) = live_search(true);
+    let state = &mut chat.rooms[0].lookup;
+    state.sender_filter.scope = archive::SenderScope::AllRooms;
+    state.sender_filter.query = "7".into();
+    state.sender.form.start = "2026-01-01".into();
+    state.sender.form.end = "2026-01-01".into();
+    // 先前已彻底删除的消息即使在新查询的迟到历史页中也不能复活。
+    chat.bridge
+        .as_mut()
+        .unwrap()
+        .remember_removed(1, Some(-10), &["same".into()]);
+    archive::request(&mut chat, 0, Tab::Sender, false);
+    let IcaCommand::SearchMessages(first) = commands.try_recv().unwrap() else {
+        panic!()
+    };
+    assert_eq!((first.room_id, first.sender_id), (0, Some(7)));
+    let start = Local
+        .with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
+        .unwrap()
+        .timestamp_millis();
+    assert_eq!(
+        (first.start_time, first.end_time),
+        (Some(start), Some(start + 86_399_999))
+    );
+    let outside = start + 90_000_000;
+    let rows: Vec<_> = (1..=20).map(|id| {
+        json!({"roomId": -10, "_id": id, "senderId": 7, "username": "甲", "content": "较新", "time": outside})
+    }).collect();
+    archive::on_event(&mut chat, 1001, &search_response(&first, json!(rows)));
+    assert!(chat.rooms[0].lookup.sender.results.is_empty());
+    archive::request(&mut chat, 0, Tab::Sender, true);
+    let IcaCommand::SearchMessages(second) = commands.try_recv().unwrap() else {
+        panic!()
+    };
+    let cursor = second.cursor.as_ref().unwrap();
+    assert_eq!(
+        (cursor.room_id, cursor.time, &cursor.id),
+        (-10, outside, &json!(20))
+    );
+    let answer = search_response(
+        &second,
+        json!([
+            {"roomId": -10, "_id": "same", "senderId": 7, "username": "甲", "content": "已删除", "time": start},
+            {"roomId": 88, "_id": "same", "senderId": 7, "username": "甲", "content": "私聊", "time": start},
+        ]),
+    );
+    archive::on_event(&mut chat, 1001, &answer);
+    let results = &chat.rooms[0].lookup.sender.results;
+    assert_eq!(results.len(), 1);
+    let hit = results[0].clone();
+    assert_eq!(hit.remote_room_id, 88);
+    let target = archive::jump_to_hit(&mut chat, &hit, false).unwrap();
+    assert_eq!(chat.rooms[target].remote_id, 88);
 }
 
 #[test]
