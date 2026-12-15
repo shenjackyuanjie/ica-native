@@ -107,10 +107,16 @@ impl Photo<'_> {
                                     }
                                 }
                                 menu(ui, &photo, slot);
-                            } else if tile.children(|ui| placeholder(ui, pic, w, slot, count)) {
-                                self.requests.clicked = Some((message.id, slot));
-                            } else if self.auto && auto_ready(pic) {
-                                self.requests.auto.push((message.id, slot));
+                            } else {
+                                let (clicked, target) = tile.children_with_response(|ui| {
+                                    placeholder(ui, pic, w, slot, count)
+                                });
+                                if clicked {
+                                    self.requests.clicked = Some((message.id, slot));
+                                } else if self.auto && auto_ready(pic) {
+                                    self.requests.auto.push((message.id, slot));
+                                }
+                                menu(ui, &target, slot);
                             }
                             // GIF 预览先显示静帧，识别后再补拉原图；图片已有预览时也继续自动升级。
                             if has_image && self.auto && auto_ready(pic) {

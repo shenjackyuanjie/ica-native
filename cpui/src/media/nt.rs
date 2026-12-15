@@ -25,6 +25,8 @@ struct Source {
     url: Url,
     nt: Option<NtIdentity>,
     pinned: bool,
+    /// 仅由用户右键显式加载的第三方外链；允许其使用 HTTP，不参与刷新。
+    external: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -89,28 +91,22 @@ fn ugc_image(raw: &str) -> Option<Url> {
 }
 
 // 经镜像库统计确认的腾讯官方图片与静态资源 CDN；仅接受 HTTPS 无端口/用户信息，拒绝其他第三方域名。
-fn official_image(raw: &str) -> Option<Url> {
-    let url = Url::parse(raw).ok()?;
-    if url.scheme() != "https"
-        || url.port().is_some()
-        || url.username() != ""
-        || url.password().is_some()
-    {
-        return None;
-    }
-    let host = url.host_str()?;
-    let ftn = host
-        .strip_suffix("-download.ftn.qq.com")
+fn ftn_host(host: &str) -> bool {
+    host.strip_suffix("-download.ftn.qq.com")
         .is_some_and(|prefix| {
             (2..=4).contains(&prefix.len())
                 && prefix
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        });
-    let allowed = matches!(
+        })
+}
+
+fn trusted_media_host(host: &str) -> bool {
+    matches!(
         host,
         "q.qlogo.cn"
             | "1.url.cn"
+            | "multimedia.nt.qq.com.cn"
             | "year.gamecenter.qq.com"
             | "y.qq.com"
             | "img.gamecenter.qq.com"
@@ -121,18 +117,44 @@ fn official_image(raw: &str) -> Option<Url> {
             | "ctdown.moe.qq.com"
             | "tangram-1251316161.file.myqcloud.com"
             | "group-digest-pi-1251316161.file.myqcloud.com"
-    ) || (host.ends_with(".qpic.cn") && host != "gchat.qpic.cn")
-        || (host.ends_with(".ugcimg.cn") && host != "qq.ugcimg.cn")
+            | "gxh.vip.qq.com"
+    ) || host == "qpic.cn"
+        || host.ends_with(".qpic.cn")
+        || host == "ugcimg.cn"
+        || host.ends_with(".ugcimg.cn")
         || host.ends_with(".gtimg.cn")
         || host.ends_with(".gtimg.com")
         || host.ends_with(".idqqimg.com")
         || host.ends_with(".qlogo.cn")
         || host.ends_with(".photo.store.qq.com")
-        || ftn;
-    if !allowed || (ftn && !url.path().starts_with("/ftn_handler/")) {
+        || ftn_host(host)
+}
+
+fn official_image(raw: &str) -> Option<Url> {
+    let url = Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || url.port().is_some()
+        || url.username() != ""
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let host = url.host_str()?;
+    if matches!(
+        host,
+        "gchat.qpic.cn" | "qq.ugcimg.cn" | "gxh.vip.qq.com" | "multimedia.nt.qq.com.cn"
+    ) || !trusted_media_host(host)
+    {
+        return None;
+    }
+    if ftn_host(host) && !url.path().starts_with("/ftn_handler/") {
         return None;
     }
     Some(url)
+}
+
+fn url_text_valid(raw: &str) -> bool {
+    raw.len() <= 8192 && raw.bytes().all(|b| b.is_ascii_graphic()) && !raw.contains(['\\', '#'])
 }
 
 // 兼容 Bridge 的全零模板和群图的数字段。原版 qqImageUrl 仅识别这三种末尾规格。
@@ -193,12 +215,44 @@ impl Remote {
         self.0.url.as_str()
     }
 
+    /// 仅由用户右键手动加载的第三方外链：限制为公网域名 HTTP(S)，仍拒绝 IP、本机、端口与用户信息。
+    pub fn parse_external(raw: &str) -> Option<Self> {
+        if !url_text_valid(raw) {
+            return None;
+        }
+        let url = Url::parse(raw).ok()?;
+        if !matches!(url.scheme(), "http" | "https")
+            || url.port().is_some()
+            || url.username() != ""
+            || url.password().is_some()
+        {
+            return None;
+        }
+        let host = url.host_str()?.to_ascii_lowercase();
+        if host.len() > 253
+            || !host.contains('.')
+            || host.parse::<std::net::IpAddr>().is_ok()
+            || host.starts_with('[')
+            || host.contains(':')
+            || host == "localhost"
+            || [".local", ".internal", ".localhost", ".home", ".lan"]
+                .iter()
+                .any(|suffix| host.ends_with(suffix))
+            || trusted_media_host(&host)
+        {
+            return None;
+        }
+        Some(Self(Arc::new(Source {
+            url,
+            nt: None,
+            pinned: true,
+            external: true,
+        })))
+    }
+
     pub fn parse(raw: &str) -> Option<Self> {
         // 先校验原始路径，避免 URL 规范化吞掉用户信息、反斜线或相对路径段。
-        if raw.len() > 8192
-            || !raw.bytes().all(|b| b.is_ascii_graphic())
-            || raw.contains(['\\', '#'])
-        {
+        if !url_text_valid(raw) {
             return None;
         }
         if let Some(path) = raw
@@ -212,6 +266,7 @@ impl Remote {
                 url: Url::parse(raw).ok()?,
                 nt: None,
                 pinned: false,
+                external: false,
             })));
         }
         if let Some(url) = market_face(raw) {
@@ -219,6 +274,7 @@ impl Remote {
                 url,
                 nt: None,
                 pinned: true,
+                external: false,
             })));
         }
         if let Some(url) = ugc_image(raw) {
@@ -226,6 +282,7 @@ impl Remote {
                 url,
                 nt: None,
                 pinned: true,
+                external: false,
             })));
         }
         if let Some(url) = official_image(raw) {
@@ -233,6 +290,7 @@ impl Remote {
                 url,
                 nt: None,
                 pinned: true,
+                external: false,
             })));
         }
         let (origin, query) = raw.split_once("/download?")?;
@@ -278,6 +336,7 @@ impl Remote {
             url,
             nt: Some(NtIdentity { file, app }),
             pinned: false,
+            external: false,
         })))
     }
 
@@ -338,7 +397,7 @@ impl Remote {
             return Err("离线测试不访问图片服务");
         }
         let client = Client::builder()
-            .https_only(true)
+            .https_only(!self.0.external)
             .no_proxy()
             .redirect(redirect::Policy::none())
             .retry(reqwest::retry::never())
