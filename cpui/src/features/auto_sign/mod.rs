@@ -22,6 +22,8 @@ pub const HOT_MAX_HOURS: u32 = 30 * 24;
 pub const MIN_DELAY_SECONDS: f64 = 0.1;
 /// 随机间隔的可调上限（秒）。
 pub const MAX_DELAY_SECONDS: f64 = 10.0;
+/// 间隔滑块的步进（秒）。
+pub const DELAY_STEP: f64 = 0.1;
 /// 间隔非有限值时的兜底区间（秒），与默认值一致。
 const FALLBACK_DELAY: (f64, f64) = (2.0, 3.0);
 /// 运行中驱动倒计时与推进的重绘间隔。
@@ -68,6 +70,8 @@ pub struct AutoSign {
     pub account: usize,
     pub rooms: Vec<AutoSignRoom>,
     next_index: usize,
+    /// 界面还需要自动滚到的队列行；只在开始与队列推进时写入，由视图取走消费。
+    follow_row: Option<usize>,
     pub signed: usize,
     pub failed: usize,
     started_at: Option<Instant>,
@@ -95,6 +99,7 @@ impl Default for AutoSign {
             account: 0,
             rooms: Vec::new(),
             next_index: 0,
+            follow_row: None,
             signed: 0,
             failed: 0,
             started_at: None,
@@ -116,6 +121,7 @@ impl AutoSign {
         self.account = account;
         self.rooms = rooms;
         self.next_index = 0;
+        self.follow_row = None;
         self.signed = 0;
         self.failed = 0;
         self.current_room = None;
@@ -124,6 +130,7 @@ impl AutoSign {
         // 空队列不安排时间，否则 elapsed 会一直涨，界面上像还在跑。
         if self.running {
             self.started_at = Some(Instant::now());
+            self.follow_row = Some(0);
             self.book(Duration::ZERO);
             self.message = format!("已创建 {} 个群的签到任务", self.rooms.len());
         } else {
@@ -154,6 +161,7 @@ impl AutoSign {
         self.finished_at = Some(now);
         self.next_tick_at = None;
         self.current_room = None;
+        self.follow_row = None;
         self.message = format!(
             "完成：已请求签到 {} 个群，失败 {} 个",
             self.signed, self.failed
@@ -169,6 +177,7 @@ impl AutoSign {
         self.finished_at = Some(Instant::now());
         self.next_tick_at = None;
         self.current_room = None;
+        self.follow_row = None;
         self.message = format!(
             "已停止（{reason}）：已请求签到 {} / {} 个群",
             self.signed,
@@ -225,6 +234,39 @@ impl AutoSign {
         self.next_index
     }
 
+    /// 取出待跟进的队列行：开始时是首个待签群，之后只在推进到下一个群时更新；
+    /// 取走后保持为空，让用户手动查看别处时不会被每帧拉回。
+    pub fn take_follow_row(&mut self) -> Option<usize> {
+        self.follow_row.take()
+    }
+
+    /// 设置随机间隔范围并收回到可调区间：越界值截到端点、非有限值退回默认区间，
+    /// 上下限颠倒时按升序保存。运行中修改不会停止任务或改动已排定的倒计时，
+    /// 之后每次排期都按新范围采样。
+    pub fn set_delay_range(&mut self, low: f64, high: f64) {
+        if !low.is_finite() || !high.is_finite() {
+            (self.min_delay_seconds, self.max_delay_seconds) = FALLBACK_DELAY;
+            return;
+        }
+        let steps = 1.0 / DELAY_STEP;
+        let snap = |value: f64| {
+            (value.clamp(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS) * steps).round() / steps
+        };
+        let (low, high) = (snap(low), snap(high));
+        let (low, high) = if low <= high {
+            (low, high)
+        } else {
+            (high, low)
+        };
+        self.min_delay_seconds = low;
+        self.max_delay_seconds = high;
+    }
+
+    /// 把滑块写入的两个端点规范化：对齐 0.1 秒步进并保持下限不大于上限。
+    pub fn normalize_delay_range(&mut self) {
+        self.set_delay_range(self.min_delay_seconds, self.max_delay_seconds);
+    }
+
     /// 把一次发送结果写回队列并排定下一次；队列用尽即收尾。
     fn record(&mut self, room: AutoSignRoom, sent: bool, now: Instant) {
         self.current_room = Some(room.room_name.clone());
@@ -240,6 +282,7 @@ impl AutoSign {
             self.finish(now);
             return;
         }
+        self.follow_row = Some(self.next_index);
         self.seed = self.seed.wrapping_add(1);
         let delay = sample_delay(
             self.min_delay_seconds,
