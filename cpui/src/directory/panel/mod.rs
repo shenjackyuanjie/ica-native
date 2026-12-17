@@ -223,20 +223,65 @@ fn handle_file_dialogs(ui: &mut Ui<'_>, chat: &mut Chat) {
                     let url = avatar_url(remote, is_group);
                     let dest = path.clone();
                     let waker = ui.waker();
+                    let host = if is_group {
+                        "p.qlogo.cn"
+                    } else {
+                        "q1.qlogo.cn"
+                    };
+                    let kind = if is_group { "group" } else { "user" };
                     std::thread::spawn(move || {
-                        if let Ok(parsed) = reqwest::Url::parse(&url)
-                            && let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                        let result = (|| -> Result<Vec<u8>, String> {
+                            let parsed =
+                                reqwest::Url::parse(&url).map_err(|_| "头像地址无效".to_owned())?;
+                            let rt = tokio::runtime::Builder::new_current_thread()
                                 .enable_all()
                                 .build()
-                        {
+                                .map_err(|_| "无法启动头像下载运行时".to_owned())?;
                             rt.block_on(async {
-                                if let Ok(resp) = reqwest::get(parsed).await
-                                    && resp.status().is_success()
-                                    && let Ok(bytes) = resp.bytes().await
-                                {
-                                    let _ = std::fs::write(dest, &bytes);
+                                let client = reqwest::Client::builder()
+                                    .timeout(std::time::Duration::from_secs(15))
+                                    .build()
+                                    .map_err(crate::app::logging::request_error)?;
+                                let response = client
+                                    .get(parsed)
+                                    .send()
+                                    .await
+                                    .map_err(crate::app::logging::request_error)?;
+                                let status = response.status();
+                                if !status.is_success() {
+                                    return Err(format!("HTTP {}", status.as_u16()));
                                 }
-                            });
+                                let bytes = response
+                                    .bytes()
+                                    .await
+                                    .map_err(crate::app::logging::request_error)?;
+                                if bytes.is_empty() {
+                                    return Err("头像响应为空".to_owned());
+                                }
+                                Ok(bytes.to_vec())
+                            })
+                        })();
+                        match result {
+                            Ok(bytes) => match std::fs::write(&dest, &bytes) {
+                                Ok(()) => tracing::info!(
+                                    host,
+                                    kind,
+                                    bytes = bytes.len(),
+                                    "头像已保存到本地"
+                                ),
+                                Err(error) => tracing::warn!(
+                                    host,
+                                    kind,
+                                    error = %error,
+                                    "头像保存写入失败"
+                                ),
+                            },
+                            Err(error) => tracing::warn!(
+                                host,
+                                kind,
+                                error = %error,
+                                "保存头像下载失败"
+                            ),
                         }
                         waker.wake();
                     });

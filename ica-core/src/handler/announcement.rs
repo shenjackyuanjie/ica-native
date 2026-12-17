@@ -91,7 +91,8 @@ where
         // 未登录或 Cookie 失效时 QQ 会返回 HTML 跳转页，这里给出可操作的提示。
         tracing::debug!(
             target: "ica_native::announcement",
-            body = %body.chars().take(256).collect::<String>(),
+            bytes = body.len(),
+            error = %error,
             "群公告响应不是 JSON"
         );
         format!("群公告响应不是 JSON（可能是登录态失效）: {error}")
@@ -180,7 +181,6 @@ fn emit_action_result(
                 target: "ica_native::announcement",
                 bridge = %bridge_key,
                 request_id,
-                room_id,
                 action,
                 error = %message,
                 "群公告写操作失败"
@@ -239,7 +239,6 @@ pub async fn fetch_group_announcements(
                 target: "ica_native::announcement",
                 bridge = %bridge_key,
                 request_id,
-                room_id,
                 error = %message,
                 "拉取群公告失败"
             );

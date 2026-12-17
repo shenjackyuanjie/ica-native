@@ -64,7 +64,12 @@ impl StickerHub {
                 }
             }
         }
-        std::thread::Builder::new()
+        let host = reqwest::Url::parse(&url_owned)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_else(|| "unknown".into());
+        let worker_host = host.clone();
+        let spawned = std::thread::Builder::new()
             .name("ica-native-sticker-dl".into())
             .spawn(move || {
                 let res = (|| -> Result<Arc<[u8]>, String> {
@@ -91,10 +96,22 @@ impl StickerHub {
                     })?;
                     Ok(bytes)
                 })();
+                match &res {
+                    Ok(bytes) => tracing::debug!(
+                        host = %worker_host,
+                        bytes = bytes.len(),
+                        "表情图片下载完成"
+                    ),
+                    Err(error) => {
+                        tracing::warn!(host = %worker_host, error = %error, "表情图片下载失败");
+                    }
+                }
                 let _ = tx.send((url_owned, res));
                 waker.wake();
-            })
-            .ok();
+            });
+        if let Err(error) = spawned {
+            tracing::error!(host = %host, error = %error, "无法启动表情下载线程");
+        }
     }
 }
 

@@ -126,6 +126,7 @@ impl Transfers {
             {
                 match rx.try_recv() {
                     Ok(Ok(saved_name)) => {
+                        tracing::info!(job_id = job.id, account = job.account, "文件下载完成");
                         job.status = JobStatus::Done;
                         job.saved_name = Some(saved_name.clone());
                         job.rx = None;
@@ -135,6 +136,12 @@ impl Transfers {
                         }
                     }
                     Ok(Err(err)) => {
+                        tracing::warn!(
+                            job_id = job.id,
+                            account = job.account,
+                            error = %err,
+                            "文件下载失败"
+                        );
                         job.status = JobStatus::Failed;
                         job.error = Some(err.to_owned());
                         job.rx = None;
@@ -143,6 +150,7 @@ impl Transfers {
                         any_active = true;
                     }
                     Err(mpsc::TryRecvError::Disconnected) => {
+                        tracing::warn!(job_id = job.id, account = job.account, "下载线程意外退出");
                         job.status = JobStatus::Failed;
                         job.error = Some("下载线程意外退出".into());
                         job.rx = None;

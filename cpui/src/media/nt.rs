@@ -378,6 +378,7 @@ impl Remote {
         if cfg!(test) {
             return Err("离线测试不访问图片服务");
         }
+        let host = self.host().to_owned();
         let client = Client::builder()
             .https_only(!self.0.external)
             .no_proxy()
@@ -386,18 +387,54 @@ impl Remote {
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(10))
             .build()
-            .map_err(|_| "图片服务不可用")?;
+            .map_err(|error| {
+                tracing::error!(
+                    host = %host,
+                    error = %crate::app::logging::request_error(error),
+                    "图片 HTTP 客户端初始化失败"
+                );
+                "图片服务不可用"
+            })?;
         let (bytes, actual) = self
             .recover(&handle, quality, |url| download(&client, url))
-            .await?;
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(
+                    host = %host,
+                    quality = ?quality,
+                    external = self.0.external,
+                    pinned = self.0.pinned,
+                    error = %error,
+                    "图片加载失败"
+                );
+            })?;
         let permit = VALIDATION.acquire().await.map_err(|_| "图片解码不可用")?;
+        let bytes_len = bytes.len();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let _slot = slot;
-            validate(bytes).map(|data| (data, actual))
+            match validate(bytes) {
+                Ok(data) => Ok((data, actual)),
+                Err(error) => {
+                    tracing::warn!(
+                        host = %host,
+                        bytes = bytes_len,
+                        error = %error,
+                        "图片校验失败"
+                    );
+                    Err(error)
+                }
+            }
         })
         .await
-        .map_err(|_| "图片解码失败")?
+        .map_err(|error| {
+            tracing::warn!(host = %self.host(), error = %error, "图片解码任务失败");
+            "图片解码失败"
+        })?
+    }
+
+    fn host(&self) -> &str {
+        self.0.url.host_str().unwrap_or("unknown")
     }
 
     async fn recover<F, Fut>(
@@ -416,7 +453,10 @@ impl Remote {
             return fetch(self.0.url.clone())
                 .await?
                 .map(|bytes| (bytes, Quality::Original))
-                .ok_or("图片不可用");
+                .ok_or_else(|| {
+                    tracing::warn!(host = %self.host(), "固定图源没有可用文件");
+                    "图片不可用"
+                });
         }
         if quality == Quality::Preview
             && let Some(bytes) = fetch(self.url(Quality::Preview)).await?
@@ -427,7 +467,10 @@ impl Remote {
         if let Some(bytes) = fetch(original.clone()).await? {
             return Ok((bytes, Quality::Original));
         }
-        let identity = self.0.nt.as_ref().ok_or("图片不可用")?;
+        let identity = self.0.nt.as_ref().ok_or_else(|| {
+            tracing::warn!(host = %self.host(), external = self.0.external, "图片缺少可刷新身份");
+            "图片不可用"
+        })?;
         let (result_tx, rx) = oneshot::channel();
         let failed = "图片地址刷新失败";
         handle
@@ -436,21 +479,37 @@ impl Remote {
                 app_id: identity.app.clone(),
                 result_tx,
             })
-            .map_err(|_| failed)?;
+            .map_err(|error| {
+                tracing::warn!(host = %self.host(), error = %error, "请求图片地址刷新失败");
+                failed
+            })?;
         let raw = tokio::time::timeout(Duration::from_secs(13), rx)
             .await
-            .map_err(|_| "图片地址刷新超时")?
+            .map_err(|_| {
+                tracing::warn!(host = %self.host(), "图片地址刷新超时");
+                "图片地址刷新超时"
+            })?
             .ok()
             .and_then(Result::ok)
-            .ok_or(failed)?;
-        let next = Self::parse(&raw).ok_or(failed)?;
+            .ok_or_else(|| {
+                tracing::warn!(host = %self.host(), "图片地址刷新未返回有效结果");
+                failed
+            })?;
+        let next = Self::parse(&raw).ok_or_else(|| {
+            tracing::warn!(host = %self.host(), "图片地址刷新响应无法解析");
+            failed
+        })?;
         if next.0.nt != self.0.nt || next.url(Quality::Original) == original {
+            tracing::warn!(host = %self.host(), "图片地址刷新未获得新地址");
             return Err(failed);
         }
         fetch(next.url(Quality::Original))
             .await?
             .map(|bytes| (bytes, Quality::Original))
-            .ok_or("图片仍不可用")
+            .ok_or_else(|| {
+                tracing::warn!(host = %self.host(), "刷新后的图片地址仍不可用");
+                "图片仍不可用"
+            })
     }
 }
 
@@ -461,29 +520,78 @@ fn validate(bytes: Vec<u8>) -> Result<Arc<[u8]>, &'static str> {
 
 // 仅可能的过期响应允许刷新一次；重定向、超限、网络错误均不自动重试。
 async fn download(client: &Client, url: Url) -> Result<Option<Vec<u8>>, &'static str> {
+    let host = url.host_str().unwrap_or("unknown").to_owned();
     let failed = "图片下载失败";
-    let mut response = client.get(url).send().await.map_err(|_| failed)?;
-    match response.status() {
+    let mut response = match client.get(url).send().await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(
+                host = %host,
+                error = %crate::app::logging::request_error(error),
+                "图片下载请求失败"
+            );
+            return Err(failed);
+        }
+    };
+    let status = response.status();
+    match status {
         StatusCode::OK => {}
         StatusCode::FORBIDDEN
         | StatusCode::NOT_FOUND
         | StatusCode::UNAUTHORIZED
-        | StatusCode::GONE => return Ok(None),
-        _ => return Err(failed),
+        | StatusCode::GONE => {
+            tracing::debug!(host = %host, status = status.as_u16(), "图片源暂无该规格");
+            return Ok(None);
+        }
+        _ => {
+            tracing::warn!(host = %host, status = status.as_u16(), "图片下载返回异常状态");
+            return Err(failed);
+        }
     }
     if response
         .content_length()
         .is_some_and(|n| n > MAX_IMAGE_BYTES as u64)
     {
+        tracing::warn!(
+            host = %host,
+            bytes = response.content_length().unwrap_or_default(),
+            limit = MAX_IMAGE_BYTES,
+            "图片响应超过大小限制"
+        );
         return Err("图片过大");
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| failed)? {
-        if chunk.len() > MAX_IMAGE_BYTES - body.len() {
-            return Err("图片过大");
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if chunk.len() > MAX_IMAGE_BYTES - body.len() {
+                    tracing::warn!(
+                        host = %host,
+                        bytes = body.len(),
+                        limit = MAX_IMAGE_BYTES,
+                        "图片下载数据超过大小限制"
+                    );
+                    return Err("图片过大");
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(error) => {
+                tracing::warn!(
+                    host = %host,
+                    bytes = body.len(),
+                    error = %crate::app::logging::request_error(error),
+                    "图片下载中断"
+                );
+                return Err(failed);
+            }
         }
-        body.extend_from_slice(&chunk);
     }
     // NT 有时以 HTTP 200 返回过期 JSON。
-    Ok(image::guess_format(&body).is_ok().then_some(body))
+    if image::guess_format(&body).is_ok() {
+        Ok(Some(body))
+    } else {
+        tracing::debug!(host = %host, bytes = body.len(), "图片响应不是有效图像");
+        Ok(None)
+    }
 }

@@ -103,36 +103,83 @@ pub fn validate(link: &str) -> Result<Url> {
 
 pub async fn fetch(link: &str, expected: Option<u64>, progress: &AtomicU64) -> Result<Vec<u8>> {
     let url = validate(link)?;
+    let host = url.host_str().unwrap_or("unknown").to_owned();
+    tracing::info!(host = %host, expected = ?expected, "文件下载开始");
     let client = Client::builder()
         .redirect(redirect::Policy::none())
         .no_proxy()
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(180))
         .build()
-        .map_err(|_| "无法启动下载")?;
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| "无法连接文件服务")?;
-    if response.status() != reqwest::StatusCode::OK {
+        .map_err(|error| {
+            tracing::error!(
+                host = %host,
+                error = %crate::app::logging::request_error(error),
+                "文件下载客户端初始化失败"
+            );
+            "无法启动下载"
+        })?;
+    let mut response = client.get(url).send().await.map_err(|error| {
+        tracing::warn!(
+            host = %host,
+            error = %crate::app::logging::request_error(error),
+            "文件下载请求失败"
+        );
+        "无法连接文件服务"
+    })?;
+    let status = response.status();
+    if status != reqwest::StatusCode::OK {
+        tracing::warn!(host = %host, status = status.as_u16(), "文件下载返回异常状态");
         return Err("下载失败或地址已过期，请重新获取");
     }
     let cap = expected.unwrap_or(LIMIT).min(LIMIT);
     if response.content_length().is_some_and(|n| n > cap) {
+        tracing::warn!(
+            host = %host,
+            bytes = response.content_length().unwrap_or_default(),
+            limit = cap,
+            "文件响应超过大小限制"
+        );
         return Err("文件超过大小限制或与声明不符");
     }
     let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| "下载中断")? {
-        if data.len() + chunk.len() > cap as usize {
-            return Err("文件超过大小限制或与声明不符");
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if data.len() + chunk.len() > cap as usize {
+                    tracing::warn!(
+                        host = %host,
+                        bytes = data.len(),
+                        limit = cap,
+                        "文件下载数据超过大小限制"
+                    );
+                    return Err("文件超过大小限制或与声明不符");
+                }
+                data.extend_from_slice(&chunk);
+                progress.store(data.len() as u64, Ordering::Relaxed);
+            }
+            Ok(None) => break,
+            Err(error) => {
+                tracing::warn!(
+                    host = %host,
+                    bytes = data.len(),
+                    error = %crate::app::logging::request_error(error),
+                    "文件下载中断"
+                );
+                return Err("下载中断");
+            }
         }
-        data.extend_from_slice(&chunk);
-        progress.store(data.len() as u64, Ordering::Relaxed);
     }
     if data.is_empty() || expected.is_some_and(|n| n != data.len() as u64) {
+        tracing::warn!(
+            host = %host,
+            bytes = data.len(),
+            expected = ?expected,
+            "文件下载结果为空或大小不符"
+        );
         return Err("文件为空或不完整，未保存");
     }
+    tracing::info!(host = %host, bytes = data.len(), "文件下载完成");
     Ok(data)
 }
 
