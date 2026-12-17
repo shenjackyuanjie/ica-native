@@ -1,4 +1,5 @@
 mod drafts;
+mod mentions;
 
 use super::*;
 use cpui::{App, Bitmap, ClipboardImage};

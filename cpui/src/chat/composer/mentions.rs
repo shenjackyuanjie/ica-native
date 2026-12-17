@@ -1,7 +1,8 @@
 //! 只有显式选择的成员才能生成协议提及；手打同名字符串不会补回已删除的身份。
+use crate::chat::composer::mention_search::MentionQuery;
 use crate::chat::composer::{Draft, Mention};
 use crate::{app::windows, directory, model::Chat};
-use cpui::{Key, Response, Ui};
+use cpui::{CursorIcon, Key, Response, Ui};
 use std::ops::Range;
 
 #[derive(Default)]
@@ -169,18 +170,77 @@ pub fn insert(ui: &mut Ui<'_>, editor: &Response, draft: &mut Draft, mut member:
 #[derive(Default, Clone)]
 struct Picker {
     query: String,
-    selected: usize,
+    selected: Option<i64>,
     composing: bool,
+    from_at: bool,
 }
 
-pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
+const ROW_HEIGHT: f32 = 34.0;
+
+struct Row {
+    id: i64,
+    id_text: String,
+    name: String,
+    is_all: bool,
+}
+
+/// Electron 只对群主、管理员展示“全体成员”，普通成员不能 @全体。
+fn can_at_all(chat: &Chat, index: usize) -> bool {
+    let Some(room) = chat.rooms.get(index) else {
+        return false;
+    };
+    let Some(uid) = chat.account_uid(room.account) else {
+        return false;
+    };
+    directory::members(chat, index)
+        .iter()
+        .any(|member| member.id == uid && member.role_rank() > 0)
+}
+
+fn candidates(chat: &Chat, index: usize, query: &MentionQuery, show_all: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    // Electron 的全体成员条目 id 为 0；ica 协议用 1 表示全体，这里搜索仍按 0 匹配。
+    if show_all && query.matches("全体成员", "0") {
+        rows.push(Row {
+            id: 1,
+            id_text: "0".into(),
+            name: "全体成员".into(),
+            is_all: true,
+        });
+    }
+    for member in directory::members(chat, index) {
+        if member.id <= 1 {
+            continue;
+        }
+        let id_text = member.id.to_string();
+        if query.matches(member.name(), &id_text) {
+            rows.push(Row {
+                id: member.id,
+                id_text,
+                name: label(member.name()),
+                is_all: false,
+            });
+        }
+    }
+    rows
+}
+
+pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, from_at: bool) {
     if !chat.rooms[index].group {
         return;
     }
-    if let Err(error) = directory::load_members(chat, index, false) {
+    if let Err(error) = directory::retry_members(chat, index, true) {
         ui.toast(error).warning();
     }
-    ui.open_dialog(("mention", chat.rooms[index].id));
+    let key = ("mention", chat.rooms[index].id);
+    ui.open_dialog(key);
+    // 每次打开都从空查询和第一行开始，与 Electron SearchInput 关闭时清空一致。
+    ui.local_mut(key, Picker::default, |state| {
+        *state = Picker {
+            from_at,
+            ..Picker::default()
+        };
+    });
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: &Response) -> bool {
@@ -188,127 +248,187 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: &Response) -
     if !ui.is_dialog_open(key) {
         return false;
     }
-    ui.dialog(key).title("@ 群成员").children(|ui| {
-        let mut state = ui.local(key, Picker::default);
+    let mut state = ui.local(key, Picker::default);
+    ui.dialog(key).title("@ 群成员").w(360).children(|ui| {
         let blocked = state.composing
             || !ui.input().preedit.is_empty()
             || !ui.input().text.is_empty()
             || !ui.window_focused();
+        let was_empty = state.query.is_empty();
         let search = ui
             .text_input(&mut state.query)
             .autofocus()
             .clearable()
             .aria_label("搜索群成员")
-            .placeholder("群名片、昵称、QQ 号或 all")
+            .placeholder("群名片、昵称、QQ 号或拼音")
             .response();
         state.composing = !ui.input().preedit.is_empty();
+        let mut reset_scroll = false;
         if search.changed() {
-            state.selected = 0;
+            state.selected = None;
+            reset_scroll = true;
         }
-        let query = state.query.trim().to_lowercase();
-        let mut items = Vec::new();
-        if !query.is_empty() && ("全体成员".contains(&query) || "all" == query) {
-            items.push((1, "全体成员".to_string()));
+        let query = MentionQuery::new(&state.query);
+        let roster = directory::roster_view(chat, directory::Key::of(&chat.rooms[index]));
+        let loading = roster.state == directory::RosterState::Loading;
+        let failed = roster.state == directory::RosterState::Failed;
+        let loaded = roster.state == directory::RosterState::Loaded;
+        // 只有已成功加载的成员缓存才能确认当前用户权限；刷新中/失败/缺失时不提供全体成员。
+        let rows = candidates(chat, index, &query, loaded && can_at_all(chat, index));
+        let len = rows.len();
+        // 与 Electron 的 nomatchQuickAt 一致：手打 @ 后搜索无结果时收起弹窗，
+        // 把查询原文留在输入框里继续编辑；快捷键或按钮打开的弹窗保持显示无结果。
+        if !blocked
+            && rows.is_empty()
+            && loaded
+            && state.from_at
+            && !state.query.is_empty()
+            && let Some(selection) = ui.text_selection(editor)
+        {
+            ui.replace_text(editor, selection.range(), &state.query);
+            ui.focus(editor);
+            ui.close_dialog(key);
         }
-        for member in directory::members(chat, index) {
-            if member.id > 1 && member.matches_search(&query) {
-                items.push((member.id, label(member.name())));
+        // 选中项绑定成员 ID，成员刷新重排或权限变化时不按旧下标误选他人；
+        // 旧 ID 突然消失时本帧不确认，下一帧再从首行恢复。
+        let previous = state.selected;
+        let mut selected = previous.and_then(|id| rows.iter().position(|row| row.id == id));
+        let mut stale = false;
+        if selected.is_none() {
+            if previous.is_some() && !reset_scroll {
+                stale = true;
+                reset_scroll = true;
+            }
+            state.selected = rows.first().map(|row| row.id);
+            if !stale {
+                selected = (!rows.is_empty()).then_some(0);
             }
         }
-        let len = items.len();
-        state.selected = state.selected.min(len.saturating_sub(1));
         let mut choose = None;
+        let mut reveal = false;
         if !blocked && search.focused() && len > 0 {
+            let current = selected.unwrap_or(0);
             if ui.key_pressed_on(&search, Key::Down) {
-                state.selected = (state.selected + 1) % len;
+                let next = (current + 1) % len;
+                state.selected = Some(rows[next].id);
+                selected = Some(next);
+                reveal = true;
             }
             if ui.key_pressed_on(&search, Key::Up) {
-                state.selected = (state.selected + len - 1) % len;
+                let next = (current + len - 1) % len;
+                state.selected = Some(rows[next].id);
+                selected = Some(next);
+                reveal = true;
             }
-            if search.submitted() {
-                choose = Some(state.selected);
+            if search.submitted() && !stale {
+                choose = selected;
             }
         }
-        let loading = directory::loading(chat, index);
-        if len == 0 {
-            ui.text(if loading {
+        if !blocked && search.focused() && was_empty && ui.key_pressed_on(&search, Key::Backspace) {
+            ui.close_dialog(key);
+        }
+        let count = rows.iter().filter(|row| !row.is_all).count();
+        ui.row().w_fill().children(|ui| {
+            ui.spacer();
+            ui.text(format!("{count} 位成员")).text_sm().muted();
+        });
+        if !rows.is_empty() && (loading || failed) {
+            let message = if loading {
                 "正在获取群成员…"
             } else {
+                roster.error.unwrap_or("获取群成员失败，请重新打开重试")
+            };
+            ui.text(message).text_sm().muted();
+        }
+        if rows.is_empty() {
+            let message = if loading {
+                "正在获取群成员…"
+            } else if failed {
+                roster.error.unwrap_or("获取群成员失败，请重新打开重试")
+            } else {
                 "没有匹配的成员"
-            })
-            .muted();
+            };
+            ui.text(message).muted();
         } else {
-            let page = if ui.window_size().1 < 600.0 { 4 } else { 6 };
-            let start = state.selected / page * page;
-            ui.column().gap(3).w_fill().children(|ui| {
-                for (i, (id, name)) in items.iter().enumerate().skip(start).take(page) {
-                    let title = if *id == 1 {
-                        "@ 全体成员".into()
+            let max_rows = ((ui.window_size().1 - 200.0) / ROW_HEIGHT)
+                .floor()
+                .clamp(4.0, 14.0) as usize;
+            let height = len.min(max_rows) as f32 * ROW_HEIGHT;
+            let account = chat.rooms[index].account;
+            let theme = ui.theme();
+            let list = ui
+                .list(len)
+                .h(height)
+                .row_height(ROW_HEIGHT)
+                .row_key(|i| rows[i].id)
+                .show(|ui, i| {
+                    let row = &rows[i];
+                    let is_selected = Some(i) == selected;
+                    let aria = if row.is_all {
+                        row.name.clone()
                     } else {
-                        format!("{} · {id}", name.chars().take(12).collect::<String>())
+                        format!("{} · {}", row.name, row.id_text)
                     };
-                    if ui
-                        .button(title)
+                    let (hit, response) = ui
+                        .row()
                         .w_fill()
-                        .when(i == state.selected, |b| b.primary())
-                        .when(i != state.selected, |b| b.ghost())
-                        .clicked()
-                    {
+                        .h(ROW_HEIGHT)
+                        .px(8)
+                        .gap(8)
+                        .items_center()
+                        .rounded(6)
+                        .when(is_selected, |s| {
+                            s.bg(theme.background.mix(theme.accent, 0.14))
+                        })
+                        .hover(|s| s.bg(theme.background.mix(theme.accent, 0.08)))
+                        .active(|s| s.bg(theme.background.mix(theme.accent, 0.16)))
+                        .children_with_response(|ui| {
+                            if !row.is_all {
+                                crate::chat::shell::contact_avatar(
+                                    ui, chat, account, row.id, false, &row.name, 24.0,
+                                );
+                            }
+                            ui.text(&row.name)
+                                .text_sm()
+                                .when(is_selected, |t| t.font_medium())
+                                .truncate()
+                                .w_fill();
+                            if !row.is_all {
+                                ui.text(&row.id_text).text_sm().muted().tabular_nums(true);
+                            }
+                            ui.button("")
+                                .link()
+                                .absolute()
+                                .inset(0)
+                                .aria_label(&aria)
+                                .response()
+                        });
+                    if response.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if hit.clicked() || response.clicked() {
                         choose = Some(i);
                     }
-                }
-            });
-            if len > page {
-                ui.row().w_fill().items_center().children(|ui| {
-                    if ui.button("上一页").small().disabled(start == 0).clicked() {
-                        state.selected = start.saturating_sub(page);
-                        ui.focus(&search);
-                    }
-                    ui.spacer();
-                    ui.text(format_args!(
-                        "{} / {}",
-                        start / page + 1,
-                        len.div_ceil(page)
-                    ))
-                    .muted();
-                    ui.spacer();
-                    if ui
-                        .button("下一页")
-                        .small()
-                        .disabled(start + page >= len)
-                        .clicked()
-                    {
-                        state.selected = start + page;
-                        ui.focus(&search);
-                    }
                 });
+            if reset_scroll {
+                ui.set_top_row(&list, 0, 0);
+            } else if reveal && let Some(index) = selected {
+                ui.scroll_to_row(&list, index);
             }
         }
-        ui.row().w_fill().items_center().children(|ui| {
-            if ui.button("刷新成员").small().disabled(loading).clicked() {
-                if let Err(error) = directory::load_members(chat, index, true) {
-                    ui.toast(error).warning();
-                }
-                ui.focus(&search);
-            }
-            ui.spacer();
-            if ui.button("取消").small().clicked() {
-                ui.close_dialog(key);
-            }
-        });
-        ui.local_mut(key, Picker::default, |s| *s = state);
-        if let Some((id, name)) = choose.and_then(|i| items.get(i)) {
+        if let Some(row) = choose.and_then(|i| rows.get(i)) {
             insert(
                 ui,
                 editor,
                 &mut chat.rooms[index].draft,
                 Mention {
-                    user_id: *id,
-                    text: format!("@{name}"),
+                    user_id: row.id,
+                    text: format!("@{}", row.name),
                 },
             );
             ui.close_dialog(key);
         }
     });
+    ui.local_mut(key, Picker::default, |saved| *saved = state);
     !ui.is_dialog_open(key)
 }
