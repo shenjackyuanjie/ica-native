@@ -28,9 +28,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
     let mut mode = chat.send_key;
     let mut focus = false;
     let mut pick = false;
+    let mut mention_from_at = false;
     if editor.focused() && ui.window_focused() && !room.draft.composing && !room.draft.picking {
         let shortcut = |c| ui.shortcut_pressed(cpui::Shortcut::new(c).ctrl());
         let trigger = editor.changed() && !editor.pasted() && ui.input().text == "@";
+        mention_from_at = trigger;
         pick = room.group && (trigger || shortcut('n') || shortcut('m'));
         if shortcut('e') {
             ui.open_dialog(face_key);
@@ -159,7 +161,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
 
     chat.send_key = mode;
     if pick {
-        mentions::open(ui, chat, index);
+        mentions::open(ui, chat, index, mention_from_at);
     }
     let picking = ui.is_dialog_open(face_key) || ui.is_dialog_open(("mention", id));
     focus |= mentions::show(ui, chat, index, &editor);
