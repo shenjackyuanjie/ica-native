@@ -10,6 +10,8 @@
 
 ### Changed
 
+- **Bridge 传输依赖升级**：使用 Git 标签 `v0.9.0` 锁定 Socket.IO 和 Engine.IO，修正零参数事件分发、二进制附件组包及异步断开时待确认回执的清理。新依赖要求 Rust 1.95 或更高版本；Bridge 协议版本不变。
+
 - **@ 群成员选择器对齐 Electron**：群聊 `@` 弹窗改为可滚动成员列表并显示成员头像、名称与 QQ 号，不再分页；搜索按展示名（群名片优先于昵称）、QQ 号和拼音匹配，支持完整拼音、首字母缩写、末音节前缀、多音字及 `u/v` 写法，与 Electron `SearchInput` / `pinyin-match` 对齐；移除 `all` 别名，`全体成员` 仅群主/管理员可见，计数不含全体成员；保留方向键循环选择、Enter 确认、Esc 关闭，并对手动 `@` 无匹配和空查询退格按 Electron 行为收起弹窗；内嵌 pinyin-match 1.2.10 字符读音表（保留 MIT 许可声明）并用 `unicode-normalization` 去除查询与名称重音，查询切分使用有界动态规划。
 - **内置 noticer-progress 技能发现元数据补齐**：`skills/noticer-progress/SKILL.md` 补回 YAML frontmatter（`name: noticer-progress` 与覆盖 `--bridge` 账号选择、`--group` 白名单路由、`--ask` 提问等待的 `description`），全局安装后可被技能目录正确展示与触发；正文不变。
 - **传递依赖补丁更新**：通过 `cargo update` 更新 `hyper-rustls` 0.27.11、`jobserver` 0.1.36、`rustc-hash` 2.1.5、`sqlite-wasm-rs` 0.7.1、`toml_edit` 0.25.22、`zlib-rs` 0.6.10、`zune-core` 0.5.5、`zune-jpeg` 0.5.17；没有直接依赖清单变动。`matchit` 被 `axum` 0.8.9 精确约束在 `=0.8.4`，暂不能升级到 0.8.6。
