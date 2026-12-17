@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+## [0.2.10-rc.1] - 2026-12-18（CPUI 0.4.0 Release Candidate）
+
+本次为 0.2.9 后的 patch 预发布 Release Candidate（GitHub 预发布）：升级到上游 CPUI 0.4.0，移除本地 `vendor/cpui` 与私有 `Dialog` 宽度补丁，并同步版本、文档与依赖锁；下一个正式版本将去掉 `-rc.1` 后缀发布为 0.2.10。
+
+版本依据：CPUI 0.4.0 是上游自身的次版本升级（0.3 → 0.4），但 ica-native 是二进制应用而非对外库，本轮只做依赖兼容适配、移除本地 vendor 私有扩展并检查其余依赖，没有改动 `ica_native.toml` 配置结构、Bridge 协议、数据目录/迁移或用户操作契约；仅有的视觉变化是两处弹窗回归 CPUI 默认宽度，不构成 ica-native 自身的破坏性变更。因此沿用 0.2.x CPUI 预发布序列，在 0.2.9 上递增补丁号命名为 `0.2.10-rc.1`。
+
+### Added
+
+- **CPUI 0.4.0 上游修复与增强**：随依赖升级引入上游 0.4.0 的界面与输入改进。焦点 `TextInput` / `textarea` 光标以 530ms 半周期闪烁，输入、移动光标、选择、按下与 IME 组合立即点亮并重置半周期，静置时只在相位边界请求重绘；窗口或输入失焦不显示光标并丢弃未收到释放的按下/拖拽状态，输入框拖出窗口后拖拽选择与边缘滚动继续到松开。Windows 上中文/日文输入法候选窗从首字起紧跟光标，输入框滚出视口时不再把候选窗放到视口外，切换键盘布局也会重新定位；IME 组合态中点击输入框、撤销/重做/退格/删除/剪切/回车不再残留 preedit 或误触发操作。同步获得菜单/下拉在窗口边缘翻转与触发侧内滚动、双击打开对话框不再被第二击遮罩关闭、Tab/Shift+Tab 将已构建控件与链接滚入视口、换行与 RTL/LTR 混排及字素簇光标/命中定位修正、默认忽略字符不再占宽、触屏误触修复；Windows 文件对话框短文件名与 `SingleInstance` 竞态、Linux X11 `ssh -X` 完整绘制、运行时字体刷新（含 Android）等上游修复，以及未变化帧不再复制呈现、空闲释放绘制缓存与更精确局部重绘等性能改进。
+
+### Changed
+
+- **CPUI 依赖切换为 crates.io 0.4.0**：`cpui/Cargo.toml` 的 `cpui` 与开发依赖 `cpui-test` 由 `0.3`（此前经根 `Cargo.toml` 的 `[patch.crates-io]` 解析到本地 `vendor/cpui`）升级为 crates.io 的 `0.4`；`Cargo.lock` 同步将 `cpui`、`cpui-icons`、`cpui-render`、`cpui-test` 锁定到 0.4.0（`cpui` 与 `cpui-test` 的 checksum 分别为 `84d00bfa1dcbe909d6ae939596cb83786968f9e6edbf2a396a1adf7562f338da`、`a9db5524dca5424a936067d74dc47bcfa3b6860335c9ef9b1120e51e8ea99547`）。上游 0.4.0 已包含 ica-native 原先携带的光标闪烁与窗口失焦修复（上游 PR #483，对应 release notes #474、#465），无需再维护本地补丁。
+- **弹窗宽度回归 CPUI 默认值**：移除 vendor 后不再有 `Dialog::w` 这一本地私有扩展，`@ 群成员` 弹窗去掉 `.w(360)`、全群自动签到弹窗去掉 `.w(560)`，统一使用 CPUI 0.4.0 对话框默认面板宽度（512 逻辑像素，随字号放大并在窗口边距内收缩）。`@ 群成员` 弹窗比 0.2.9 更宽，全群自动签到弹窗比 0.2.9 略窄；控件布局、键盘交互、782 群虚拟队列滚动与无障碍语义保持不变，自动签到 UI 回归断言改为验证默认宽度且面板完整落在窗口内。
+- **依赖检查与文档同步**：在 CPUI 升级后用 `cargo update --dry-run --verbose` 检查其余依赖，没有可用的兼容升级；`matchit` 仍被 `axum` 0.8.9 精确约束在 `=0.8.4`（无法升至 0.8.6），其余直接与传递依赖已处于当前兼容最新版本，因此本轮除 CPUI 依赖链外没有其他依赖版本或清单变动。`README.md`、`docs/testing/README.md` 更新版本号与直接依赖说明，`docs/cpui-fork.md` 归档为历史记录，补充上游 #483 合并、#475 关闭、0.4.0 发布与 vendor 撤销/宽度适配的实际结果。
+
+### Removed
+
+- **移除本地 CPUI vendor**：删除仓库内整个 `vendor/cpui` 目录（含此前为光标闪烁和 Android Java 源文件清理所做的本地拷贝）以及根 `Cargo.toml` 的 `[patch.crates-io] cpui = { path = "vendor/cpui" }`；仓库不再携带 CPUI 源码副本、路径覆盖或仅供该补丁使用的内容，`cargo tree -i cpui` 仅解析 crates.io 的 `cpui v0.4.0`。
+
 ## [0.2.9] - 2026-12-18（CPUI 预发布）
 
 本次为 0.2.8 后的 CPUI 预发布：新增按日滚动的应用日志并完成日志脱敏，@ 群成员选择器对齐 Electron 的成员列表、头像与拼音搜索，补回内置 noticer-progress 技能发现元数据，并将 Bridge Socket.IO / Engine.IO 传输升级到 0.9.0、同步多组 Cargo 依赖。

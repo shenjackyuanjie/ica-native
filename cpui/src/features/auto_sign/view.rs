@@ -8,8 +8,6 @@ use crate::model::Chat;
 use cpui::Ui;
 
 const DIALOG: &str = "ica-auto-sign";
-/// 对话框面板宽度：比默认更宽，让随机范围与清单都有足够横向空间。
-const DIALOG_WIDTH: f32 = 560.0;
 /// 留给标题、面板内边距与窗口边距的高度，其余交给内容区。
 const DIALOG_CHROME_HEIGHT: f32 = 120.0;
 const DIALOG_MIN_HEIGHT: f32 = 360.0;
@@ -34,17 +32,15 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let compact = window_height < COMPACT_WINDOW_HEIGHT;
     let height = (window_height - DIALOG_CHROME_HEIGHT).clamp(DIALOG_MIN_HEIGHT, DIALOG_MAX_HEIGHT);
     let mut close = false;
-    ui.dialog(DIALOG)
-        .title("全群自动签到")
-        .w(DIALOG_WIDTH)
-        .children(|ui| {
-            ui.column().w_fill().h(height).gap(8).children(|ui| {
-                settings(ui, chat, compact);
-                progress(ui, chat);
-                buttons(ui, chat, &mut close);
-                queue(ui, chat);
-            });
+    // 面板宽度沿用 CPUI 对话框的默认尺寸，在窗口边距内自适应。
+    ui.dialog(DIALOG).title("全群自动签到").children(|ui| {
+        ui.column().w_fill().h(height).gap(8).children(|ui| {
+            settings(ui, chat, compact);
+            progress(ui, chat);
+            buttons(ui, chat, &mut close);
+            queue(ui, chat);
         });
+    });
     if close || !ui.is_dialog_open(DIALOG) {
         chat.auto_sign.open = false;
         ui.close_dialog(DIALOG);
