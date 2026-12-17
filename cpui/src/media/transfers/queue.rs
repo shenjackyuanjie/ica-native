@@ -170,6 +170,12 @@ fn fail(chat: &mut Chat, lane: (usize, ResolveTarget), reason: &str) {
     let Some(queue) = chat.transfers.resolving.remove(&lane) else {
         return;
     };
+    tracing::warn!(
+        account = lane.0,
+        jobs = queue.len(),
+        reason = %reason,
+        "解析文件下载地址失败"
+    );
     for request in queue {
         if let Some(job) = chat
             .transfers
@@ -204,6 +210,12 @@ fn settle(chat: &mut Chat, lane: (usize, ResolveTarget), url: Option<String>, re
             job.status = JobStatus::Downloading;
             spawn_download_silent(job);
         } else {
+            tracing::warn!(
+                job_id = job.id,
+                account = job.account,
+                reason = %reason,
+                "解析文件下载地址失败"
+            );
             job.status = JobStatus::Failed;
             job.error = Some(reason.to_owned());
         }
@@ -224,6 +236,8 @@ fn spawn_download(job: &mut TransferJob, ui: &Ui<'_>) {
     let Some(url) = job.url.clone() else {
         return;
     };
+    let job_id = job.id;
+    let account = job.account;
     let folder = job.folder.clone();
     let name = job.file_name.clone();
     let expected = job.expected_size;
@@ -231,7 +245,7 @@ fn spawn_download(job: &mut TransferJob, ui: &Ui<'_>) {
     let waker = ui.waker();
     let (tx, rx) = mpsc::channel();
     job.rx = Some(rx);
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("ica-native-download".into())
         .spawn(move || {
             let res = (|| -> Result<String> {
@@ -243,10 +257,16 @@ fn spawn_download(job: &mut TransferJob, ui: &Ui<'_>) {
                 let bytes = rt.block_on(storage::fetch(&url, expected, &progress))?;
                 storage::save(&folder, &name, &bytes)
             })();
+            match &res {
+                Ok(_) => tracing::info!(job_id, account, "文件下载任务完成"),
+                Err(error) => tracing::warn!(job_id, account, error = %error, "文件下载任务失败"),
+            }
             let _ = tx.send(res);
             waker.wake();
-        })
-        .ok();
+        });
+    if let Err(error) = spawned {
+        tracing::error!(job_id, account, error = %error, "无法启动下载线程");
+    }
 }
 
 fn spawn_download_silent(job: &mut TransferJob) {
@@ -257,13 +277,15 @@ fn spawn_download_silent(job: &mut TransferJob) {
     let Some(url) = job.url.clone() else {
         return;
     };
+    let job_id = job.id;
+    let account = job.account;
     let folder = job.folder.clone();
     let name = job.file_name.clone();
     let expected = job.expected_size;
     let progress = job.progress.clone();
     let (tx, rx) = mpsc::channel();
     job.rx = Some(rx);
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("ica-native-autodl".into())
         .spawn(move || {
             let res = (|| -> Result<String> {
@@ -275,9 +297,15 @@ fn spawn_download_silent(job: &mut TransferJob) {
                 let bytes = rt.block_on(storage::fetch(&url, expected, &progress))?;
                 storage::save(&folder, &name, &bytes)
             })();
+            match &res {
+                Ok(_) => tracing::info!(job_id, account, "自动下载任务完成"),
+                Err(error) => tracing::warn!(job_id, account, error = %error, "自动下载任务失败"),
+            }
             let _ = tx.send(res);
-        })
-        .ok();
+        });
+    if let Err(error) = spawned {
+        tracing::error!(job_id, account, error = %error, "无法启动自动下载线程");
+    }
 }
 
 pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {

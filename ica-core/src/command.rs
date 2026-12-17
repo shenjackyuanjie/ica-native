@@ -539,7 +539,7 @@ pub fn emit_ui_event(
         // 接收端已退出时忽略发送错误：此时界面已经不需要这些事件。
         let _ = tx.send(event);
     } else {
-        tracing::info!("{}: {:?}", event_name, event);
+        tracing::debug!(bridge = %bridge_id, event = %event_name, "界面事件没有消费者，已忽略");
     }
 }
 
@@ -550,20 +550,6 @@ pub fn payload_to_json(payload: &Payload) -> JsonValue {
     match payload {
         Payload::Text(values) => JsonValue::Array(values.clone()),
         Payload::Binary(bytes) => json!(bytes.to_vec()),
-    }
-}
-
-/// 截取 JSON 的文本预览，用于日志。
-///
-/// 按字符而非字节截断，避免把多字节字符切开产生乱码；超长时追加 `...`。
-pub fn json_preview(value: &JsonValue, max_chars: usize) -> String {
-    let raw = value.to_string();
-    let mut chars = raw.chars();
-    let preview = chars.by_ref().take(max_chars).collect::<String>();
-    if chars.next().is_some() {
-        format!("{preview}...")
-    } else {
-        preview
     }
 }
 

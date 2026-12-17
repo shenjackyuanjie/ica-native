@@ -226,11 +226,11 @@ pub async fn send_message(client: &Client, message: &SendMessage) -> bool {
     let value = message.as_value();
     match client.emit("sendMessage", value).await {
         Ok(_) => {
-            event!(Level::DEBUG, "send_message {}", format!("{message:?}"));
+            event!(Level::DEBUG, "send_message request sent");
             true
         }
         Err(e) => {
-            event!(Level::WARN, "send_message 失败: {:?}", e);
+            event!(Level::WARN, "send_message 失败: {}", e);
             false
         }
     }
@@ -243,11 +243,11 @@ pub async fn send_message(client: &Client, message: &SendMessage) -> bool {
 pub async fn send_string_message(client: &Client, message: &JsonValue) -> bool {
     match client.emit("sendMessage", message.clone()).await {
         Ok(_) => {
-            event!(Level::INFO, "send_message {}", format!("{message:#?}"));
+            event!(Level::INFO, "send_string_message request sent");
             true
         }
         Err(e) => {
-            event!(Level::WARN, "send_message 失败: {:?}", e);
+            event!(Level::WARN, "send_message 失败: {}", e);
             false
         }
     }
@@ -266,11 +266,11 @@ pub async fn delete_message(client: &Client, message: &DeleteMessage) -> bool {
         .await
     {
         Ok(_) => {
-            event!(Level::DEBUG, "delete_message {:?}", message);
+            event!(Level::DEBUG, "delete_message request sent");
             true
         }
         Err(e) => {
-            event!(Level::WARN, "delete_message 失败: {:?}", e);
+            event!(Level::WARN, "delete_message 失败: {}", e);
             false
         }
     }
@@ -291,7 +291,7 @@ pub async fn send_room_sign_in(client: &Client, room_id: RoomId) -> bool {
     let data = json!(room_id.abs());
     match client.emit("sendGroupSign", data).await {
         Ok(_) => {
-            event!(Level::INFO, "sent group sign to room {}", room_id);
+            event!(Level::INFO, "sent group sign request");
             true
         }
         Err(e) => {

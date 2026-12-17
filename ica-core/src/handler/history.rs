@@ -153,11 +153,7 @@ pub async fn fetch_messages(
             tokio::spawn(async move {
                 tokio::time::sleep(timeout).await;
                 if !ack_received.load(Ordering::SeqCst) {
-                    tracing::warn!(
-                        "fetchMessages timeout: bridge={} room_id={}",
-                        bridge_id,
-                        room_id
-                    );
+                    tracing::warn!(bridge = %bridge_id, "fetchMessages timeout");
                     emit_ui_event(
                         &tx,
                         &bridge_id,

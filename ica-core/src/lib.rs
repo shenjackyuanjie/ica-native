@@ -30,8 +30,7 @@ pub use command::{
     NoticerSendPayload, SearchCursor, SearchRequest,
 };
 use command::{
-    ConnectionSignal, MAX_RECONNECT_ATTEMPTS, emit_ui_event, json_preview, payload_to_json,
-    reconnect_delay,
+    ConnectionSignal, MAX_RECONNECT_ATTEMPTS, emit_ui_event, payload_to_json, reconnect_delay,
 };
 pub use event::{BridgeEvent, BridgeEventKind};
 use futures_util::future::BoxFuture;
@@ -250,7 +249,7 @@ pub async fn run_bridge(
             // 客户端静默无响应的兼容问题。
             let bridge_id = bridge_key.clone();
             builder = builder.on_any(
-                move |event: Event, payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
+                move |event: Event, _payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
                     let bridge_id = bridge_id.clone();
                     Box::pin(async move {
                         let event_name = event.as_str().to_string();
@@ -259,12 +258,10 @@ pub async fn run_bridge(
                         {
                             return;
                         }
-                        let payload_json = payload_to_json(&payload);
                         tracing::info!(
                             bridge = %bridge_id,
                             socket = "main",
                             event = %event_name,
-                            payload = %json_preview(&payload_json, 512),
                             "收到未处理的 Socket.IO 事件"
                         );
                     })

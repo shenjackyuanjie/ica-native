@@ -191,9 +191,15 @@ async fn fetch(client: &OnceLock<Option<Client>>, key: Key) -> Option<RgbaImage>
     if cfg!(test) {
         return None;
     }
+    let kind = if key.id < 0 { "group" } else { "user" };
+    let host = if key.id < 0 {
+        "p.qlogo.cn"
+    } else {
+        "q1.qlogo.cn"
+    };
     let client = client
         .get_or_init(|| {
-            Client::builder()
+            match Client::builder()
                 .https_only(true)
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
@@ -201,27 +207,121 @@ async fn fetch(client: &OnceLock<Option<Client>>, key: Key) -> Option<RgbaImage>
                 .connect_timeout(Duration::from_secs(3))
                 .timeout(Duration::from_secs(8))
                 .build()
-                .ok()
+            {
+                Ok(client) => Some(client),
+                Err(error) => {
+                    tracing::error!(
+                        account = key.account,
+                        host,
+                        error = %crate::app::logging::request_error(error),
+                        "头像 HTTP 客户端初始化失败"
+                    );
+                    None
+                }
+            }
         })
         .as_ref()?;
-    let mut response = client.get(key.address()).send().await.ok()?;
-    if response.status() != StatusCode::OK
-        || response
-            .content_length()
-            .is_some_and(|n| n > MAX_BYTES as u64)
+    let mut response = match client.get(key.address()).send().await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(
+                account = key.account,
+                kind,
+                host,
+                error = %crate::app::logging::request_error(error),
+                "头像下载请求失败"
+            );
+            return None;
+        }
+    };
+    let status = response.status();
+    if status != StatusCode::OK {
+        tracing::warn!(
+            account = key.account,
+            kind,
+            host,
+            status = status.as_u16(),
+            "头像下载返回异常状态"
+        );
+        return None;
+    }
+    if let Some(length) = response.content_length()
+        && length > MAX_BYTES as u64
     {
+        tracing::warn!(
+            account = key.account,
+            kind,
+            host,
+            bytes = length,
+            limit = MAX_BYTES,
+            "头像响应超过大小限制"
+        );
         return None;
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if chunk.len() > MAX_BYTES - bytes.len() {
-            return None;
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if chunk.len() > MAX_BYTES - bytes.len() {
+                    tracing::warn!(
+                        account = key.account,
+                        kind,
+                        host,
+                        bytes = bytes.len(),
+                        limit = MAX_BYTES,
+                        "头像下载数据超过大小限制"
+                    );
+                    return None;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(error) => {
+                tracing::warn!(
+                    account = key.account,
+                    kind,
+                    host,
+                    bytes = bytes.len(),
+                    error = %crate::app::logging::request_error(error),
+                    "头像下载中断"
+                );
+                return None;
+            }
         }
-        bytes.extend_from_slice(&chunk);
     }
-    tokio::task::spawn_blocking(move || thumbnail(&bytes))
-        .await
-        .ok()?
+    let bytes_len = bytes.len();
+    match tokio::task::spawn_blocking(move || thumbnail(&bytes)).await {
+        Ok(Some(image)) => {
+            tracing::debug!(
+                account = key.account,
+                kind,
+                host,
+                bytes = bytes_len,
+                "头像加载成功"
+            );
+            Some(image)
+        }
+        Ok(None) => {
+            tracing::warn!(
+                account = key.account,
+                kind,
+                host,
+                bytes = bytes_len,
+                "头像图片解码失败"
+            );
+            None
+        }
+        Err(error) => {
+            tracing::warn!(
+                account = key.account,
+                kind,
+                host,
+                error = %error,
+                "头像解码任务失败"
+            );
+            None
+        }
+    }
 }
 
 fn thumbnail(bytes: &[u8]) -> Option<RgbaImage> {

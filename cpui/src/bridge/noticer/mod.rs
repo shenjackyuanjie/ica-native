@@ -923,7 +923,6 @@ async fn dispatch_with_retry(
                 if attempt < config.retry_attempts {
                     tracing::warn!(
                         bridge_account = job.account,
-                        room_id = job.target.room_id,
                         attempt,
                         "Noticer 发送失败，准备重试"
                     );
@@ -1344,7 +1343,6 @@ async fn send_handler(state: ServiceState, request: Request, mode: SendMode) -> 
         request_id = %effective_request_id,
         path = %path,
         account = runtime.account,
-        room_id = job.target.room_id,
         status = outcome.status.as_u16(),
         elapsed_ms = started_at.elapsed().as_millis(),
         "Noticer 发送请求完成"
@@ -1436,7 +1434,6 @@ async fn ask_handler(state: ServiceState, request: Request, mode: SendMode) -> R
         request_id = %effective_request_id,
         path = %path,
         account,
-        room_id,
         status = outcome.status.as_u16(),
         elapsed_ms = started_at.elapsed().as_millis(),
         "Noticer 提问请求完成"

@@ -44,10 +44,14 @@ impl Task {
                     None => record::capture(&tx, &mut cancel),
                 };
                 if let Err(error) = result {
+                    tracing::warn!(error = %error, "语音任务失败");
                     let _ = tx.send(Update::Failed(error));
                 }
             })
-            .map_err(|_| "无法启动语音线程")?;
+            .map_err(|error| {
+                tracing::error!(error = %error, "无法启动语音任务线程");
+                "无法启动语音线程"
+            })?;
         Ok(Self {
             events,
             stop: Some(stop),
@@ -66,7 +70,10 @@ fn play(
         SourceData::Url(url) => tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map_err(|_| "无法启动语音下载任务")?
+            .map_err(|error| {
+                tracing::error!(error = %error, "无法启动语音下载运行时");
+                "无法启动语音下载任务"
+            })?
             .block_on(async {
                 tokio::select! {
                     _ = &mut *cancel => Err("已取消语音下载".to_string()),
@@ -77,7 +84,11 @@ fn play(
     if !cancel.is_empty() {
         return Ok(());
     }
-    let audio = decode(bytes)?;
+    let bytes_len = bytes.len();
+    let audio = decode(bytes).map_err(|error| {
+        tracing::warn!(bytes = bytes_len, error = %error, "语音解码失败");
+        error
+    })?;
     let duration = audio.total_duration().unwrap_or_default();
     if !cancel.is_empty() {
         return Ok(());
@@ -86,12 +97,18 @@ fn play(
     #[cfg(not(test))]
     let stream = {
         let mut stream = rodio::DeviceSinkBuilder::from_default_device()
-            .map_err(|_| "没有可用的音频输出设备")?
+            .map_err(|error| {
+                tracing::warn!(error = %error, "没有可用的音频输出设备");
+                "没有可用的音频输出设备"
+            })?
             .with_error_callback(move |_| {
                 let _ = error.send(());
             })
             .open_stream()
-            .map_err(|_| "无法打开音频输出设备")?;
+            .map_err(|error| {
+                tracing::warn!(error = %error, "无法打开音频输出设备");
+                "无法打开音频输出设备"
+            })?;
         stream.log_on_drop(false);
         stream
     };
@@ -119,6 +136,7 @@ fn play(
             return Ok(());
         }
         if failed.try_recv().is_ok() {
+            tracing::warn!("音频输出流中断");
             return Err("音频输出中断，请检查默认设备后重试".into());
         }
         #[cfg(test)]
@@ -162,35 +180,79 @@ async fn download(_: reqwest::Url) -> Result<Arc<[u8]>, String> {
 
 #[cfg(not(test))]
 async fn download(parsed: reqwest::Url) -> Result<Arc<[u8]>, String> {
+    let host = parsed.host_str().unwrap_or("unknown").to_owned();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::limited(3))
         .build()
-        .map_err(|_| "无法创建语音下载客户端")?;
-    let mut response = client
-        .get(parsed)
-        .send()
-        .await
-        .map_err(|_| "语音下载失败，请检查网络后重试")?;
+        .map_err(|error| {
+            tracing::error!(
+                host = %host,
+                error = %crate::app::logging::request_error(error),
+                "语音下载客户端初始化失败"
+            );
+            "无法创建语音下载客户端"
+        })?;
+    let mut response = client.get(parsed).send().await.map_err(|error| {
+        tracing::warn!(
+            host = %host,
+            error = %crate::app::logging::request_error(error),
+            "语音下载请求失败"
+        );
+        "语音下载失败，请检查网络后重试"
+    })?;
     if !response.status().is_success() {
+        tracing::warn!(
+            host = %host,
+            status = response.status().as_u16(),
+            "语音下载返回异常状态"
+        );
         return Err(format!("语音下载失败：HTTP {}", response.status()));
     }
     if response
         .content_length()
         .is_some_and(|length| length > MAX_DOWNLOAD_BYTES as u64)
     {
+        tracing::warn!(
+            host = %host,
+            bytes = response.content_length().unwrap_or_default(),
+            limit = MAX_DOWNLOAD_BYTES,
+            "语音响应超过下载大小限制"
+        );
         return Err("语音超过 16 MiB 下载上限".to_string());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| "语音下载中断，请重试")? {
-        if chunk.len() > MAX_DOWNLOAD_BYTES - bytes.len() {
-            return Err("语音超过 16 MiB 下载上限".to_string());
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if chunk.len() > MAX_DOWNLOAD_BYTES - bytes.len() {
+                    tracing::warn!(
+                        host = %host,
+                        bytes = bytes.len(),
+                        limit = MAX_DOWNLOAD_BYTES,
+                        "语音下载数据超过大小限制"
+                    );
+                    return Err("语音超过 16 MiB 下载上限".to_string());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(error) => {
+                tracing::warn!(
+                    host = %host,
+                    bytes = bytes.len(),
+                    error = %crate::app::logging::request_error(error),
+                    "语音下载中断"
+                );
+                return Err("语音下载中断，请重试".to_string());
+            }
         }
-        bytes.extend_from_slice(&chunk);
     }
     if bytes.is_empty() {
+        tracing::warn!(host = %host, "语音下载结果为空");
         return Err("语音下载结果为空".to_string());
     }
+    tracing::debug!(host = %host, bytes = bytes.len(), "语音下载完成");
     Ok(Arc::from(bytes))
 }
