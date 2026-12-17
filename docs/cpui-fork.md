@@ -1,14 +1,22 @@
-# CPUI fork 与光标闪烁补丁留档
+# CPUI fork 与光标闪烁补丁留档（已归档）
 
-> 留档日期：2026-12-14。本文件只记录 `vendor/cpui` 补丁的来龙去脉、上游修复进度和同步/撤销步骤，不改变 ica-native 的依赖解析。
+> 状态（2026-12-18）：**上游已发布，vendor 已移除**。ica-native 自 0.2.10-rc.1 起直接使用 crates.io 的 `cpui` / `cpui-test` 0.4.0，根 `Cargo.toml` 不再有 `[patch.crates-io]`，仓库不再包含 `vendor/cpui`。
+> 本文件保留 2026-12-14 至 2026-12-18 期间 `vendor/cpui` 补丁的来龙去脉、上游协作结果与撤销记录，仅供回溯，不再描述当前依赖解析。
 
-## 为什么 fork / vendor cpui 0.3.0
+## 当前依赖与上游落地结果
 
-- ica-native 通过根 `Cargo.toml` 的 `[patch.crates-io] cpui = { path = "vendor/cpui" }` 使用仓库内的 cpui 0.3.0，`cpui`、`cpui-test` 等依赖都解析到这份源码。
-- crates.io 的 cpui 0.3.0 在 `crates/cpui/src/paint.rs`（发布包为 `src/paint.rs`）的 `Content::Input` 分支里只在 `if *focused` 时画光标，`TextInput` 也没有维护光标时间或为闪烁安排重绘：焦点输入框的 caret 一旦出现就恒亮，直到失焦。上游 `dev`（修复基于 `e575cd0`）仍然如此。
-- ica 侧在 `ica-native` 提交 `a4fcc37`（`feat(cpui): 修复光标闪烁图片自适应与设置细节`）把这项最小补丁放进了 `vendor/cpui`。为让上游维护者也可获得该行为，本次在 GitHub fork 了 `DEEIX-AI/cpui`，提交 issue 与 PR，目标是从上游合并后移除本地 vendor。
+- `cpui/Cargo.toml` 声明 `cpui = { version = "0.4", features = ["jpeg", "png", "webp"] }` 与开发依赖 `cpui-test = "0.4"`；`Cargo.lock` 将两者及传递依赖 `cpui-icons`、`cpui-render` 锁定到 crates.io registry 的 0.4.0。
+- 上游 `DEEIX-AI/cpui` 在 PR #483（`fix: blink the input caret and reset input state on window blur`，2026-12-15 合并到 `dev`，合并提交 `15797232621660a7df7f40ac8a2287119a607fb8`）实现了光标闪烁与窗口失焦时隐藏光标、清理按下/拖拽状态；PR #475 已关闭未合并（关闭于 2026-12-15），由 #483 覆盖并扩展。
+- CPUI 0.4.0 于 2026-12-17 发布（crates.io 与 GitHub Release `v0.4.0` 同日发布）。发布说明包含 #474「焦点输入框光标以 530ms 亮 / 530ms 灭闪烁，输入、移动、选区、按下与 IME 组合立即点亮并重置」，以及 #465「窗口失焦不显示光标并丢弃按下中/拖拽状态」，并一并包含 #449、#462、#463 的 Windows IME 候选窗定位与组合态修复。
+- 结论：原先为光标闪烁而保留的 vendor 补丁已进入上游正式发布，可以安全回退到 crates.io；实际撤销步骤与 API 适配见下文「撤销 vendor 的实际执行」。
 
-## 上游协作信息
+## 为什么 fork / vendor cpui 0.3.0（历史）
+
+- ica-native 曾通过根 `Cargo.toml` 的 `[patch.crates-io] cpui = { path = "vendor/cpui" }` 使用仓库内的 cpui 0.3.0，`cpui`、`cpui-test` 等依赖都解析到这份源码。
+- crates.io 的 cpui 0.3.0 在 `crates/cpui/src/paint.rs`（发布包为 `src/paint.rs`）的 `Content::Input` 分支里只在 `if *focused` 时画光标，`TextInput` 也没有维护光标时间或为闪烁安排重绘：焦点输入框的 caret 一旦出现就恒亮，直到失焦。上游 `dev`（修复基于 `e575cd0`）当时同样如此。
+- ica 侧在 `ica-native` 提交 `a4fcc37`（`feat(cpui): 修复光标闪烁图片自适应与设置细节`）把光标闪烁补丁放进了 `vendor/cpui`。为让上游维护者也可获得该行为，在 GitHub fork 了 `DEEIX-AI/cpui`，提交 issue 与 PR，目标是从上游合并后移除本地 vendor。
+
+## 上游协作信息（历史）
 
 | 项目 | 值 |
 | --- | --- |
@@ -16,20 +24,21 @@
 | Fork | <https://github.com/shenjackyuanjie/cpui>（账号 `shenjackyuanjie`） |
 | Fork 分支 | `fix/blink-focused-caret`（基于上游 `dev` `e575cd0`） |
 | Fork 提交 | `e15a207` `fix: blink the focused input caret`（实现 + 测试）；`d912b2d` `docs(changelog): note blinking input caret`（`CHANGELOG.md` `[Unreleased]` → Fixed，带 `(#475)`） |
-| Issue | <https://github.com/DEEIX-AI/cpui/issues/474> — TextInput caret stays solid while focused instead of blinking（OPEN） |
-| Pull Request | <https://github.com/DEEIX-AI/cpui/pull/475> — `fix: blink the focused input caret` → `DEEIX-AI/cpui:dev`（OPEN，未标记 draft，GitHub 显示 MERGEABLE；`mergeStateStatus` 为 BLOCKED，尚未合并） |
-| 署名 | 两个提交的作者为 `shenjack <3695888@qq.com>`，末尾带 `Co-authored-by: deepseek-flash-1214 <deepseek-flash-1214@deepseek.com>` |
+| Issue | <https://github.com/DEEIX-AI/cpui/issues/474> — TextInput caret stays solid while focused instead of blinking（已由 #483 在 0.4.0 解决） |
+| Pull Request #475 | <https://github.com/DEEIX-AI/cpui/pull/475> — `fix: blink the focused input caret` → `DEEIX-AI/cpui:dev`（CLOSED，未合并；2026-12-15 关闭） |
+| Pull Request #483 | <https://github.com/DEEIX-AI/cpui/pull/483> — `fix: blink the input caret and reset input state on window blur` → `DEEIX-AI/cpui:dev`（2026-12-15 合并，随 0.4.0 发布） |
+| 署名 | 两个 fork 提交的作者为 `shenjack <3695888@qq.com>`，末尾带 `Co-authored-by: deepseek-flash-1214 <deepseek-flash-1214@deepseek.com>` |
 | 上游贡献规则 | 标题/提交主题须匹配 `type(scope): subject`，scope 只允许 `[a-z0-9-]+`（下划线不合格），所以用的是无 scope 的 `fix: ...` / `docs(changelog): ...`；需更新 `CHANGELOG.md`，并需每个提交作者签署 CLA |
-| 当前状态（2026-12-15） | `@shenjackyuanjie` 已在 PR #475 评论签署 CLA，CLA 机器人确认所有提交作者均已签署。PR 仍为 OPEN，等待上游维护者审阅与合并；crates.io 最新发布仍为 `v0.3.0`（2026-12-12），未包含光标闪烁修复，因此继续保留 `vendor/cpui`。未配置 GPG 签名密钥，提交为未签名（未改任何全局 git 配置）。 |
+| 最终状态（2026-12-18） | `@shenjackyuanjie` 已签署 CLA；PR #475 关闭未合并，#483 由上游合并并随 0.4.0 发布。未配置 GPG 签名密钥，提交为未签名（未改任何全局 git 配置）。 |
 
-## vendor 路径与补丁文件范围
+## vendor 路径与补丁文件范围（历史）
 
-- Vendor 路径：`vendor/cpui`（cpui 0.3.0 crates.io 发布包内容 + 光标闪烁补丁）。
+- Vendor 路径：`vendor/cpui`（cpui 0.3.0 crates.io 发布包内容 + 本地补丁），已在 0.2.10-rc.1 删除。
 - 对照基线：本机 registry `D:\apps\rust\cargo\registry\src\rsproxy.cn-e3de039b2554c837\cpui-0.3.0`（其他机器的 registry hash 可能不同）。
 - 相对 registry 0.3.0 删除了 `android/java/dev/cpui/` 下三个仅用于 Android 集成的 Java 源文件（`CpuiActivity.java`、`CpuiInputConnection.java`、`CpuiInputView.java`）；CPUI 在桌面构建中不会编译这些文件，Rust 侧带 `cfg(target_os = "android")` 的平台代码原样保留。
-- 除上述删除外，相对 registry 0.3.0 另有 13 个文件有差异，其中真正改变运行行为的只有光标闪烁；其余差异是 rustfmt 换行/格式重排（`context/focus.rs`、`context/images.rs`、`context/pointer.rs`、`context/snap.rs`、`context/text.rs`、`context/touch/tests.rs` 等整文件只是重排，未带到上游）。
+- 除上述删除外，相对 registry 0.3.0 另有 13 个文件有差异。真正改变运行行为的有两项：`a4fcc37` 的光标闪烁补丁，以及 `0463f62` 之后给 `Dialog` 增加的本地宽度配置 `.w(...)`（未进上游）。其余差异是 rustfmt 换行/格式重排（`context/focus.rs`、`context/images.rs`、`context/pointer.rs`、`context/snap.rs`、`context/text.rs`、`context/touch/tests.rs` 等整文件只是重排，未带到上游）。
 
-### 光标闪烁功能改动（vendor 与上游 PR 同源）
+### 光标闪烁功能改动（vendor 与上游 PR 同源，已由 0.4.0 取代）
 
 | 文件（vendor 路径） | 改动 |
 | --- | --- |
@@ -40,21 +49,29 @@
 | `src/ui/text_input/editor.rs` | `Editor::element` 增加 `caret_visible: bool` 参数，写入 `caret: focused && caret_visible`。 |
 | `src/ui/text_input.rs` | 新增 `CARET_BLINK = 530ms`；按当前时间与最近重置时间计算相位，决定 `caret_on` 和下一次唤醒延迟；失焦移除条目；调用 `ui.request_repaint_after(wait)`；把 `caret_on` 传给 `editor.element`。 |
 
-### 行为约定
+### 本地 Dialog 宽度补丁（未进上游，已随 vendor 移除）
+
+- `0463f62`（`feat(auto-sign): 间隔改为单轨双端范围滑块并让待签队列自动跟随`）曾给 `vendor/cpui/src/ui/popup.rs` 的 `Dialog` 增加 `width: Option<f32>` 与 `.w(width: impl Length)`，让自动签到弹窗使用 560 逻辑像素面板（默认仍为 512，随字号放大并限制在窗口边距内）。
+- `04a4a0d`（`feat(mentions): 对齐 Electron @ 群成员弹窗与头像`）随后在 `@ 群成员` 弹窗上使用 `.w(360)`。这两个调用都只依赖本地 vendor 的私有扩展，上游 0.3.0 与 0.4.0 的 `Dialog` 均没有宽度配置 API（只有 `Drawer::w` 等其它弹层支持）。
+- 撤销 vendor 时没有保留 fork，也没有继续 vendoring 这 48 像素的视觉增强：`cpui/src/features/auto_sign/view.rs` 移除 `.w(560)` 与 `DIALOG_WIDTH`，`cpui/src/chat/composer/mentions.rs` 移除 `.w(360)`，两处弹窗改由 CPUI 0.4.0 的对话框默认面板宽度（512 逻辑像素，随字号放大并在窗口边距内自适应）排版；自动签到测试改为断言面板使用默认宽度且完整落在窗口内，仍验证 782 群虚拟队列、范围滑块与最小窗口布局。
+- 影响：`@ 群成员` 弹窗比 0.2.9 更宽，全群自动签到弹窗比 0.2.9 略窄（约 48 逻辑像素）；控件、键盘操作、队列滚动与无障碍角色均未改变。若后续需要还原特定宽度，应先向上游提交公开的 `Dialog` 宽度 API，而不是恢复本地 vendor。
+
+### 行为约定（vendor 补丁历史）
 
 - 焦点输入框（单行 `text_input` 与多行 `textarea` 共用 `TextInput`）光标以 530ms 为半周期闪烁：亮 530ms、灭 530ms，完整周期 1060ms，只要焦点还在就持续；只读但聚焦的输入同样闪烁。
 - 以下动作立即把光标重置为亮，并把半周期起点设为当前帧：输入/删除/粘贴/撤销等文本或选区变化（`response.changed`）、光标移动键（`steered`）、焦点到达或 IME 组合态变化（`followed`，含 preedit 或正在转换段变化）、指针按下/按住/抬起（`pressing`，含拖拽选择与点击定位）、右键（`secondary`）、任意按键或文本输入。失焦时条目不保留，再次聚焦从亮开始；禁用输入不聚焦、不绘制。
 - 失焦（或该输入不再绘制）时删除闪烁状态，不画 caret，也不再安排唤醒；IME 使用的 caret 矩形仍照常上报，不随闪烁隐藏。
 - 不空转：安静但聚焦时 `FrameOutput::repaint` 为 `false`，只通过 `request_repaint_after` 把唤醒时间设在下一个半周期边界（`FrameOutput::wake`）；每次边界（亮→灭或灭→亮）才重绘一次。
+- 上游 0.4.0 的最终实现进一步在窗口失焦时隐藏光标并清理按下/拖拽状态（#465），并覆盖 IME 组合态下点击、撤销、回车等输入边界（#462、#463）；ica-native 不再维护自己的闪烁算法，聚焦输入框光标行为以 CPUI 0.4.0 为准，由 `preferences::dialog::tests::cursor::focused_input_caret_blinks_on_boundaries_without_continuous_repaint` 等测试看护。
 
-### 移植到上游 `dev` 的适配
+### 移植到上游 `dev` 的适配（历史）
 
 - 上游 0.3.0 之后已有焦点输入回收、IME 候选窗定位（#456）等改动：`crates/cpui/src/element.rs` 的变体名是 `Content::Input`，源码根从 `src/` 移到 `crates/cpui/src/`；只按功能逐点移植，没有整份覆盖旧 vendor。
 - 重置条件在上游用 `ctx.input.widget_keys()` / `ctx.input.widget_text()` 替代 vendor 的原始 `ctx.input.keys` / `ctx.input.text`，这样上游为程序化聚焦暂存/重放的键盘输入也会重置闪烁。除此之外算法与 vendor 一致。
-- 上游 PR 额外新增两条 `cpui-test` 行为测试（`crates/cpui/tests/integration/editing.rs`）：`a_focused_caret_blinks_at_a_steady_cadence_without_spinning` 验证 530ms 灭/1060ms 亮、`repaint == false` 与只安排下一次 `wake`；`user_actions_reset_the_caret_blink_and_losing_focus_hides_it` 验证失焦立即隐藏且无唤醒，以及输入、方向键移动、鼠标拖拽选择、IME 组合、点击输入框各自重置完整半周期。
+- 上游 PR 额外新增两条 `cpui-test` 行为测试（`crates/cpui/tests/integration/editing.rs`）：`a_focused_caret_blinks_at_a_steady_cadence_without_spinning` 与 `user_actions_reset_the_caret_blink_and_losing_focus_hides_it`。
 - 上游 PR 同时按仓库规范在 `CHANGELOG.md` 的 `[Unreleased]` → Fixed 加了一行用户可见变化说明。没有新增公共 API，未改文档指南。
 
-### 上游验证记录（Windows，rustc 1.100.1，fork 工作副本）
+### 上游验证记录（历史：2026-12-15，Windows，rustc 1.100.1，fork 工作副本）
 
 - `cargo fmt --all --check`：通过。
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings`：通过。
@@ -63,22 +80,16 @@
 - `cargo test --workspace --all-features`：在未改动的 `cpui-render` 单元测试 `text::glyphs::tests::emoji_sequences_are_composed_by_the_emoji_font` 失败（本机 emoji 字体字形数量 `2` vs `1`），与本补丁无关，已在 PR 说明。
 - 未运行会打开真实窗口的 `cargo run --release -p cpui-bench`；GPG 未签名，未改任何全局 git 配置。
 
-## 与上游同步 / 升级步骤
+## 撤销 vendor 的实际执行（2026-12-18，0.2.10-rc.1）
 
-1. 先看 PR #475 / issue #474 与上游 `CHANGELOG.md`：确认目标 cpui 版本是否已包含光标闪烁。已包含就走下一节撤销 vendor；未包含才需要继续维护补丁。
-2. 从 crates.io 取目标版本的发布源码（保持发布包规范化后的 `Cargo.toml`，不要把上游 git 工作区里引用 workspace 的原始 `Cargo.toml` 直接塞进 `vendor/cpui`），先整体替换 `vendor/cpui`。
-3. 若目标版本仍缺闪烁，按上表六个文件的最小改动在 `vendor/cpui` 重放（或从 fork 的 `fix/blink-focused-caret` 取对应提交；注意上游 crate 路径是 `crates/cpui/src/...`，vendor 是 `src/...`，且上游变体/输入字段名可能继续演进）。只移植功能，不搬运 vendor 里 rustfmt 重排噪音。
-4. 更新 `Cargo.lock` 并确认依赖仍指向 vendor：在 `ica-native` 运行 `cargo tree -i cpui`（应看到指向 `vendor/cpui` 的路径依赖），跑 `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo test --workspace`，重点手动回归：聚焦单行/多行输入框亮灭、键入/点击/选择/方向键/IME 立即变亮、失焦隐藏、静置时不持续占 CPU。
-5. 同步上游 fork 分支时，`git fetch upstream dev` 后把功能提交变基到最新 `upstream/dev`，解决冲突并重跑上游 `scripts/check.sh`；只推 `shenjackyuanjie/cpui` 的 PR 分支，必要时对自己的 fork 用 `--force-with-lease`，不 force push 上游、不改上游分支保护或全局 git 配置。
+1. 核对上游发布：crates.io `cpui` 0.4.0（2026-12-17 发布，checksum `84d00bfa1dcbe909d6ae939596cb83786968f9e6edbf2a396a1adf7562f338da`）与 GitHub Release `v0.4.0` 的发布说明；下载发布包确认包含光标闪烁实现（`src/context.rs`、`src/ui/text_input.rs` 等）及窗口失焦修复。
+2. 更新 `cpui/Cargo.toml`：`cpui = { version = "0.4", features = ["jpeg", "png", "webp"] }`、`cpui-test = "0.4"`；删除根 `Cargo.toml` 的 `[patch.crates-io] cpui = { path = "vendor/cpui" }` 及说明注释。
+3. 删除 `vendor/cpui` 目录与空的 `vendor/`；仓库不再有只为本补丁存在的脚本或忽略规则。
+4. 刷新 `Cargo.lock`：`cpui` 由路径依赖改为 crates.io registry 0.4.0，并同步 `cpui-icons`、`cpui-render`、`cpui-test` 到 0.4.0；`cargo tree -i cpui` 显示 `cpui v0.4.0` 仅由 `ica-native` 与 `cpui-test v0.4.0` 依赖，不再出现 `vendor/cpui`。
+5. 适配两处 `Dialog::w` 调用并调整自动签到测试断言；其余 CPUI API 在 0.4.0 下无需源码改动。同步更新 `README.md`、`docs/testing/README.md` 与 `CHANGELOG.md`。
+6. 按 ica-native 验证规范运行格式检查、严格 Clippy、全工作区离线锁定测试、发布构建与隔离数据目录离线冒烟；结果记录在 `CHANGELOG.md` 0.2.10-rc.1 与对应提交说明中。
 
-## 上游合并后撤销 vendor、改回 crates.io
+## 后续跟随上游
 
-只有修复进入 crates.io 的正式发布版本后才把依赖切回 registry；仅合并到上游 `dev` 时 crates.io 还没有该版本，继续保留 vendor，或临时用固定 `rev` 的 git 依赖，不要指向移动分支。
-
-1. 查 crates.io / 上游 `CHANGELOG.md`，记下包含该修复的版本（例如假设为 `0.3.x`；以实际发布为准）。
-2. 更新 `cpui/Cargo.toml`：`cpui = { version = "0.3", features = ["jpeg", "png", "webp"] }` 与 `cpui-test = "0.3"` 的版本要求要能解析到该发布版；若发布跨越到不兼容的次版本，同步改成对应 `0.x` 并处理 API 变化。
-3. 删除 ica-native 根 `Cargo.toml` 里的 `[patch.crates-io] cpui = { path = "vendor/cpui" }` 及其上方说明注释。
-4. 删除 `vendor/cpui` 目录（以及任何只为本补丁存在的脚本/忽略规则）。
-5. 在 `ica-native` 运行 `cargo update -p cpui -p cpui-test`，再运行 `cargo tree -i cpui` 确认解析到 crates.io registry 版本而不是 `vendor/cpui`；检查 `Cargo.lock` 中 cpui 条目来自 registry。
-6. 跑 `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`，手工回归光标闪烁与 IME/选区/失焦行为；按 ica-native 提交规范（中文提交、更新 `CHANGELOG.md`）提交这次依赖与 vendor 清理。
-7. 在本文件或后续变更说明中把状态标记为“上游已发布，vendor 已移除”，保留 issue/PR 链接用于回溯。
+- 直接修改 `cpui/Cargo.toml` 的 `cpui` / `cpui-test` 版本要求并运行 `cargo update` / `cargo metadata`，保持 crates.io 来源；不要再为单点视觉增强恢复 `vendor/cpui`。
+- 若未来发现必须由本地携带的缺陷修复，先向上游提交 issue/PR；在修复进入正式发布前，只能使用指向不可变 revision 的临时 Git 依赖或明确说明理由的隔离补丁方案，并继续同步回上游。
