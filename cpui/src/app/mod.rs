@@ -5,6 +5,7 @@ pub mod demo;
 pub mod desktop;
 pub mod i18n;
 pub mod lock;
+pub mod logging;
 pub mod socket;
 pub mod startup;
 pub mod storage;

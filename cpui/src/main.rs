@@ -36,6 +36,7 @@ impl cpui::App for App {
         if !app.windows().contains(&Window::MAIN) {
             // 主窗被系统销毁或托盘退出时没有经过 close_requested，这里补最后一次落盘。
             chat::composer::drafts::flush(&mut self.chat);
+            tracing::info!("主窗口已关闭，应用退出");
             app.quit();
             return;
         }
@@ -71,11 +72,22 @@ impl cpui::App for App {
             // 只读取一次源文本：完整配置、账号快照与偏好存储来自同一份内容。
             match bridge::config::load(&path) {
                 Ok(loaded) => {
+                    let config_name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    let bridge_count = loaded.bridges.len();
                     let snapshot = app::account::Snapshot::from_source(&loaded.source);
                     let store = loaded.store.clone();
                     let source = loaded.source.clone();
                     match Bridge::connect_loaded(&loaded, move || waker.wake()) {
                         Ok(bridge) => {
+                            tracing::info!(
+                                config = %config_name,
+                                bridges = bridge_count,
+                                "Bridge 配置加载成功，开始连接"
+                            );
                             // 绑定发生在偏好迁移/保存之前，后续同文件写入不影响注销。
                             self.account.bind_snapshot(path.clone(), snapshot);
                             self.connect = None;
@@ -87,20 +99,32 @@ impl cpui::App for App {
                                 | crate::bridge::noticer::NoticerStatus::Failed(message) =
                                     bridge.noticer_status()
                             {
+                                tracing::warn!(reason = %message, "Noticer 服务未启动");
                                 chat.status = format!("Noticer 未启动：{message}");
                             }
                             // 只有真实连接才把 Bridge 数据镜像进本地历史库；失败只提示，不影响聊天。
                             if let Err(error) = app::storage::enable(chat) {
+                                tracing::warn!(error = %error, "本地历史同步未启用");
                                 chat.status = format!("本地历史同步未启用：{error}");
                             }
                         }
                         Err(error) => {
+                            tracing::error!(
+                                config = %config_name,
+                                error = %error,
+                                "Bridge 连接初始化失败"
+                            );
                             self.account.unbind();
                             self.connect = Some(Startup::Failed(path, error));
                         }
                     }
                 }
                 Err(error) => {
+                    tracing::error!(
+                        config = %path.file_name().unwrap_or_default().to_string_lossy(),
+                        error = %error,
+                        "Bridge 配置加载失败"
+                    );
                     self.account.unbind();
                     self.connect = Some(Startup::Failed(path, error));
                 }
@@ -324,8 +348,26 @@ fn startup_options(app: &App) -> Options {
 }
 
 fn main() -> anyhow::Result<()> {
+    let log_guard = app::logging::init();
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        log_dir = %app::logging::log_dir().display(),
+        "ica-native 启动"
+    );
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let app = app::startup::launch(&args)?;
+    let app = match app::startup::launch(&args) {
+        Ok(app) => app,
+        Err(error) => {
+            tracing::error!(error = %error, "启动参数或初始化失败");
+            return Err(error);
+        }
+    };
     let options = startup_options(&app);
-    cpui::run(options, app).map_err(|error| anyhow::anyhow!("窗口启动失败：{error}"))
+    let result = cpui::run(options, app).map_err(|error| anyhow::anyhow!("窗口启动失败：{error}"));
+    match &result {
+        Ok(()) => tracing::info!("ica-native 正常退出"),
+        Err(error) => tracing::error!(error = %error, "ica-native 退出异常"),
+    }
+    drop(log_guard);
+    result
 }
