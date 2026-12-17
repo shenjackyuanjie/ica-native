@@ -233,6 +233,7 @@ HTTP 端点（错误体统一为 `{"status":"error","error":{"code","message"},"
 - `stickers/`：本地贴图唯一根，可含一层分类目录。
 - `data/databases/<uin>.db`：本地历史库（SQLite，运行时可能伴生 `-wal`/`-shm`/`-journal`）。
 - `room_downloads.json`：按会话自动下载规则。
+- `logs/ica-native.log.<日期>`：按日滚动的应用日志；用 `ICA_NATIVE_LOG` 或 `RUST_LOG` 设置过滤级别（默认 `info`，例如 `ICA_NATIVE_LOG=debug`），文件不可写时退回标准错误。
 - `.migrations/<component>.done`：一次性迁移的类别完成标记。
 
 路径与环境变量优先级：
