@@ -1,0 +1,6791 @@
+# Simplified pinyin table extracted from pinyin-match 1.2.10 src/simplified_dict.js.
+# Format: hex Unicode scalar, TAB, space-separated accepted syllables in pinyin-match order.
+# MIT License
+#
+# Copyright (c) 2020 All contributors to pinyin-match
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+4e00	yi
+4e01	zheng ding
+4e03	qi
+4e07	wan mo
+4e08	zhang
+4e09	san
+4e0a	shang
+4e0b	xia
+4e0c	qi ji
+4e0d	bu fou
+4e0e	yu yv
+4e10	gai
+4e11	chou
+4e13	zhuan
+4e14	ju jv qie
+4e15	pi
+4e16	shi
+4e18	qiu
+4e19	bing
+4e1a	ye
+4e1b	cong
+4e1c	dong
+4e1d	si
+4e1e	cheng
+4e22	diu
+4e24	liang
+4e25	yan
+4e27	sang
+4e28	gun
+4e2a	ge
+4e2b	ya
+4e2c	pan
+4e2d	zhong
+4e30	feng
+4e32	chuan
+4e34	lin
+4e36	zhu
+4e38	wan
+4e39	dan
+4e3a	wei
+4e3b	zhu
+4e3d	li
+4e3e	ju jv
+4e3f	pie
+4e43	nai
+4e45	jiu
+4e47	tuo zhe
+4e48	yao mo ma me
+4e49	yi
+4e4b	zhi
+4e4c	wu
+4e4d	zha
+4e4e	hu
+4e4f	fa
+4e50	yue yve le
+4e52	ping
+4e53	pang
+4e54	qiao
+4e56	guai
+4e58	cheng sheng
+4e59	yi
+4e5c	mie nie
+4e5d	jiu
+4e5e	qi
+4e5f	ye
+4e60	xi
+4e61	xiang
+4e66	shu
+4e69	ji
+4e70	mai
+4e71	luan
+4e73	ru
+4e7e	gan qian
+4e86	le liao
+4e88	yu yv
+4e89	zheng
+4e8b	shi
+4e8c	er
+4e8d	chu
+4e8e	yu yv
+4e8f	kui
+4e91	yun yvn
+4e92	hu
+4e93	qi
+4e94	wu
+4e95	jing
+4e98	gen
+4e9a	ya
+4e9b	xie suo
+4e9f	qi ji
+4ea0	tou
+4ea1	wu wang
+4ea2	kang
+4ea4	jiao
+4ea5	hai
+4ea6	yi
+4ea7	chan
+4ea8	heng peng
+4ea9	mu
+4eab	xiang
+4eac	jing
+4ead	ting
+4eae	liang
+4eb2	qin qing
+4eb3	bo
+4eb5	xie
+4eba	ren
+4ebb	ren
+4ebf	yi
+4ec0	shen shi
+4ec1	ren
+4ec2	le
+4ec3	ding
+4ec4	ze
+4ec5	jin
+4ec6	pu
+4ec7	chou qiu
+4ec9	zhang
+4eca	jin
+4ecb	jie
+4ecd	reng
+4ece	cong zong
+4ed1	lun
+4ed3	cang
+4ed4	zi zai
+4ed5	shi
+4ed6	ta
+4ed7	zhang
+4ed8	fu
+4ed9	xian
+4edd	tong
+4ede	ren
+4edf	qian
+4ee1	yi ge
+4ee3	dai
+4ee4	ling
+4ee5	yi
+4ee8	sa
+4eea	yi
+4eeb	mu
+4eec	men
+4ef0	ang yang
+4ef2	zhong
+4ef3	pi
+4ef5	wu
+4ef6	jian
+4ef7	jie jia
+4efb	ren
+4efd	bin fen
+4eff	fang
+4f01	qi
+4f09	kang
+4f0a	yi
+4f0d	wu
+4f0e	qi ji
+4f0f	fu
+4f10	fa
+4f11	xiu xu xv
+4f17	zhong
+4f18	you
+4f19	huo
+4f1a	hui kuai
+4f1b	yu yv
+4f1e	san
+4f1f	wei
+4f20	chuan zhuan
+4f22	ya
+4f24	shang
+4f25	chang
+4f26	lun
+4f27	cang chen
+4f2a	wei
+4f2b	zhu
+4f2f	ba bai bo
+4f30	gu
+4f32	ni
+4f34	ban
+4f36	ling
+4f38	shen
+4f3a	ci si
+4f3c	shi si
+4f3d	ga jia qie
+4f43	dian tian
+4f46	dan
+4f4d	wei
+4f4e	di
+4f4f	zhu
+4f50	zuo
+4f51	you
+4f53	ti
+4f55	he
+4f57	tuo
+4f58	she
+4f59	yu yv
+4f5a	yi die
+4f5b	bi bo fu fo
+4f5c	zuo
+4f5d	gou kou
+4f5e	ning
+4f5f	tong
+4f60	ni
+4f63	yong
+4f64	wa
+4f65	qian
+4f67	ka
+4f69	pei
+4f6c	lao
+4f6f	yang
+4f70	bai
+4f73	jia
+4f74	er nai
+4f76	ji
+4f7b	tiao
+4f7c	jiao
+4f7e	yi
+4f7f	shi
+4f83	kan
+4f84	zhi
+4f88	chi
+4f89	kua
+4f8b	li
+4f8d	shi
+4f8f	zhu
+4f91	you
+4f94	mou
+4f97	dong tong
+4f9b	gong
+4f9d	yi
+4fa0	xia
+4fa3	lv lü
+4fa5	yao jiao
+4fa6	zhen
+4fa7	ce ze zhai
+4fa8	qiao
+4fa9	kuai
+4faa	chai
+4fac	nong
+4fae	wu
+4faf	hou
+4fb5	qin
+4fbf	bian pian
+4fc3	cu
+4fc4	e
+4fc5	qiu
+4fca	jun jvn
+4fce	zu
+4fcf	qiao xiao
+4fd0	li
+4fd1	yong
+4fd7	su
+4fd8	fu
+4fda	li
+4fdc	ping
+4fdd	bao
+4fde	yu yv shu
+4fdf	qi si
+4fe1	shen xin
+4fe3	yu yv
+4fe6	chou
+4fe8	yan
+4fe9	lia
+4fea	li
+4fed	jian
+4fee	xiu
+4fef	fu
+4ff1	ju jv
+4ff3	pai
+4ff8	feng
+4ffa	an
+4ffe	bi
+500c	guan
+500d	bei
+500f	shu
+5012	dao
+5014	jue jve
+5018	chang tang
+5019	hou
+501a	yi
+501c	ti
+501f	jie
+5021	chang
+5025	kong
+5026	juan jvan
+5028	ju jv
+5029	qian
+502a	ni
+502c	zhuo
+502d	wei wo
+502e	luo
+503a	zhai
+503c	zhi
+503e	qing
+5043	yan
+5047	jia
+5048	ji jie
+504c	ruo
+504e	wei
+504f	pian
+5055	xie
+505a	zuo
+505c	ting
+5065	jian
+506c	zong
+5076	ou
+5077	tou
+507b	lv lü lou
+507e	fen
+507f	chang
+5080	gui kui
+5085	fu
+5088	li
+508d	bang
+50a3	dai
+50a5	tang
+50a7	bin
+50a8	chu
+50a9	nuo
+50ac	cui
+50b2	ao
+50ba	chi
+50bb	sha
+50cf	xiang
+50d6	xi
+50da	liao
+50e6	jiu
+50e7	seng
+50ec	jiao
+50ed	jian
+50ee	zhuang tong
+50f3	su
+50f5	jiang
+50fb	pi
+5106	jing
+5107	xuan xvan
+510b	dan
+5112	ru
+5121	lei
+513f	er
+5140	wu
+5141	yun yvn
+5143	yuan yvan
+5144	xiong
+5145	chong
+5146	zhao
+5148	xian
+5149	guang
+514b	ke
+514d	mian
+5151	dui rui yue yve
+5154	tu
+5155	si
+5156	yan
+515a	dang
+515c	dou
+5162	jing
+5165	ru
+5168	quan
+516b	ba
+516c	gong
+516d	lu liu
+516e	xi
+5170	lan
+5171	gong
+5173	guan
+5174	xing
+5175	bing
+5176	qi ji
+5177	ju jv
+5178	dian
+5179	ci zi
+517b	yang
+517c	jian
+517d	shou
+5180	ji
+5181	chan
+5182	jiong
+5185	na nei
+5188	gang
+5189	ran
+518c	ce
+518d	zai
+5192	mo mao
+5195	mian
+5196	mi
+5197	rong
+5199	xie
+519b	jun jvn
+519c	nong
+51a0	guan
+51a2	zhong
+51a4	yuan yvan
+51a5	ming
+51ab	bing
+51ac	dong
+51af	feng ping
+51b0	bing
+51b1	hu
+51b2	chong
+51b3	jue jve
+51b5	kuang
+51b6	ye
+51b7	leng
+51bb	dong
+51bc	xian
+51bd	lie
+51c0	cheng jing
+51c4	qi
+51c6	zhun
+51c7	song
+51c9	liang
+51cb	diao
+51cc	ling
+51cf	jian
+51d1	cou
+51db	lin
+51dd	ning
+51e0	ji
+51e1	fan
+51e4	feng
+51eb	fu
+51ed	ping
+51ef	kai
+51f0	huang
+51f3	deng
+51f5	kan qian
+51f6	xiong
+51f8	tu
+51f9	ao wa
+51fa	chu
+51fb	ji
+51fc	dang
+51fd	han
+51ff	zao
+5200	dao
+5201	diao
+5202	dao
+5203	ren
+5206	fen
+5207	qie
+5208	yi
+520a	kan
+520d	chu
+520e	wen
+5211	xing
+5212	hua
+5216	yue yve
+5217	lie
+5218	liu
+5219	ze
+521a	gang
+521b	chuang
+521d	chu
+5220	shan
+5224	pan
+5228	bao pao
+5229	li
+522b	bie
+522d	jing
+522e	gua
+5230	dao
+5233	ku
+5236	zhi
+5237	shua
+5238	quan xuan xvan
+5239	cha sha
+523a	ci
+523b	ke
+523d	gui
+523f	gui
+5240	kai
+5241	duo
+5242	ji
+5243	ti
+524a	xue xve xiao
+524c	la
+524d	qian
+5250	gua
+5251	jian
+5254	ti
+5256	pou
+525c	wan
+525e	ji
+5261	shan yan
+5265	bo bao
+5267	ju jv
+5269	sheng
+526a	jian
+526f	pi fu
+5272	ge
+527d	piao
+527f	chao jiao
+5281	qiao
+5282	jue jve
+5288	pi
+5290	huo
+5293	yi
+529b	li
+529d	quan
+529e	ban
+529f	gong
+52a0	jia
+52a1	wu
+52a2	mai
+52a3	lie
+52a8	dong
+52a9	chu zhu
+52aa	nu
+52ab	jie
+52ac	qu qv
+52ad	shao
+52b1	li
+52b2	jin jing
+52b3	lao
+52be	he
+52bf	shi
+52c3	bo bei
+52c7	yong
+52c9	mian
+52cb	xun
+52d0	meng
+52d2	le lei
+52d6	xu xv
+52d8	kan
+52df	mu
+52e4	qin
+52f0	xie
+52f9	bao
+52fa	shao
+52fe	gou
+52ff	wu
+5300	yun yvn
+5305	bao
+5306	cong
+5308	xiong
+530d	pu
+530f	pao
+5310	fu
+5315	bi
+5316	hua
+5317	bei
+5319	chi shi
+531a	fang
+531d	za
+5320	jiang
+5321	kuang
+5323	xia
+5326	gui
+532a	fei
+532e	gui kui
+5339	pi
+533a	qu qv ou
+533b	yi
+533e	bian
+533f	ni
+5341	shi
+5343	qian
+5345	sa
+5347	sheng
+5348	wu
+5349	hui
+534a	ban
+534e	hua
+534f	xie
+5351	bei
+5352	cu zu
+5353	zhuo
+5355	chan shan dan
+5356	mai
+5357	nan na
+535a	bo
+535c	bo bu
+535e	bian
+535f	bu
+5360	zhan
+5361	qia ka
+5362	lu
+5363	you
+5364	lu
+5366	gua
+5367	wo
+5369	jie
+536b	wei
+536e	zhi
+536f	mao
+5370	yin
+5371	wei
+5373	ji
+5374	que qve
+5375	luan
+5377	juan jvan
+5378	xie
+537a	jin
+537f	qing
+5382	an han chang
+5384	e
+5385	ting
+5386	li
+5389	li
+538b	ya
+538c	yan
+538d	she
+5395	ce
+5398	li
+539a	hou
+539d	cuo
+539f	yuan yvan
+53a2	xiang
+53a3	yan
+53a5	jue jve
+53a6	xia sha
+53a8	chu
+53a9	jiu
+53ae	si
+53b6	si mou
+53bb	qu qv
+53bf	xian xuan xvan
+53c1	san
+53c2	can shen cen san
+53c8	you
+53c9	cha
+53ca	ji
+53cb	you
+53cc	shuang
+53cd	fan
+53d1	fa
+53d4	shu
+53d6	qu qv
+53d7	shou
+53d8	bian
+53d9	xu xv
+53db	pan
+53df	sou
+53e0	die
+53e3	kou
+53e4	gu
+53e5	ju jv gou
+53e6	ling
+53e8	dao tao
+53e9	kou
+53ea	zhi
+53eb	jiao
+53ec	zhao shao
+53ed	ba
+53ee	ding
+53ef	ke
+53f0	tai
+53f1	chi
+53f2	shi
+53f3	you
+53f5	po
+53f6	ye xie
+53f7	hao
+53f8	si
+53f9	tan
+53fb	le
+53fc	diao
+53fd	ji
+5401	yu yv xu xv
+5403	chi
+5404	ge
+5406	yao
+5408	he ge
+5409	ji
+540a	diao
+540c	tong
+540d	ming
+540e	hou
+540f	li
+5410	tu
+5411	xiang
+5412	zha
+5413	he xia
+5415	lv lü
+5416	a ya
+5417	ma
+541b	jun jvn
+541d	lin
+541e	tun
+541f	yin
+5420	fei
+5421	pi bi
+5423	qin
+5426	pi fou
+5427	ba
+5428	dun
+5429	fen
+542b	han
+542c	ting
+542d	hang keng
+542e	shun
+542f	qi
+5431	zi zhi
+5432	shen yin
+5434	wu
+5435	chao
+5438	xi
+5439	chui
+543b	wen
+543c	hou
+543e	yu yv wu
+5440	ya
+5443	e
+5446	dai
+5448	cheng
+544a	gao
+544b	fu
+5450	ne na
+5452	fu
+5453	yi
+5454	dai
+5455	ou
+5456	li
+5457	bai bei
+5458	yuan yvan yun yvn
+5459	wa gua guo
+545b	qiang
+545c	wu
+5462	ne ni
+5464	ling
+5466	you
+5468	zhou
+5471	gu gua
+5472	ci zi
+5473	wei
+5475	a he ke
+5476	nao
+5477	xia
+5478	pei
+547b	shen
+547c	hu
+547d	ming
+5480	ju jv zui
+5482	za
+5484	duo
+5486	pao
+548b	ze zha za
+548c	huo he hu
+548e	jiu
+548f	yong
+5490	fu
+5492	zhou
+5494	ka
+5495	gu
+5496	ga ka
+5499	long
+549a	dong
+549b	ning
+549d	si
+54a3	guang
+54a4	zha
+54a6	yi
+54a7	lie
+54a8	zi
+54a9	mie
+54aa	mi
+54ab	zhi
+54ac	yao
+54ad	xi ji qia
+54af	ge luo ka
+54b1	za
+54b3	hai ke
+54b4	hui
+54b8	xian
+54bb	xiu
+54bd	yan ye
+54bf	yi
+54c0	ai
+54c1	pin
+54c2	shen
+54c4	hong
+54c6	duo
+54c7	wa
+54c8	ha
+54c9	zai
+54cc	pai
+54cd	xiang
+54ce	ai
+54cf	gen hen
+54d0	kuang
+54d1	ya
+54d2	da
+54d3	xiao
+54d4	bi
+54d5	yue yve hui
+54d7	hua
+54d9	kuai
+54da	duo
+54dc	zhai ji jie
+54dd	nong
+54de	mou
+54df	yo
+54e5	ge
+54e6	e o
+54e7	chi
+54e8	shao
+54e9	li
+54ea	ne na nei
+54ed	ku
+54ee	xiao
+54f2	zhe
+54f3	zha
+54fa	bu
+54fc	heng
+54fd	geng
+54ff	ge jia
+5501	yan
+5506	suo
+5507	chun
+5509	ai
+550f	xi
+5510	tang
+5511	zuo
+5514	wu n
+551b	ma
+5520	lao
+5522	suo
+5523	zao
+5524	huan
+5527	ji
+552a	feng
+552c	hu xia
+552e	shou
+552f	wei
+5530	shua
+5531	chang
+5533	li
+5537	yo
+553c	sha
+553e	tuo
+553f	hu
+5541	zhao zhou tiao
+5543	ken
+5544	zhuo
+5546	shang
+5549	lan lin
+554a	a
+5550	qi cui
+5555	tao
+5556	dan
+555c	chuai chuo
+5561	fei
+5564	pi
+5565	sha
+5566	la
+5567	ze
+556a	pa
+556c	se
+556d	zhuan
+556e	nie
+5570	luo
+5575	bo
+5576	ding
+5577	lang
+5578	xiao
+557b	chi
+557c	ti
+557e	jiu
+5580	ka
+5581	yong
+5582	wei
+5583	nan
+5584	shan
+5586	zhe
+5587	la
+5588	jie
+5589	hou
+558a	han
+558b	zha die
+558f	nuo re
+5591	yin
+5594	o wo
+5598	chuan
+5599	hui
+559c	xi
+559d	ye he
+559f	kui
+55a7	xuan xvan
+55b1	li
+55b3	cha zha
+55b5	miao
+55b7	pen
+55b9	kui
+55bb	yu yv
+55bd	lou
+55be	ku
+55c4	a sha
+55c5	xiu
+55c9	su
+55cc	ai yi
+55cd	suo
+55d1	ke
+55d2	da ta
+55d3	sang
+55d4	chen
+55d6	sou
+55dc	shi
+55dd	ge
+55df	jie
+55e1	weng
+55e3	si
+55e4	chi
+55e5	hao
+55e6	suo
+55e8	hai hei
+55ea	qin
+55eb	nie
+55ec	he
+55ef	n
+55f2	dia
+55f3	ai
+55f5	tong
+55f7	ao
+55fd	sou
+55fe	sou
+5600	di
+5601	qi
+5608	cao
+5609	jia
+560c	piao
+560e	ga
+560f	gu
+5618	shi xu xv
+561b	ma
+561e	le lei
+561f	du
+5623	beng
+5624	ying
+5627	mi
+562c	zuo
+562d	peng
+5631	zhu
+5632	chao zhao
+5634	zui
+5636	si
+5639	liao
+563b	xi
+563f	hei mo
+564c	ceng
+564d	jiao
+564e	ye
+5654	deng
+5657	pu
+5658	jue jve
+5659	qin
+565c	lu
+5662	o
+5664	jin
+5668	qi
+5669	e
+566a	zao
+566b	yi
+566c	shi
+5671	xue xve jue jve
+5676	ga
+567b	sai
+567c	pi
+5685	ru
+5686	hao
+568e	hao
+568f	ti
+5693	ca cha
+56a3	xiao
+56af	huo
+56b7	rang
+56bc	jue jve jiao
+56ca	nang
+56d4	nang
+56d7	wei guo
+56da	qiu
+56db	si
+56dd	jian nan
+56de	hui
+56df	xin
+56e0	yin
+56e1	nan
+56e2	tuan
+56e4	dun tun
+56eb	hu
+56ed	yuan yvan
+56f0	kun
+56f1	cong
+56f4	wei
+56f5	lun
+56f9	ling
+56fa	gu
+56fd	guo
+56fe	tu
+56ff	you
+5703	pu
+5704	yu yv
+5706	yuan yvan
+5708	quan juan jvan
+5709	yu yv
+570a	qing
+571c	yuan yvan huan
+571f	tu
+5723	sheng
+5728	zai
+5729	xu xv wei
+572a	ge
+572c	wu
+572d	gui
+572e	pi
+572f	yi
+5730	de di
+5733	zhen
+5739	kuang
+573a	chang
+573b	qi yin
+573e	ji
+5740	zhi
+5742	ban
+5747	jun jvn
+574a	fang
+574c	ben
+574d	tan
+574e	kan
+574f	pi pei huai
+5750	zuo
+5751	keng
+5757	kuai
+575a	jian
+575b	tan
+575c	li
+575d	ba
+575e	wu
+575f	fen
+5760	zhui
+5761	po
+5764	kun
+5766	tan
+5768	tuo
+5769	gan
+576a	ping
+576b	dian
+576d	ni
+576f	pi
+5773	ao
+5776	mu
+5777	ke
+577b	chi di
+577c	che
+5782	chui
+5783	la
+5784	long
+5785	long
+5786	lu
+578b	xing
+578c	dong tong
+5792	lei
+5793	gai
+579b	duo
+57a0	yin
+57a1	fa
+57a2	gou
+57a3	yuan yvan
+57a4	die
+57a6	ken
+57a7	shang
+57a9	e
+57ab	dian
+57ad	ya
+57ae	kua
+57b2	kai
+57b4	nao
+57b8	yuan yvan huan
+57c2	geng
+57c3	ai
+57cb	mai man
+57ce	cheng
+57cf	shan yan
+57d2	lie
+57d4	bu pu
+57d5	cheng
+57d8	shi
+57d9	xun
+57da	guo
+57dd	nian
+57df	yu yv
+57e0	bu
+57e4	pi
+57ed	dai
+57ef	an
+57f4	zhi
+57f8	yi
+57f9	pei
+57fa	ji
+57fd	sao
+5800	ku
+5802	tang
+5806	dui
+5807	jin
+580b	beng peng
+580d	tu
+5811	jian qian zan
+5815	duo hui
+5819	yin
+581e	die
+5820	hou
+5821	bao bu pu
+5824	di
+582a	kan
+5830	yan
+5835	du
+5844	leng
+584c	ta
+584d	cheng
+5851	su
+5854	ta
+5858	tang
+585e	se sai
+5865	ge
+586b	zhen tian
+586c	yuan yvan
+587e	shu
+5880	chi
+5881	man
+5883	jing
+5885	shu
+5889	yong
+5892	shang
+5893	mu
+5899	qiang
+589a	liang
+589e	zeng
+589f	xu xv
+58a8	mo
+58a9	dun
+58bc	ji
+58c1	bi
+58c5	yong
+58d1	he
+58d5	hao
+58e4	rang
+58eb	shi
+58ec	ren
+58ee	zhuang
+58f0	sheng
+58f3	ke qiao
+58f6	hu
+58f9	yi
+5902	zhi zhong
+5904	chu
+5907	bei
+590d	fu
+590f	xia
+5914	kui
+5915	xi
+5916	wai
+5919	su
+591a	duo
+591c	ye
+591f	gou
+5924	yin
+5925	huo
+5927	da dai
+5929	tian
+592a	tai
+592b	fu
+592d	yao
+592e	yang
+592f	ben hang
+5931	shi
+5934	tou
+5937	yi
+5938	kua
+5939	ga xia jia
+593a	duo
+593c	kuang
+5941	lian
+5942	huan
+5944	yan
+5947	qi ji
+5948	nai
+5949	feng
+594b	fen
+594e	kui
+594f	zou
+5951	qi xie qie
+5954	ben
+5955	yi
+5956	jiang
+5957	tao
+5958	zang zhuang
+595a	xi
+5960	dian
+5962	she
+5965	ao yu yv
+5973	nv nü ru
+5974	nu
+5976	nai
+5978	jian
+5979	ta jie
+597d	hao
+5981	shuo
+5982	ru
+5983	fei pei
+5984	wang
+5986	zhuang
+5987	fu
+5988	ma
+598a	ren
+598d	yan
+5992	du
+5993	ji
+5996	yao
+5997	jin
+5999	miao
+599e	niu
+59a3	bi
+59a4	yu yv
+59a5	tuo
+59a8	fang
+59a9	wu
+59aa	yu yv
+59ab	gui
+59ae	ni
+59af	zhou
+59b2	da
+59b9	mei
+59bb	qi
+59be	qie
+59c6	mu
+59ca	zi
+59cb	shi
+59d0	jie
+59d1	gu
+59d2	si
+59d3	xing
+59d4	wei
+59d7	shan
+59d8	pin
+59da	yao
+59dc	jiang
+59dd	shu
+59e3	jiao xiao
+59e5	lao mu
+59e8	yi
+59ec	ji
+59f9	cha
+59fb	yin
+59ff	zi
+5a01	wei
+5a03	wa
+5a04	lou
+5a05	ya
+5a06	rao
+5a07	jiao
+5a08	luan
+5a09	ping
+5a0c	li
+5a11	suo
+5a13	wei
+5a18	niang
+5a1c	na nuo
+5a1f	juan jvan
+5a20	shen
+5a23	di
+5a25	e
+5a29	mian
+5a31	yu yv
+5a32	wa
+5a34	xian
+5a36	qu qv
+5a3c	chang
+5a40	e
+5a46	po
+5a49	wan
+5a4a	biao
+5a55	jie
+5a5a	hun
+5a62	bi
+5a67	jing
+5a6a	lan
+5a73	hua
+5a74	ying
+5a75	chan
+5a76	shen
+5a77	ting
+5a7a	wu
+5a7f	xu xv
+5a92	mei
+5a9a	mei
+5a9b	yuan yvan
+5aaa	ao
+5ab2	pi
+5ab3	xi
+5ab5	ying
+5ab8	chi
+5abe	gou
+5ac1	jia
+5ac2	sao
+5ac9	ji
+5acc	xian
+5ad2	ai
+5ad4	pin
+5ad6	piao
+5ad8	lei
+5ada	man
+5adc	zhang
+5ae0	li
+5ae1	di
+5ae3	yan
+5ae6	chang
+5ae9	nen
+5aeb	mo
+5af1	qiang
+5b09	xi
+5b16	bi
+5b17	shan
+5b32	niao
+5b34	ying
+5b37	mo
+5b40	shuang
+5b50	zi
+5b51	jie
+5b53	jue jve
+5b54	kong
+5b55	yun yvn
+5b57	zi
+5b58	cun
+5b59	xun sun
+5b5a	fu
+5b5b	bei
+5b5c	zi
+5b5d	xiao
+5b5f	meng
+5b62	bao
+5b63	ji
+5b64	gu
+5b65	nu
+5b66	xue xve
+5b69	hai
+5b6a	luan
+5b6c	nao
+5b70	shu
+5b71	can chan
+5b73	zi
+5b75	fu
+5b7a	ru
+5b7d	nie
+5b80	mian
+5b81	zhu ning
+5b83	ta
+5b84	gui
+5b85	zhai
+5b87	yu yv
+5b88	shou
+5b89	an
+5b8b	song
+5b8c	wan
+5b8f	hong
+5b93	fu mi
+5b95	dang
+5b97	zong
+5b98	guan
+5b99	zhou
+5b9a	ding
+5b9b	yuan yvan wan
+5b9c	yi
+5b9d	bao
+5b9e	shi
+5ba0	chong
+5ba1	shen
+5ba2	ke
+5ba3	xuan xvan
+5ba4	shi
+5ba5	you
+5ba6	huan
+5baa	xian
+5bab	gong
+5bb0	zai
+5bb3	hai
+5bb4	yan
+5bb5	xiao
+5bb6	jie jia
+5bb8	chen
+5bb9	rong
+5bbd	kuan
+5bbe	bin
+5bbf	xiu su
+5bc2	ji
+5bc4	ji
+5bc5	yin
+5bc6	mi
+5bc7	kou
+5bcc	fu
+5bd0	mei
+5bd2	han
+5bd3	yu yv
+5bdd	qin
+5bde	mo
+5bdf	cha
+5be1	gua
+5be4	wu
+5be5	liao
+5be8	zhai
+5bee	liao
+5bf0	huan
+5bf8	cun
+5bf9	dui
+5bfa	si
+5bfb	xun
+5bfc	dao
+5bff	shou
+5c01	feng
+5c04	yi she ye
+5c06	jiang
+5c09	yu yv wei
+5c0a	zun
+5c0f	xiao
+5c11	shao
+5c14	er
+5c15	ga
+5c16	jian
+5c18	chen
+5c1a	shang
+5c1c	ga
+5c1d	chang
+5c22	you
+5c24	you
+5c25	liao
+5c27	yao
+5c2c	ga
+5c31	jiu
+5c34	gan
+5c38	shi
+5c39	yin
+5c3a	che chi
+5c3b	kao
+5c3c	ni
+5c3d	jin
+5c3e	yi wei
+5c3f	sui niao
+5c40	ju jv
+5c41	pi
+5c42	ceng
+5c45	ju jv
+5c48	qu qv
+5c49	ti
+5c4a	jie
+5c4b	wu
+5c4e	shi
+5c4f	bing ping
+5c50	ji
+5c51	xie
+5c55	zhan
+5c59	e
+5c5e	zhu shu
+5c60	tu
+5c61	lv lü
+5c63	xi
+5c65	lv lü
+5c66	ju jv
+5c6e	cao che
+5c6f	zhun tun
+5c71	shan
+5c79	yi
+5c7a	qi
+5c7f	yu yv
+5c81	sui
+5c82	qi kai
+5c88	ya
+5c8c	ji
+5c8d	qian
+5c90	qi
+5c91	cen
+5c94	cha
+5c96	qu qv
+5c97	gang
+5c98	xian
+5c99	ao
+5c9a	lan
+5c9b	dao
+5c9c	ba
+5ca2	ke
+5ca3	gou
+5ca9	yan
+5cab	xiu
+5cac	jia
+5cad	ling
+5cb1	dai
+5cb3	yue yve
+5cb5	hu
+5cb7	min
+5cb8	an
+5cbd	dong
+5cbf	kui
+5cc1	mao
+5cc4	yi
+5ccb	xun
+5cd2	dong tong
+5cd9	zhi shi
+5ce1	xia
+5ce4	jiao qiao
+5ce5	zheng
+5ce6	luan
+5ce8	e
+5cea	yu yv
+5ced	qiao
+5cf0	feng
+5cfb	jun jvn
+5d02	lao
+5d03	lai
+5d06	kong
+5d07	chong
+5d0e	qi
+5d14	cui
+5d16	ya
+5d1b	jue jve
+5d1e	guo
+5d24	xiao
+5d26	yan
+5d27	song
+5d29	beng
+5d2d	chan zhan
+5d2e	gu
+5d34	wei wai
+5d3d	zai
+5d3e	yao
+5d47	ji
+5d4a	sheng
+5d4b	mei
+5d4c	kan qian
+5d58	rong
+5d5b	yu yv
+5d5d	lou
+5d69	song
+5d6b	zi
+5d6c	wei
+5d6f	cuo
+5d74	ji
+5d82	zhang
+5d99	lin
+5d9d	deng
+5db7	yi
+5dc5	dian
+5dcd	wei
+5ddb	chuan
+5ddd	chuan
+5dde	zhou
+5de1	xun
+5de2	chao
+5de5	gong
+5de6	zuo
+5de7	qiao
+5de8	ju jv
+5de9	gong
+5deb	wu
+5dee	cha chai ci
+5def	qiu
+5df1	ji
+5df2	yi
+5df3	si
+5df4	ba
+5df7	hang xiang
+5dfd	xun
+5dfe	jin
+5e01	bi
+5e02	shi
+5e03	bu
+5e05	shuai
+5e06	fan
+5e08	shi
+5e0c	xi
+5e0f	wei
+5e10	zhang
+5e11	tang nu
+5e14	pei
+5e15	pa
+5e16	tie
+5e18	lian
+5e19	zhi
+5e1a	zhou
+5e1b	bo
+5e1c	zhi
+5e1d	di
+5e26	dai
+5e27	zhen
+5e2d	xi
+5e2e	bang
+5e31	dao chou
+5e37	wei
+5e38	chang
+5e3b	ze
+5e3c	guo
+5e3d	mao
+5e42	mi
+5e44	wo
+5e45	fu
+5e4c	huang
+5e54	man
+5e55	mu
+5e5b	zhang
+5e5e	fu
+5e61	fan
+5e62	chuang zhuang
+5e72	gan
+5e73	ping
+5e74	nian
+5e76	bing
+5e78	xing
+5e7a	yao
+5e7b	huan
+5e7c	you
+5e7d	you
+5e7f	an guang
+5e80	pi
+5e84	zhuang
+5e86	qing
+5e87	bi
+5e8a	chuang
+5e8b	gui
+5e8f	xu xv
+5e90	lu
+5e91	wu
+5e93	ku
+5e94	ying
+5e95	de di
+5e96	pao
+5e97	dian
+5e99	miao
+5e9a	geng
+5e9c	fu
+5e9e	pang
+5e9f	fei
+5ea0	xiang
+5ea5	xiu
+5ea6	duo du
+5ea7	zuo
+5ead	ting
+5eb3	bei
+5eb5	an
+5eb6	shu
+5eb7	kang
+5eb8	yong
+5eb9	tuo
+5ebe	yu yv
+5ec9	lian
+5eca	lang
+5ed1	jin qin
+5ed2	ao
+5ed3	kuo
+5ed6	liao
+5edb	chan
+5ee8	xie
+5eea	lin
+5ef4	yin
+5ef6	yan
+5ef7	ting
+5efa	jian
+5efe	gong
+5eff	nian
+5f00	kai
+5f01	bian
+5f02	yi
+5f03	qi
+5f04	long nong
+5f08	yi
+5f0a	bi
+5f0b	yi
+5f0f	shi
+5f11	shi
+5f13	gong
+5f15	yin
+5f17	fu
+5f18	hong
+5f1b	chi
+5f1f	di ti tui
+5f20	zhang
+5f25	mi
+5f26	xian
+5f27	hu
+5f29	nu
+5f2a	jing
+5f2d	mi
+5f2f	wan
+5f31	ruo
+5f39	dan tan
+5f3a	jiang qiang
+5f3c	bi
+5f40	gou
+5f50	xue xve ji
+5f52	gui
+5f53	dang
+5f55	lu
+5f56	tuan
+5f57	hui
+5f58	zhi
+5f5d	yi
+5f61	xian shan
+5f62	xing
+5f64	tong
+5f66	yan
+5f69	cai
+5f6a	biao
+5f6c	bin
+5f6d	bang peng
+5f70	zhang
+5f71	ying
+5f73	chi
+5f77	pang fang
+5f79	yi
+5f7b	che
+5f7c	bi
+5f80	wang
+5f81	zheng
+5f82	cu
+5f84	jing
+5f85	dai
+5f87	xun
+5f88	hen
+5f89	yang
+5f8a	huai
+5f8b	lv lü
+5f8c	hou
+5f90	xu xv
+5f92	tu
+5f95	lai
+5f97	de dei
+5f98	pai
+5f99	xi
+5f9c	chang
+5fa1	yu yv
+5fa8	huang
+5faa	xun
+5fad	yao
+5fae	wei
+5fb5	zhi zheng
+5fb7	de
+5fbc	jiao
+5fbd	hui
+5fc3	xin
+5fc4	xin
+5fc5	bi
+5fc6	yi
+5fc9	dao
+5fcc	ji
+5fcd	ren
+5fcf	chan
+5fd0	tan
+5fd1	te
+5fd2	te tui
+5fd6	cun
+5fd7	zhi
+5fd8	wang
+5fd9	mang
+5fdd	tian
+5fe0	zhong
+5fe1	chong
+5fe4	wu
+5fe7	you
+5fea	zhong song
+5feb	kuai
+5fed	bian
+5fee	zhi
+5ff1	chen
+5ff5	nian
+5ff8	niu
+5ffb	xin
+5ffd	hu
+5ffe	xi kai
+5fff	fen
+6000	huai
+6001	tai
+6002	song
+6003	wu
+6004	ou
+6005	chang
+6006	chuang
+600a	chao
+600d	zha zuo
+600e	zen
+600f	yang
+6012	nu
+6014	zheng
+6015	pa
+6016	bu
+6019	hu
+601b	da
+601c	lian
+601d	si sai
+6020	dai
+6021	yi
+6025	ji
+6026	peng
+6027	xing
+6028	yuan yvan
+6029	ni
+602a	guai
+602b	fu
+602f	qie
+6035	chu
+603b	zong
+603c	dui
+603f	yi
+6041	nen nin
+6042	xun
+6043	shi
+604b	lian
+604d	huang
+6050	kong
+6052	heng
+6055	shu
+6059	yang
+605a	hui
+605d	jia
+6062	hui
+6063	zi
+6064	xu xv
+6067	nv nü
+6068	hen
+6069	en
+606a	ke
+606b	dong
+606c	tian
+606d	gong
+606f	xi
+6070	qia
+6073	ken
+6076	e wu
+6078	tong
+6079	yan
+607a	kai
+607b	ce
+607c	nao
+607d	yun yvn
+607f	yong
+6083	kun
+6084	qiao
+6089	xi
+608c	ti
+608d	han
+6092	yi
+6094	hui
+6096	bei
+609a	song
+609b	quan
+609d	li kui
+609f	wu
+60a0	you
+60a3	huan
+60a6	yue yve
+60a8	nin
+60ab	que qve
+60ac	xuan xvan
+60ad	qian
+60af	min
+60b1	fei
+60b2	bei
+60b4	cui
+60b8	ji
+60bb	xing
+60bc	dao
+60c5	qing
+60c6	chou
+60ca	jing
+60cb	wan
+60d1	huo
+60d5	ti
+60d8	wang
+60da	hu
+60dc	xi
+60dd	chang
+60df	wei
+60e0	hui
+60e6	dian
+60e7	ju jv
+60e8	can
+60e9	cheng
+60eb	bei
+60ec	qie
+60ed	can
+60ee	da dan
+60ef	guan
+60f0	duo
+60f3	xiang
+60f4	zhui
+60f6	huang
+60f9	re
+60fa	xing
+6100	qiao
+6101	chou
+6106	qian
+6108	yu yv
+6109	yu yv tou
+610d	min
+610e	bi
+610f	yi
+6115	e
+611a	yu yv
+611f	gan
+6120	yun yvn
+6123	leng
+6124	fen
+6126	kui
+6127	kui
+612b	su
+613f	yuan yvan
+6148	ci
+614a	qie qian
+614c	huang
+614e	shen
+6151	she
+6155	mu
+615d	te
+6162	man
+6167	hui
+6168	kai
+6170	wei
+6175	yong
+6177	kang
+618b	bie
+618e	zeng
+6194	qiao
+619d	dui
+61a7	chong
+61a8	han
+61a9	qi
+61ac	jing
+61b7	chu
+61be	han
+61c2	dong
+61c8	xie
+61ca	ao
+61cb	mao
+61d1	men
+61d2	lan
+61d4	lin
+61e6	nuo
+61f5	meng
+61ff	yi
+6206	zhuang gang
+6208	ge
+620a	wu
+620b	jian
+620c	xu xv
+620d	shu
+620e	rong
+620f	xi hu
+6210	cheng
+6211	wo
+6212	jie
+6215	qiang
+6216	huo
+6217	qiang
+6218	zhan
+621a	qi
+621b	jia
+621f	ji
+6221	kan
+6222	ji
+6224	gai
+6225	deng
+622a	jie
+622c	jian
+622e	lu
+6233	chuo
+6234	dai
+6237	hu
+623d	hu
+623e	li
+623f	fang
+6240	suo
+6241	bian pian
+6243	jiong
+6247	shan
+6248	hu
+6249	fei
+624b	shou
+624c	shou
+624d	cai
+624e	zha za
+6251	pu
+6252	ba pa
+6253	da
+6254	reng
+6258	tuo
+625b	gang kang
+6263	kou
+6266	qian
+6267	zhi
+6269	kuo
+626a	men
+626b	sao
+626c	yang
+626d	niu
+626e	ban
+626f	che
+6270	rao
+6273	ban
+6276	fu
+6279	pi
+627c	e
+627e	zhao
+627f	cheng
+6280	ji
+6284	chao
+6289	jue jve
+628a	ba
+6291	yi
+6292	shu
+6293	zhua
+6295	tou
+6296	dou
+6297	kang
+6298	she zhe
+629a	fu
+629b	pao
+629f	tuan
+62a0	kou
+62a1	lun
+62a2	cheng qiang
+62a4	hu
+62a5	bao
+62a8	peng
+62ab	pi
+62ac	tai
+62b1	bao
+62b5	di
+62b9	mo ma
+62bb	chen
+62bc	ya
+62bd	chou
+62bf	min
+62c2	bi fu
+62c4	zhu
+62c5	dan
+62c6	ca chai
+62c7	mu
+62c8	nian
+62c9	la
+62ca	fu
+62cc	ban pan
+62cd	pai
+62ce	lin
+62d0	guai
+62d2	ju jv
+62d3	zhi tuo ta
+62d4	ba
+62d6	tuo
+62d7	ao niu
+62d8	ju jv gou
+62d9	zhuo
+62da	pan fan pin
+62db	zhao
+62dc	bai
+62df	ni
+62e2	long
+62e3	jian
+62e5	yong
+62e6	lan
+62e7	ning
+62e8	bo
+62e9	ze zhai
+62ec	gua kuo
+62ed	shi
+62ee	jie jia
+62ef	zheng
+62f1	gong
+62f3	quan
+62f4	shuan
+62f6	zan za
+62f7	kao
+62fc	pin
+62fd	ye zhuai
+62fe	shi she
+62ff	na
+6301	chi
+6302	gua
+6307	zhi
+6308	qie
+6309	an
+630e	ku kua
+6311	tiao
+6316	wa
+631a	zhi
+631b	luan
+631d	wo zhua
+631e	ta
+631f	xie jia
+6320	nao
+6321	dang
+6322	jiao
+6323	zheng
+6324	ji
+6325	hui
+6328	ai
+632a	nuo
+632b	cuo
+632f	zhen
+6332	sha suo
+6339	yi
+633a	ting
+633d	wan
+6342	wu
+6343	jun jvn
+6345	tong
+6346	kun
+6349	zhuo
+634b	luo lv lü
+634c	ba
+634d	han
+634e	shao
+634f	nie
+6350	juan jvan
+6355	bu
+635e	lao
+635f	sun
+6361	jian
+6362	huan
+6363	dao
+6367	peng
+6369	lie
+636d	bai
+636e	ju jv
+6371	ai
+6376	chui
+6377	jie
+637a	na
+637b	nian nie
+6380	xian
+6382	dian
+6387	duo
+6388	shou
+6389	diao
+638a	pou
+638c	zhang
+638e	ji
+638f	tao
+6390	qia
+6392	pai
+6396	ye
+6398	jue jve
+63a0	lve lue lüe
+63a2	tan
+63a3	che
+63a5	jie
+63a7	kong
+63a8	tui
+63a9	yan
+63aa	cuo
+63ac	ju jv
+63ad	tian
+63ae	qian
+63b0	bai
+63b3	lu
+63b4	guo
+63b7	zhi
+63b8	shan dan
+63ba	xian can chan shan
+63bc	guan
+63be	yuan yvan
+63c4	yu yv
+63c6	kui
+63c9	rou
+63cd	zou
+63ce	xuan xvan
+63cf	miao
+63d0	di ti
+63d2	cha
+63d6	yi
+63de	an
+63e0	ya
+63e1	wo
+63e3	chuai tuan zhui
+63e9	kai
+63ea	jiu
+63ed	qi jie
+63f2	die she ye
+63f4	yuan yvan
+63f6	ye
+63f8	zha
+63fd	lan
+63ff	qin
+6400	chan
+6401	ge
+6402	lou
+6405	jiao
+640b	chuai
+640c	zhan
+640f	bo
+6410	chu
+6413	cuo
+6414	sao
+641b	jian
+641c	sou
+641e	gao
+6420	shuo
+6421	sang
+6426	nuo
+642a	tang
+642c	ban
+642d	da
+6434	qian
+643a	xie
+643d	cha
+643f	ge
+6441	en
+6444	she nie
+6445	shu
+6446	bai
+6447	yao
+6448	bin
+644a	tan
+6452	bing
+6454	shuai
+6458	zhai
+645e	luo
+6467	cui
+6469	mo ma
+646d	zhi
+6478	mo
+6479	mo
+647a	zhe
+6482	liao
+6484	ying
+6485	jue jve
+6487	pie
+6491	cheng
+6492	sa
+6495	si
+6496	han
+6499	zun
+649e	zhuang
+64a4	che
+64a9	liao
+64ac	qiao
+64ad	bo
+64ae	cuo zuo
+64b0	zhuan
+64b5	nian
+64b7	xie
+64b8	lu
+64ba	cuan
+64bc	han
+64c0	gan
+64c2	lei
+64c5	shan
+64cd	cao
+64ce	qing
+64d0	huan
+64d2	qin
+64d7	pi bo
+64d8	bai bo
+64de	sou
+64e2	zhuo
+64e4	xing
+64e6	ca
+6500	pan
+6509	huo
+6512	cuan zan
+6518	rang
+6525	zuan
+652b	jue jve
+652e	nang
+652f	zhi
+6534	pu
+6535	pu
+6536	shou
+6538	you
+6539	gai
+653b	gong
+653e	fang
+653f	zheng
+6545	gu
+6548	xiao
+6549	mi
+654c	di
+654f	min
+6551	jiu
+6555	chi
+6556	ao
+6559	jiao
+655b	lian
+655d	bi
+655e	chang
+6562	gan
+6563	san
+6566	dun dui
+656b	jiao
+656c	jing
+6570	shu shuo
+6572	qiao
+6574	zheng
+6577	fu
+6587	wen
+658b	zhai
+658c	bin
+6590	fei
+6591	ban
+6593	lan
+6597	dou
+6599	liao
+659b	hu
+659c	xie
+659f	zhen
+65a1	wo guan
+65a4	jin
+65a5	chi
+65a7	fu
+65a9	zhan
+65ab	zhuo
+65ad	duan
+65af	si
+65b0	xin
+65b9	fang
+65bc	yu yv wu
+65bd	shi
+65c1	bang pang
+65c3	zhan
+65c4	mao
+65c5	lv lü
+65c6	pei
+65cb	xuan xvan
+65cc	jing
+65ce	ni
+65cf	zu
+65d2	liu
+65d6	yi
+65d7	qi
+65e0	wu
+65e2	ji
+65e5	ri
+65e6	dan
+65e7	jiu
+65e8	zhi
+65e9	zao
+65ec	xun
+65ed	xu xv
+65ee	ga
+65ef	la
+65f0	han gan
+65f1	han
+65f6	shi
+65f7	kuang
+65fa	wang
+6600	yun yvn
+6602	ang
+6603	ze
+6606	kun
+660a	hao
+660c	chang
+660e	ming
+660f	hun
+6613	yi
+6614	xi
+6615	xin
+6619	tan
+661d	zan
+661f	xing
+6620	ying
+6625	chun
+6627	mei
+6628	zuo
+662d	zhao
+662f	shi
+6631	yu yv
+6634	mao
+6635	ni
+6636	chang
+663c	zhou
+663e	xian
+6641	chao
+6643	huang
+664b	jin
+664c	shang
+664f	yan
+6652	shai
+6653	xiao
+6654	ye
+6655	yun yvn
+6656	hui
+6657	han
+665a	wan
+665f	cheng sheng
+6661	bu
+6664	wu
+6666	hui
+6668	chen
+666e	pu
+666f	jing ying
+6670	xi
+6674	qing
+6676	jing
+6677	gui
+667a	zhi
+667e	liang
+6682	zan
+6684	xuan xvan
+6687	xia
+668c	kui
+6691	shu
+6696	nuan
+6697	an
+669d	ming
+66a7	ai
+66a8	ji
+66ae	mu
+66b4	bao pu
+66b9	xian
+66be	tun
+66d9	shu
+66db	xun
+66dc	yao
+66dd	bao pu
+66e6	xi
+66e9	nang
+66f0	yue yve
+66f2	qu qv
+66f3	ye
+66f4	geng
+66f7	he
+66f9	cao
+66fc	man
+66fe	ceng zeng
+66ff	ti
+6700	zui
+6708	yue yve
+6709	you
+670a	ruan
+670b	peng
+670d	fu
+6710	chun qu qv xu xv
+6714	shuo
+6715	zhen
+6717	lang
+671b	wang
+671d	chao zhao
+671f	qi ji
+6726	meng
+6728	mu
+672a	wei
+672b	mo
+672c	ben
+672d	zha
+672f	zhu shu
+6731	zhu
+6734	pu po piao
+6735	duo
+673a	ji
+673d	xiu
+6740	sha
+6742	za
+6743	quan
+6746	gan
+6748	cha
+6749	sha
+674c	wu
+674e	li
+674f	xing
+6750	cai
+6751	cun
+6753	biao shao
+6756	zhang
+675c	du
+675e	qi
+675f	shu
+6760	gang
+6761	tiao
+6765	lai
+6768	yang
+6769	ma
+676a	miao
+676d	hang
+676f	bei
+6770	jie
+6772	gao
+6773	yao
+6775	chu
+6777	pa
+677c	zhu
+677e	song
+677f	ban
+6781	ji
+6784	gou
+6787	pi
+6789	wang
+678b	bing fang
+6790	xi
+6795	zhen
+6797	lin
+6798	rui
+679a	mei
+679c	guo
+679d	zhi qi
+679e	cong zong
+67a2	shu
+67a3	zao
+67a5	li
+67a7	jian
+67a8	cheng
+67aa	qiang
+67ab	feng
+67ad	xiao
+67af	ku
+67b0	ping
+67b3	zhi
+67b5	xiao
+67b6	jia
+67b7	jia
+67b8	ju jv gou
+67c1	tuo duo
+67c3	ling
+67c4	bing
+67cf	bai bo
+67d0	mou
+67d1	gan
+67d2	qi
+67d3	ran
+67d4	rou
+67d8	zhe
+67d9	xia
+67da	you
+67dc	ju jv gui
+67dd	tuo
+67de	zha zuo
+67e0	ning
+67e2	chi di
+67e5	cha zha
+67e9	jiu
+67ec	jian
+67ef	ke
+67f0	nai
+67f1	zhu
+67f3	liu
+67f4	chai
+67fd	cheng
+67ff	shi
+6800	zhi
+6805	ce zha shan shi
+6807	biao
+6808	zhan
+6809	zhi
+680a	long
+680b	dong
+680c	lu
+680e	yue yve li
+680f	lan
+6811	shu
+6813	shuan
+6816	xi qi
+6817	li
+681d	tian gua
+6821	jiao xiao
+6829	xu xv
+682a	zhu
+6832	kao
+6833	lao
+6837	yang
+6838	he hu
+6839	gen
+683c	ge
+683d	zai
+683e	luan
+6840	jie
+6841	hang heng
+6842	gui
+6843	tao
+6844	guang
+6845	wei
+6846	kuang
+6848	an
+6849	an
+684a	juan jvan
+684c	zhuo
+684e	zhi
+6850	tong
+6851	sang
+6853	huan
+6854	ju jv jie
+6855	jiu
+6860	ya
+6861	nao rao
+6862	zhen
+6863	dang
+6864	qi
+6865	qiao
+6866	hua
+6867	hui gui
+6868	jiang
+6869	zhuang
+686b	suo
+6874	fu
+6876	tong
+6877	jue jve
+6881	liang
+6883	ting
+6885	mei
+6886	bang
+688f	gu
+6893	zi
+6897	geng
+68a2	shao sao
+68a6	meng
+68a7	wu
+68a8	li
+68ad	suo
+68af	ti
+68b0	xie
+68b3	shu
+68b5	fan
+68c0	jian
+68c2	ling
+68c9	mian
+68cb	qi
+68cd	gun hun
+68d2	bang
+68d5	zong
+68d8	ji
+68da	peng
+68e0	tang
+68e3	dai di ti
+68ee	sen
+68f0	chui
+68f1	leng ling
+68f5	ke
+68f9	zhao zhuo
+68fa	guan
+68fc	fen
+6901	guo
+6905	yi
+690b	liang
+690d	zhi
+690e	zhui chui
+6910	ju jv
+6912	jiao
+691f	du
+6920	qian
+6924	luo
+692d	tuo
+6930	ye
+6934	duan
+6939	zhen shen
+693d	chuan
+693f	chun
+6942	cha zha
+6954	xie
+6957	jian
+695a	chu
+695d	lian
+695e	leng
+6960	nan
+6963	mei
+6966	xuan xvan
+696b	ji
+696e	chu
+6971	cou zou
+6977	jie kai
+6978	qiu
+6979	ying
+697c	lou
+6980	pin
+6982	gai
+6984	lan
+6986	yu yv
+6987	chen
+6988	lv lü
+6989	ju jv
+698d	xie
+6994	lang
+6995	rong
+6998	ju jv
+699b	zhen
+699c	bang
+69a7	fei
+69a8	zha
+69ab	sun
+69ad	xie
+69b1	cui
+69b4	liu
+69b7	que qve
+69bb	ta
+69c1	gao
+69ca	shuo
+69cc	chui
+69ce	cha
+69d0	huai
+69d4	gao
+69db	kan jian
+69df	bin bing
+69e0	zhu
+69ed	qi se
+69f2	hu
+69fd	cao
+69ff	jin
+6a0a	fan
+6a17	chu
+6a18	tang
+6a1f	zhang
+6a21	mo mu
+6a28	xi
+6a2a	heng
+6a2f	qiang
+6a31	ying
+6a35	qiao
+6a3d	zun
+6a3e	yue yve
+6a44	gan
+6a47	qiao
+6a50	tuo
+6a58	ju jv
+6a59	cheng
+6a5b	jue jve
+6a61	xiang
+6a65	zhu
+6a71	chu
+6a79	lu
+6a7c	yuan yvan
+6a80	tan
+6a84	xi
+6a8e	qin
+6a90	yan
+6a91	lei
+6a97	bo
+6aa0	qing
+6aa9	lin
+6aab	cha
+6aac	meng
+6b20	qian
+6b21	ci
+6b22	huan
+6b23	xin
+6b24	yu yv
+6b27	ou
+6b32	yu yv
+6b37	xi
+6b39	qi
+6b3a	qi
+6b3e	kuan
+6b43	sha
+6b46	xin
+6b47	xie
+6b49	qian
+6b4c	ge
+6b59	xi she
+6b62	zhi
+6b63	zheng
+6b64	ci
+6b65	bu
+6b66	wu
+6b67	qi
+6b6a	wai
+6b79	dai
+6b7b	si
+6b7c	jian
+6b81	mo
+6b82	cu
+6b83	yang
+6b84	tian
+6b86	dai
+6b87	shang
+6b89	xun
+6b8a	shu
+6b8b	can
+6b8d	piao
+6b92	yun yvn
+6b93	lian
+6b96	zhi shi
+6b9a	dan
+6b9b	ji
+6ba1	bin
+6baa	yi
+6bb3	shu
+6bb4	ou
+6bb5	duan
+6bb7	yan yin
+6bbf	dian
+6bc1	hui
+6bc2	gu
+6bc5	yi
+6bcb	wu
+6bcd	mu
+6bcf	mei
+6bd2	dai du
+6bd3	yu yv
+6bd4	bi
+6bd5	bi
+6bd6	bi
+6bd7	pi
+6bd9	bi
+6bdb	mao
+6be1	zhan
+6bea	mu
+6beb	hao
+6bef	tan
+6bf3	cui
+6bf5	san
+6bf9	shu
+6bfd	jian
+6c05	chang
+6c06	pu
+6c07	lu
+6c0d	qu qv
+6c0f	zhi shi
+6c10	di
+6c11	min
+6c13	mang meng
+6c14	qi
+6c15	pie
+6c16	nai
+6c18	dao
+6c19	xian
+6c1a	chuan
+6c1b	fen
+6c1f	fu
+6c21	dong
+6c22	qing
+6c24	yin
+6c26	hai
+6c27	yang
+6c28	an
+6c29	ya
+6c2a	ke
+6c2e	dan
+6c2f	lv lü
+6c30	qing
+6c32	yun yvn
+6c34	shui
+6c35	shui
+6c38	yong
+6c3d	tun
+6c40	ting
+6c41	zhi
+6c42	qiu
+6c46	cuan
+6c47	hui
+6c49	han
+6c4a	cha
+6c50	xi
+6c54	qi
+6c55	shan
+6c57	han
+6c5b	xun
+6c5c	si
+6c5d	ru
+6c5e	gong
+6c5f	jiang
+6c60	chi
+6c61	wu
+6c64	tang shang
+6c68	mi
+6c69	yu yv gu
+6c6a	wang
+6c70	tai
+6c72	ji
+6c74	bian
+6c76	men wen
+6c79	xiong
+6c7d	qi
+6c7e	fen
+6c81	qin
+6c82	yi
+6c83	wo
+6c85	yuan yvan
+6c86	hang
+6c88	shen chen
+6c89	chen
+6c8c	dun
+6c8f	qi
+6c90	mu
+6c93	da ta
+6c94	mian
+6c99	sha
+6c9b	pei
+6c9f	gou
+6ca1	mo mei
+6ca3	feng
+6ca4	ou
+6ca5	li
+6ca6	lun
+6ca7	cang
+6ca9	wei
+6caa	hu
+6cab	mo
+6cad	shu
+6cae	ju jv
+6cb1	tuo
+6cb2	tuo duo
+6cb3	he
+6cb8	fei
+6cb9	you
+6cbb	zhi
+6cbc	zhao
+6cbd	gu
+6cbe	zhan
+6cbf	yan
+6cc4	yi xie
+6cc5	qiu
+6cc9	quan
+6cca	bo po
+6ccc	bi mi
+6cd0	le
+6cd3	hong
+6cd4	gan
+6cd5	fa
+6cd6	mao
+6cd7	si
+6cdb	fan
+6cde	ning
+6ce0	ling
+6ce1	pao
+6ce2	bo
+6ce3	qi
+6ce5	ni
+6ce8	zhu
+6cea	lei
+6ceb	xuan xvan
+6cee	pan
+6cef	min
+6cf0	tai
+6cf1	yang
+6cf3	yong
+6cf5	beng
+6cf6	xue xve
+6cf7	long shuang
+6cf8	lu
+6cfa	po luo
+6cfb	xie
+6cfc	po
+6cfd	ze shi
+6cfe	jing
+6d01	jie
+6d04	hui
+6d07	yin
+6d0b	yang
+6d0c	lie
+6d0e	ji
+6d12	xi sa
+6d17	xi xian
+6d19	zhu
+6d1a	jiang
+6d1b	luo
+6d1e	dong
+6d25	jin
+6d27	wei
+6d2a	hong
+6d2b	xu xv
+6d2e	tao
+6d31	er
+6d32	zhou
+6d33	ru
+6d35	xun
+6d39	huan
+6d3b	huo
+6d3c	wa
+6d3d	qia
+6d3e	pai
+6d41	liu
+6d43	jia
+6d45	jian qian
+6d46	jiang
+6d47	jiao
+6d48	zhen
+6d4a	zhuo
+6d4b	ce
+6d4d	hui kuai
+6d4e	ji
+6d4f	liu
+6d51	hun
+6d52	xu xv hu
+6d53	nong
+6d54	xun
+6d59	zhe
+6d5a	jun jvn xun
+6d5c	bang
+6d5e	zhuo
+6d60	xi
+6d63	huan
+6d66	pu
+6d69	hao
+6d6a	lang
+6d6e	fu
+6d6f	wu
+6d74	yu yv
+6d77	hai
+6d78	jin
+6d7c	mei
+6d82	tu
+6d85	nie
+6d88	xiao
+6d89	she
+6d8c	chong yong
+6d8e	xian
+6d91	su
+6d93	juan jvan
+6d94	cen
+6d95	ti
+6d9b	tao
+6d9d	lao
+6d9e	lai
+6d9f	lian
+6da0	wei
+6da1	wo guo
+6da3	huan
+6da4	di
+6da6	run
+6da7	jian
+6da8	zhang
+6da9	se
+6daa	fu
+6dab	guan
+6dae	shuan
+6daf	ya
+6db2	ye
+6db5	han
+6db8	he
+6dbf	zhuo
+6dc0	dian
+6dc4	zi
+6dc5	xi
+6dc6	xiao
+6dc7	qi
+6dcb	lin
+6dcc	chang tang
+6dd1	shu
+6dd6	chuo zhuo nao
+6dd8	tao
+6dd9	cong
+6ddd	fei
+6dde	song
+6de0	pi pei
+6de1	dan
+6de4	yu yv
+6de6	gan
+6deb	yin
+6dec	cui
+6dee	huai
+6df1	shen
+6df3	chun zhun
+6df7	hun
+6df9	yan
+6dfb	tian
+6dfc	miao
+6e05	qing
+6e0a	yuan yvan
+6e0c	lu
+6e0d	zi
+6e0e	dou du
+6e10	jian
+6e11	mian sheng
+6e14	yu yv
+6e16	shen
+6e17	shen
+6e1a	zhu
+6e1d	yu yv
+6e20	ju jv qu qv
+6e21	du
+6e23	zha
+6e24	bo
+6e25	wo
+6e29	wen
+6e2b	xie
+6e2d	wei
+6e2f	gang jiang
+6e32	xuan xvan
+6e34	ke
+6e38	you
+6e3a	miao
+6e43	pai
+6e44	mei
+6e4d	tuan
+6e4e	mian
+6e53	pen
+6e54	jian
+6e56	hu
+6e58	xiang
+6e5b	zhan
+6e5f	huang
+6e6b	qiu jiao
+6e6e	yan yin
+6e7e	wan
+6e7f	shi
+6e83	hui kui
+6e85	jian
+6e86	xu xv
+6e89	gai
+6e8f	tang
+6e90	yuan yvan
+6e98	ke
+6e9c	liu
+6e9f	ming
+6ea2	yi
+6ea5	pu
+6ea7	li
+6eaa	xi
+6eaf	su
+6eb1	zhen qin
+6eb2	sou
+6eb4	xiu
+6eb6	rong
+6eb7	hun
+6eba	ni niao
+6ebb	ta
+6ebd	ru
+6ec1	chu
+6ec2	pang
+6ec7	dian
+6ecb	zi
+6ecf	fu
+6ed1	hua
+6ed3	zi
+6ed4	tao
+6ed5	teng
+6ed7	bi
+6eda	gun
+6ede	zhi
+6edf	yan
+6ee0	she
+6ee1	man
+6ee2	ying
+6ee4	lv lü
+6ee5	lan
+6ee6	luan
+6ee8	bin
+6ee9	tan
+6ef4	di
+6ef9	hu
+6f02	piao
+6f06	qi
+6f09	lu
+6f0f	lou
+6f13	li
+6f14	yan
+6f15	cao
+6f20	mo
+6f24	lan
+6f29	xuan xvan
+6f2a	yi
+6f2b	man
+6f2d	mang
+6f2f	ta luo
+6f31	shu
+6f33	zhang
+6f36	huan
+6f3e	yang
+6f46	ying
+6f47	xiao
+6f4b	lian
+6f4d	wei
+6f58	pan
+6f5c	qian
+6f5e	lu
+6f62	guang huang
+6f66	lao liao
+6f6d	tan
+6f6e	chao
+6f72	shao
+6f74	zhu
+6f78	shan
+6f7a	chan
+6f7c	tong
+6f84	cheng deng
+6f88	che
+6f89	gan
+6f8c	si
+6f8d	zhu shu
+6f8e	peng
+6f9c	lan
+6fa1	zao
+6fa7	li
+6fb3	ao
+6fb6	chan
+6fb9	dan tan
+6fc0	ji
+6fc2	lian
+6fc9	sui
+6fd1	lai
+6fd2	bin
+6fde	pi bi
+6fe0	hao
+6fe1	ru
+6fee	pu
+6fef	zhao zhuo
+7011	bao pu
+701a	han
+701b	ying
+7023	xie
+7035	fen
+7039	yue yve
+704c	guan
+704f	hao
+705e	ba
+706b	huo
+706c	biao huo
+706d	mie
+706f	deng
+7070	hui
+7075	ling
+7076	zao
+7078	jiu
+707c	zhuo
+707e	zai
+707f	can
+7080	yang
+7085	gui jiong
+7089	lu
+708a	chui
+708e	yan
+7092	chao
+7094	que qve
+7095	kang
+7096	dun
+7099	zhi
+709c	wei
+709d	qiang
+70ab	xuan xvan
+70ac	ju jv
+70ad	tan
+70ae	bao pao
+70af	jiong
+70b1	tai
+70b3	bing
+70b7	zhu
+70b8	zha
+70b9	dian
+70bb	shi
+70bc	lian
+70bd	chi
+70c0	hu
+70c1	shuo
+70c2	lan
+70c3	ting
+70c8	lie
+70ca	yang
+70d8	hong
+70d9	luo lao
+70db	zhu
+70df	yan
+70e4	kao
+70e6	fan
+70e7	shao
+70e8	ye
+70e9	hui
+70eb	tang
+70ec	jin
+70ed	re
+70ef	xi
+70f7	wan
+70f9	peng
+70fd	feng
+7109	yan
+710a	han
+7110	wu
+7113	han
+7115	huan
+7116	men
+7118	dao
+7119	bei
+711a	fen
+7126	jiao
+712f	chao zhuo
+7130	yan
+7131	yan
+7136	ran
+7145	duan
+714a	xuan xvan
+714c	huang
+714e	jian
+715c	yu yv
+715e	sha
+7164	mei
+7166	xu xv
+7167	zhao
+7168	wei
+716e	zhu
+7172	bao
+7173	hu
+7178	bian
+717a	tui
+717d	shan
+7184	xi
+718a	xiong
+718f	xun
+7194	rong
+7198	liu
+7199	xi
+719f	shu
+71a0	yi
+71a8	yu yv
+71ac	ao
+71b3	man
+71b5	shang
+71b9	xi
+71c3	ran
+71ce	liao
+71d4	fan
+71d5	yan
+71e0	yu yv
+71e5	zao
+71e7	sui
+71ee	xie
+71f9	xian
+7206	bao
+721d	jue jve
+7228	cuan
+722a	zhao zhua
+722c	pa
+7230	yuan yvan
+7231	ai
+7235	jue jve
+7236	fu
+7237	ye
+7238	ba
+7239	die
+723b	yao
+723d	shuang
+723f	pan
+7247	pian
+7248	ban
+724c	pai
+724d	du
+7252	die
+7256	you
+7259	ya
+725b	niu
+725d	pin
+725f	mu mou
+7261	mu
+7262	lao
+7266	mao
+7267	mu
+7269	wu
+726e	jian
+726f	gu
+7272	sheng
+7275	qian
+7279	te
+727a	xi
+727e	wu
+727f	gu
+7280	xi
+7281	li
+7284	ji
+728a	du
+728b	ju jv
+728d	jian qian
+728f	pian
+7292	kao
+729f	jiang
+72ac	quan
+72ad	quan
+72af	fan
+72b0	qiu
+72b4	an han
+72b6	zhuang
+72b7	guang
+72b8	ma
+72b9	you
+72c1	yun yvn
+72c2	kuang
+72c3	niu
+72c4	di
+72c8	bei
+72cd	pao
+72ce	xia
+72d0	hu
+72d2	fei
+72d7	gou
+72d9	ju jv
+72de	ning
+72e0	hen
+72e1	jiao
+72e8	rong
+72e9	shou
+72ec	du
+72ed	xia
+72ee	shi
+72ef	kuai
+72f0	zheng
+72f1	yu yv
+72f2	sun
+72f3	yu yv
+72f4	bi
+72f7	juan jvan
+72f8	li
+72fa	yin
+72fb	suan
+72fc	lang
+7301	li
+7303	xian
+730a	ni
+730e	lie
+7313	guo
+7315	mi
+7316	chang
+7317	yi
+731b	meng
+731c	cai
+731d	cu
+731e	she
+7321	luo
+7322	hu
+7325	wei
+7329	xing
+732a	zhu
+732b	mao
+732c	wei
+732e	xian
+7331	nao
+7334	hou
+7337	you
+7338	mei
+7339	cha
+733e	hua
+733f	yuan yvan
+734d	jing
+7350	zhang
+7352	ao
+7357	jue jve
+7360	liao
+736c	xie
+736d	ta
+736f	xun
+737e	huan
+7384	xuan xvan
+7387	lv lü shuai
+7389	yu yv
+738b	wang
+738e	ding
+7391	ji
+7396	jiu
+739b	ma
+739f	min wen
+73a2	bin fen
+73a9	wan
+73ab	mei
+73ae	wei
+73af	huan
+73b0	xian
+73b2	ling
+73b3	dai
+73b7	dian
+73ba	xi
+73bb	bo
+73c0	po
+73c2	ke
+73c8	jia
+73c9	min
+73ca	shan
+73cd	zhen
+73cf	jue jve
+73d0	fa
+73d1	long
+73d9	gong
+73de	luo
+73e0	zhu
+73e5	er
+73e7	yao
+73e9	heng
+73ed	ban
+73f2	hui hun
+7403	qiu
+7405	lang
+7406	li
+7409	liu
+740a	ya
+740f	lian
+7410	suo
+741a	ju jv
+741b	chen
+7422	zuo zhuo
+7425	hu
+7426	qi
+7428	kun
+742a	qi
+742c	wan
+742e	cong
+7430	yan
+7433	lin
+7434	qin
+7435	pi
+7436	pa
+743c	qiong
+7441	mao
+7455	xia
+7457	yuan yvan
+7459	nao
+745a	hu
+745b	ying
+745c	yu yv
+745e	rui
+745f	se
+746d	tang
+7470	gui
+7476	yao
+7477	ai
+747e	jin
+7480	cui
+7481	cong
+7483	li
+7487	xuan xvan
+748b	zhang
+748e	ying
+7490	lu
+749c	huang
+749e	pu
+74a7	bi
+74a8	can
+74a9	qu qv
+74ba	wen
+74d2	zan
+74dc	gua
+74de	die
+74e0	hu
+74e2	piao
+74e3	ban
+74e4	rang
+74e6	wa
+74ee	weng
+74ef	ou
+74f4	ling
+74f6	ping
+74f7	ci
+74ff	bu
+7504	zhen
+750d	meng
+750f	beng
+7511	zeng
+7513	pi
+7518	gan
+7519	dai
+751a	shen
+751c	tian
+751f	sheng
+7525	sheng
+7528	yong
+7529	shuai
+752b	fu
+752c	yong
+752d	beng
+752f	ning
+7530	tian
+7531	you
+7532	jia
+7533	shen
+7535	dian
+7537	nan
+7538	sheng dian tian
+753a	ding ting
+753b	hua
+753e	zi zai
+7540	bi
+7545	chang
+7548	fan
+754b	tian
+754c	jie
+754e	quan
+754f	wei
+7554	pan
+7559	liu
+755a	ben
+755b	zhen
+755c	chu xu xv
+7565	lve lue lüe
+7566	qi
+756a	pan fan
+7572	she
+7574	chou
+7578	ji
+7579	wan
+757f	ji
+7583	tuan
+7586	jiang qiang
+758b	pi ya shu
+758f	shu
+7591	yi ni
+7592	ne
+7594	ding
+7596	jie
+7597	liao
+7599	yi ge
+759a	jiu
+759d	shan
+759f	yao nve nue nüe
+75a0	li lai
+75a1	yang
+75a3	you
+75a4	ba
+75a5	jie
+75ab	yi
+75ac	li
+75ae	chuang
+75af	feng
+75b0	zhu
+75b1	pao
+75b2	pi
+75b3	gan
+75b4	ke
+75b5	ci
+75b8	dan
+75b9	zhen
+75bc	teng
+75bd	ju jv
+75be	ji
+75c2	jia
+75c3	xuan xvan
+75c4	zha
+75c5	bing
+75c7	zheng
+75c8	yong
+75c9	jing
+75ca	quan
+75cd	yi
+75d2	yang
+75d4	zhi
+75d5	hen
+75d6	ya
+75d8	dou
+75db	tong
+75de	pi
+75e2	li
+75e3	zhi
+75e4	cuo
+75e6	wu
+75e7	sha
+75e8	lao
+75ea	huan
+75eb	xian
+75f0	tan
+75f1	fei
+75f4	chi
+75f9	bi
+75fc	gu
+75ff	wei
+7600	yu yv
+7601	cui
+7603	zhu
+7605	dan
+760a	hou
+760c	la
+7610	yu yv
+7615	xia jia
+7617	yi
+7618	lou
+7619	sao
+761b	chi
+761f	wen
+7620	ji
+7622	ban
+7624	liu
+7625	chai cuo
+7626	shou
+7629	da
+762a	bie
+762b	tan
+762d	biao
+7630	luo
+7633	chou
+7634	zhang
+7635	zhai
+7638	que qve
+763c	mo
+763e	yin
+763f	ying
+7640	huang
+7643	long
+764c	ai
+764d	ban
+7654	yi
+7656	pi
+765c	dian
+765e	lai
+7663	xuan xvan
+766b	dian
+766f	qu qv
+7678	gui
+767b	deng
+767d	bai
+767e	bai
+7682	zao
+7684	de di
+7686	jie
+7687	huang
+7688	gui
+768b	gao hao
+768e	jiao
+7691	ai
+7693	hao
+7696	wan
+7699	xi
+76a4	po
+76ae	pi
+76b1	zhou
+76b2	jun jvn
+76b4	cun
+76bf	min
+76c2	yu yv
+76c5	zhong
+76c6	pen
+76c8	ying
+76ca	yi
+76cd	he
+76ce	ang
+76cf	zhan
+76d0	yan
+76d1	jian
+76d2	he
+76d4	kui
+76d6	he ge gai
+76d7	dao
+76d8	pan
+76db	cheng sheng
+76df	meng
+76e5	guan
+76ee	mu
+76ef	ding
+76f1	xu xv
+76f2	mang
+76f4	zhi
+76f8	xiang
+76f9	dun
+76fc	pan
+76fe	dun
+7701	sheng xing
+7704	mian
+7707	miao
+7708	dan
+7709	mei
+770b	kan
+770d	kou
+7719	yi chi
+771a	sheng
+771f	zhen
+7720	mian
+7722	yuan yvan
+7726	zi
+7728	zha
+7729	xuan xvan
+772d	gui sui
+772f	mi
+7735	chi
+7736	kuang
+7737	juan jvan
+7738	mou
+773a	tiao
+773c	yan
+7740	zhao zhe zhuo
+7741	zheng
+7743	suo
+7747	di
+7750	lai
+7751	jian
+775a	ya
+775b	jing
+7761	shui
+7762	hui sui
+7763	du
+7765	pi bi
+7766	mu
+7768	ni
+776b	jie
+776c	cai
+7779	du
+777d	kui
+777e	gao
+777f	rui
+7780	mao
+7784	miao
+7785	chou
+778c	ke
+778d	sou
+778e	xia
+7791	ming
+7792	man men
+779f	piao
+77a0	cheng
+77a2	meng
+77a5	pie
+77a7	qiao
+77a9	zhu
+77aa	deng
+77ac	shun
+77b0	kan
+77b3	tong
+77b5	lin
+77bb	zhan
+77bd	gu
+77bf	ju jv qu qv
+77cd	jue jve
+77d7	chu
+77db	mao
+77dc	guan jin qin
+77e2	shi
+77e3	yi
+77e5	zhi
+77e7	shen
+77e9	ju jv
+77eb	jiao
+77ec	cuo
+77ed	duan
+77ee	ai
+77f3	shi dan
+77f6	ji
+77f8	gan
+77fd	xi
+77fe	fan
+77ff	kuang
+7800	dang
+7801	ma
+7802	sha
+7809	xu xv hua
+780c	qi qie
+780d	kan
+7811	ya
+7812	pi
+7814	yan
+7816	zhuan
+7817	che
+7818	dun
+781a	yan
+781c	feng
+781d	fa
+781f	zha
+7823	tuo
+7825	di
+7826	zhai
+7827	zhen
+7829	fu fei
+782c	li la
+782d	bian
+7830	peng
+7834	po
+7837	shen
+7838	za
+7839	ai
+783a	li
+783b	long
+783c	tong
+783e	li
+7840	chu
+7845	gui
+7847	nao
+784c	ge luo
+784e	xing
+7850	dong
+7852	xi
+7855	shi shuo
+7856	xia
+7857	qiao
+785d	xiao
+786a	wo
+786b	liu
+786c	ying
+786d	mang
+786e	que qve
+7877	jian
+787c	peng
+7887	ding
+7889	diao
+788c	lu liu
+788d	ai
+788e	sui
+7891	bei
+7893	dui
+7897	wan
+7898	dian
+789a	bei
+789b	qi
+789c	chen
+789f	die
+78a1	zhou
+78a3	jie ya
+78a5	bian
+78a7	bi
+78b0	peng
+78b1	jian
+78b2	di
+78b3	tan
+78b4	cha
+78b9	xuan xvan
+78be	nian
+78c1	ci
+78c5	bang pang
+78c9	sang
+78ca	lei
+78cb	cuo
+78d0	pan
+78d4	zhe
+78d5	ke
+78d9	gun
+78e8	mo
+78ec	qing
+78f2	qu qv
+78f4	deng
+78f7	lin
+78fa	huang
+7901	jiao
+7905	dun
+7913	jiang
+791e	meng
+7924	ca
+7934	bo
+793a	shi
+793b	shi
+793c	li
+793e	she
+7940	si
+7941	qi
+7946	xian
+7948	qi
+7949	zhi
+794e	yi
+7953	fu
+7956	zu
+7957	zhi
+795a	zuo
+795b	qu qv
+795c	hu
+795d	zhu
+795e	shen
+795f	sui
+7960	ci
+7962	mi
+7965	xiang
+7967	tiao
+7968	piao
+796d	zhai ji
+796f	zhen
+7977	dao
+7978	huo
+797a	qi
+7980	bing
+7981	jin
+7984	lu
+7985	chan shan
+798a	xi
+798f	fu
+799a	zhuo
+79a7	xi
+79b3	rang
+79b9	yu yv
+79ba	yu yv ou
+79bb	li
+79bd	qin
+79be	he
+79c0	xiu
+79c1	si
+79c3	tu
+79c6	gan
+79c9	bing
+79cb	qiu
+79cd	chong zhong
+79d1	ke
+79d2	miao
+79d5	bi
+79d8	bi mi
+79df	zu
+79e3	mo
+79e4	cheng
+79e6	qin
+79e7	yang
+79e9	zhi
+79eb	shu
+79ed	zi
+79ef	ji
+79f0	chen cheng
+79f8	jie
+79fb	yi
+79fd	hui
+7a00	xi
+7a02	lang
+7a03	fu
+7a06	lv lü
+7a0b	cheng
+7a0d	shao
+7a0e	shui
+7a14	ren
+7a17	bai
+7a1a	zhi
+7a1e	ke
+7a20	chou
+7a23	su
+7a33	wen
+7a37	ji
+7a39	zhen
+7a3b	dao
+7a3c	jia
+7a3d	qi ji
+7a3f	gao
+7a46	mu
+7a51	se
+7a57	sui
+7a70	rang
+7a74	xue xve
+7a76	jiu
+7a77	qiong
+7a78	xi
+7a79	qiong
+7a7a	kong
+7a7f	chuan
+7a80	zhun
+7a81	tu
+7a83	qie
+7a84	zhai
+7a86	bian
+7a88	yao
+7a8d	qiao
+7a91	yao
+7a92	zhi
+7a95	tiao yao
+7a96	jiao
+7a97	chuang
+7a98	jiong
+7a9c	cuan
+7a9d	wo
+7a9f	ku
+7aa0	ke
+7aa5	kui
+7aa6	dou
+7aa8	xun yin
+7aac	yu yv
+7aad	ju jv
+7ab3	yu yv
+7abf	long
+7acb	li
+7ad6	shu
+7ad9	zhan
+7ade	jing
+7adf	jing
+7ae0	zhang
+7ae3	jun jvn
+7ae5	tong
+7ae6	song
+7aed	jie
+7aef	duan
+7af9	zhu
+7afa	zhu du
+7afd	yu yv
+7aff	gan
+7b03	du
+7b04	ji
+7b06	ba
+7b08	ji
+7b0a	zhao
+7b0b	sun
+7b0f	hu
+7b11	xiao
+7b14	bi
+7b15	jian
+7b19	sheng
+7b1b	di
+7b1e	chi
+7b20	li
+7b24	tiao
+7b25	si
+7b26	fu
+7b28	ben
+7b2a	da
+7b2b	zi
+7b2c	di
+7b2e	ze zuo
+7b31	gou
+7b33	jia
+7b38	po
+7b3a	jian
+7b3c	long
+7b3e	bian
+7b45	xian
+7b47	qiong
+7b49	deng
+7b4b	jin
+7b4c	quan
+7b4f	fa
+7b50	kuang
+7b51	zhu
+7b52	tong
+7b54	da
+7b56	ce
+7b58	kou
+7b5a	bi
+7b5b	shai
+7b5d	zheng
+7b60	jun jvn yun yvn
+7b62	pa
+7b6e	shi
+7b71	xiao
+7b72	shao
+7b75	yan
+7b77	kuai
+7b79	chou
+7b7b	gang
+7b7e	qian
+7b80	jian
+7b85	bi
+7b8d	gu
+7b90	jing qing
+7b94	bo
+7b95	ji
+7b97	suan
+7b9c	kong
+7b9d	qian
+7ba1	guan
+7ba2	yuan yvan wan
+7ba6	ze
+7ba7	qie
+7ba8	tuo
+7ba9	luo
+7baa	dan
+7bab	xiao
+7bac	ruo
+7bad	jian
+7bb1	xiang
+7bb4	zhen
+7bb8	zhu
+7bc1	huang
+7bc6	zhuan
+7bc7	pian
+7bcc	hou
+7bd1	kui
+7bd3	lou
+7bd9	gao
+7bda	fei
+7bdd	gou
+7be1	cuan
+7be5	li
+7be6	bi
+7bea	chi
+7bee	lan
+7bf1	li
+7bf7	peng
+7bfc	dou
+7bfe	mie
+7c07	cu
+7c0b	gui
+7c0c	su
+7c0f	lu
+7c16	duan
+7c1f	dian
+7c26	deng
+7c27	huang
+7c2a	zan
+7c38	bo
+7c3f	bo bu
+7c40	zhou
+7c41	lai
+7c4d	ji
+7c73	mi
+7c74	di
+7c7b	lei
+7c7c	xian
+7c7d	zi
+7c89	fen
+7c91	ba
+7c92	li
+7c95	po
+7c97	cu
+7c98	zhan
+7c9c	tiao
+7c9d	li
+7c9e	xi
+7c9f	su
+7ca2	ci zi
+7ca4	yue yve
+7ca5	yu yv zhou
+7caa	fen
+7cae	liang
+7cb1	liang
+7cb2	can
+7cb3	jing
+7cb9	cui
+7cbc	lin
+7cbd	zong
+7cbe	jing
+7cc1	shen san
+7cc5	rou
+7cc7	hou
+7cc8	xu xv
+7cca	hu
+7ccc	zan
+7ccd	ci
+7cd5	gao
+7cd6	tang
+7cd7	qiu
+7cd9	cao
+7cdc	mi mei
+7cdf	zao
+7ce0	kang
+7ce8	jiang
+7cef	nuo
+7cf8	si mi
+7cfb	xi ji
+7d0a	wen
+7d20	su
+7d22	suo
+7d27	jin
+7d2b	zi
+7d2f	lei
+7d6e	xu xv
+7d77	zhi
+7da6	qi
+7dae	qi qing
+7e3b	mi
+7e41	po fan
+7e47	zhou you yao
+7e82	zuan
+7e9b	dao
+7e9f	si
+7ea0	jiu
+7ea1	yu yv
+7ea2	gong hong
+7ea3	zhou
+7ea4	xian qian
+7ea5	he ge
+7ea6	yao yue yve
+7ea7	ji
+7ea8	wan
+7ea9	kuang
+7eaa	ji
+7eab	ren
+7eac	wei
+7ead	yun yvn
+7eaf	chun
+7eb0	pi bi
+7eb1	sha
+7eb2	gang
+7eb3	na
+7eb5	zong
+7eb6	guan lun
+7eb7	fen
+7eb8	zhi
+7eb9	wen
+7eba	fang
+7ebd	niu
+7ebe	shu
+7ebf	xian
+7ec0	gan
+7ec1	xie
+7ec2	fu
+7ec3	lian
+7ec4	zu
+7ec5	shen
+7ec6	xi
+7ec7	zhi
+7ec8	zhong
+7ec9	zhou
+7eca	ban
+7ecb	fu
+7ecc	chu
+7ecd	shao
+7ece	yi
+7ecf	jing
+7ed0	dai
+7ed1	bang
+7ed2	rong
+7ed3	jie
+7ed4	ku
+7ed5	rao
+7ed7	hang
+7ed8	hui
+7ed9	ji gei
+7eda	xuan xvan
+7edb	jiang
+7edc	luo lao
+7edd	jue jve
+7ede	jiao
+7edf	tong
+7ee0	geng
+7ee1	xiao
+7ee2	juan jvan
+7ee3	xiu
+7ee5	sui
+7ee6	tao
+7ee7	ji
+7ee8	ti
+7ee9	ji
+7eea	xu xv
+7eeb	ling
+7eed	xu xv
+7eee	qi
+7eef	fei
+7ef0	chao chuo
+7ef1	shang
+7ef2	gun
+7ef3	sheng
+7ef4	wei
+7ef5	mian
+7ef6	shou
+7ef7	beng
+7ef8	chou
+7efa	liu
+7efb	quan
+7efc	zong zeng
+7efd	zhan
+7efe	wan
+7eff	lu lv lü
+7f00	zhui
+7f01	zi
+7f02	ke
+7f03	xiang
+7f04	jian
+7f05	mian
+7f06	lan
+7f07	ti
+7f08	miao
+7f09	qi ji
+7f0b	hui
+7f0c	si
+7f0d	duo
+7f0e	duan
+7f0f	bian pian
+7f11	gou
+7f12	zhui
+7f13	huan
+7f14	di
+7f15	lv lü
+7f16	bian
+7f17	min
+7f18	yuan yvan
+7f19	jin
+7f1a	fu
+7f1b	ru
+7f1c	zhen
+7f1d	feng
+7f1f	gao
+7f20	chan
+7f21	li
+7f22	yi
+7f23	jian
+7f24	bin
+7f25	piao
+7f26	man
+7f27	lei
+7f28	ying
+7f29	suo su
+7f2a	mu liao miao mou miu
+7f2b	sao
+7f2c	xie
+7f2d	liao
+7f2e	shan
+7f2f	zeng
+7f30	jiang
+7f31	qian
+7f32	qiao sao
+7f33	huan
+7f34	jiao zhuo
+7f35	zuan
+7f36	fou
+7f38	gang
+7f3a	que qve
+7f42	ying
+7f44	qing
+7f45	xia
+7f50	guan
+7f51	wang
+7f54	wang
+7f55	han
+7f57	luo
+7f58	fu
+7f5a	fa
+7f5f	gu
+7f61	gang
+7f62	ba pi
+7f68	yan
+7f69	zhao
+7f6a	zui
+7f6e	zhi
+7f71	lan
+7f72	shu
+7f74	pi
+7f79	li
+7f7e	zeng
+7f81	ji
+7f8a	xiang yang
+7f8c	qiang
+7f8e	mei
+7f94	gao
+7f9a	ling
+7f9d	di
+7f9e	xiu
+7f9f	qiang
+7fa1	xian
+7fa4	qun qvn
+7fa7	suo
+7faf	jie
+7fb0	tang
+7fb2	xi
+7fb8	lei
+7fb9	geng
+7fbc	chan
+7fbd	yu yv
+7fbf	yi
+7fc1	weng
+7fc5	chi
+7fca	yi
+7fcc	yi
+7fce	ling
+7fd4	xiang
+7fd5	xi
+7fd8	qiao
+7fdf	zhai di
+7fe0	cui
+7fe1	fei
+7fe5	zhu
+7fe6	jian
+7fe9	pian
+7fee	he
+7ff0	han
+7ff1	ao
+7ff3	yi
+7ffb	fan
+7ffc	yi
+8000	yao
+8001	lao
+8003	kao
+8004	mao
+8005	zhe
+8006	shi qi
+800b	die
+800c	er
+800d	shua
+8010	nai
+8012	lei
+8014	zi
+8015	geng
+8016	chao
+8017	hao
+8018	yun yvn
+8019	ba pa
+801c	si
+8020	huo
+8022	lao
+8025	tang
+8026	ou
+8027	lou
+8028	nou
+8029	jiang
+802a	pang
+8031	mo
+8033	er
+8035	ding
+8036	ye
+8037	da
+8038	song
+803b	chi
+803d	dan
+803f	geng
+8042	nie
+8043	dan
+8046	ling
+804a	liao
+804b	long
+804c	zhi
+804d	ning
+8052	guo
+8054	lian
+8058	pin
+805a	ju jv
+8069	kui
+806a	cong
+8071	ao
+807f	yu yv
+8080	yu yv
+8083	su
+8084	yi
+8086	si
+8087	zhao
+8089	rou
+808b	le lei
+808c	ji
+8093	huang
+8096	xiao
+8098	zhou
+809a	du
+809b	gang
+809c	chen rong
+809d	gan
+809f	wo
+80a0	chang
+80a1	gu
+80a2	zhi
+80a4	fu
+80a5	fei
+80a9	jian
+80aa	fang
+80ab	chun zhun
+80ad	na
+80ae	ang
+80af	ken
+80b1	gong
+80b2	yu yv
+80b4	yao
+80b7	qian
+80ba	fei
+80bc	jing
+80bd	tai
+80be	shen
+80bf	zhong
+80c0	zhang
+80c1	xie
+80c2	shen
+80c3	wei
+80c4	zhou
+80c6	dan
+80cc	bei
+80cd	gua
+80ce	tai
+80d6	pan pang
+80d7	zhen
+80d9	zuo
+80da	pei
+80db	jia
+80dc	sheng
+80dd	zhi
+80de	bao
+80e1	hu
+80e4	yin
+80e5	xu xv
+80e7	long
+80e8	dong
+80e9	ka
+80ea	lu
+80eb	jing
+80ec	nu
+80ed	yan
+80ef	kua
+80f0	yi
+80f1	guang
+80f2	hai
+80f3	ge
+80f4	dong
+80f6	jiao
+80f8	xiong
+80fa	an
+80fc	pian
+80fd	nai neng
+8102	zhi
+8106	cui
+8109	mo mai
+810a	ji
+810d	kuai
+810e	sa
+810f	zang
+8110	qi
+8111	nao
+8112	mi
+8113	nong
+8114	luan
+8116	bo
+8118	wan
+811a	jiao
+811e	cuo
+812c	pao
+812f	fu
+8131	tuo
+8132	niao
+8136	luo
+8138	lian
+813e	pi
+8146	tian
+8148	jing
+814a	xi la
+814b	ye
+814c	a yan
+8150	fu
+8151	fu
+8153	fei
+8154	qiang
+8155	wan
+8159	zong
+815a	ding
+8160	cou
+8165	xing
+8167	shu
+8169	nan
+816d	e
+816e	sai
+8170	yao
+8171	jian
+8174	yu yv
+8179	fu
+817a	xian
+817b	ni
+817c	mian
+817d	wa
+817e	teng
+817f	tui
+8180	bang
+8182	lv lü
+8188	ge
+818a	bo
+818f	gao
+8191	bin
+8198	biao
+819b	tang
+819c	mo
+819d	xi
+81a3	zhi
+81a6	lin
+81a8	peng
+81aa	chuai
+81b3	shan
+81ba	ying
+81bb	shan dan
+81c0	tun
+81c1	lian
+81c2	bi bei
+81c3	yong
+81c6	yi
+81ca	sao
+81cc	gu
+81e3	chen
+81e7	cang zang
+81ea	zi
+81ec	nie
+81ed	chou xiu
+81f3	zhi
+81f4	zhi
+81fb	zhen
+81fc	jiu
+81fe	yu yv
+8200	yao
+8201	yu yv
+8202	chong
+8204	xi
+8205	jiu
+8206	yu yv
+820c	she
+820d	she
+8210	shi
+8212	shu
+8214	tian
+821b	chuan
+821c	shun
+821e	wu
+821f	zhou
+8221	chuan
+8222	shan
+8223	yi
+8228	ban
+822a	hang
+822b	fang
+822c	ban
+822d	bi
+822f	zhong
+8230	jian
+8231	cang
+8233	zhu
+8234	ze
+8235	duo
+8236	bo
+8237	xian
+8238	ge
+8239	chuan
+823b	lu
+823e	xi
+8244	shao
+8247	ting
+8249	wei
+824b	meng
+824f	shou
+8258	sou
+825a	cao
+825f	chong
+8268	meng
+826e	gen
+826f	liang
+8270	jian
+8272	se
+8273	yan
+8274	fu
+8279	ao
+827a	yi
+827d	qiu jiao
+827e	ai
+827f	nai
+8282	jie
+8284	wan
+8288	mi
+828a	qian
+828b	yu yv
+828d	shao
+828e	xiong
+828f	du
+8291	qi
+8292	mang
+8297	xiang
+8298	pi bi
+8299	fu
+829c	wu
+829d	zhi
+829f	shan
+82a1	qian
+82a4	kou
+82a5	jie gai
+82a6	lu
+82a8	ji
+82a9	qin
+82aa	qi
+82ab	yuan yvan yan
+82ac	fen
+82ad	ba
+82ae	rui
+82af	xin
+82b0	ji
+82b1	hua
+82b3	fang
+82b4	wu hu
+82b7	zhi
+82b8	yun yvn
+82b9	qin
+82bd	ya
+82be	fu fei
+82c1	cong
+82c4	bian
+82c7	wei
+82c8	li
+82ca	e
+82cb	xian
+82cc	chang
+82cd	cang
+82ce	zhu
+82cf	su
+82d1	yuan yvan
+82d2	ran
+82d3	ling
+82d4	tai
+82d5	tiao shao
+82d7	miao
+82d8	qing
+82db	he ke
+82dc	mu
+82de	bao
+82df	gou
+82e0	min
+82e1	yi
+82e3	ju jv qu qv
+82e4	pie
+82e5	ruo re
+82e6	ku
+82eb	shan
+82ef	ben
+82f1	ying
+82f4	cha ju jv
+82f7	gan
+82f9	ping peng
+82fb	fu
+8301	zhuo
+8302	mao
+8303	fan
+8304	qie
+8305	mao
+8306	mao
+8307	ba
+8308	zi
+8309	mo
+830c	chi
+830e	jing
+830f	long
+8311	niao
+8314	ying
+8315	qiong
+8317	ming
+831a	yin
+831b	gen
+831c	qian
+8327	jian
+8328	ci
+832b	mang
+832c	cha
+832d	jiao
+832f	fu
+8331	zhu
+8333	jiang
+8334	hui
+8335	yin
+8336	cha
+8338	rong
+8339	ru
+833a	chong
+833c	tong
+8340	xun
+8343	quan
+8346	jing
+8347	xing
+8349	cao
+834f	ren
+8350	jian
+8351	yi ti
+8352	huang
+8354	li
+835a	jia
+835b	rao
+835c	bi
+835e	qiao
+835f	hui
+8360	ji
+8361	dang
+8363	rong
+8364	hun
+8365	ying xing
+8366	luo
+8367	ying
+8368	xun qian
+8369	jin
+836a	sun
+836b	yin
+836c	mai
+836d	hong
+836e	zhou
+836f	yao
+8377	he
+8378	bi
+837b	di
+837c	tu
+837d	sui
+8385	li
+8386	pu
+8389	li
+838e	sha suo
+8392	ju jv
+8393	mei
+8398	shen xin
+839b	ting
+839c	you
+839e	guan wan
+83a0	you
+83a8	lang liang
+83a9	fu piao
+83aa	e
+83ab	mo mu
+83b0	kan
+83b1	lai
+83b2	lian
+83b3	shi
+83b4	wo
+83b6	xian lian
+83b7	huo
+83b8	you
+83b9	ying
+83ba	ying
+83bc	chun
+83bd	mang
+83c0	wan yun yvn
+83c1	jing
+83c5	jian
+83c7	gu
+83ca	ju jv
+83cc	jun jvn
+83cf	he
+83d4	fu
+83d6	chang
+83d8	song
+83dc	cai
+83dd	ba
+83df	tu
+83e0	bo
+83e1	han
+83e5	xi
+83e9	pu
+83ea	dang
+83f0	gu
+83f1	ling
+83f2	fei
+83f8	yan
+83f9	zu
+83fd	shu
+8401	qi
+8403	cui
+8404	tao
+8406	bi
+840b	qi
+840c	meng
+840d	ping
+840e	wei
+840f	dan
+8411	huan
+8418	nai
+841c	tie
+841d	luo
+8424	ying
+8425	ying
+8426	ying
+8427	xiao
+8428	sa
+8431	xuan xvan
+8438	yu yv
+843c	e
+843d	luo la lao
+8446	bao
+8451	feng
+8457	zhu zhe zhuo
+8459	xiang
+845a	shen
+845b	ge
+845c	qia
+8461	pu
+8463	dong
+8469	pa
+846b	hu
+846c	zang
+846d	jia
+8471	cong
+8473	wei
+8475	kui
+8476	ting
+8478	xi
+847a	qi
+8482	di
+8487	chan
+8488	kai
+8489	kuai kui
+848b	jiang
+848c	lou
+848e	pai
+8497	lang
+8499	meng
+849c	suan
+84a1	bang
+84af	kuai
+84b2	pu
+84b4	shuo
+84b8	zheng
+84b9	jian
+84ba	ji
+84bd	en
+84bf	hao
+84c1	zhen
+84c4	xu xv
+84c9	rong
+84ca	weng
+84cd	shi
+84d0	ru
+84d1	suo
+84d3	bei
+84d6	bi
+84dd	lan
+84df	ji
+84e0	li
+84e3	yu yv
+84e5	ying
+84e6	mo
+84ec	peng
+84f0	xi
+84fc	lu liao
+84ff	xu xv
+850c	su
+8511	mie
+8513	wan man
+8517	zhe
+851a	wei
+851f	cu
+8521	cai
+852b	nian
+852c	shu
+8537	qiang
+8538	dou
+8539	lian
+853a	lin
+853b	kou
+853c	ai
+853d	bi
+8543	fan
+8548	xun
+8549	jiao
+854a	rui
+8556	qu qv
+8559	hui
+855e	zui
+8564	rui
+8568	jue jve
+8572	qi
+8574	yun yvn
+8579	weng
+857a	ji
+857b	hong
+857e	lei
+8584	bo bao
+8585	hao
+8587	wei
+858f	yi
+859b	xue xve
+859c	bi
+85a4	xie
+85a8	hong
+85aa	xin
+85ae	sou
+85af	shu
+85b0	xun
+85b7	ru
+85b9	tai
+85c1	gao
+85c9	ji jie
+85cf	cang zang
+85d0	miao
+85d3	xian
+85d5	ou
+85dc	li
+85e4	teng
+85e9	fan
+85fb	zao
+85ff	huo
+8605	heng
+8611	mo
+8616	nie
+8627	qu qv
+8629	fan
+8638	zhan
+863c	mi
+864d	hu
+864e	hu
+864f	lu
+8650	nve nue nüe
+8651	lv lü
+8654	qian
+865a	xu xv
+865e	yu yv
+8662	guo
+866b	chong
+866c	qiu
+866e	ji
+8671	shi
+8679	hong
+867a	hui
+867b	meng
+867c	ge
+867d	sui
+867e	xia
+867f	chai
+8680	shi
+8681	yi
+8682	ma
+868a	wen
+868b	rui
+868c	bang beng
+868d	pi
+8693	yin
+8695	can
+869c	ya
+869d	hao
+86a3	zhong gong
+86a4	zao
+86a7	jie
+86a8	fu
+86a9	chi
+86aa	dou
+86ac	xian
+86af	qiu
+86b0	you
+86b1	zha
+86b4	you
+86b5	ke
+86b6	han
+86ba	ran
+86c0	zhu
+86c4	gu
+86c6	qu qv
+86c7	yi she
+86c9	ling
+86ca	gu
+86cb	dan
+86ce	li
+86cf	cheng
+86d0	qu qv
+86d1	mou
+86d4	hui
+86d8	yang
+86d9	wa
+86db	zhu
+86de	kuo
+86df	jiao
+86e4	ge ha
+86e9	qiong
+86ed	zhi
+86ee	man
+86f0	zhe
+86f1	jia
+86f2	nao
+86f3	si
+86f4	qi
+86f8	xiao
+86f9	yong
+86fe	e yi
+8700	shu
+8702	feng
+8703	shen
+8707	zhe
+8708	wu
+8709	fu
+870a	li
+870d	chu
+8712	yan
+8713	ting
+8715	tui
+8717	wo
+8718	zhi
+871a	fei
+871c	mi
+871e	qi
+8721	la
+8722	meng
+8723	qiang
+8725	xi
+8729	tiao
+872e	yu yv
+8731	pi
+8734	yi
+8737	quan
+873b	qing
+873e	guo
+873f	wan
+8747	ying
+8748	guo
+8749	chan
+874c	ke
+874e	xie
+8753	yu yv
+8757	huang
+8759	bian
+8760	fu
+8763	you
+8764	qiu
+8765	mao
+876e	fu
+8770	kui
+8774	hu
+8776	die
+877b	nan
+877c	lou
+877d	chun
+877e	rong
+8782	lang
+8783	pang
+8785	xi
+8788	yuan yvan
+878b	sou
+878d	rong
+8793	qin
+8797	tang
+879f	ming
+87a8	man
+87ab	shi zhe
+87ac	cao
+87ad	chi
+87af	ao
+87b3	tang
+87b5	piao
+87ba	luo
+87bd	zhong
+87c0	shuai
+87c6	mo ma
+87ca	mao
+87cb	xi
+87d1	zhang
+87d2	mang meng
+87d3	xiang
+87db	peng
+87e0	pan
+87e5	huang
+87ea	hui
+87ee	shan
+87f9	xie
+87fe	chan
+8803	luo
+880a	lian
+8813	meng
+8815	ru
+8816	huo
+881b	mie
+8821	li
+8822	chun
+8832	juan jvan
+8839	du
+883c	qu qv
+8840	xue xve xie
+8844	nv nü
+8845	xin
+884c	hang xing
+884d	yan
+8854	xian
+8857	jie
+8859	ya
+8861	heng
+8862	qu qv
+8863	yi
+8864	yi
+8865	bu
+8868	biao
+8869	cha
+886b	shan
+886c	chen
+886e	gun
+8870	cui shuai
+8872	na
+8877	zhong
+887d	ren
+887e	qin
+887f	jin
+8881	yuan yvan
+8882	mei
+8884	ao
+8885	niao
+8888	jia
+888b	dai
+888d	pao
+8892	tan
+8896	xiu
+889c	wa
+88a2	pan
+88a4	mao
+88ab	pi bei
+88ad	xi
+88b1	fu
+88b7	jie jia qia
+88bc	ge
+88c1	cai
+88c2	lie
+88c5	zhuang
+88c6	dang
+88c9	ken
+88ce	cheng
+88d2	pou
+88d4	yi
+88d5	yu yv
+88d8	qiu
+88d9	qun qvn
+88df	sha
+88e2	lian
+88e3	lian
+88e4	ku
+88e5	jian
+88e8	pi bi
+88f0	duo
+88f1	biao
+88f3	chang shang
+88f4	pei
+88f8	luo
+88f9	guo
+88fc	xi ti
+88fe	ju jv
+8902	gua
+890a	bian
+8910	he
+8912	bao
+8913	bao
+8919	bei
+891a	zhu
+891b	lv lü
+8921	da
+8925	ru
+892a	tui tun
+892b	chi
+8930	qian
+8934	lan
+8936	zhe
+8941	qiang
+8944	xiang
+895e	bi
+895f	jin
+8966	ru
+897b	pan
+897f	xi
+8981	yao
+8983	tan qin
+8986	fu
+89c1	xian jian
+89c2	guan
+89c4	gui
+89c5	mi
+89c6	shi
+89c7	chan
+89c8	lan
+89c9	jue jve jiao
+89ca	ji
+89cb	xi
+89cc	di
+89ce	yu yv
+89cf	gou
+89d0	jin
+89d1	qu qv
+89d2	jue jve jiao
+89d6	jue jve
+89da	gu
+89dc	zi zui
+89de	shang
+89e3	jie xie
+89e5	gong
+89e6	chu
+89eb	su
+89ef	zhi
+89f3	hu
+8a00	yan
+8a07	hong
+8a3e	zi
+8a48	li
+8a79	zhan
+8a89	yu yv
+8a8a	teng
+8a93	shi
+8b07	jian
+8b26	qing
+8b66	jing
+8b6c	pi
+8ba0	yan
+8ba1	ji
+8ba2	ding
+8ba3	fu
+8ba4	ren
+8ba5	ji
+8ba6	jie
+8ba7	hong
+8ba8	tao
+8ba9	rang
+8baa	shan
+8bab	qi
+8bad	xun
+8bae	yi
+8baf	xun
+8bb0	ji
+8bb2	jiang
+8bb3	hui
+8bb4	ou
+8bb5	ju jv
+8bb6	ya
+8bb7	ne
+8bb8	xu xv
+8bb9	e
+8bba	lun
+8bbc	song
+8bbd	feng
+8bbe	she
+8bbf	fang
+8bc0	jue jve
+8bc1	zheng
+8bc2	gu
+8bc3	he
+8bc4	ping
+8bc5	zu
+8bc6	zhi shi
+8bc8	zha
+8bc9	su
+8bca	zhen
+8bcb	di
+8bcc	zhou
+8bcd	ci
+8bce	qu qv
+8bcf	zhao
+8bd1	yi
+8bd2	yi dai
+8bd3	kuang
+8bd4	lei
+8bd5	shi
+8bd6	gua
+8bd7	shi
+8bd8	ji jie
+8bd9	hui
+8bda	cheng
+8bdb	zhu
+8bdc	shen
+8bdd	hua
+8bde	dan
+8bdf	gou
+8be0	quan
+8be1	gui
+8be2	xun
+8be3	yi
+8be4	zheng
+8be5	gai
+8be6	xiang yang
+8be7	cha
+8be8	hun
+8be9	xu xv
+8beb	jie
+8bec	wu
+8bed	yu yv
+8bee	qiao
+8bef	wu
+8bf0	gao
+8bf1	you
+8bf2	hui
+8bf3	kuang
+8bf4	yue yve shui shuo
+8bf5	song
+8bf6	ei xi
+8bf7	qing
+8bf8	zhu
+8bf9	zou
+8bfa	nuo
+8bfb	dou du
+8bfc	zhuo
+8bfd	fei
+8bfe	ke
+8bff	wei
+8c00	yu yv
+8c01	shui
+8c02	shen
+8c03	zhou tiao diao
+8c04	chan
+8c05	liang
+8c06	zhun
+8c07	sui
+8c08	tan
+8c0a	yi
+8c0b	mou
+8c0c	chen
+8c0d	die
+8c0e	huang
+8c0f	jian
+8c10	xie
+8c11	xue xve
+8c12	ye
+8c13	wei
+8c14	e
+8c15	yu yv
+8c16	xuan xvan
+8c17	chan
+8c18	zi
+8c19	an
+8c1a	yan
+8c1b	di
+8c1c	mi
+8c1d	pian
+8c1f	mo
+8c20	dang
+8c21	su
+8c22	xie
+8c23	yao
+8c24	bang
+8c25	shi
+8c26	qian
+8c27	mi
+8c28	jin
+8c29	man
+8c2a	zhe
+8c2b	jian
+8c2c	miu
+8c2d	tan
+8c2e	zen
+8c2f	qiao
+8c30	lan
+8c31	pu
+8c32	jue jve
+8c33	yan
+8c34	qian
+8c35	zhan
+8c36	chen
+8c37	gu
+8c41	huo hua
+8c46	dou
+8c47	jiang
+8c49	chi
+8c4c	wan
+8c55	shi
+8c5a	tun
+8c61	xiang
+8c62	huan
+8c6a	hao
+8c6b	yu yv
+8c73	bin
+8c78	zhi
+8c79	bao
+8c7a	chai
+8c82	diao
+8c85	xiu
+8c89	he hao mo
+8c8a	mo
+8c8c	mao
+8c94	pi
+8c98	mo
+8d1d	bei
+8d1e	zhen
+8d1f	fu
+8d21	gong
+8d22	cai
+8d23	ze
+8d24	xian
+8d25	bai
+8d26	zhang
+8d27	huo
+8d28	zhi
+8d29	fan
+8d2a	tan
+8d2b	pin
+8d2c	bian
+8d2d	gou
+8d2e	zhu
+8d2f	guan
+8d30	er
+8d31	jian
+8d32	bi ben
+8d33	shi
+8d34	tie
+8d35	gui
+8d36	kuang
+8d37	dai
+8d38	mao
+8d39	fei
+8d3a	he
+8d3b	yi
+8d3c	zei
+8d3d	zhi
+8d3e	jia gu
+8d3f	hui
+8d40	zi
+8d41	lin
+8d42	lu
+8d43	zang
+8d44	zi
+8d45	gai
+8d46	jin
+8d47	qiu
+8d48	zhen
+8d49	lai
+8d4a	she
+8d4b	fu
+8d4c	du
+8d4d	ji
+8d4e	shu
+8d4f	shang
+8d50	ci
+8d53	geng
+8d54	pei
+8d55	dan
+8d56	lai
+8d58	zhui
+8d59	fu
+8d5a	zhuan
+8d5b	sai
+8d5c	ze
+8d5d	yan
+8d5e	zan
+8d60	zeng
+8d61	shan
+8d62	ying
+8d63	gan
+8d64	chi
+8d66	she
+8d67	nan
+8d6b	he
+8d6d	zhe
+8d70	zou
+8d73	jiu
+8d74	fu
+8d75	zhao
+8d76	gan
+8d77	qi
+8d81	chen
+8d84	ju jv qie
+8d85	chao
+8d8a	yue yve
+8d8b	cu qu qv
+8d91	zi
+8d94	lie
+8d9f	tang
+8da3	cu qu qv
+8db1	zan
+8db3	zu
+8db4	pa
+8db5	bo bao
+8db8	dun
+8dba	fu
+8dbc	jian
+8dbe	zhi
+8dbf	ta
+8dc3	yue yve
+8dc4	qiang
+8dc6	tai
+8dcb	ba
+8dcc	die
+8dce	tuo
+8dcf	jia
+8dd1	pao
+8dd6	zhi
+8dd7	fu
+8dda	shan
+8ddb	bo
+8ddd	ju jv
+8dde	li luo
+8ddf	gen
+8de3	xian
+8de4	jiao
+8de8	kua
+8dea	gui
+8deb	qiong
+8dec	kui
+8def	lu
+8df3	tao tiao
+8df5	jian
+8df7	qiao
+8df8	bi
+8df9	xian
+8dfa	duo
+8dfb	ji
+8dfd	ji
+8e05	xue xve
+8e09	liang
+8e0a	yong
+8e0c	chou
+8e0f	ta
+8e14	chuo
+8e1d	huai
+8e1e	ju jv
+8e1f	chi
+8e22	ti
+8e23	bo
+8e29	cai
+8e2a	zong
+8e2c	zhi
+8e2e	dian
+8e2f	zhi
+8e31	duo
+8e35	zhong
+8e39	chuai
+8e3a	jian
+8e3d	ju jv
+8e40	die
+8e41	pian
+8e42	rou
+8e44	ti
+8e47	jian
+8e48	dao
+8e49	cuo
+8e4a	xi
+8e4b	ta
+8e51	nie
+8e52	pan
+8e59	cu
+8e66	beng
+8e69	bie
+8e6c	deng
+8e6d	ceng
+8e6f	fan
+8e70	chu
+8e72	dun
+8e74	cu
+8e76	jue jve
+8e7c	pu
+8e7f	cuan
+8e81	zao
+8e85	zhu
+8e87	chu
+8e8f	lin
+8e90	lie
+8e94	chan
+8e9c	zuan
+8e9e	xie
+8eab	shen
+8eac	gong
+8eaf	qu qv
+8eb2	duo
+8eba	tang
+8ece	wei
+8f66	che ju jv
+8f67	ya
+8f68	gui
+8f69	xuan xvan
+8f6b	ren
+8f6c	zhuan zhuai
+8f6d	e
+8f6e	lun
+8f6f	ruan
+8f70	hong
+8f71	gu
+8f72	ke
+8f73	lu
+8f74	zhou
+8f75	zhi
+8f76	yi
+8f77	hu
+8f78	zhen
+8f79	li
+8f7a	yao
+8f7b	qing
+8f7c	shi
+8f7d	zai
+8f7e	zhi
+8f7f	jiao
+8f81	quan
+8f82	lu
+8f83	jiao
+8f84	zhe
+8f85	fu
+8f86	liang
+8f87	nian
+8f88	bei
+8f89	hui
+8f8a	gun
+8f8b	wang
+8f8d	chuo
+8f8e	zi
+8f8f	cou
+8f90	fu
+8f91	ji
+8f93	shu
+8f94	pei
+8f95	yuan yvan
+8f96	xia
+8f97	zhan nian
+8f98	lu
+8f99	zhe
+8f9a	lin
+8f9b	xin
+8f9c	gu
+8f9e	ci
+8f9f	pi bi
+8fa3	la
+8fa8	bian
+8fa9	bian
+8fab	bian
+8fb0	chen
+8fb1	ru
+8fb6	chuo
+8fb9	bian
+8fbd	liao
+8fbe	da
+8fc1	qian
+8fc2	yu yv
+8fc4	qi
+8fc5	xun
+8fc7	guo
+8fc8	mai
+8fce	ying
+8fd0	yun yvn
+8fd1	jin
+8fd3	ya
+8fd4	fan
+8fd5	wu
+8fd8	hai huan
+8fd9	zhe zhei
+8fdb	jin
+8fdc	yuan yvan
+8fdd	wei
+8fde	lian
+8fdf	chi
+8fe2	tiao
+8fe4	yi
+8fe5	jiong
+8fe6	jia
+8fe8	dai
+8fe9	er
+8fea	di
+8feb	po pai
+8fed	die
+8fee	ze
+8ff0	shu
+8ff3	jing
+8ff7	mi
+8ff8	beng
+8ff9	ji
+8ffd	zhui dui
+9000	tui
+9001	song
+9002	shi
+9003	tao
+9004	pang
+9005	hou
+9006	ni
+9009	xuan xvan
+900a	xun
+900b	bu
+900d	xiao
+900f	tou
+9010	zhu
+9011	qiu
+9012	di
+9014	tu
+9016	ti
+9017	dou
+901a	tong
+901b	guang
+901d	shi
+901e	cheng
+901f	su
+9020	zao
+9021	qun qvn
+9022	feng
+9026	li
+902d	huan
+902e	dai
+902f	lu
+9035	kui
+9036	wei
+9038	yi
+903b	luo
+903c	bi
+903e	yu yv
+9041	dun
+9042	sui
+9044	chuan
+9047	yu yv
+904d	bian
+904f	e
+9050	xia
+9051	huang
+9052	qiu
+9053	dao
+9057	yi
+9058	gou
+905b	liu
+9062	ta
+9063	qian
+9065	yao
+9068	ao
+906d	zao
+906e	zhe
+9074	lin
+9075	zun
+907d	ju jv
+907f	bi
+9080	yao
+9082	xie
+9083	sui
+9088	miao
+908b	la
+9091	yi
+9093	deng
+9095	yong
+9097	han
+9099	mang
+909b	qiong
+909d	kuang
+90a1	fang
+90a2	xing
+90a3	na nei
+90a6	bang
+90aa	yu yv xu xv ye xie ya
+90ac	wu
+90ae	you
+90af	han
+90b0	tai
+90b1	qiu
+90b3	pi
+90b4	bing
+90b5	shao
+90b6	bei
+90b8	di
+90b9	zou
+90ba	ye
+90bb	lin
+90be	zhu
+90c1	yu yv
+90c4	xi qie
+90c5	zhi
+90c7	huan xun
+90ca	jiao
+90ce	lang
+90cf	jia
+90d0	kuai
+90d1	zheng
+90d3	yun yvn
+90d7	xi
+90db	fu
+90dc	gao
+90dd	hao
+90e1	jun jvn
+90e2	ying
+90e6	zhi li
+90e7	yun yvn
+90e8	bu
+90eb	pi
+90ed	guo
+90ef	tan
+90f4	chen
+90f8	dan
+90fd	dou du
+90fe	yan
+9102	e
+9104	juan jvan
+9119	bi
+911e	yin
+9122	yan
+9123	zhang
+912f	shan
+9131	po
+9139	zou
+9143	ling
+9146	feng
+9149	you
+914a	ding
+914b	qiu
+914c	zhuo
+914d	pei
+914e	zhou
+914f	yi
+9150	gan
+9152	jiu
+9157	xu xv
+915a	fen
+915d	yun yvn
+915e	tai
+9161	tuo
+9162	zuo
+9163	han
+9164	gu
+9165	su
+9169	ming
+916a	lao
+916c	chou
+916e	tong
+916f	zhi
+9170	xian
+9171	jiang
+9172	cheng
+9174	tu
+9175	jiao
+9176	mei
+9177	ku
+9178	suan
+9179	lei
+917d	yan
+917e	shi
+917f	nian niang
+9185	pei
+9187	chun
+9189	zui
+918b	cu
+918c	kun
+918d	ti
+9190	hu
+9191	xu xv
+9192	xing
+919a	mi
+919b	quan
+91a2	hai
+91a3	tang
+91aa	lao
+91ad	bu
+91ae	jiao
+91af	xi
+91b4	li
+91b5	ju jv
+91ba	xun
+91c7	cai
+91c9	you
+91ca	shi
+91cc	li
+91cd	chong zhong
+91ce	ye
+91cf	liang
+91d1	jin
+91dc	fu
+9274	jian
+928e	qiong
+92ae	luan
+92c8	wu
+933e	zan
+936a	mou
+938f	liu
+93ca	ao
+93d6	ao
+943e	bei
+946b	xin
+9485	jin
+9486	ga
+9487	yi
+9488	zhen
+9489	ding
+948a	zhao
+948b	po
+948c	liao
+948d	tu
+948e	qian
+948f	chuan
+9490	shan
+9492	fan
+9493	diao
+9494	men
+9495	nv nü
+9497	chai
+9499	gai
+949a	bu
+949b	tai
+949c	ju jv
+949d	dun
+949e	chao
+949f	zhong
+94a0	na
+94a1	bei
+94a2	gang
+94a3	ban
+94a4	qian
+94a5	yao yue yve
+94a6	qin
+94a7	jun jvn
+94a8	wu
+94a9	gou
+94aa	kang
+94ab	fang
+94ac	huo
+94ad	dou tou
+94ae	niu
+94af	ba pa
+94b0	yu yv
+94b1	qian
+94b2	zheng
+94b3	qian
+94b4	gu
+94b5	bo
+94b6	ke
+94b7	po
+94b8	bu
+94b9	bo
+94ba	yue yve
+94bb	zuan
+94bc	mu
+94bd	tan
+94be	jia
+94bf	dian tian
+94c0	you
+94c1	tie
+94c2	bo
+94c3	ling
+94c4	shuo
+94c5	yan qian
+94c6	mao
+94c8	shi
+94c9	xuan xvan
+94ca	tuo ta
+94cb	bi
+94cc	ni
+94cd	pi
+94ce	duo
+94d0	kao
+94d1	lao
+94d2	er
+94d5	you
+94d6	cheng
+94d7	jia
+94d8	ye
+94d9	nao
+94db	cheng dang
+94dc	tong
+94dd	lv lü
+94de	diao
+94df	yin
+94e0	kai
+94e1	zha
+94e2	zhu
+94e3	xi xian
+94e4	ding ting
+94e5	diu
+94e7	hua
+94e8	quan
+94e9	sha
+94ea	ha ke
+94eb	tiao diao yao
+94ec	ge
+94ed	ming
+94ee	zheng
+94ef	se
+94f0	jiao
+94f1	yi
+94f2	chan
+94f3	chong
+94f4	tang
+94f5	an
+94f6	yin
+94f7	ru
+94f8	zhu
+94f9	lao
+94fa	pu
+94fc	lai
+94fd	te
+94fe	lian
+94ff	keng
+9500	xiao
+9501	suo
+9502	li
+9503	zeng
+9504	chu
+9505	guo
+9506	gao
+9507	e
+9508	xiu
+9509	cuo
+950a	lve lue lüe
+950b	feng
+950c	xin
+950d	liu
+950e	kai
+950f	jian
+9510	rui
+9511	ti
+9512	lang
+9513	qin
+9514	ju jv
+9515	a
+9516	qiang
+9517	zhe
+9518	nuo
+9519	cuo
+951a	mao
+951b	ben
+951d	de
+951e	ke
+951f	kun
+9521	xi
+9522	gu
+9523	luo
+9524	chui
+9525	zhui
+9526	jin
+9528	xian
+9529	juan jvan
+952a	huo
+952b	pei
+952c	tan
+952d	ding
+952e	jian
+952f	ju jv
+9530	meng
+9531	zi
+9532	qie
+9534	kai
+9535	qiang
+9536	si
+9537	e
+9538	cha
+9539	qiao
+953a	zhong
+953b	duan
+953c	sou
+953e	huan
+953f	ai
+9540	du
+9541	mei
+9542	lou
+9544	fei
+9545	mei
+9546	mo
+9547	zhen
+9549	ge
+954a	nie
+954c	juan jvan
+954d	nie
+954e	na
+954f	liu
+9550	gao
+9551	bang
+9552	yi
+9553	jia
+9554	bin
+9556	biao
+9557	tang
+9558	man
+9559	luo
+955b	yong
+955c	jing
+955d	di
+955e	zu
+955f	xuan xvan
+9561	xin
+9562	jue jve
+9563	liao
+9564	pu
+9565	lu
+9566	dui
+9567	lan
+9568	pu
+9569	cuan
+956a	qiang
+956b	deng
+956c	huo
+956d	lei
+956f	zhuo
+9570	lian
+9571	yi
+9572	cha
+9573	biao
+9576	xiang
+957f	chang zhang
+95e8	men
+95e9	shuan
+95ea	shan
+95eb	yan
+95ed	bi
+95ee	wen
+95ef	chuang
+95f0	run
+95f1	wei
+95f2	xian
+95f3	hong
+95f4	jian
+95f5	min
+95f6	kang
+95f7	men
+95f8	zha
+95f9	nao
+95fa	gui
+95fb	wen
+95fc	ta
+95fd	min
+95fe	lv lü
+9600	fa
+9601	ge
+9602	he
+9603	kun
+9604	jiu
+9605	yue yve
+9606	lang
+9608	yu yv
+9609	yan
+960a	chang
+960b	xi
+960c	wen
+960d	hun
+960e	yan
+960f	e
+9610	chan
+9611	lan
+9612	qu qv
+9614	kuo
+9615	que qve
+9616	he
+9617	tian
+9619	que qve
+961a	kan
+961c	fu
+961d	fu
+961f	dui
+9621	qian
+9622	wu
+962a	ban
+962e	ruan
+9631	jing
+9632	fang
+9633	yang
+9634	yin
+9635	zhen
+9636	jie
+963b	zu
+963c	zuo
+963d	dian
+963f	a e
+9640	tuo
+9642	pi bei po
+9644	fu
+9645	ji
+9646	lu
+9647	long
+9648	chen
+9649	xing
+964b	lou
+964c	mo
+964d	jiang xiang
+9650	xian
+9654	gai
+9655	shan
+965b	bi
+965f	zhi
+9661	dou
+9662	yuan yvan
+9664	chu
+9667	nie
+9668	yun yvn
+9669	xian
+966a	pei
+966c	zou
+9672	chui
+9674	pi
+9675	ling
+9676	tao
+9677	xian
+9685	yu yv
+9686	long
+9688	wei
+968b	duo sui
+968d	huang
+968f	sui
+9690	yin
+9694	ge
+9697	wei kui
+9698	ai
+9699	xi
+969c	zhang
+96a7	sui
+96b0	xi
+96b3	duo hui
+96b6	dai li
+96b9	zhui cui wei
+96bc	sun
+96bd	jun jvn juan jvan
+96be	nan nuo
+96c0	qiao que qve
+96c1	yan
+96c4	xiong
+96c5	ya
+96c6	ji
+96c7	gu
+96c9	zhi
+96cc	ci
+96cd	yong
+96ce	ju jv
+96cf	chu
+96d2	luo
+96d5	diao
+96e0	chou
+96e8	yu yv
+96e9	yu yv
+96ea	xue xve
+96ef	wen
+96f3	li
+96f6	ling
+96f7	lei
+96f9	bao
+96fe	wu
+9700	xu xv
+9701	ji
+9704	xiao
+9706	ting
+9707	zhen
+9708	pei
+9709	mei
+970d	huo
+970e	sha
+970f	fei
+9713	ni
+9716	lin
+971c	shuang
+971e	xia
+972a	yin
+972d	ai
+9730	xian
+9732	lu lou
+9738	ba
+9739	pi
+973e	mai
+9752	qing
+9753	jing liang
+9756	jing
+9759	jing
+975b	dian
+975e	fei
+9760	kao
+9761	mi
+9762	mian
+9765	ye
+9769	ge
+9773	jin
+9774	xue xve
+9776	ba
+977c	da
+9785	yang
+978b	xie
+978d	an
+9791	da
+9792	qiao
+9794	man men
+9798	qiao shao
+97a0	ju jv
+97a3	rou
+97ab	ju jv
+97ad	bian
+97af	jian
+97b2	gou
+97b4	bei
+97e6	wei
+97e7	ren
+97e9	han
+97ea	wei
+97eb	yun yvn wen
+97ec	tao
+97ed	jiu
+97f3	yin
+97f5	yun yvn
+97f6	shao
+9875	ye
+9876	ding
+9877	qing
+9878	han
+9879	xiang
+987a	shun
+987b	xu xv
+987c	xu xv
+987d	wan
+987e	gu
+987f	dun
+9880	qi
+9881	ban
+9882	song
+9883	hang
+9884	yu yv
+9885	lu
+9886	ling
+9887	po
+9888	geng jing
+9889	jie xie jia
+988a	jia
+988c	he ge
+988d	ying
+988f	ke
+9890	yi
+9891	bin pin
+9893	tui
+9894	han
+9896	ying
+9897	ke
+9898	ti
+989a	e
+989b	zhuan
+989c	yan
+989d	e
+989e	nie
+989f	man
+98a0	dian
+98a1	sang
+98a2	hao
+98a4	chan zhan
+98a5	ru
+98a6	pin
+98a7	quan
+98ce	feng
+98d1	biao
+98d2	sa
+98d3	ju jv
+98d5	sou
+98d8	piao
+98d9	biao
+98da	biao
+98de	fei
+98df	yi shi si
+98e7	sun
+98e8	xiang
+990d	yan
+9910	can
+992e	tie
+9954	yong
+9955	tao
+9963	shi
+9965	ji
+9967	xing
+9968	tun
+9969	xi
+996a	ren
+996b	yu yv
+996c	chi
+996d	fan
+996e	yin
+996f	jian
+9970	shi
+9971	bao
+9972	si
+9974	yi
+9975	er
+9976	rao
+9977	xiang
+997a	jiao
+997c	bing
+997d	bo
+997f	e
+9980	yu yv
+9981	nei
+9984	hun
+9985	xian
+9986	guan
+9987	cha
+9988	kui
+998a	sou
+998b	chan
+998d	mo
+998f	liu
+9990	xiu
+9991	jin
+9992	man
+9993	san
+9994	zhuan
+9995	nang
+9996	shou
+9997	kui
+9998	guo
+9999	xiang
+99a5	fu
+99a8	xin
+9a6c	ma
+9a6d	yu yv
+9a6e	tuo
+9a6f	xun
+9a70	chi
+9a71	qu qv
+9a73	bo
+9a74	lv lü
+9a75	zang
+9a76	shi
+9a77	si
+9a78	fu
+9a79	ju jv
+9a7a	zou
+9a7b	zhu
+9a7c	tuo
+9a7d	nu
+9a7e	jia
+9a7f	yi
+9a80	tai
+9a81	xiao
+9a82	ma
+9a84	jiao
+9a85	hua
+9a86	luo
+9a87	hai
+9a88	pian
+9a8a	li
+9a8b	cheng
+9a8c	yan
+9a8f	jun jvn
+9a90	qi
+9a91	qi
+9a92	ke
+9a93	zhui
+9a96	can
+9a97	pian
+9a98	zhi
+9a9a	sao
+9a9b	wu
+9a9c	ao
+9a9d	liu
+9a9e	qian
+9a9f	shan
+9aa0	biao piao
+9aa1	luo
+9aa2	cong
+9aa3	chan
+9aa4	zhou
+9aa5	ji
+9aa7	xiang
+9aa8	gu
+9ab0	tou
+9ab1	jie
+9ab6	di
+9ab7	ku
+9ab8	hai
+9aba	hou
+9abc	ge
+9ac0	bi
+9ac1	ke
+9ac2	qia
+9ac5	lou
+9acb	kuan
+9acc	bin
+9ad1	du
+9ad3	sui
+9ad8	gao
+9adf	biao
+9ae1	kun
+9ae6	mao
+9aeb	tiao
+9aed	zi
+9aef	ran
+9af9	xiu
+9afb	ji
+9b03	zong
+9b08	quan
+9b0f	jiu
+9b13	bin
+9b1f	huan
+9b23	lie
+9b2f	chang
+9b32	ge li
+9b3b	yu yv
+9b3c	gui
+9b41	kui
+9b42	hun
+9b43	ba
+9b44	po
+9b45	mei
+9b47	yan
+9b48	xiao
+9b49	liang
+9b4d	wang
+9b4f	wei
+9b51	chi
+9b54	mo
+9c7c	yu yv
+9c7f	you
+9c81	lu
+9c82	fang
+9c85	ba
+9c86	ping
+9c87	nian
+9c88	lu
+9c8b	fu
+9c8d	bao
+9c8e	hou
+9c90	tai
+9c91	xie gui
+9c92	jie
+9c94	wei
+9c95	er
+9c9a	ji
+9c9b	jiao
+9c9c	xian
+9c9e	xiang
+9c9f	xun
+9ca0	geng
+9ca1	li
+9ca2	lian
+9ca3	jian
+9ca4	li
+9ca5	shi
+9ca6	tiao
+9ca7	gun
+9ca8	sha
+9ca9	huan
+9cab	ji
+9cad	qing
+9cae	ling
+9cb0	zou
+9cb1	fei
+9cb2	kun
+9cb3	chang
+9cb4	gu
+9cb5	ni
+9cb6	nian
+9cb7	diao
+9cb8	jing
+9cba	shi
+9cbb	zi
+9cbc	fen
+9cbd	die
+9cc3	xi sai
+9cc4	e
+9cc5	qiu
+9cc6	fu
+9cc7	huang
+9cca	bian
+9ccb	sao
+9ccc	ao
+9ccd	qi
+9cce	ta
+9ccf	guan
+9cd0	yao
+9cd3	le
+9cd4	biao
+9cd5	xue xve
+9cd6	bie
+9cd7	man
+9cd8	min
+9cd9	yong
+9cdc	gui jue jve
+9cdd	shan
+9cde	lin
+9cdf	zun
+9ce2	li
+9e1f	niao
+9e20	jiu
+9e21	ji
+9e22	yuan yvan
+9e23	ming
+9e25	ou
+9e26	ya
+9e28	bao
+9e29	zhen
+9e2a	gu
+9e2b	dong
+9e2c	lu
+9e2d	ya
+9e2f	yang
+9e31	chi
+9e32	qu qv
+9e33	yuan yvan
+9e35	tuo
+9e36	si
+9e37	zhi
+9e38	er
+9e39	gua
+9e3a	xiu
+9e3d	ge
+9e3e	luan
+9e3f	hong
+9e41	bo
+9e42	li
+9e43	juan jvan
+9e44	hu
+9e45	e
+9e46	yu yv
+9e47	xian
+9e48	ti
+9e49	wu
+9e4a	que qve
+9e4b	miao
+9e4c	an
+9e4e	bei
+9e4f	peng
+9e51	chun
+9e55	hu
+9e57	e
+9e58	gu
+9e5a	ci
+9e5b	mei
+9e5c	wu
+9e5e	yao
+9e63	jian
+9e64	he
+9e66	ying
+9e67	zhe
+9e68	liu
+9e69	liao
+9e6a	jiao
+9e6b	jiu
+9e6c	yu yv
+9e6d	lu
+9e70	ying
+9e71	hu
+9e73	guan
+9e7e	cuo
+9e7f	lu
+9e82	ji
+9e87	jun jvn qun qvn
+9e88	zhu
+9e8b	mi
+9e92	qi
+9e93	lu
+9e9d	she
+9e9f	lin
+9ea6	mai
+9eb4	qu qv
+9eb8	fu
+9ebb	ma
+9ebd	mo me
+9ebe	hui
+9ec4	huang
+9ec9	hong
+9ecd	shu
+9ece	li
+9ecf	nian
+9ed1	hei
+9ed4	qian
+9ed8	mo
+9edb	dai
+9edc	chu
+9edd	you
+9edf	yi
+9ee0	xia
+9ee2	qu qv
+9ee5	qing
+9ee7	li
+9ee9	du
+9eea	can
+9eef	an
+9ef9	zhi
+9efb	fu
+9efc	fu
+9efe	mian min meng
+9f0b	yuan yvan
+9f0d	tuo
+9f0e	ding
+9f10	nai
+9f13	gu
+9f17	tao
+9f19	pi
+9f20	shu
+9f22	fen
+9f2c	you
+9f2f	wu
+9f37	xi
+9f39	yan
+9f3b	bi
+9f3d	qiu
+9f3e	han
+9f44	zha
+9f50	zhai zi qi ji
+9f51	ji
+9f7f	chi
+9f80	chen
+9f83	ju jv
+9f84	ling
+9f85	bao
+9f86	tiao
+9f87	zi
+9f88	ken yin
+9f89	yu yv
+9f8a	chuo
+9f8b	qu qv
+9f8c	wo
+9f99	long
+9f9a	gong
+9f9b	kan
+9f9f	qiu gui jun jvn
+9fa0	yue yve

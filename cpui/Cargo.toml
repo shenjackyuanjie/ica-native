@@ -28,6 +28,8 @@ rand = "0.10"
 futures-util = "0.3"
 chrono = { version = "0.4", features = ["serde"] }
 urlencoding = "2.1"
+# 群成员 @ 搜索去掉查询与名称重音，与 Electron pinyin-match 的 NFD 归一化一致。
+unicode-normalization = "0.1"
 # 本地历史库（离线只读与 Bridge 同步）使用内嵌 SQLite，不依赖系统库。
 rusqlite = { version = "0.44", features = ["bundled"] }
 cpal = "0.18"
