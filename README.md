@@ -4,23 +4,22 @@ Icalingua 桌面客户端的 Rust 原生实现。
 
 > 最初是 [shenbot](https://github.com/shenjackyuanjie/icalingua-bridge-bot) 的客户端版本，因此技术栈几乎是从那边复制过来的。
 
-自 0.2.2 起，原 egui 客户端已移除，仓库默认入口由 CPUI 桌面客户端接管：默认成员是 `cpui/`，包名与可执行文件均为 `ica-native`（当前版本 0.2.9）。旧版本发布的 `ica-cpui.exe` 不会被自动覆盖，请使用新构建的 `ica-native.exe`（或 `target/release/ica-native`）。历史版本的更新记录仍保留在 [CHANGELOG](CHANGELOG.md)。
+自 0.2.2 起，原 egui 客户端已移除，仓库默认入口由 CPUI 桌面客户端接管：默认成员是 `cpui/`，包名与可执行文件均为 `ica-native`（当前版本 0.2.10-rc.1）。旧版本发布的 `ica-cpui.exe` 不会被自动覆盖，请使用新构建的 `ica-native.exe`（或 `target/release/ica-native`）。历史版本的更新记录仍保留在 [CHANGELOG](CHANGELOG.md)。
 
 ## 项目结构
 
 本仓库是 Rust 2024 workspace：
 
-- `cpui/`：默认成员 `ica-native`，CPUI 桌面客户端。界面由 CPUI 以 CPU 软件绘制，不依赖 GPU 图形后端。
+- `cpui/`：默认成员 `ica-native`，CPUI 桌面客户端。界面由 crates.io 的 CPUI 0.4.0 以 CPU 软件绘制，不依赖 GPU 图形后端。
 - `ica-core/`：Socket.IO 协议核心与共享 WAV 编解码。
 - `ica-config/`：`ica_native.toml` 配置模型（Bridge、Noticer、主窗几何与 CPUI 偏好）、统一数据路径与一次性数据迁移。
-- `vendor/cpui/`：通过根 `Cargo.toml` 的 `[patch.crates-io]` 使用的 CPUI 0.3.0 vendored 源码，附带焦点输入光标闪烁补丁。
 - `skills/`、`docs/`：Noticer 上报技能与开发文档。
 
-功能对照见 [CPUI 与 ICA 桌面版对照](docs/cpui-parity.md)；vendor 的来龙去脉、上游 PR 与撤销步骤见 [CPUI fork 与光标闪烁补丁留档](docs/cpui-fork.md)。
+功能对照见 [CPUI 与 ICA 桌面版对照](docs/cpui-parity.md)；CPUI fork 与光标闪烁补丁的历史留档见 [CPUI fork 与光标闪烁补丁留档](docs/cpui-fork.md)（上游 0.4.0 已包含修复，本地 vendor 已移除）。
 
 ## 安装与构建
 
-需要 Rust 工具链（Cargo；vendored CPUI 要求 Rust 1.89 或更新）。在仓库根目录执行：
+需要 Rust 工具链（Cargo；CPUI 0.4.0 要求 Rust 1.89 或更新，Bridge 传输依赖要求 Rust 1.95 或更新；本项目验证使用 stable 1.100.1）。在仓库根目录执行：
 
 ```powershell
 cargo build --release
@@ -285,7 +284,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --offline --locked -- -D warnings
 ```
 
-默认 `cargo test --offline --locked` 只运行 CPUI；`--workspace` 同时运行 CPUI、`ica-core`、`ica-config`。离线参数要求依赖已缓存，去掉 `--offline --locked` 可在联网环境获取依赖。历史 egui 专项测试与文档已随旧客户端移除，历史记录仅在 CHANGELOG 中保留。CPUI 上游 fork、光标闪烁补丁与撤销 vendor 的流程见 [docs/cpui-fork.md](docs/cpui-fork.md)。
+默认 `cargo test --offline --locked` 只运行 CPUI；`--workspace` 同时运行 CPUI、`ica-core`、`ica-config`。离线参数要求依赖已缓存，去掉 `--offline --locked` 可在联网环境获取依赖。历史 egui 专项测试与文档已随旧客户端移除，历史记录仅在 CHANGELOG 中保留。CPUI 上游 fork、光标闪烁补丁与撤销 vendor 的历史流程见 [docs/cpui-fork.md](docs/cpui-fork.md)；当前直接依赖 crates.io 的 CPUI 0.4.0。
 
 ## 致谢
 
