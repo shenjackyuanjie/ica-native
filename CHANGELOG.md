@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-18（CPUI 预发布）
+
+本次为 0.2.8 后的 CPUI 预发布：新增按日滚动的应用日志并完成日志脱敏，@ 群成员选择器对齐 Electron 的成员列表、头像与拼音搜索，补回内置 noticer-progress 技能发现元数据，并将 Bridge Socket.IO / Engine.IO 传输升级到 0.9.0、同步多组 Cargo 依赖。
+
 ### Added
 
 - **应用日志与滚动文件订阅器**：启动时初始化 `tracing-subscriber`，按日写入数据根下的 `logs/ica-native.log.<日期>`；支持用 `ICA_NATIVE_LOG`（优先）或 `RUST_LOG` 覆盖过滤级别，默认 `info`，日志文件无法创建时退回标准错误。新增启动/退出、Bridge 配置加载与连接、Noticer 未启动、本地历史同步、头像图片与表情下载、文件/语音下载与播放、保存头像等关键成功/失败日志；请求错误统一去除 URL，只记录主机、账号序号、状态码、大小与错误类别。清理旧日志中会输出消息正文、鉴权载荷、事件原文与房间号的调用，避免开启日志后泄露聊天数据或标识。
@@ -11,11 +15,10 @@
 ### Changed
 
 - **Bridge 传输依赖升级**：使用 Git 标签 `v0.9.0` 锁定 Socket.IO 和 Engine.IO，修正零参数事件分发、二进制附件组包及异步断开时待确认回执的清理。新依赖要求 Rust 1.95 或更高版本；Bridge 协议版本不变。
-
 - **@ 群成员选择器对齐 Electron**：群聊 `@` 弹窗改为可滚动成员列表并显示成员头像、名称与 QQ 号，不再分页；搜索按展示名（群名片优先于昵称）、QQ 号和拼音匹配，支持完整拼音、首字母缩写、末音节前缀、多音字及 `u/v` 写法，与 Electron `SearchInput` / `pinyin-match` 对齐；移除 `all` 别名，`全体成员` 仅群主/管理员可见，计数不含全体成员；保留方向键循环选择、Enter 确认、Esc 关闭，并对手动 `@` 无匹配和空查询退格按 Electron 行为收起弹窗；内嵌 pinyin-match 1.2.10 字符读音表（保留 MIT 许可声明）并用 `unicode-normalization` 去除查询与名称重音，查询切分使用有界动态规划。
 - **内置 noticer-progress 技能发现元数据补齐**：`skills/noticer-progress/SKILL.md` 补回 YAML frontmatter（`name: noticer-progress` 与覆盖 `--bridge` 账号选择、`--group` 白名单路由、`--ask` 提问等待的 `description`），全局安装后可被技能目录正确展示与触发；正文不变。
 - **传递依赖补丁更新**：通过 `cargo update` 更新 `hyper-rustls` 0.27.11、`jobserver` 0.1.36、`rustc-hash` 2.1.5、`sqlite-wasm-rs` 0.7.1、`toml_edit` 0.25.22、`zlib-rs` 0.6.10、`zune-core` 0.5.5、`zune-jpeg` 0.5.17；没有直接依赖清单变动。`matchit` 被 `axum` 0.8.9 精确约束在 `=0.8.4`，暂不能升级到 0.8.6。
-- **依赖升级**：兼容更新 Cargo 依赖（`anyhow` 1.0.105、`chrono` 0.4.46、`roxmltree` 0.21.3、`sha2` 0.11.3、`toml` 1.2.3、`tracing` 0.1.45，以及 `aws-lc-rs`、`rustls-webpki`、`hyper` 等 TLS/网络传递依赖）；升级 `linkify` 0.12、`rand` 0.10、`rusqlite` 0.44、`cpal` 0.18、`rodio` 0.23、`windows-sys` 0.101，并适配随机 ID 生成与麦克风输入流 API。`cpui` / `cpui-test` 仍为 `0.3.0`（保留 `vendor/cpui` 光标补丁），`rust-socketio` 保持固定 revision。
+- **依赖升级**：兼容更新 Cargo 依赖（`anyhow` 1.0.105、`chrono` 0.4.46、`roxmltree` 0.21.3、`sha2` 0.11.3、`toml` 1.2.3、`tracing` 0.1.45，以及 `aws-lc-rs`、`rustls-webpki`、`hyper` 等 TLS/网络传递依赖）；升级 `linkify` 0.12、`rand` 0.10、`rusqlite` 0.44、`cpal` 0.18、`rodio` 0.23、`windows-sys` 0.101，并适配随机 ID 生成与麦克风输入流 API。`cpui` / `cpui-test` 仍为 `0.3.0`（保留 `vendor/cpui` 光标补丁）；本次同时新增直接依赖 `tracing-subscriber`、`tracing-appender`（应用日志）与 `unicode-normalization`（@ 搜索重音归一化）。
 
 ## [0.2.8] - 2026-12-15（CPUI 预发布）
 
