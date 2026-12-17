@@ -259,7 +259,7 @@ fn visible_queue_rows(h: &Harness<App>) -> Vec<String> {
         .collect()
 }
 
-/// 782 个待签群：对话框加宽加高，范围滑块运行中可拖动，清单虚拟绘制并跟随推进。
+/// 782 个待签群：对话框使用 CPUI 默认宽度并加高，范围滑块运行中可拖动，清单虚拟绘制并跟随推进。
 #[test]
 fn dialog_keeps_range_editable_and_virtual_queue_follows_progress() {
     let (mut chat, _commands) = crowded_fixture();
@@ -279,7 +279,10 @@ fn dialog_keeps_range_editable_and_virtual_queue_follows_progress() {
     h.frame();
 
     let dialog = h.get(Role::Dialog, "全群自动签到").rect();
-    assert!(dialog.w >= 550.0, "对话框面板应加宽到约 560：{dialog:?}");
+    assert!(
+        dialog.x >= 0.0 && dialog.x + dialog.w <= 960.0 && dialog.w >= 500.0,
+        "对话框应使用 CPUI 默认面板宽度并完整落在窗口内：{dialog:?}"
+    );
     assert!(h.find(Role::Label, "2.0 到 3.0 秒").is_some());
     let low = h.get(Role::Slider, "最小值").rect();
     let high = h.get(Role::Slider, "最大值").rect();

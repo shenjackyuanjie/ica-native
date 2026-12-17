@@ -1,6 +1,6 @@
 [package]
 name = "ica-native"
-version = "0.2.9"
+version = "0.2.10-rc.1"
 edition = "2024"
 publish = false
 
@@ -8,7 +8,7 @@ publish = false
 ica-core = { path = "../ica-core" }
 ica-config = { path = "../ica-config" }
 
-cpui = { version = "0.3", features = ["jpeg", "png", "webp"] }
+cpui = { version = "0.4", features = ["jpeg", "png", "webp"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 anyhow = "1.0"
 linkify = "0.12"
@@ -49,7 +49,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
-cpui-test = "0.3"
+cpui-test = "0.4"
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

@@ -249,7 +249,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: &Response) -
         return false;
     }
     let mut state = ui.local(key, Picker::default);
-    ui.dialog(key).title("@ 群成员").w(360).children(|ui| {
+    ui.dialog(key).title("@ 群成员").children(|ui| {
         let blocked = state.composing
             || !ui.input().preedit.is_empty()
             || !ui.input().text.is_empty()
