@@ -11,7 +11,7 @@ mod tests;
 use crate::RelationNetworkSetting;
 use serde::{Deserialize, Serialize};
 
-/// CPUI 专属配置段；每段对应一份独立的偏好快照。
+/// CPUI 专属配置段；每段对应一份独立的偏好快照，另存一份全局看图窗口几何。
 ///
 /// 使用 `Option<Settings>` 区分「TOML 没有该模式段」与「已显式保存默认值」。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -23,12 +23,15 @@ pub struct CpuiConfig {
     /// 连接 Bridge 模式的偏好。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bridge: Option<Settings>,
+    /// 独立看图窗口上次的正常内容尺寸与最大化状态；不随演示/连接模式切换。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer: Option<ViewerWindow>,
 }
 
 impl CpuiConfig {
-    /// 两个模式都没有保存过偏好时为空，序列化整份配置时不写出空的 `[cpui]` 段。
+    /// 两个模式都没有保存过偏好且没有看图窗口几何时为空，不写出空的 `[cpui]` 段。
     pub fn is_empty(&self) -> bool {
-        self.demo.is_none() && self.bridge.is_none()
+        self.demo.is_none() && self.bridge.is_none() && self.viewer.is_none()
     }
 
     /// 按是否连接读取对应模式的已保存偏好。
@@ -46,6 +49,26 @@ impl CpuiConfig {
             self.bridge = Some(settings);
         } else {
             self.demo = Some(settings);
+        }
+    }
+}
+
+/// CPUI 独立看图窗口的跨重启记忆。`width`/`height` 是最后可见的非最大化内容尺寸，
+/// `maximized` 单独记录；窗口重新打开时由调用方按目标显示器工作区夹取。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ViewerWindow {
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
+}
+
+impl Default for ViewerWindow {
+    fn default() -> Self {
+        Self {
+            width: 860.0,
+            height: 640.0,
+            maximized: false,
         }
     }
 }

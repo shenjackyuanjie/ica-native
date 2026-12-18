@@ -693,10 +693,59 @@ fn external_config_edit_is_not_overwritten_and_runtime_preference_stays() {
     fs::write(&path, &external).unwrap();
     h.app.chat.preferences.hide_images = true;
     h.frame();
+    let geometry = ica_config::cpui::ViewerWindow {
+        width: 1000.0,
+        height: 720.0,
+        maximized: true,
+    };
+    assert!(h.app.chat.preferences.save_viewer_window(geometry).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), external);
     assert!(
         h.app.chat.preferences.hide_images,
         "保存失败不能回滚当前运行态偏好"
     );
     cleanup(&dir);
+}
+
+#[test]
+fn viewer_and_preference_saves_share_the_latest_config_without_changing_main_geometry() {
+    let dir = isolated_dir("viewer");
+    let path = dir.join("ica_native.toml");
+    fs::write(
+        &path,
+        "[screen]\nwidth = 1200\ncentered = false\nlegacy = 42\n",
+    )
+    .unwrap();
+    let mut app = App::default();
+    storage::bind(&mut app.chat, Some(dir.clone()), false);
+    let mut h = Harness::with(Setup::new().size(920, 680), app);
+    let mut viewer = ica_config::cpui::ViewerWindow {
+        width: 1000.0,
+        height: 720.0,
+        maximized: true,
+    };
+    assert_eq!(h.app.chat.preferences.save_viewer_window(viewer), Ok(true));
+    let table: toml::Table = config_text(&dir).parse().unwrap();
+    assert_eq!(table["screen"]["legacy"].as_integer(), Some(42));
+    assert!(!table["screen"].as_table().unwrap().contains_key("height"));
+
+    h.click(Role::Button, "偏好设置");
+    h.click(Role::RadioButton, "外观");
+    h.click(Role::RadioButton, "深色");
+    h.click(Role::Button, "完成");
+    let saved: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(saved.cpui.viewer, Some(viewer));
+    let display = saved.cpui.demo.unwrap().display;
+    assert_eq!(display.dark, Some(true));
+
+    viewer.width = 1100.0;
+    assert_eq!(h.app.chat.preferences.save_viewer_window(viewer), Ok(true));
+    let saved: ica_config::IcaCfg = toml::from_str(&config_text(&dir)).unwrap();
+    assert_eq!(saved.cpui.viewer, Some(viewer));
+    assert_eq!(saved.cpui.demo.unwrap().display, display);
+    let bounds = crate::bridge::config::window_geometry(&config_text(&dir));
+    assert_eq!(
+        (bounds.width, bounds.height, bounds.centered),
+        (1200.0, 780.0, false)
+    );
 }

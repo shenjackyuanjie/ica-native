@@ -34,8 +34,11 @@ struct App {
 impl cpui::App for App {
     fn update(&mut self, app: &mut AppControl<'_>) {
         if !app.windows().contains(&Window::MAIN) {
-            // 主窗被系统销毁或托盘退出时没有经过 close_requested，这里补最后一次落盘。
+            // 主窗被系统销毁时可能没有经过 close_requested，这里补最后一次落盘。
             chat::composer::drafts::flush(&mut self.chat);
+            self.chat
+                .viewer
+                .persist_observed_window(&mut self.chat.preferences);
             tracing::info!("主窗口已关闭，应用退出");
             app.quit();
             return;
@@ -52,7 +55,7 @@ impl cpui::App for App {
         }
         // 签到靠它把定时任务叫醒：主窗隐藏后没有重绘，只剩这条唤醒路径。
         chat.auto_sign.waker = Some(app.waker());
-        chat.viewer.update(app);
+        chat.viewer.update(app, &mut chat.preferences);
         if chat.windows.retain(app.windows()) {
             // 独立聊天窗合并回主窗或被直接关掉时，先把它的草稿写完。
             chat::composer::drafts::flush(chat);
@@ -63,7 +66,13 @@ impl cpui::App for App {
         chat.voice.update(app);
         // 锁定先于托盘与通知处理：上锁即撤气泡与托盘摘要，锁定期间不投递新通知。
         chat.desktop.set_locked(self.lock.is_locked());
-        chat.desktop.update(app);
+        if chat.desktop.update(app) {
+            chat.viewer.persist_observed_window(&mut chat.preferences);
+            chat::composer::drafts::flush(chat);
+            crate::app::storage::sync(chat);
+            app.quit();
+            return;
+        }
         // 锁定期间除主窗外的窗口先隐藏，解锁后恢复，避免旧画面留在桌面。
         self.lock.sync_windows(app);
         if let Some(Startup::Pending(path)) = &self.connect {
@@ -182,6 +191,12 @@ impl cpui::App for App {
 
     /// 关闭主窗口时按偏好留在托盘；独立偏好窗口只回滚自己的草稿。
     fn close_requested(&mut self, window: Window) -> bool {
+        // 系统标题栏关闭不会经过查看器自己的按钮：先保存最后一帧记住的正常尺寸/最大化。
+        if window == media::viewer::window() {
+            self.chat
+                .viewer
+                .persist_observed_window(&mut self.chat.preferences);
+        }
         if window == preferences::window() {
             self.chat.preferences.discard();
             return true;
@@ -193,8 +208,19 @@ impl cpui::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if ui.window() == Window::MAIN {
+            self.chat
+                .viewer
+                .remember_main_work_area(ui.window_monitor().map(|monitor| monitor.work_area));
+        } else if ui.window() == media::viewer::window() {
+            // 在应用任何新外观之前，用与当前 renderer 一致的界面倍率采样。
+            self.chat.viewer.observe_window(ui);
+        }
         // Ctrl+Q / Cmd+Q 是显式完全退出，不受主窗关闭后驻留托盘影响。
         if ui.shortcut_pressed(cpui::Shortcut::command('q')) {
+            self.chat
+                .viewer
+                .persist_observed_window(&mut self.chat.preferences);
             chat::composer::drafts::flush(&mut self.chat);
             crate::app::storage::sync(&mut self.chat);
             ui.quit();
