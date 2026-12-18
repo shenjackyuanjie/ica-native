@@ -79,10 +79,19 @@ pub struct ChatColors {
     pub sent: Color,
     pub footer: Color,
     pub input: Color,
+    /// 回复引用块的作者与正文；由 `for_display` 按当前外观与高对比度设置最终配色。
+    pub reply_author: Color,
+    pub reply_text: Color,
 }
 
 impl ChatColors {
     pub fn new(t: Theme, ica: bool) -> Self {
+        let reply_author = t.foreground;
+        let reply_text = if t.is_dark() {
+            t.foreground.alpha(0.84)
+        } else {
+            t.muted_foreground
+        };
         if ica && !t.is_dark() {
             return Self {
                 rail: t.background,
@@ -92,6 +101,8 @@ impl ChatColors {
                 sent: Color::hex(0xccf2cf),
                 footer: t.background,
                 input: t.surface,
+                reply_author,
+                reply_text,
             };
         }
         if ica {
@@ -103,6 +114,8 @@ impl ChatColors {
                 sent: Color::hex(0x1f7e80),
                 footer: t.background,
                 input: Color::hex(0x202223),
+                reply_author,
+                reply_text,
             };
         }
         Self {
@@ -113,6 +126,20 @@ impl ChatColors {
             sent: Color::hex(if t.is_dark() { 0x303e69 } else { 0xe1e8ff }),
             footer: t.surface,
             input: t.surface,
+            reply_author,
+            reply_text,
         }
+    }
+
+    /// 对话与外观预览共用的色板：普通主题的回复引用取 Electron MessageReply 的
+    /// 作者与正文颜色，高对比度保留主题派生的作者色与正文色以保证可读性。
+    pub fn for_display(t: Theme, display: ica_config::cpui::Display) -> Self {
+        let dark = t.is_dark();
+        let mut colors = Self::new(t, display.ica(dark));
+        if !display.high_contrast {
+            colors.reply_author = Color::hex(if dark { 0xffffff } else { 0x0a0a0a });
+            colors.reply_text = Color::hex(if dark { 0xd6d6d6 } else { 0x6e6e6e });
+        }
+        colors
     }
 }

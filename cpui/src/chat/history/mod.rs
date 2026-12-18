@@ -359,6 +359,8 @@ pub fn preview(
                 group: false,
                 hide_images: true,
                 preview: true,
+                reply_author: colors.reply_author,
+                reply_text: colors.reply_text,
                 can_recall_other: false,
                 request_members: &mut preview_members,
                 pending: None,
@@ -543,6 +545,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     group: room.group,
                                     hide_images: chat.preferences.hide_images
                                         || reading.density.text_only(),
+                                    reply_author: colors.reply_author,
+                                    reply_text: colors.reply_text,
                                     can_recall_other,
                                     request_members: &mut request_members,
                                     pending: None,

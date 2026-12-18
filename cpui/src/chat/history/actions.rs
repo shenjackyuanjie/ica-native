@@ -13,7 +13,7 @@ use crate::{
     media::voice,
     model::{Chat, Message},
 };
-use cpui::{FileDialog, IconName, Response, Ui};
+use cpui::{Color, FileDialog, IconName, Response, Ui};
 
 pub enum Action {
     Reply,
@@ -54,6 +54,8 @@ pub struct Actions<'a> {
     pub group: bool,
     pub hide_images: bool,
     pub preview: bool,
+    pub reply_author: Color,
+    pub reply_text: Color,
     /// 群主/管理员可撤回非群主成员的群消息。
     pub can_recall_other: bool,
     /// 消息菜单展开且缺少群成员角色时置位，由历史页在布局结束后单次加载。

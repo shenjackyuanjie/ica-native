@@ -3,7 +3,7 @@
 mod transcript;
 
 use chrono::{Datelike, Local};
-use cpui::{Bitmap, Color, CursorIcon, IconName, Ui};
+use cpui::{Bitmap, Color, CursorIcon, Font, IconName, Ui};
 
 use crate::chat::history::{
     actions::{Action, Actions},
@@ -394,11 +394,8 @@ fn bubble(
                     let (author, body) = quote_parts(msg.quote_author.as_deref(), quote);
                     let dark = theme.is_dark();
                     let reply_bg = Color::hex(0x000000).alpha(if dark { 0.18 } else { 0.08 });
-                    let content_color = if dark {
-                        theme.foreground.alpha(0.84)
-                    } else {
-                        theme.muted_foreground
-                    };
+                    let reply_author_color = actions.reply_author;
+                    let reply_text_color = actions.reply_text;
                     let locatable = msg.quote_id.as_deref().is_some_and(|id| !id.is_empty());
                     let ((), target) = ui
                         .column()
@@ -414,7 +411,7 @@ fn bubble(
                                         ui.text(author)
                                             .text_size(12)
                                             .line_height(15)
-                                            .text_color(theme.foreground)
+                                            .text_color(reply_author_color)
                                             .truncate()
                                             .w_fill();
                                     } else {
@@ -423,14 +420,23 @@ fn bubble(
                                     if locatable {
                                         ui.icon(IconName::ArrowUp)
                                             .size(15)
-                                            .text_color(theme.foreground);
+                                            .text_color(reply_author_color);
                                     }
                                 });
                             }
-                            ui.text(content::readable(body))
+                            let body = content::readable(body);
+                            // 气泡左右内边距和引用块左右各 10 px 留白都含在气泡宽度上限内。
+                            let available = (cap - 2.0 * (padding + 10.0)).max(0.0);
+                            let width = quote_body_width(ui, body.as_ref(), available);
+                            let mut text = ui
+                                .text(body.as_ref())
                                 .text_size(12)
-                                .text_color(content_color)
+                                .text_color(reply_text_color)
                                 .line_clamp(2);
+                            if let Some(width) = width {
+                                text = text.w(width);
+                            }
+                            drop(text);
                         });
                     if locatable {
                         if target.hovered() {
@@ -540,6 +546,23 @@ fn bubble(
             }
         });
     actions.context(ui, &card, None);
+}
+
+/// CPUI 的换行文本以下限最长的不可断片段；引用正文只占气泡内的可用宽，遇到超长无空格串
+/// 时须显式收口，换行器才会按字素断开并保留正常的末尾省略号。
+/// 仅当单行自然宽超过可用宽时测量一次，短引用继续按内容收缩，不强制撑满气泡。
+fn quote_body_width(ui: &Ui<'_>, text: &str, available: f32) -> Option<f32> {
+    if available <= 0.0 || text.is_empty() {
+        return None;
+    }
+    let font = Font::ui(ui.theme().text_size(12.0));
+    let fonts = ui.font_system();
+    let natural = text
+        .split('\n')
+        .map(|line| fonts.measure(font, line.trim_end_matches([' ', '\t'])))
+        .fold(0.0_f32, f32::max)
+        .ceil();
+    (natural > available).then_some(available)
 }
 
 /// Electron 的回复卡片把被引用发言人单独放在第一行；`quote` 仍保留 `作者：正文` 供草稿与协议复用。

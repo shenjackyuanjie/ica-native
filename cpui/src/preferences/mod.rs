@@ -269,7 +269,7 @@ impl Preferences {
             .editor
             .as_ref()
             .map_or(self.display, |e| e.draft.display);
-        shell::ChatColors::new(theme, display.ica(theme.is_dark()))
+        shell::ChatColors::for_display(theme, display)
     }
 
     pub fn reading(&self) -> Reading {
