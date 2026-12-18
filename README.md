@@ -4,7 +4,7 @@ Icalingua 桌面客户端的 Rust 原生实现。
 
 > 最初是 [shenbot](https://github.com/shenjackyuanjie/icalingua-bridge-bot) 的客户端版本，因此技术栈几乎是从那边复制过来的。
 
-自 0.2.2 起，原 egui 客户端已移除，仓库默认入口由 CPUI 桌面客户端接管：默认成员是 `cpui/`，包名与可执行文件均为 `ica-native`（当前版本 0.2.10-rc.2）。旧版本发布的 `ica-cpui.exe` 不会被自动覆盖，请使用新构建的 `ica-native.exe`（或 `target/release/ica-native`）。历史版本的更新记录仍保留在 [CHANGELOG](CHANGELOG.md)。
+自 0.2.2 起，原 egui 客户端已移除，仓库默认入口由 CPUI 桌面客户端接管：默认成员是 `cpui/`，包名与可执行文件均为 `ica-native`（当前版本 0.2.10-rc.3）。旧版本发布的 `ica-cpui.exe` 不会被自动覆盖，请使用新构建的 `ica-native.exe`（或 `target/release/ica-native`）。历史版本的更新记录仍保留在 [CHANGELOG](CHANGELOG.md)。
 
 ## 项目结构
 
