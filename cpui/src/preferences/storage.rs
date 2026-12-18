@@ -1,11 +1,11 @@
-//! CPUI 偏好存储：读写共享的 `ica_native.toml` 中 `[cpui.demo]` / `[cpui.bridge]` 段。
+//! CPUI 偏好存储：在共享的 `ica_native.toml` 中保存模式偏好和独立查看器几何。
 //!
-//! 保存只经 `ConfigStore` 原子写回整份配置，并且只写当前模式段；配置缺失、损坏或
-//! 外部修改时给出警告，当前运行态偏好保持不变，保存失败不会覆盖原文件。
+//! 模式偏好沿用现有规范化保存，查看器自动保存只修改 `[cpui.viewer]`。配置缺失、损坏
+//! 或外部修改时保留当前运行态，保存失败不会覆盖原文件。
 
 use crate::preferences::{Chat, Settings, SettingsExt};
 use cpui::Ui;
-use ica_config::{ConfigStore, IcaCfg};
+use ica_config::{ConfigStore, IcaCfg, cpui::ViewerWindow};
 use std::{env, fs, io, path::PathBuf};
 
 /// 偏好序列化上限；下载目录等自由文本超长时宁可拒绝保存，也不写出异常大的配置段。
@@ -29,6 +29,10 @@ pub struct Store {
     /// 已持久化的该模式偏好；`[cpui.<mode>]` 尚未保存时为 None。
     previous: Option<Settings>,
     observed: Settings,
+    /// 仍在内存中生效的看图窗口几何；配置缺失或保存失败时也供同进程重开使用。
+    viewer: Option<ViewerWindow>,
+    /// 最近一次确认落盘的看图窗口几何；失败时不前移，下次关闭可重试。
+    persisted_viewer: Option<ViewerWindow>,
     pub warning: Option<&'static str>,
 }
 
@@ -93,6 +97,7 @@ fn bind_memory(chat: &mut Chat, connected: bool, warning: Option<&'static str>) 
         ..Store::default()
     };
     conservative(chat, connected);
+    chat.viewer.restore_window(None);
     store.observed = Settings::current(chat);
     chat.preferences.store = store;
 }
@@ -116,6 +121,7 @@ fn bind_loaded(
         return;
     };
     let cfg = config.snapshot();
+    let viewer = cfg.cpui.viewer;
     chat.preferences.config_lang = cfg.lang.clone();
     if let Some(source) = &source {
         chat.preferences.window_geometry = crate::bridge::config::window_geometry(source);
@@ -124,11 +130,14 @@ fn bind_loaded(
     let settings = saved.clone().unwrap_or_default();
     let display_changed = settings.display != chat.preferences.display;
     settings.apply(chat);
+    chat.viewer.restore_window(viewer);
     let mut store = Store {
         config: Some(config),
         connected,
         source,
         previous: saved.clone(),
+        viewer,
+        persisted_viewer: viewer,
         ..Store::default()
     };
     chat.preferences.apply_display |= saved.is_some() || display_changed;
@@ -163,6 +172,40 @@ impl Store {
         }
     }
 
+    /// 记住独立看图窗口的正常尺寸与最大化状态。文件缺失、不可用或原子写失败时，
+    /// 内存值仍更新以便同进程重开；返回值区分是否已落盘，失败留待下次关闭重试。
+    pub fn save_viewer_window(&mut self, geometry: ViewerWindow) -> Result<bool, &'static str> {
+        self.viewer = Some(geometry);
+        let Some(config) = self.config.clone() else {
+            return Ok(false);
+        };
+        if self.persisted_viewer == Some(geometry) {
+            return Ok(true);
+        }
+        let expected = self.source.as_deref().ok_or(READ_FAILED)?;
+        // 自动记忆窗口不能顺带删除与查看器无关的字段或更改主窗几何。
+        let mut table = expected.parse::<toml::Table>().map_err(|_| READ_FAILED)?;
+        let cpui = table
+            .entry("cpui")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or(READ_FAILED)?;
+        cpui.insert(
+            "viewer".into(),
+            toml::Value::try_from(geometry).map_err(|_| SAVE_FAILED)?,
+        );
+        let source = toml::to_string_pretty(&table).map_err(|_| SAVE_FAILED)?;
+        let path = config.paths().config_file();
+        if fs::read_to_string(path).map_err(|_| READ_FAILED)? != expected {
+            return Err(EXTERNAL_CHANGED);
+        }
+        super::config_editor::save_to(path, &source).map_err(|_| SAVE_FAILED)?;
+        config.update(|current| current.cpui.viewer = Some(geometry));
+        self.source = Some(source);
+        self.persisted_viewer = Some(geometry);
+        Ok(true)
+    }
+
     pub fn save(&mut self, ui: &mut Ui<'_>, current: Settings) {
         // 保存失败后只在下一次编辑或再次点完成时重试，不随每帧重复写盘。
         if let Some(config) = self.config.clone() {
@@ -193,5 +236,16 @@ impl Store {
         let source = commit_config(config, self.source.as_deref(), updated)?;
         self.source = Some(source);
         Ok(())
+    }
+}
+
+impl super::Preferences {
+    #[cfg(test)]
+    pub fn viewer_window(&self) -> Option<ViewerWindow> {
+        self.store.viewer
+    }
+
+    pub fn save_viewer_window(&mut self, geometry: ViewerWindow) -> Result<bool, &'static str> {
+        self.store.save_viewer_window(geometry)
     }
 }

@@ -70,11 +70,18 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    pub fn update(&mut self, app: &mut AppControl<'_>) {
+    /// 返回托盘的退出请求，由宿主先落盘再退出。
+    pub fn update(&mut self, app: &mut AppControl<'_>) -> bool {
         #[cfg(windows)]
-        self.tray_update(app);
+        {
+            if self.tray.as_ref().is_some_and(tray::Tray::take_quit) {
+                return true;
+            }
+            self.tray_update(app);
+        }
         #[cfg(not(windows))]
         let _ = app;
+        false
     }
 
     /// 同步锁屏状态：上锁立即清掉气泡与托盘里的会话摘要，解锁后下一次 `refresh` 按正常门槛重建。
@@ -171,10 +178,6 @@ impl Desktop {
     /// 落地隐藏/恢复请求，并保证隐藏期间一定有托盘入口。
     #[cfg(windows)]
     fn tray_update(&mut self, app: &mut AppControl<'_>) {
-        if self.tray.as_ref().is_some_and(tray::Tray::take_quit) {
-            app.quit();
-            return;
-        }
         let icon = self.tray.as_ref().is_some_and(tray::Tray::icon_visible);
         let hidden = !app.is_window_visible(Window::MAIN);
         self.shown = !hidden;

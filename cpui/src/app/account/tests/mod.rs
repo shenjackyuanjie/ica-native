@@ -300,3 +300,32 @@ fn logging_out_the_last_account_returns_to_the_welcome_page_instead_of_reconnect
     h.get(Role::Button, "选择配置文件");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn logging_out_preserves_the_viewer_geometry_and_other_account() {
+    let dir = isolated("viewer");
+    let path = dir.join("bridge.toml");
+    fs::write(&path, sample(false)).unwrap();
+    let (mut h, _commands) = connected(2, &path);
+    let loaded = bridge::config::load(&path).unwrap();
+    crate::preferences::load_connected(&mut h.app.chat, loaded.store, loaded.source, true);
+    h.app.account.request_logout(1);
+    h.settle();
+    // 模拟独立查看器在确认注销前最后一次正常帧和最大化帧。
+    h.app.chat.viewer.remember_window(1000.0, 720.0, false);
+    h.app.chat.viewer.remember_window(1920.0, 1040.0, true);
+    let expected = h.app.chat.viewer.window_state();
+    h.click(Role::Button, "注销账号");
+    let loaded = bridge::config::load(&path).unwrap();
+    assert_eq!(loaded.cfg.cpui.viewer, Some(expected));
+    assert!(!loaded.source.contains(KEY_ONE));
+    assert_eq!(loaded.bridges.len(), 1);
+    assert_eq!(loaded.bridges[0].private_key, KEY_TWO);
+    let screen = loaded.cfg.screen.unwrap();
+    assert_eq!(
+        (screen.width, screen.height, screen.centered),
+        (1200.0, 800.0, false)
+    );
+    assert!(loaded.cfg.cpui.bridge.unwrap().hide_images);
+    fs::remove_dir_all(&dir).unwrap();
+}

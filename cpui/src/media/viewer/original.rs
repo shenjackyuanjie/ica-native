@@ -96,6 +96,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         &chat.rooms
     };
     chat.viewer.show(ui, rooms, chat.preferences.reading());
+    chat.viewer.save_window_if_requested(&mut chat.preferences);
     if std::mem::take(&mut chat.viewer.request_original) {
         if let Err(error) = request(chat) {
             ui.toast(error).warning();

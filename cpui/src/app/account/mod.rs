@@ -249,6 +249,9 @@ pub fn confirm(ui: &mut Ui<'_>, account: &mut Account, chat: &mut Chat) -> Optio
         ui.toast("当前账号未绑定配置快照，请重启后再注销").warning();
         return None;
     };
+    // 偏好与注销共用同一文件。先保存查看器；注销会读取最新磁盘文本，并再次按指纹定位。
+    // 发生外部修改时查看器保留原有拒写策略，不影响注销本身的独立校验。
+    chat.viewer.persist_observed_window(&mut chat.preferences);
     match logout(&path, &fingerprint) {
         Ok(0) => {
             account.unbind();

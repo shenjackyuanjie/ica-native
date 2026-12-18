@@ -1,5 +1,6 @@
 use cpui::{App, Ui};
 use cpui_test::{Harness, Role, Setup};
+use std::time::Duration;
 
 use crate::{
     chat::history,
@@ -84,6 +85,109 @@ fn opening_a_thumbnail_fits_the_window_and_copies_the_original_or_remote_link() 
         h.click(Role::Button, "复制图片链接").clipboard.as_deref(),
         Some(url)
     );
+}
+
+#[test]
+fn manual_zoom_can_leave_fit_in_both_directions_and_original_size_stays_explicit() {
+    let mut h = gallery();
+    h.click(Role::Image, "消息图片");
+    h.settle();
+    let fit = h.only(Role::Image).rect();
+    assert!(
+        (fit.w - 420.0).abs() < 0.5 && (fit.h - 252.0).abs() < 0.5,
+        "{fit:?}"
+    );
+
+    // 从自动适配向下滚：可以缩到 min(fit, 20%)=20%，不再被下限锁在 fit。
+    h.scroll_at((210.0, 132.0), 0.0, 400.0);
+    h.settle();
+    let smaller = h.only(Role::Image).rect();
+    assert!(
+        (smaller.w - 160.0).abs() < 0.5,
+        "缩到原图像素 20%: {smaller:?}"
+    );
+    assert!((smaller.h - 96.0).abs() < 0.5, "保持宽高比: {smaller:?}");
+    assert!(
+        smaller.x >= 0.0 && smaller.x + smaller.w <= 420.0,
+        "小图居中可见: {smaller:?}"
+    );
+
+    // 显式回适应后仍可继续放大到新的 20 倍上限，而不是旧的 8 倍。
+    h.click(Role::Button, "适应窗口");
+    h.settle();
+    assert_eq!(h.only(Role::Image).rect(), fit);
+    h.scroll_at((210.0, 132.0), 0.0, -2000.0);
+    h.settle();
+    let largest = h.only(Role::Image).rect();
+    assert!(
+        (largest.w - 16000.0).abs() < 0.5,
+        "800×480 原图放到 20 倍: {largest:?}"
+    );
+
+    // 点百分比按钮是显式 100%，不是自动适配；改变窗口后仍保持原图像素大小。
+    let percent = h
+        .all(Role::Button)
+        .into_iter()
+        .filter_map(|button| button.name().map(str::to_owned))
+        .find(|name| name.ends_with('%'))
+        .expect("工具条百分比按钮");
+    h.click(Role::Button, &percent);
+    h.settle();
+    let original = h.only(Role::Image).rect();
+    assert!((original.w - 800.0).abs() < 0.5, "显式 100%: {original:?}");
+    h.resize(640, 480);
+    h.settle();
+    let after_resize = h.only(Role::Image).rect();
+    assert!(
+        (after_resize.w - 800.0).abs() < 0.5,
+        "显式倍率不随窗口重判为适配: {after_resize:?}"
+    );
+
+    // 显式倍率下双击回自动适应；再次双击从自动进入细节倍率，而不是停在 fit。
+    h.double_click(Role::Image, "消息图片");
+    h.settle();
+    let refit = h.only(Role::Image).rect();
+    assert!(
+        (refit.w - 640.0).abs() < 0.5,
+        "640×424 可用区的适配: {refit:?}"
+    );
+    // 与上一组双击隔开，避免合成输入把四次按下连成多击手势。
+    h.advance(Duration::from_millis(800));
+    h.double_click(Role::Image, "消息图片");
+    h.settle();
+    let detail = h.only(Role::Image).rect();
+    assert!(
+        (detail.w - 1280.0).abs() < 0.5,
+        "自动适配状态双击应显式放大到 2×fit: {detail:?}"
+    );
+}
+
+#[test]
+fn opening_viewer_applies_restored_normal_size_maximized_and_main_monitor_work_area() {
+    let mut h = gallery();
+    h.app
+        .0
+        .viewer
+        .restore_window(Some(ica_config::cpui::ViewerWindow {
+            width: 1080.0,
+            height: 700.0,
+            maximized: true,
+        }));
+    // 即便触发点来自其它窗口，也采用主窗最近一次绘制所在显示器的工作区。
+    h.app
+        .0
+        .viewer
+        .remember_main_work_area(Some(cpui::Rect::new(100.0, 50.0, 1600.0, 1000.0)));
+    let opened = h.click(Role::Image, "消息图片");
+    let (_, options) = opened
+        .open_windows
+        .iter()
+        .find(|(window, _)| *window == super::window())
+        .expect("点击图片应打开独立查看器");
+    assert_eq!(options.size, (1080.0, 700.0));
+    assert_eq!(options.position, Some((360.0, 200.0)));
+    assert_eq!(options.min_size, Some((400.0, 250.0)));
+    assert!(options.maximized);
 }
 
 #[test]

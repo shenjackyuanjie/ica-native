@@ -2,10 +2,12 @@
 
 mod opened;
 mod original;
+mod placement;
 mod state;
 #[cfg(test)]
 #[path = "tests/viewer.rs"]
 mod tests;
+mod zoom;
 
 use std::io::{Cursor, Write as _};
 use std::sync::atomic::{AtomicU64, Ordering};
