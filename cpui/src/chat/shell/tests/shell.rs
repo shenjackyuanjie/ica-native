@@ -124,6 +124,76 @@ fn hidden_messages_keep_the_sender_and_body_out_of_the_list() {
     );
 }
 
+/// 短群摘要完整显示时，发言人仍是强调色且从文本左缘开始，摘要必须从发言人之后开始绘制；
+/// CPUI 0.4.0 把同字体相邻非 ASCII 分段叠画在组首，会把正文盖到发言人上。
+#[test]
+fn short_group_preview_keeps_speaker_and_summary_separate() {
+    let mut app = App::default();
+    app.chat.rooms = vec![
+        Room {
+            id: 1,
+            name: "读书".into(),
+            remote_id: 1,
+            priority: 3,
+            activity_ms: 1_700_000_000_000,
+            ..Room::default()
+        },
+        Room {
+            id: 2,
+            name: "设计讨论组".into(),
+            remote_id: -2,
+            avatar: "设".into(),
+            color: 0x4789af,
+            group: true,
+            priority: 3,
+            activity_ms: 1_700_000_060_000,
+            messages: vec![Message {
+                author: "小明".into(),
+                avatar: "小".into(),
+                sender_id: 7,
+                text: "收到，马上处理".into(),
+                time: "12:30".into(),
+                timestamp_ms: 1_700_000_060_000,
+                ..Default::default()
+            }],
+            ..Room::default()
+        },
+    ];
+    let h = Harness::with(Setup::new().size(930, 680).theme(cpui::Theme::dark()), app);
+    let preview = h.get(Role::Label, "小明：收到，马上处理").rect();
+    let snapshot = h.snapshot();
+    let width = snapshot.width as usize;
+    let left = preview.x.floor().max(0.0) as usize;
+    let right = ((preview.x + preview.w).ceil() as usize).min(width);
+    let (top, bottom) = (
+        preview.y.floor().max(0.0) as usize,
+        ((preview.y + preview.h).ceil() as usize).min(snapshot.height as usize),
+    );
+    let (mut accent_right, mut muted_left) = (0usize, usize::MAX);
+    let mut accent_count = 0;
+    let mut muted_count = 0;
+    for y in top..bottom {
+        for x in left..right {
+            let pixel = snapshot.pixels[y * width + x];
+            let (r, g, b) = ((pixel >> 16) & 0xff, (pixel >> 8) & 0xff, pixel & 0xff);
+            if b.saturating_sub(r) > 35 && b > g {
+                accent_right = accent_right.max(x);
+                accent_count += 1;
+            } else if r.abs_diff(g) <= 8 && b.abs_diff(g) <= 14 && g >= 64 {
+                muted_left = muted_left.min(x);
+                muted_count += 1;
+            }
+        }
+    }
+    assert!(accent_count > 20, "发言人强调色应实际绘制：{preview:?}");
+    assert!(muted_count > 20, "摘要次要色应实际绘制：{preview:?}");
+    // 只比较两种文字的相对绘制位置，不依赖字体度量或固定像素坐标。
+    assert!(
+        accent_right < muted_left,
+        "强调色发言人应完整位于次要色摘要左侧：强调色最右 {accent_right}，次要色最左 {muted_left}，文本框 {preview:?}"
+    );
+}
+
 #[test]
 fn online_status_is_sent_only_after_the_user_picks_one() {
     let (bridge, mut commands) = crate::bridge::Bridge::simulated(1);
