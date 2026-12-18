@@ -122,9 +122,12 @@ pub fn room_row(
                             };
                             ui.rich_text::<()>(|run| {
                                 if let Some(speaker) = &speaker {
-                                    run.text(speaker).text_color(t.accent);
+                                    // CPUI 0.4.0 会把相邻非 ASCII、同字体的富文本分段合并排版，
+                                    // 却又把每段叠画到组首（上游 #534）。让发言人使用等宽数字，
+                                    // 与摘要的字体区别开，避免两段被合并；只影响发言人中的数字。
+                                    run.text(speaker).tabular_nums(true).text_color(t.accent);
                                 }
-                                run.text(&summary).muted();
+                                run.text(&summary).tabular_nums(false).muted();
                             })
                             // 原版摘要为 12px。
                             .text_size(12)
