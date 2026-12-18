@@ -534,3 +534,235 @@ fn system_player_preference_queues_the_existing_download_with_open_after() {
     assert_eq!(job.file_name, "clip.mp4");
     assert!(job.open_after, "下载完成后交给系统默认播放器打开");
 }
+
+const LONG_QUOTED_AUTHOR: &str = "LongQuotedSenderNameWithoutSpaces";
+const LONG_QUOTED_BODY: &str = "Narrow window mixed 中文 alongside VeryLongUnbreakableEnglishToken0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.";
+const SHORT_QUOTED_BODY: &str = "今天下午一起把设计稿过一遍，重点看回复引用块。";
+
+fn set_quote(message: &mut Message, author: &str, body: &str) {
+    message.author = "演示发言人".into();
+    message.avatar = "演".into();
+    message.sender_id = 20001;
+    message.remote_id = "reply-1".into();
+    message.text = "这是我对上面那条消息的回复正文。".into();
+    message.quote_author = Some(author.into());
+    message.quote = Some(format!("{author}：{body}"));
+    message.quote_id = Some("source".into());
+}
+
+fn set_ica_reply_display(chat: &mut Chat, dark: bool) {
+    use crate::preferences::Display;
+    chat.preferences.display = Display {
+        dark: Some(dark),
+        ica_black: true,
+        ica_white: true,
+        ..Default::default()
+    };
+}
+
+fn rgb(snapshot: &cpui::Snapshot, x: u32, y: u32) -> u32 {
+    snapshot.pixels[(y * snapshot.width + x) as usize] & 0x00ff_ffff
+}
+
+/// 精确颜色像素的包围盒 `(left, top, right, bottom)`，含端点。
+fn color_extent(snapshot: &cpui::Snapshot, color: u32) -> Option<(u32, u32, u32, u32)> {
+    let mut bounds: Option<(u32, u32, u32, u32)> = None;
+    for y in 0..snapshot.height {
+        for x in 0..snapshot.width {
+            if rgb(snapshot, x, y) == color {
+                bounds = Some(match bounds {
+                    None => (x, y, x, y),
+                    Some((l, t, r, b)) => (l.min(x), t.min(y), r.max(x), b.max(y)),
+                });
+            }
+        }
+    }
+    bounds
+}
+
+/// 只统计连续横向实色段够长的色块，排除文字抗锯齿偶然命中的孤立背景色。
+fn solid_extent(
+    snapshot: &cpui::Snapshot,
+    color: u32,
+    min_run: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let mut bounds: Option<(u32, u32, u32, u32)> = None;
+    for y in 0..snapshot.height {
+        let mut x = 0;
+        while x < snapshot.width {
+            if rgb(snapshot, x, y) != color {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < snapshot.width && rgb(snapshot, x, y) == color {
+                x += 1;
+            }
+            if x - start >= min_run {
+                let (l, r) = (start, x - 1);
+                bounds = Some(match bounds {
+                    None => (l, y, r, y),
+                    Some((bl, bt, br, bb)) => (bl.min(l), bt.min(y), br.max(r), bb.max(y)),
+                });
+            }
+        }
+    }
+    bounds
+}
+
+fn inside(inner: (u32, u32, u32, u32), outer: (u32, u32, u32, u32)) -> bool {
+    inner.0 >= outer.0 && inner.1 >= outer.1 && inner.2 <= outer.2 && inner.3 <= outer.3
+}
+
+#[test]
+fn long_reply_quote_wraps_inside_bubble_preserves_arrow_and_locates_source() {
+    use crate::preferences::DisplayUi as _;
+
+    let mut light = Chat::connecting();
+    let mut messages: Vec<_> = (1..90).map(message).collect();
+    messages[0].remote_id = "source".into();
+    let last = messages.last_mut().unwrap();
+    set_quote(last, LONG_QUOTED_AUTHOR, LONG_QUOTED_BODY);
+    light.rooms.push(Room {
+        id: 1,
+        messages,
+        ..Default::default()
+    });
+    set_ica_reply_display(&mut light, false);
+    let theme = light.preferences.display.theme(false);
+    let mut h = Harness::with(Setup::new().size(300, 360).theme(theme), Timeline(light));
+
+    let author = h.get(Role::Label, LONG_QUOTED_AUTHOR).rect();
+    let body = h.get(Role::Label, LONG_QUOTED_BODY).rect();
+    // 长作者让位给右上箭头，长正文只占两行摘要，而不是用不可断词撑宽整列。
+    assert!(author.w <= 170.0, "作者行应截断在箭头左侧: {author:?}");
+    assert!(body.w <= 189.0, "引用正文应在气泡内换行: {body:?}");
+    assert!(
+        (24.0..=36.0).contains(&body.h),
+        "引用正文应保留两行摘要: {body:?}"
+    );
+
+    let snapshot = h.snapshot();
+    let bubble = color_extent(snapshot, 0xffffff).expect("浅色接收气泡应可见");
+    let quote = solid_extent(snapshot, 0xebebeb, 32).expect("浅色引用背景应可见");
+    assert!(
+        inside(quote, bubble),
+        "引用背景 {quote:?} 不得画到气泡 {bubble:?} 外"
+    );
+    assert!(
+        bubble.2 < snapshot.width - 1,
+        "气泡不得突破窗口可用宽度: {bubble:?}"
+    );
+    assert!(
+        snapshot.pixels.iter().any(|&p| p & 0x00ff_ffff == 0x6e6e6e),
+        "正文应对齐 Electron 浅色 colorReply"
+    );
+
+    let arrow: Vec<_> = (quote.1..=quote.3)
+        .flat_map(|y| (quote.0..=quote.2).map(move |x| (x, y)))
+        .filter(|&(x, y)| x as f32 > author.x + author.w && rgb(snapshot, x, y) == 0x0a0a0a)
+        .collect();
+    assert!(
+        !arrow.is_empty(),
+        "右上跳转箭头应完整可见，不被作者或正文挤出"
+    );
+    let center = (
+        arrow.iter().map(|&(x, _)| x).sum::<u32>() as f32 / arrow.len() as f32,
+        arrow.iter().map(|&(_, y)| y).sum::<u32>() as f32 / arrow.len() as f32,
+    );
+    h.click_at(center);
+    h.settle();
+    assert!(
+        h.get(Role::Label, &message(1).text).rect().y < 240.0,
+        "点右上箭头仍应定位到较早的原消息"
+    );
+
+    let mut dark = Chat::connecting();
+    let mut quoted = message(1);
+    set_quote(&mut quoted, LONG_QUOTED_AUTHOR, LONG_QUOTED_BODY);
+    dark.rooms.push(Room {
+        id: 1,
+        messages: vec![quoted],
+        ..Default::default()
+    });
+    set_ica_reply_display(&mut dark, true);
+    let theme = dark.preferences.display.theme(true);
+    let h = Harness::with(Setup::new().size(300, 360).theme(theme), Timeline(dark));
+    let snapshot = h.snapshot();
+    let bubble = color_extent(snapshot, 0x22242a).expect("深色接收气泡应可见");
+    let quote = solid_extent(snapshot, 0x1c1e22, 32).expect("深色引用背景应可见");
+    assert!(
+        inside(quote, bubble),
+        "深色引用背景 {quote:?} 不得画到气泡 {bubble:?} 外"
+    );
+    assert!(
+        snapshot.pixels.iter().any(|&p| p & 0x00ff_ffff == 0xd6d6d6),
+        "正文应对齐 Electron 深色 colorReply"
+    );
+}
+
+#[test]
+fn short_reply_quote_keeps_compact_width_and_high_contrast_uses_theme_colors() {
+    use crate::chat::shell::ChatColors;
+    use crate::preferences::{Display, DisplayUi as _};
+    use cpui::Color;
+
+    let mut short = Chat::connecting();
+    let mut quoted = message(1);
+    set_quote(&mut quoted, "小林", SHORT_QUOTED_BODY);
+    short.rooms.push(Room {
+        id: 1,
+        messages: vec![quoted],
+        ..Default::default()
+    });
+    set_ica_reply_display(&mut short, false);
+    let theme = short.preferences.display.theme(false);
+    let short = Harness::with(Setup::new().size(460, 360).theme(theme), Timeline(short));
+    let short_bubble = color_extent(short.snapshot(), 0xffffff).expect("短引用气泡应可见");
+
+    let mut long = Chat::connecting();
+    let mut quoted = message(1);
+    set_quote(&mut quoted, "小林", LONG_QUOTED_BODY);
+    long.rooms.push(Room {
+        id: 1,
+        messages: vec![quoted],
+        ..Default::default()
+    });
+    set_ica_reply_display(&mut long, false);
+    let theme = long.preferences.display.theme(false);
+    let long = Harness::with(Setup::new().size(460, 360).theme(theme), Timeline(long));
+    let long_bubble = color_extent(long.snapshot(), 0xffffff).expect("长引用气泡应可见");
+    let width = |(l, _, r, _): (u32, u32, u32, u32)| r - l + 1;
+    assert!(
+        width(short_bubble) < width(long_bubble),
+        "短引用应保持紧凑宽度，不强制撑满长引用的气泡宽度"
+    );
+
+    let contrast = Display {
+        high_contrast: true,
+        ica_black: true,
+        ica_white: true,
+        ..Default::default()
+    };
+    for dark in [false, true] {
+        let theme = contrast.theme(dark);
+        let colors = ChatColors::for_display(theme, contrast);
+        let expected_text = if dark {
+            theme.foreground.alpha(0.84)
+        } else {
+            theme.muted_foreground
+        };
+        assert_eq!(
+            colors.reply_author, theme.foreground,
+            "高对比度保留主题作者色"
+        );
+        assert_eq!(
+            colors.reply_text, expected_text,
+            "高对比度保留主题派生的引用正文色"
+        );
+        assert_ne!(
+            colors.reply_text,
+            Color::hex(if dark { 0xd6d6d6 } else { 0x6e6e6e })
+        );
+    }
+}

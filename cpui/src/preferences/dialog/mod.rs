@@ -316,7 +316,7 @@ impl Editor {
     fn preview(&self, ui: &mut Ui<'_>, height: Option<u32>, include_reply: bool) {
         let tr = crate::app::i18n::text(ui);
         let t = ui.theme();
-        let colors = crate::chat::shell::ChatColors::new(t, self.draft.display.ica(t.is_dark()));
+        let colors = crate::chat::shell::ChatColors::for_display(t, self.draft.display);
         ui.column()
             .w_fill()
             .when_some(height, |c, h| c.h(h))
