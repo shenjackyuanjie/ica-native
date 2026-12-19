@@ -357,6 +357,7 @@ fn options_with(geometry: bridge::config::WindowGeometry) -> Options {
         .size(geometry.width, geometry.height)
         .min_size(380, 480)
         .appearance(Appearance::System)
+        .keymap(chat::composer::window_keymap())
         .locale(Locale::zh_cn())
         .themes(chat::shell::theme(false), chat::shell::theme(true));
     if geometry.centered {
