@@ -18,10 +18,13 @@ impl App for Editor {
         if let Some(image) = &self.clipboard {
             ui.copy_image(image.clone());
         }
-        ui.column()
-            .w_fill()
-            .h(height(self.chat.room()))
-            .children(|ui| show(ui, &mut self.chat));
+        let selected = self.chat.selected;
+        faces::show_layout(ui, &mut self.chat, selected, |ui, chat| {
+            ui.column()
+                .w_fill()
+                .h(height(chat.room()))
+                .children(|ui| show(ui, chat));
+        });
     }
 }
 
@@ -34,7 +37,7 @@ fn editor() -> Harness<Editor> {
             ..Default::default()
         })
         .collect();
-    let mut harness = Harness::with(Setup::new().size(540, 260), app);
+    let mut harness = Harness::with(Setup::new().size(900, 620), app);
     harness.click(Role::MultilineTextInput, "消息输入框");
     harness
 }
@@ -276,14 +279,13 @@ fn qq_faces_insert_at_the_cursor_and_favorites_belong_to_one_login() {
     h.click(Role::Button, "移除此图");
     h.app.chat.select(1);
     h.frame();
-    h.click(Role::Button, "插入表情");
-    h.click(Role::Button, "收藏表情");
+    h.click(Role::Button, "收藏");
     assert!(h.find(Role::Button, "收藏表情 1").is_none());
-    h.click(Role::Button, "返回输入框");
+    h.click(Role::Button, "关闭表情面板");
     h.app.chat.select(0);
     h.frame();
     h.click(Role::Button, "插入表情");
-    h.click(Role::Button, "收藏表情");
+    h.click(Role::Button, "收藏");
     h.click(Role::Button, "收藏表情 1");
     assert_eq!(
         h.app.chat.room().draft.message().images[0].bytes.as_deref(),
@@ -541,8 +543,6 @@ fn super_face_tab_inserts_real_marker_and_disappears_when_disabled() {
     let mut h = editor();
     h.shortcut(Shortcut::new('e').ctrl());
     h.settle();
-    h.click(Role::Button, "超级表情");
-    h.settle();
     let title = format!(
         "{} · 超级表情",
         crate::chat::composer::faces::name(311).expect("311 是内置表情")
@@ -552,6 +552,7 @@ fn super_face_tab_inserts_real_marker_and_disappears_when_disabled() {
     // 点击面板插入的是真实协议文本，并带上显式意图。
     assert_eq!(h.app.chat.room().draft.text, "[QLottie: 1,311]");
     assert!(h.app.chat.room().draft.message().super_face);
+    h.click(Role::Button, "关闭表情面板");
     h.key(Key::Enter);
     let sent = h.app.chat.room().messages.last().cloned().expect("已发送");
     assert_eq!(sent.text, "[QLottie: 1,311]");
@@ -567,8 +568,6 @@ fn super_face_tab_inserts_real_marker_and_disappears_when_disabled() {
     // 面板插入后又被改动：不再是那条标记，同样退回普通文字。
     h.shortcut(Shortcut::new('e').ctrl());
     h.settle();
-    h.click(Role::Button, "超级表情");
-    h.settle();
     h.click(Role::Button, &title);
     h.settle();
     h.type_text("！");
@@ -576,11 +575,10 @@ fn super_face_tab_inserts_real_marker_and_disappears_when_disabled() {
     // 关闭超级表情：面板不再出现入口，也不展示相关表情。
     h.app.chat.room_mut().draft.text.clear();
     h.app.chat.preferences.reading.disable_super_face = true;
-    h.shortcut(Shortcut::new('e').ctrl());
     h.settle();
-    assert!(h.find(Role::Button, "超级表情").is_none());
+    assert!(h.find(Role::Label, "超级表情").is_none());
     assert!(h.find(Role::Button, &title).is_none());
-    h.get(Role::Button, "QQ 表情");
+    h.get(Role::Button, "表情");
 }
 
 #[test]

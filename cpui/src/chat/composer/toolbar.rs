@@ -1,6 +1,6 @@
 //! 输入区工具条：发送键、表情与附件入口，以及工具按钮的统一外观。
 
-use crate::chat::composer::{Chat, SendKey, attachment, faces, mentions};
+use crate::chat::composer::{Chat, SendKey, attachment, mentions};
 use cpui::{Align, IconName, Response, Side, Ui};
 
 pub fn icon(ui: &mut Ui<'_>, symbol: IconName, name: &str) -> Response {
@@ -23,7 +23,7 @@ pub fn show(
     let tr = crate::app::i18n::text(ui);
     let room = &mut chat.rooms[index];
     let id = room.id;
-    let face_key = ("faces", id);
+    let window = ui.window();
     let ready = room.draft.sendable()
         && chat
             .bridge
@@ -34,15 +34,17 @@ pub fn show(
     let mut focus = false;
     let mut pick = false;
     let mut mention_from_at = false;
+    let mut toggle_faces = false;
     if editor.focused() && ui.window_focused() && !room.draft.composing && !room.draft.picking {
         let shortcut = |c| ui.shortcut_pressed(cpui::Shortcut::new(c).ctrl());
         let trigger = editor.changed() && !editor.pasted() && ui.input().text == "@";
         mention_from_at = trigger;
         pick = room.group && (trigger || shortcut('n') || shortcut('m'));
         if shortcut('e') {
-            ui.open_dialog(face_key);
+            toggle_faces = true;
         }
     }
+    let faces_open = chat.favorites.is_open(window);
     let is_group = room.group;
     let is_retry = room.draft.retry;
     let mut game_action: Option<u8> = None;
@@ -55,8 +57,17 @@ pub fn show(
         .items_center()
         .children(|ui| {
             let width = ui.available_width();
-            if icon(ui, IconName::Smile, tr.composer_insert_face).clicked() {
-                ui.open_dialog(face_key);
+            let face_btn = ui
+                .button(tr.composer_insert_face)
+                .when(faces_open, |b| b.primary())
+                .when(!faces_open, |b| b.ghost())
+                .small()
+                .icon(IconName::Smile)
+                .icon_only()
+                .aria_label(tr.composer_insert_face)
+                .tooltip(tr.composer_insert_face);
+            if face_btn.clicked() {
+                toggle_faces = true;
             }
             if icon(ui, IconName::Image, tr.composer_add_image).clicked() {
                 attachment::choose(ui, id, true);
@@ -170,15 +181,15 @@ pub fn show(
     }
 
     chat.send_key = mode;
+    if toggle_faces {
+        chat.favorites.toggle_open(window);
+    }
     if pick {
         mentions::open(ui, chat, index, mention_from_at);
     }
-    let picking = ui.is_dialog_open(face_key) || ui.is_dialog_open(("mention", id));
+    let picking = ui.is_dialog_open(("mention", id));
     focus |= mentions::show(ui, chat, index, &editor);
     let account = chat.rooms[index].account;
-    let online_uid = (chat.bridge.is_some())
-        .then(|| chat.account_uid(account))
-        .flatten();
     // 本地贴图排序与面板布局跟随阅读设置（含未保存的预览），与历史列表的展示偏好一致。
     let reading = chat.preferences.reading();
     chat.favorites.stickers.sync_supported = chat
@@ -188,19 +199,6 @@ pub fn show(
     chat.favorites.stickers.sticker_sort = reading.sticker_sort;
     chat.favorites.sticker_panel = reading.sticker_panel;
     chat.favorites.super_face = !reading.disable_super_face;
-    let (closed, pending_cmd) = faces::show(
-        ui,
-        face_key,
-        account,
-        online_uid,
-        &mut chat.favorites,
-        &mut chat.rooms[index].draft,
-        &editor,
-    );
-    focus |= closed;
-    if let Some((_, cmd)) = pending_cmd {
-        let _ = chat.dispatch_account(account, cmd);
-    }
     chat.rooms[index].draft.picking = picking && !focus;
     (send && !picking, focus, menu_open)
 }
