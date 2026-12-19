@@ -26,7 +26,7 @@ pub fn window() -> Window {
 
 fn options(ui: &Ui<'_>) -> Options {
     let tr = crate::app::i18n::text(ui);
-    Options::new(tr.preferences_title)
+    crate::app::windows::options(tr.preferences_title)
         .size(520, 720)
         .min_size(380, 480)
         .locale(ui.locale())

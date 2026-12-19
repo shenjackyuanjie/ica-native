@@ -353,7 +353,7 @@ impl cpui::App for App {
 }
 
 fn options_with(geometry: bridge::config::WindowGeometry) -> Options {
-    let mut options = Options::new("Icalingua++")
+    let mut options = app::windows::options("Icalingua++")
         .size(geometry.width, geometry.height)
         .min_size(380, 480)
         .appearance(Appearance::System)
@@ -363,7 +363,6 @@ fn options_with(geometry: bridge::config::WindowGeometry) -> Options {
     if geometry.centered {
         options = options.centered();
     }
-    options.icon = app::startup::icon();
     options
 }
 

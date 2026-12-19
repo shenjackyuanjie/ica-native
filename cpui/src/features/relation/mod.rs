@@ -10,10 +10,11 @@ mod tests;
 pub mod theme;
 pub mod view;
 
+use crate::app::windows;
 use crate::directory::{self, Key, RosterState};
 use crate::model::{Chat, Mode};
 use crate::preferences::RelationNetworkSetting;
-use cpui::{Options, Ui, Window};
+use cpui::{Ui, Window};
 use model::{RelationGraphBuilder, RelationMember, RelationRoom};
 use state::RelationNetworkState;
 use std::collections::{HashMap, HashSet};
@@ -591,7 +592,7 @@ pub fn open(ui: &mut Ui<'_>, chat: &mut Chat) {
     chat.relation = relation;
     ui.open_window(
         window(),
-        Options::new("QQ 关系网")
+        windows::options("QQ 关系网")
             .size(1120, 760)
             .min_size(760, 480)
             .locale(ui.locale()),
