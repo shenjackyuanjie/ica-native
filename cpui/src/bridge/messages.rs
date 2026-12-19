@@ -12,7 +12,7 @@ use crate::ica::types::message::{
 use crate::media::Remote;
 use crate::model::{
     ACCENT_OTHER, ACCENT_SELF, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture,
-    Reaction, Redaction, Room, Visibility,
+    QUOTE_ATTACHMENT_PLACEHOLDER, Reaction, Redaction, Room, Visibility,
 };
 use crate::preferences::{self, ImageQuality};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -763,7 +763,7 @@ pub fn apply_quote(
         let body = if reply.content.trim().is_empty()
             && (reply.file.is_some() || !reply.files.is_empty())
         {
-            "[图片或附件]"
+            QUOTE_ATTACHMENT_PLACEHOLDER
         } else {
             &reply.content
         };

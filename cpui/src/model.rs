@@ -24,6 +24,7 @@ pub const ACCENT_OTHER: u32 = 0x0036_8677;
 pub const MAX_IMAGES: usize = 9;
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+pub const QUOTE_ATTACHMENT_PLACEHOLDER: &str = "[图片或附件]";
 
 /// 内嵌或本地图片共享编码数据。远程图仅在原图加载完成后填充 bytes，预览另存。
 #[derive(Clone, Default)]

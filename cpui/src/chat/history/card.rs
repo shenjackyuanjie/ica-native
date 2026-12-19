@@ -12,7 +12,7 @@ use crate::chat::history::{
 };
 use crate::{
     chat::shell::{AvatarShape, AvatarShapeUi as _},
-    model::Message,
+    model::{Message, QUOTE_ATTACHMENT_PLACEHOLDER},
     preferences::{Density, Reading},
 };
 
@@ -370,7 +370,7 @@ fn bubble(
     reading: Reading,
     color: Color,
     voice_stage: Option<crate::media::voice::PlayStage>,
-    photo: Option<Photo<'_>>,
+    mut photo: Option<Photo<'_>>,
 ) {
     let msg = actions.message;
     let theme = ui.theme();
@@ -391,61 +391,9 @@ fn bubble(
             let mut mixed = false;
             if !msg.recalled() {
                 if let Some(quote) = &msg.quote {
-                    let (author, body) = quote_parts(msg.quote_author.as_deref(), quote);
-                    let dark = theme.is_dark();
-                    let reply_bg = Color::hex(0x000000).alpha(if dark { 0.18 } else { 0.08 });
-                    let reply_author_color = actions.reply_author;
-                    let reply_text_color = actions.reply_text;
-                    let locatable = msg.quote_id.as_deref().is_some_and(|id| !id.is_empty());
-                    let ((), target) = ui
-                        .column()
-                        .gap(2)
-                        .py(8)
-                        .px(10)
-                        .rounded(4)
-                        .bg(reply_bg)
-                        .children_with_response(|ui| {
-                            if author.is_some() || locatable {
-                                ui.row().w_fill().items_center().gap(4).children(|ui| {
-                                    if let Some(author) = author {
-                                        ui.text(author)
-                                            .text_size(12)
-                                            .line_height(15)
-                                            .text_color(reply_author_color)
-                                            .truncate()
-                                            .w_fill();
-                                    } else {
-                                        ui.spacer();
-                                    }
-                                    if locatable {
-                                        ui.icon(IconName::ArrowUp)
-                                            .size(15)
-                                            .text_color(reply_author_color);
-                                    }
-                                });
-                            }
-                            let body = content::readable(body);
-                            // 气泡左右内边距和引用块左右各 10 px 留白都含在气泡宽度上限内。
-                            let available = (cap - 2.0 * (padding + 10.0)).max(0.0);
-                            let width = quote_body_width(ui, body.as_ref(), available);
-                            let mut text = ui
-                                .text(body.as_ref())
-                                .text_size(12)
-                                .text_color(reply_text_color)
-                                .line_clamp(2);
-                            if let Some(width) = width {
-                                text = text.w(width);
-                            }
-                            drop(text);
-                        });
-                    if locatable {
-                        if target.hovered() {
-                            ui.set_cursor(CursorIcon::Pointer);
-                        }
-                        if target.clicked() {
-                            actions.pending = Some(Action::LocateQuote);
-                        }
-                    }
+                    // 气泡与引用卡片的左右内边距都算在气泡宽度上限内。
+                    let available = (cap - 2.0 * (padding + 10.0)).max(0.0);
+                    reply(ui, actions, quote, available, photo.as_mut());
                 }
                 if actions.hide_images && !msg.images.is_empty() {
                     ui.text(format_args!(
@@ -546,6 +494,92 @@ fn bubble(
             }
         });
     actions.context(ui, &card, None);
+}
+
+fn reply(
+    ui: &mut Ui<'_>,
+    actions: &mut Actions<'_>,
+    quote: &str,
+    available: f32,
+    mut photo: Option<&mut Photo<'_>>,
+) {
+    let msg = actions.message;
+    let (author, body) = quote_parts(msg.quote_author.as_deref(), quote);
+    let locatable = msg.quote_id.as_deref().is_some_and(|id| !id.is_empty());
+    let source = photo.as_ref().and_then(|p| p.quote_source);
+    let thumbnail = if !actions.hide_images
+        && available >= 1.0
+        && let (Some(photo), Some(source)) = (photo.as_deref_mut(), source)
+    {
+        let ordered = image_positions(source);
+        let slots = (0..source.images.len()).map(|i| ordered.as_ref().map_or(i, |s| s[i].1));
+        photo.quote_image(source, slots)
+    } else {
+        None
+    };
+    let body = if body.trim().is_empty() && source.is_some() {
+        QUOTE_ATTACHMENT_PLACEHOLDER
+    } else {
+        body
+    };
+    let replaces_placeholder = thumbnail.is_some()
+        && body == QUOTE_ATTACHMENT_PLACEHOLDER
+        && source.is_some_and(|m| m.text.trim().is_empty() && m.file.is_none());
+    let reply_bg = Color::hex(0x000000).alpha(if ui.theme().is_dark() { 0.18 } else { 0.08 });
+    let reply_author = actions.reply_author;
+    let (photo_target, target) = ui
+        .column()
+        .gap(2)
+        .py(8)
+        .px(10)
+        .rounded(4)
+        .bg(reply_bg)
+        .children_with_response(|ui| {
+            if author.is_some() || locatable {
+                ui.row().w_fill().items_center().gap(4).children(|ui| {
+                    if let Some(author) = author {
+                        ui.text(author)
+                            .text_size(12)
+                            .line_height(15)
+                            .text_color(reply_author)
+                            .truncate()
+                            .w_fill();
+                    } else {
+                        ui.spacer();
+                    }
+                    if locatable {
+                        ui.icon(IconName::ArrowUp).size(15).text_color(reply_author);
+                    }
+                });
+            }
+            let photo_target = match (photo, source, thumbnail) {
+                (Some(photo), Some(source), Some((slot, image))) => {
+                    Some(photo.show_quote(ui, source, slot, &image, available))
+                }
+                _ => None,
+            };
+            if !replaces_placeholder {
+                let body = content::readable(body);
+                let width = quote_body_width(ui, body.as_ref(), available);
+                let text = ui
+                    .text(body.as_ref())
+                    .text_size(12)
+                    .text_color(actions.reply_text)
+                    .line_clamp(2);
+                if let Some(width) = width {
+                    text.w(width);
+                }
+            }
+            photo_target
+        });
+    if locatable {
+        if target.hovered() && !photo_target.as_ref().is_some_and(|p| p.hovered()) {
+            ui.set_cursor(CursorIcon::Pointer);
+        }
+        if target.clicked() && !photo_target.as_ref().is_some_and(|p| p.clicked()) {
+            actions.pending = Some(Action::LocateQuote);
+        }
+    }
 }
 
 /// CPUI 的换行文本以下限最长的不可断片段；引用正文只占气泡内的可用宽，遇到超长无空格串
