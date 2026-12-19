@@ -102,11 +102,11 @@ fn divider(ui: &mut Ui<'_>) {
 }
 
 fn context(ui: &mut Ui<'_>, chat: &mut Chat, tr: &crate::app::i18n::Text) {
-    let selected = chat.selected;
-    let Some(room) = chat.rooms.get(selected) else {
+    let Some(selected) = chat.main_room_index() else {
         ui.text(tr.topbar_no_room).text_sm().muted().w_fill();
         return;
     };
+    let room = &chat.rooms[selected];
     let name = groups::room_name(room, chat.preferences.reading().clean_group_names);
     let room_name = if room.group && room.remote_id != 0 {
         format!("{} ({})", name, room.remote_id.unsigned_abs())
@@ -259,14 +259,9 @@ fn overflow_menu(
 ) {
     let t = ui.theme();
     let selected = chat.selected;
-    let identity = chat
-        .rooms
-        .get(selected)
-        .map(|room| (room.account, room.id, room.remote_id));
-    let quick = chat
-        .rooms
-        .get(selected)
-        .map(|room| actions::is_quick(chat, room));
+    let room = chat.main_room_index().map(|index| &chat.rooms[index]);
+    let identity = room.map(|room| (room.account, room.id, room.remote_id));
+    let quick = room.map(|room| actions::is_quick(chat, room));
     let key = (
         "topbar-more",
         identity.map_or(0, |value| value.0),

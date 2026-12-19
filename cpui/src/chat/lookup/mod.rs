@@ -76,6 +76,18 @@ pub struct Lookup {
 }
 
 impl Lookup {
+    pub fn dismiss(&mut self) -> bool {
+        if !std::mem::take(&mut self.open) {
+            return false;
+        }
+        self.focus = false;
+        self.query.clear();
+        self.loaded = None;
+        self.matches.clear();
+        self.cursor = 0;
+        true
+    }
+
     pub fn mark_gap_before(&mut self, message_id: u64) {
         self.gaps.insert(message_id);
     }
@@ -188,12 +200,7 @@ impl Lookup {
             .clicked()
             || (input.focused() && ui.key_pressed(Key::Escape) && ui.take_key(Key::Escape))
         {
-            self.open = false;
-            self.focus = false;
-            self.query.clear();
-            self.loaded = None;
-            self.matches.clear();
-            self.cursor = 0;
+            self.dismiss();
             ui.request_repaint();
             return None;
         }

@@ -105,6 +105,7 @@ struct Session {
     user: Option<i64>,
     http_url: Option<String>,
     version: Option<String>,
+    system_info: SystemInfo,
     changes: crate::app::storage::Changes,
     protocol: Option<String>,
     capabilities: crate::ica::event::Capabilities,
@@ -117,6 +118,51 @@ struct Session {
     rooms: HashMap<i64, Conversation>,
 }
 
+/// 从现有 onlineData 中提取可公开显示的字段；不存放带主机名的系统行或账号数据。
+#[derive(Default)]
+pub struct SystemInfo {
+    version: Option<String>,
+    pub rss: Option<String>,
+    pub heap: Option<String>,
+}
+
+impl SystemInfo {
+    fn from_wire(text: &str) -> Self {
+        fn memory(value: &str) -> Option<String> {
+            let number = value.strip_suffix("MB")?;
+            (number.len() <= 16
+                && !number.is_empty()
+                && number.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && number.parse::<f64>().is_ok())
+            .then(|| value.to_owned())
+        }
+
+        let mut info = Self::default();
+        for line in text.lines() {
+            if let Some(value) = line.strip_prefix("icalingua-bridge-oicq ") {
+                info.version = version_label(value).map(str::to_owned);
+            } else if let Some(value) = line.strip_prefix("Resident Set Size ") {
+                info.rss = memory(value);
+            } else if let Some(value) = line.strip_prefix("Heap used ") {
+                info.heap = memory(value);
+            }
+        }
+        info
+    }
+}
+
+fn version_label(value: &str) -> Option<&str> {
+    let version = value.strip_prefix('v').unwrap_or(value);
+    let (major, rest) = version.split_once('.')?;
+    (!major.is_empty()
+        && major.bytes().all(|b| b.is_ascii_digit())
+        && rest.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && value.len() <= 40
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+')))
+    .then_some(value)
+}
 #[derive(Default)]
 struct Conversation {
     local_id: i64,
@@ -238,6 +284,7 @@ impl Bridge {
                 user: None,
                 http_url: None,
                 version: None,
+                system_info: SystemInfo::default(),
                 changes: Default::default(),
                 protocol: None,
                 capabilities: Default::default(),
@@ -357,6 +404,17 @@ impl Bridge {
 
     pub fn bridge_version(&self, account: usize) -> Option<&str> {
         self.sessions.get(&account)?.version.as_deref()
+    }
+
+    /// 空态只读取当前账号已确认连接的运行时摘要。
+    pub fn system_info(&self, account: usize) -> Option<(&SystemInfo, Option<&str>)> {
+        let session = self.session(account)?;
+        let version = session
+            .system_info
+            .version
+            .as_deref()
+            .or_else(|| version_label(self.bridge_version(account)?));
+        Some((&session.system_info, version))
     }
 
     pub fn protocol_version(&self, account: usize) -> Option<&str> {

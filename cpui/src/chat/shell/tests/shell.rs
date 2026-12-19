@@ -5,6 +5,83 @@ use cpui::{Key, Shortcut};
 use cpui_test::{Harness, Role, Setup};
 
 #[test]
+fn escape_returns_to_the_account_list_without_losing_draft_or_unreads() {
+    let (bridge, _) = crate::bridge::Bridge::simulated(2);
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    let bridge = app.chat.bridge.as_ref().unwrap();
+    for (account, version, rss, room) in [
+        (1, "2.8.11", "43MB", "合成甲会话"),
+        (2, "3.7.26", "81MB", "合成乙会话"),
+    ] {
+        let account = account.to_string();
+        let sys_info = format!(
+            "icalingua-bridge-oicq {version}\nRunning on Windows 不应显示的主机名\nResident Set Size {rss}"
+        );
+        let json = serde_json::json!([{"uin": 23, "online": true, "sysInfo": sys_info}]);
+        bridge.inject(crate::ica::BridgeEvent::from_protocol(
+            &account,
+            "onlineData",
+            json,
+        ));
+        bridge.inject(crate::ica::BridgeEvent::from_protocol(
+            &account,
+            "setAllRooms",
+            serde_json::json!([[{"roomId": -7, "roomName": room, "index": 0, "priority": 3, "unreadCount": 0, "utime": 1, "lastMessage": {}}]]),
+        ));
+    }
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut app, ctrl));
+    let first = app
+        .chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 1)
+        .unwrap();
+    app.chat.select(first);
+    app.chat.rooms[first].manual_unread = true;
+    app.chat.rooms[first].unread = 3;
+    app.chat.rooms[first].reply = Some(
+        Message {
+            id: 7,
+            author: "合成发言人".into(),
+            text: "引用正文".into(),
+            ..Default::default()
+        }
+        .as_reference(),
+    );
+    let mut h = Harness::with(Setup::new().size(960, 680), app);
+    h.click(Role::MultilineTextInput, "消息输入框");
+    h.type_text("保留这份草稿");
+    h.click(Role::Button, "当前会话操作");
+    h.key(Key::Escape);
+    assert!(h.app.chat.main_room_index().is_some(), "先关闭菜单");
+    assert!(h.app.chat.rooms[first].reply.is_some());
+    h.shortcut(Shortcut::command('f'));
+    h.key(Key::Escape);
+    assert!(h.app.chat.rooms[first].reply.is_some(), "再关闭搜索");
+    h.key(Key::Escape);
+    assert!(
+        h.app.chat.rooms[first].reply.is_none(),
+        "解除回复不清空文字"
+    );
+    assert!(!h.key(Key::Escape).close_window);
+    assert!(h.app.chat.main_room_index().is_none());
+    h.get(Role::Label, "尚未打开会话");
+    h.get(Role::Label, "从列表选择会话");
+    h.get(Role::Label, "Bridge 2.8.11");
+    h.get(Role::Label, "RSS 43MB");
+    assert!(h.find(Role::Label, "Bridge 3.7.26").is_none());
+    assert!(h.find(Role::Label, "不应显示的主机名").is_none());
+    assert!(h.find(Role::MultilineTextInput, "消息输入框").is_none());
+    assert_eq!(h.app.chat.rooms[first].unread, 3);
+    h.click(Role::Button, "合成甲会话");
+    h.get(Role::MultilineTextInput, "消息输入框");
+    assert_eq!(h.app.chat.rooms[first].draft.text, "保留这份草稿");
+}
+
+#[test]
 fn room_menu_and_keyboard_respect_the_open_account_and_hidden_rooms() {
     let mut app = App::default();
     let room = |id, account, name: &str| Room {

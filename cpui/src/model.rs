@@ -329,7 +329,9 @@ pub enum Mode {
 
 pub struct Chat {
     pub rooms: Vec<Room>,
+    /// 当前账号的列表锚点，即使主窗口已退出会话也保留。
     pub selected: usize,
+    pub main_room_closed: bool,
     pub status: String,
     pub send_key: composer::SendKey,
     pub focus_composer: bool,
@@ -405,6 +407,7 @@ impl Chat {
         Self {
             rooms: Vec::new(),
             selected: 0,
+            main_room_closed: false,
             status: "正在连接…".into(),
             send_key: Default::default(),
             focus_composer: false,
@@ -529,19 +532,32 @@ impl Chat {
         &mut self.rooms[self.selected]
     }
 
+    pub fn main_room_index(&self) -> Option<usize> {
+        (!self.main_room_closed && self.selected < self.rooms.len()).then_some(self.selected)
+    }
+
+    pub fn close_main_room(&mut self) {
+        self.end_startup_selection();
+        crate::chat::composer::drafts::flush_room(self, self.selected);
+        self.main_room_closed = true;
+        self.focus_composer = false;
+    }
+
     pub fn select(&mut self, index: usize) {
         if index >= self.rooms.len() {
             return;
         }
         self.end_startup_selection();
         let changed = self.selected != index;
+        let entering = changed || self.main_room_closed;
+        self.main_room_closed = false;
         if changed {
             // 切走前落盘；平移模式把草稿带到新会话，关闭时切到新会话再读回自己的草稿。
             let previous = self.selected;
             crate::chat::composer::drafts::switch(self, previous, index);
         }
         self.selected = index;
-        if changed {
+        if entering {
             crate::chat::composer::drafts::open(self, index);
             // 只在进入会话时记录未读边界；不读取或修改未读计数。
             // 先记录再清手动未读，避免把“标为未读”误当成真实未读边界。

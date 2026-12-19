@@ -19,7 +19,7 @@ pub fn room_row(
     let tr = crate::app::i18n::text(ui);
     let room = &chat.rooms[index];
     let latest = room.latest();
-    let selected = index == chat.selected;
+    let selected = chat.main_room_index() == Some(index);
     let reading = chat.preferences.reading();
     let name = groups::room_name(room, reading.clean_group_names);
     let compact = reading.density.compact();

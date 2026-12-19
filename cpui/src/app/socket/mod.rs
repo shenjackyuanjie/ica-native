@@ -141,9 +141,12 @@ fn status(ui: &mut Ui<'_>, chat: &Chat) {
         .and_then(|bridge| bridge.account_uid(account))
         .map_or_else(|| "未确认".to_owned(), |uin| format!("QQ {uin}"));
     let label = bridge.map_or_else(String::new, |bridge| bridge.account_label(account));
-    let room = chat.rooms.get(chat.selected).map_or_else(
+    let room = chat.main_room_index().map_or_else(
         || "无".to_owned(),
-        |room| format!("{} ({})", room.name, room.remote_id),
+        |index| {
+            let room = &chat.rooms[index];
+            format!("{} ({})", room.name, room.remote_id)
+        },
     );
     ui.text(format!("连接地址：{address}")).text_sm();
     ui.text(format!("账号：{label} · 身份：{identity}"))

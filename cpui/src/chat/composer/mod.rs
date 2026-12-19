@@ -205,6 +205,10 @@ impl Draft {
             && (!self.attachments.is_empty() || !self.text.trim().is_empty())
     }
 
+    pub fn composing(&self) -> bool {
+        self.composing
+    }
+
     fn message(&self) -> Message {
         Message {
             text: self.text.clone(),
