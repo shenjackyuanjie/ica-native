@@ -23,22 +23,30 @@ cargo test --offline --locked --workspace
 
 ## CPUI 离线测试与人工复查
 
-多账号切换、同号会话隔离及服务器分组更新用模拟数据验证。`cargo test --offline --locked -p ica-native a_large_group_list` 用千群离屏列表检查首屏及滚动只申请视口附近的群和发言人头像。无参数启动会尝试连接日常配置；检查恢复页应使用 `--config` 指向临时空 TOML，检查错误、重试、重选与离线入口。离线聊天复查请给应用传 `--offline`（仅给 Cargo 传 `--offline` 并不会阻止客户端联网）。以下 PowerShell 示例用同一独立数据根启动两次，避免读写日常数据与分组：
+从[离线演示覆盖清单](offline-demo.md)按功能找样例和预期结果；它也列出需要合成回执或另行实机验证的边界。应用内可点「离线演示 → 演示导览」；未打开会话时可从顶栏「选项 → 演示导览」进入。
+
+多账号切换、同号会话隔离及服务器分组更新用模拟数据验证。`cargo test --offline --locked -p ica-native a_large_group_list` 用千群离屏列表检查首屏及滚动只申请视口附近的群和发言人头像。无参数启动会尝试连接日常配置；检查恢复页应使用 `--config` 指向临时空 TOML，检查错误、重试、重选与离线入口。离线聊天复查请给应用传 `--offline`（仅给 Cargo 传 `--offline` 并不会阻止客户端联网）。以下 PowerShell 示例在同一独立数据根和无账号配置下启动两次，供复查本地持久化：
 
 ```powershell
 $previousData = $env:ICA_NATIVE_DATA_DIR
+$previousConfig = $env:ICA_NATIVE_CONFIG
 try {
-    $env:ICA_NATIVE_DATA_DIR = Join-Path (Get-Location) ("target/demo-data-" + [guid]::NewGuid())
+    $demoRoot = Join-Path (Get-Location) ("target/offline-demo-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $demoRoot -ErrorAction Stop | Out-Null
+    $env:ICA_NATIVE_DATA_DIR = Join-Path $demoRoot "data"
+    $env:ICA_NATIVE_CONFIG = Join-Path $demoRoot "ica_native.toml"
+    'lang = "zh-CN"' | Set-Content -LiteralPath $env:ICA_NATIVE_CONFIG -Encoding utf8 -ErrorAction Stop
     foreach ($run in 1..2) {
         cargo run --offline --release --locked -- --offline
         if ($LASTEXITCODE -ne 0) { throw "第 $run 次启动失败" }
     }
 } finally {
     $env:ICA_NATIVE_DATA_DIR = $previousData
+    $env:ICA_NATIVE_CONFIG = $previousConfig
 }
 ```
 
-`ICA_NATIVE_DATA_DIR` 是总根显式覆盖，设置后不会自动导入真实旧目录；只覆盖某个旧模块时仍兼容 `ICA_CPUI_GROUPS_DIR`、`ICA_CPUI_LOCK_DIR`、`ICA_CPUI_DRAFTS_DIR`、`ICA_CPUI_PREFERENCES_DIR`、`ICA_CPUI_DATA_DIR`、`ICA_CPUI_STICKERS_DIR`（已弃用，新测试优先使用总根变量或注入目录）。迁移与路径的自动化用例通过 `ica_config::paths::MapEnv` 与临时目录注入，不读取真实用户目录。
+`ICA_NATIVE_DATA_DIR` 是总根显式覆盖，设置后不会自动导入真实旧目录；`ICA_NATIVE_CONFIG` 独立指定演示偏好使用的 TOML。不隔离时，`--offline` 仍会沿用本机的锁定、分组和偏好等路径。只覆盖某个旧模块时仍兼容 `ICA_CPUI_GROUPS_DIR`、`ICA_CPUI_LOCK_DIR`、`ICA_CPUI_DRAFTS_DIR`、`ICA_CPUI_PREFERENCES_DIR`、`ICA_CPUI_DATA_DIR`、`ICA_CPUI_STICKERS_DIR`（已弃用，新测试优先使用总根变量或注入目录）。迁移与路径的自动化用例通过 `ica_config::paths::MapEnv` 与临时目录注入，不读取真实用户目录。
 
 - 首次启动后，用底部 「编辑」 新建分组，勾选部分会话并保存。点新组，检查会话范围和未读徽标；切换浅深主题、缩短窗口并滚动，确认头像和 「编辑」 固定。关闭主窗口。
 - 再次启动后，确认分组及成员仍在。用偏好设置隐藏再显示分组栏，然后点 「编辑」 →「恢复默认分组」→「确认恢复」，检查回到内置演示分组。

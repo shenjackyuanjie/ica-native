@@ -11,9 +11,10 @@ use stories::{album, conversation, follow_up};
 pub use avatars::avatar;
 pub use feed::Feed;
 
-const WALK: i64 = 1;
-const DEVELOPMENT: i64 = 2;
-const ARCHIVE: i64 = 4;
+pub const WALK: i64 = 1;
+pub const DEVELOPMENT: i64 = 2;
+pub const LIN_ZHI: i64 = 3;
+pub const ARCHIVE: i64 = 4;
 const PAGE: u64 = 64;
 const RESERVE: u64 = PAGE * 20;
 const STEP: TimeDelta = TimeDelta::seconds(83);

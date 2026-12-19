@@ -3,6 +3,7 @@
 mod actions;
 pub mod assistant;
 mod avatar;
+mod demo_guide;
 mod header;
 mod layout;
 mod manage;

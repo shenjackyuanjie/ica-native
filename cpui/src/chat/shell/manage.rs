@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crate::chat::groups::Groups;
-use crate::chat::shell::{Action, actions};
+use crate::chat::shell::{Action, actions, demo_guide};
 use crate::ica::IcaCommand;
 use crate::model::{Chat, Room};
 use cpui::{IconName, Key, Shortcut, Ui};
@@ -628,7 +628,7 @@ pub struct MenuOutcome {
     preferences: bool,
 }
 
-/// 会话管理按钮与顶栏「选项」共用的下拉菜单；`include_preferences` 只给顶栏入口加偏好设置。
+/// 会话管理按钮与顶栏「选项」共用的下拉菜单；偏好与演示导览只放在顶栏版本。
 pub fn dropdown(
     ui: &mut Ui<'_>,
     trigger: &cpui::Response,
@@ -671,6 +671,7 @@ fn menu_content(
         {
             outcome.preferences = true;
         }
+        outcome.target = demo_guide::pick(ui, chat);
         ui.menu_separator();
     }
     // 打开会话管理时按需向 Bridge 要一次权威忽略名单：被忽略的会话本来就不在 setAllRooms
