@@ -275,6 +275,12 @@ pub fn apply_command_failed(
         Some("sendMessage" | "sendImageMessage" | "sendMultiImageMessage") => {
             notice(state.pending.failed(room));
         }
+        // 文件事件不参与文本/图片的无流水号回退，更不自动重新提交附件。
+        Some("sendFileMessage") => notice(if data["status"] == "submissionUnknown" {
+            "文件消息提交结果不明，请先核实聊天记录"
+        } else {
+            "文件未提交，请检查连接和本地附件后重试"
+        }),
         // 手打的同形标记文本走 raw 文本链发送，同样要结算待核副本并回滚草稿。
         Some("sendRawMessage") if state.pending.has_raw_marker() => {
             notice(state.pending.failed(room));

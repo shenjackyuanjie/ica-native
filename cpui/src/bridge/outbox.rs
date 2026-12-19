@@ -8,6 +8,7 @@ mod tests;
 
 use crate::bridge::{Bridge, Outcome, messages, target};
 use crate::ica::types::message::{Mention, Message as WireMessage};
+use crate::model::PendingFile;
 use crate::model::{Message, Picture, Room};
 use cpui::Ui;
 
@@ -31,6 +32,7 @@ struct Entry {
     /// 面板选中或复制而来的真实超级表情；恢复草稿后重发仍走表情通道。
     super_face: bool,
     images: Vec<Picture>,
+    file: Option<PendingFile>,
     mentions: Vec<Mention>,
     reply: Option<(u64, String)>,
     forwarded: bool,
@@ -136,6 +138,7 @@ impl Bridge {
             text: message.text.clone(),
             super_face: message.super_face,
             images: message.images.clone(),
+            file: message.pending_file.clone(),
             mentions: message.mentions.clone(),
             reply: target.reply.as_ref().map(|r| (r.id, r.remote_id.clone())),
             forwarded: forward,
@@ -239,6 +242,7 @@ impl Outbox {
             let mut candidates = self.entries.iter().enumerate().filter(|(_, entry)| {
                 !entry.uncertain
                     && entry.images.is_empty()
+                    && entry.file.is_none()
                     && entry.text == message.content
                     && entry.reply.as_ref().map(|(_, id)| id) == reply
             });
@@ -292,6 +296,7 @@ impl Outbox {
     pub fn has_raw_marker(&self) -> bool {
         self.entries.iter().any(|entry| {
             entry.images.is_empty()
+                && entry.file.is_none()
                 && !entry.super_face
                 && crate::chat::superface::parse(&entry.text).is_some()
         })
@@ -302,6 +307,7 @@ impl Outbox {
         // 已有回显的副本不再写回草稿：那多半正是重复发送该消息的原因。
         if let [only] = self.entries.as_slice()
             && !only.forwarded
+            && only.file.is_none()
             && !only.uncertain
             && matches!(only.echo, Echo::Missing)
             && self.restore(0, room)
@@ -320,9 +326,10 @@ impl Outbox {
         let entry = &self.entries[index];
         if room.reply.is_some()
             || !room.draft.is_empty()
-            || !room.draft.restore_with_mentions(
+            || !room.draft.restore_with_attachments(
                 entry.text.clone(),
                 entry.images.clone(),
+                entry.file.clone(),
                 entry.mentions.clone(),
             )
         {
@@ -411,6 +418,9 @@ impl Outbox {
                                 ui.text(item.text.chars().take(120).collect::<String>())
                                     .truncate()
                                     .w_fill();
+                            }
+                            if let Some(file) = &item.file {
+                                ui.text(&file.name).truncate().w_fill();
                             }
                             ui.row().gap(8).children(|ui| {
                                 if ui.button("恢复草稿").small().disabled(blocked).clicked() {

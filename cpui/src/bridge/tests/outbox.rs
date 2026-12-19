@@ -127,6 +127,59 @@ fn connected() -> (Chat, Vec<mpsc::UnboundedReceiver<IcaCommand>>) {
     (chat, commands)
 }
 
+#[test]
+fn file_failure_keeps_its_attachment_without_touching_another_draft_or_replaying() {
+    let (mut chat, mut commands) = connected();
+    let path = std::env::temp_dir().join(format!("ica-file-outbox-{}.bin", std::process::id()));
+    let fixture = b"outbox fixture";
+    let mut file = std::fs::File::create_new(&path).unwrap();
+    std::io::Write::write_all(&mut file, fixture).unwrap();
+    drop(file);
+    let pending = PendingFile {
+        name: path.file_name().unwrap().to_str().unwrap().into(),
+        path: path.clone(),
+        size: fixture.len() as u64,
+        file_type: "application/octet-stream".into(),
+    };
+    let submitted = chat.send(Message {
+        text: "文件正文".into(),
+        pending_file: Some(pending),
+        ..Default::default()
+    });
+    let command = commands[0].try_recv();
+    std::fs::remove_file(&path).unwrap();
+    assert!(submitted);
+    assert!(matches!(
+        command,
+        Ok(IcaCommand::SendFileMessage { room_id: -7, .. })
+    ));
+
+    // 另一设备的同文纯文本不能核销普通文件；文件失败也不能自动覆盖当前的新稿。
+    emit(
+        &mut chat,
+        1,
+        "addMessage",
+        own_echo("另一条文字", "文件正文", 0),
+    );
+    chat.room_mut().draft.text = "新草稿".into();
+    emit(
+        &mut chat,
+        1,
+        "commandFailed",
+        json!({
+            "kind":"sendFileMessage","roomId":-7,"status":"uploadFailed","message":"不可直接显示"
+        }),
+    );
+    assert!(chat.status.contains("文件未提交"));
+    assert!(!chat.status.contains("不可直接显示"));
+    assert_eq!(chat.room().draft.text, "新草稿");
+    let (room, pending) = split(&mut chat);
+    room.draft.text.clear();
+    assert!(pending.restore(0, room));
+    assert_eq!(room.draft.message_parts().pending_file.unwrap().path, path);
+    assert!(commands[0].try_recv().is_err());
+}
+
 fn state(chat: &mut Chat) -> &mut Outbox {
     split(chat).1
 }

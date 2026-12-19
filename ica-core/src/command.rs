@@ -412,8 +412,10 @@ pub enum IcaCommand {
         file_name: String,
         /// 文件类型标识（Bridge 侧据此判定展示方式）。
         file_type: String,
-        /// 文件内容。
-        file_data: std::sync::Arc<[u8]>,
+        /// 提交时已校验并打开的普通文件，不传本地路径。
+        file: std::fs::File,
+        /// 用户所选文件的大小，读取时据此检查变动。
+        file_size: u64,
     },
     /// 删除一条消息。
     DeleteMessage(DeleteMessage),

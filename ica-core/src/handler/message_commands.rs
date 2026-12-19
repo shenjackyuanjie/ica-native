@@ -5,6 +5,7 @@
 mod tests;
 
 use super::context::CommandContext;
+use super::file_upload::FileSendFailure;
 use super::{build_multi_image_message, send_message, upload_and_send_file};
 use crate::client;
 use crate::command::emit_ui_event;
@@ -361,7 +362,8 @@ pub async fn delete_message(ctx: CommandContext<'_>, message: DeleteMessage) {
 pub struct OutgoingFile {
     pub name: String,
     pub file_type: String,
-    pub data: std::sync::Arc<[u8]>,
+    pub source: std::fs::File,
+    pub size: u64,
 }
 
 /// 发送文件消息；先上传再发送，失败时上报 `commandFailed`。
@@ -387,12 +389,20 @@ pub async fn send_file_message(
         mentions,
         &file.name,
         &file.file_type,
-        &file.data,
+        file.source,
+        file.size,
     )
     .await
     {
         Ok(()) => {}
-        Err(e) => {
+        Err(error) => {
+            let (status, message) = match error {
+                FileSendFailure::Upload(message) => ("uploadFailed", message),
+                FileSendFailure::SubmissionUnknown => (
+                    "submissionUnknown",
+                    "文件消息提交结果不明确，请先核实聊天记录".into(),
+                ),
+            };
             emit_ui_event(
                 event_tx,
                 bridge_key,
@@ -400,7 +410,8 @@ pub async fn send_file_message(
                 json!({
                     "kind": "sendFileMessage",
                     "roomId": room_id,
-                    "message": e,
+                    "status": status,
+                    "message": message,
                 }),
             );
         }
