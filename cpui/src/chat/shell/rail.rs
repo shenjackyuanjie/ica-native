@@ -78,7 +78,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>, reset: bo
                 if let Filter::Custom(i) = filter {
                     ui.context_menu(&button).children(|ui| {
                         let room = chat.room();
-                        if !groups[i].include_all_personal || room.group {
+                        if chat.main_room_index().is_some()
+                            && (!groups[i].include_all_personal || room.group)
+                        {
                             let member = groups[i].rooms.contains(&room.remote_id);
                             let action = if member {
                                 tr.rail_remove_room
@@ -332,10 +334,16 @@ pub fn account_button(
     if let Some(index) = next {
         chat.shell.query.clear();
         chat.shell.unread_only = false;
-        chat.select(index);
-        // 仅窄屏保留列表；双栏切换账号后可直接输入，菜单回车不可触发发送。
+        if chat.main_room_index().is_some() {
+            chat.select(index);
+            chat.focus_composer = !chat.shell.list_open;
+        } else {
+            // 空态切换列表作用域，不自动进入或标读第一条会话。
+            chat.end_startup_selection();
+            chat.selected = index;
+        }
+        // 菜单回车不可触发发送。
         ui.take_key(cpui::Key::Enter);
-        chat.focus_composer = !chat.shell.list_open;
     }
     next.is_some()
 }

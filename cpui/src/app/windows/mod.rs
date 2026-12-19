@@ -46,7 +46,7 @@ fn window(room_id: i64) -> Window {
 /// 列表可能重排；子窗口找不到原会话时绝不能回退到主窗口的发送目标。
 pub fn index(chat: &Chat, window: Window) -> Option<usize> {
     if window == Window::MAIN {
-        return chat.rooms.get(chat.selected).map(|_| chat.selected);
+        return chat.main_room_index();
     }
     let id = chat.windows.chats.get(&window)?.room_id;
     chat.rooms.iter().position(|room| room.id == id)

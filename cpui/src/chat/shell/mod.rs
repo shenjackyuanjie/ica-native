@@ -76,8 +76,8 @@ pub struct Host<'a> {
 pub fn window_title(chat: &Chat) -> String {
     let reading = chat.preferences.reading();
     let title = chat
-        .rooms
-        .get(chat.selected)
+        .main_room_index()
+        .map(|index| &chat.rooms[index])
         .filter(|room| chat.bridge.is_none() || room.account != 0)
         .map(|room| groups::room_name(room, reading.clean_group_names).into_owned())
         .filter(|name| !name.is_empty())
@@ -109,7 +109,7 @@ pub fn show(
     let search = ui.shortcut_pressed(Shortcut::command('k'));
     if !narrow || chat.focus_composer {
         chat.shell.list_open = false;
-    } else if search || ui.back_pressed() {
+    } else if chat.main_room_index().is_none() || search || ui.back_pressed() {
         chat.shell.list_open = true;
     }
     let t = ui.theme();
@@ -163,6 +163,9 @@ pub fn show(
                             .h_fill()
                             .bg(colors.sidebar)
                             .children(|ui| {
+                                if chat.main_room_index().is_none() {
+                                    empty_status(ui, chat);
+                                }
                                 sidebar(ui, chat, search, reset, socket);
                             });
                         return;
@@ -189,14 +192,7 @@ pub fn show(
                                 sidebar(ui, chat, search, reset, socket);
                             });
                         })
-                        .second(|ui| {
-                            ui.key("conversation", |ui| {
-                                ui.column().fill().children(|ui| {
-                                    header(ui, chat, narrow);
-                                    windows::body(ui, chat);
-                                });
-                            });
-                        });
+                        .second(|ui| conversation(ui, chat, narrow));
                     if (side - initial).abs() > f32::EPSILON {
                         chat.shell.list_width = Some(side);
                         chat.shell.layout_dirty = true;
@@ -213,12 +209,7 @@ pub fn show(
                     }
                     return;
                 }
-                ui.key("conversation", |ui| {
-                    ui.column().fill().children(|ui| {
-                        header(ui, chat, narrow);
-                        windows::body(ui, chat);
-                    });
-                });
+                conversation(ui, chat, narrow);
             });
     });
 
@@ -226,6 +217,97 @@ pub fn show(
     manage::confirm(ui, chat);
     crate::features::auto_sign::view::show(ui, chat);
     preferences::show(ui, chat);
+}
+
+fn conversation(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
+    ui.key("conversation", |ui| {
+        if chat.main_room_index().is_some() {
+            ui.column().fill().children(|ui| {
+                header(ui, chat, narrow);
+                windows::body(ui, chat);
+            });
+        } else {
+            let tr = crate::app::i18n::text(ui);
+            ui.column().fill().children(|ui| {
+                empty_status(ui, chat);
+                ui.column().fill().center().gap(10).muted().children(|ui| {
+                    ui.icon(IconName::MessageCircle).size(36);
+                    ui.text(tr.shell_select_room);
+                });
+            });
+        }
+    });
+}
+
+fn empty_status(ui: &mut Ui<'_>, chat: &Chat) {
+    let tr = crate::app::i18n::text(ui);
+    ui.column()
+        .w_fill()
+        .px(14)
+        .pt(10)
+        .gap(3)
+        .items_end()
+        .children(|ui| {
+            ui.text(format!(
+                "ica-native {} · {}/{}",
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+            ))
+            .text_sm()
+            .muted();
+            if let Some(bridge) = &chat.bridge {
+                let account = chat.room().account;
+                ui.text(bridge.connection(account)).text_sm().muted();
+                if let Some((info, version)) = bridge.system_info(account) {
+                    if let Some(version) = version {
+                        ui.text(format_args!("Bridge {version}")).text_sm().muted();
+                    }
+                    ui.row().gap(8).children(|ui| {
+                        if let Some(rss) = &info.rss {
+                            ui.text(format_args!("RSS {rss}")).text_sm().muted();
+                        }
+                        if let Some(heap) = &info.heap {
+                            ui.text(format_args!("Heap {heap}")).text_sm().muted();
+                        }
+                    });
+                }
+            } else {
+                let mode = if chat.is_demo() {
+                    tr.shell_offline_demo
+                } else {
+                    tr.shell_read_only
+                };
+                ui.text(mode).text_sm().muted();
+            }
+        });
+}
+
+/// 只在主聊天窗末尾处理未被部件、菜单或弹窗消费的 Esc。
+pub fn escape(ui: &mut Ui<'_>, chat: &mut Chat, composing: bool) {
+    let Some(index) = chat.main_room_index() else {
+        return;
+    };
+    if !ui.window_focused()
+        || composing
+        || !ui.input().preedit.is_empty()
+        || !ui.input().text.is_empty()
+        || !ui.shortcut_pressed(Shortcut::new(Key::Escape))
+        || !ui.key_pressed(Key::Escape)
+    {
+        return;
+    }
+    ui.take_key(Key::Escape);
+    let room = &mut chat.rooms[index];
+    if !room.lookup.dismiss() {
+        if room.selection.active() {
+            room.selection.ids.clear();
+        } else if room.draft.editing.is_some() || room.reply.take().is_none() {
+            chat.close_main_room();
+            ui.clear_focus();
+        }
+    }
+    ui.request_repaint();
 }
 
 /// 常规列表：排除本地隐藏、群助手里的会话与正在等待移除确认的会话。
@@ -340,7 +422,7 @@ fn navigate(ui: &mut Ui<'_>, chat: &mut Chat) {
     } else {
         let row = visible
             .iter()
-            .position(|&i| i == chat.selected)
+            .position(|&i| chat.main_room_index() == Some(i))
             .map_or(0, |i| {
                 if previous {
                     (i + visible.len() - 1) % visible.len()

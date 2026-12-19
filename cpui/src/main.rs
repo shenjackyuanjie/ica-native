@@ -309,6 +309,10 @@ impl cpui::App for App {
             account: &mut self.account,
             lock: &mut self.lock,
         };
+        let composing = self
+            .chat
+            .main_room_index()
+            .is_some_and(|index| self.chat.rooms[index].draft.composing());
         chat::shell::show(ui, &mut self.chat, &mut self.socket, &mut host);
         // 注销成功后断开全部旧连接：还有账号就按已清理的配置重连，全部注销则回启动页选配置。
         if let Some(restart) = app::account::confirm(ui, &mut self.account, &mut self.chat) {
@@ -337,6 +341,7 @@ impl cpui::App for App {
         features::resources::show(ui, &mut self.chat);
         media::transfers::show(ui, &mut self.chat);
         media::voice::show(ui, &mut self.chat);
+        chat::shell::escape(ui, &mut self.chat, composing);
         if main_window {
             ui.set_title(if self.lock.is_locked() {
                 "Icalingua++".to_owned()

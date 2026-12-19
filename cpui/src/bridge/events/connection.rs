@@ -139,6 +139,10 @@ pub fn apply_online_data(
     }
     if let Some(online) = data.get("online").and_then(Value::as_bool) {
         if online {
+            session.system_info = data
+                .get("sysInfo")
+                .and_then(Value::as_str)
+                .map_or_else(Default::default, crate::bridge::SystemInfo::from_wire);
             session.ready = true;
             connection(session, "在线");
         } else {

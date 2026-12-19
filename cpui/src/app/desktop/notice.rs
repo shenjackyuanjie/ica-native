@@ -179,10 +179,7 @@ pub fn draft(chat: &mut Chat, uin: i64, event: &BridgeEvent, hour: u32) -> Optio
     }
     chat.desktop.notified.insert(room_id, message_id);
     let foreground = chat.desktop.shown && chat.desktop.focused && !chat.desktop.minimized;
-    let same_room = chat
-        .rooms
-        .get(chat.selected)
-        .is_some_and(|room| room.id == room_id);
+    let same_room = chat.main_room_index() == Some(index);
     if !should_notify(Moment {
         locked: chat.desktop.locked,
         allowed: crate::preferences::alerts(chat, index, hour),
