@@ -194,6 +194,50 @@ fn media_follows_utf16_offsets_without_splitting_emoji_or_renumbering_slots() {
 }
 
 #[test]
+fn mixed_aspect_message_images_keep_their_slots_without_clickable_letterboxing() {
+    let picture = |width, height, rgb| {
+        let image = image::RgbImage::from_pixel(width, height, image::Rgb(rgb));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        Picture::local(png.into_inner())
+    };
+    let mut chat = Chat::connecting();
+    let mut msg = message(1);
+    msg.images = vec![
+        picture(280, 50, [210, 41, 60]),
+        picture(46, 280, [41, 170, 71]),
+        picture(110, 100, [37, 95, 220]),
+    ];
+    assert!(msg.images.iter().all(|pic| !pic.sticker));
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![msg],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(760, 640), Timeline(chat));
+    let rect =
+        |h: &Harness<Timeline>, slot| h.get(Role::Image, &format!("消息图片 {slot}/3")).rect();
+    let wide = rect(&h, 1);
+    let tall = rect(&h, 2);
+    let square = rect(&h, 3);
+    assert!(wide.x < tall.x && tall.x < square.x);
+    assert!((wide.w / wide.h - 5.6).abs() < 0.15);
+    assert!((tall.h / tall.w - 280.0 / 46.0).abs() < 0.3);
+    assert!((square.w / square.h - 1.1).abs() < 0.06);
+
+    // 窄窗仍由格线换行；点击竖图原先两侧的多余区域不打开图片。
+    h.resize(320, 640);
+    let wide = rect(&h, 1);
+    let tall = rect(&h, 2);
+    let square = rect(&h, 3);
+    assert!(wide.x < tall.x && square.y > tall.y + tall.h);
+    h.click_at((tall.x + tall.w + 8.0, tall.y + tall.h / 2.0));
+    assert!(h.app.0.viewer.opened.is_none());
+    h.click(Role::Image, "消息图片 2/3");
+    assert_eq!(h.app.0.viewer.opened.as_ref().unwrap().slot, 1);
+}
+
+#[test]
 fn recalled_message_keeps_sender_and_shows_recall_details() {
     let mut chat = Chat::connecting();
     let mut recalled = message(1);

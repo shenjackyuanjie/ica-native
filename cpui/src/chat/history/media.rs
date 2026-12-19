@@ -154,30 +154,24 @@ impl Photo<'_> {
                             } else {
                                 (cell, (cell * 0.75).clamp(96.0, 210.0))
                             };
-                            let bg = ui.theme().muted;
-                            let tile = ui
-                                .column()
-                                .size(w, h)
-                                .center()
-                                .rounded(8)
-                                .bg(bg)
-                                .overflow_hidden();
                             if let Some(image) = image {
                                 let (iw, ih) = fitted(&image, w, h);
-                                let ((), photo) = tile.children_with_response(|ui| {
-                                    ui.image(&image).size(iw, ih).alt(label(
-                                        "消息图片",
-                                        slot,
-                                        count,
-                                    ));
+                                // 外层只负责列与行；背景和交互区域跟随实际图像。
+                                ui.column().size(w, h).center().children(|ui| {
+                                    let ((), photo) = tile(ui, iw, ih, |ui| {
+                                        ui.image(&image).size(iw, ih).alt(label(
+                                            "消息图片",
+                                            slot,
+                                            count,
+                                        ));
+                                    });
+                                    self.viewer.note_tile(&photo);
+                                    self.open_tile(ui, &photo, message, slot);
+                                    menu(ui, &photo, slot);
                                 });
-                                self.viewer.note_tile(&photo);
-                                self.open_tile(ui, &photo, message, slot);
-                                menu(ui, &photo, slot);
                             } else {
-                                let (clicked, target) = tile.children_with_response(|ui| {
-                                    placeholder(ui, pic, w, slot, count)
-                                });
+                                let (clicked, target) =
+                                    tile(ui, w, h, |ui| placeholder(ui, pic, w, slot, count));
                                 if clicked {
                                     self.requests.clicked = Some((message.id, slot));
                                 } else if self.auto && auto_ready(pic) {
@@ -237,6 +231,22 @@ fn label(action: &str, slot: usize, count: usize) -> String {
     } else {
         format!("{action} {}/{count}", slot + 1)
     }
+}
+
+fn tile<R>(
+    ui: &mut Ui<'_>,
+    width: f32,
+    height: f32,
+    content: impl FnOnce(&mut Ui<'_>) -> R,
+) -> (R, Response) {
+    let bg = ui.theme().muted;
+    ui.column()
+        .size(width, height)
+        .center()
+        .rounded(8)
+        .bg(bg)
+        .overflow_hidden()
+        .children_with_response(content)
 }
 
 fn placeholder(ui: &mut Ui<'_>, pic: &Picture, width: f32, slot: usize, count: usize) -> bool {

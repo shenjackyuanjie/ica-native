@@ -74,23 +74,25 @@ pub fn image_tile(ui: &mut Ui<'_>, bitmap: &Bitmap, side: f32, label: &str) -> R
     let dw = (w as f32 * scale).max(1.0);
     let dh = (h as f32 * scale).max(1.0);
     let clear = Color::hex(0).alpha(0.0);
-    ui.stack()
-        .size(side, side)
-        .center()
-        .rounded_md()
-        .border(1, clear)
-        .hover(|s| s.bg(t.muted).border(1, t.border_strong))
-        .active(|s| s.bg(t.accent.alpha(0.14)).border(1, t.accent.alpha(0.6)))
-        .children(|ui| {
-            ui.image(bitmap).size(dw, dh).alt(label);
-            ui.button("")
-                .link()
-                .absolute()
-                .inset(0)
-                .aria_label(label)
-                .tooltip(label)
-                .response()
-        })
+    ui.stack().size(side, side).center().children(|ui| {
+        ui.stack()
+            .size(dw + 2.0 * pad, dh + 2.0 * pad)
+            .center()
+            .rounded_md()
+            .border(1, clear)
+            .hover(|s| s.bg(t.muted).border(1, t.border_strong))
+            .active(|s| s.bg(t.accent.alpha(0.14)).border(1, t.accent.alpha(0.6)))
+            .children(|ui| {
+                ui.image(bitmap).size(dw, dh).alt(label);
+                ui.button("")
+                    .link()
+                    .absolute()
+                    .inset(0)
+                    .aria_label(label)
+                    .tooltip(label)
+                    .response()
+            })
+    })
 }
 
 fn fallback_tile(ui: &mut Ui<'_>, side: f32, label: &str) -> Response {

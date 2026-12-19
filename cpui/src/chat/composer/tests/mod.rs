@@ -339,6 +339,11 @@ fn local_sticker_tiles_keep_their_size_on_the_first_frame_back() {
     );
     let rail = h.get(Role::Button, "默认").rect();
     assert!((rail.x - stable_rail.x).abs() < 1., "分类栏首帧应就位");
+    let hit = h.get(Role::Button, "合成贴图 01").rect();
+    assert!(
+        hit.h <= immediate.h + 10.0 && hit.h < hit.w,
+        "横图的边框不能占满方格"
+    );
     let fourth = h.get(Role::Image, "合成贴图 04").rect();
     assert!((fourth.y - immediate.y).abs() < 1. && fourth.x + fourth.w < rail.x);
 
