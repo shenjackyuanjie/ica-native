@@ -36,6 +36,16 @@ pub struct Store {
     pub warning: Option<&'static str>,
 }
 
+pub fn connected_config_path(store: &Store) -> Option<&std::path::Path> {
+    if !store.connected {
+        return None;
+    }
+    store
+        .config
+        .as_ref()
+        .map(|config| config.paths().config_file())
+}
+
 /// 与宿主一致的默认配置路径：环境变量优先，其次工作目录的 `ica_native.toml`。
 pub fn default_config_path() -> PathBuf {
     env::var_os(ica_config::CFG_ENV_VAR)

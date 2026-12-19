@@ -145,7 +145,13 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             .title(tr.preferences_title)
             .children(|ui| {
                 let height = (ui.window_size().1 - 132.0).clamp(218.0, 742.0);
-                editor.show(ui, chat.preferences.store.warning, height, false)
+                editor.show(
+                    ui,
+                    chat.preferences.store.warning,
+                    height,
+                    false,
+                    &mut chat.preferences.updater,
+                )
             })
             .unwrap_or(Choice::Keep);
         (before, choice)
@@ -195,7 +201,7 @@ pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat) {
         .children(|ui| {
             let warning = chat.preferences.store.warning;
             let editor = chat.preferences.editor.as_mut().expect("刚检查过偏好草稿");
-            editor.show(ui, warning, height, true)
+            editor.show(ui, warning, height, true, &mut chat.preferences.updater)
         });
     if settle(ui, chat, choice) {
         ui.close_window();
@@ -213,6 +219,7 @@ impl Editor {
         warning: Option<&str>,
         height: f32,
         popped: bool,
+        updater: &mut crate::app::updater::Panel,
     ) -> Choice {
         let tr = crate::app::i18n::text(ui);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
@@ -264,7 +271,7 @@ impl Editor {
                         self.display(ui);
                     }
                     Page::Chat => self.chat(ui),
-                    Page::About => self.about(ui),
+                    Page::About => self.about(ui, updater),
                 });
             });
             ui.row().w_fill().gap(6).items_center().children(|ui| {

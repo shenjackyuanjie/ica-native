@@ -44,6 +44,17 @@ impl cpui::App for App {
             return;
         }
         let chat = &mut self.chat;
+        let mode = chat.mode();
+        if chat
+            .preferences
+            .install_update_if_requested(!self.lock.is_locked(), mode)
+        {
+            chat.viewer.persist_observed_window(&mut chat.preferences);
+            chat::composer::drafts::flush(chat);
+            crate::app::storage::sync(chat);
+            app.quit();
+            return;
+        }
         // 账号注销重建 Chat 后，旧账号留下的独立窗口在本次更新统一关闭。
         if self.account.take_reset_windows() {
             let open = app.windows().to_vec();
@@ -99,7 +110,9 @@ impl cpui::App for App {
                             // 绑定发生在偏好迁移/保存之前，后续同文件写入不影响注销。
                             self.account.bind_snapshot(path.clone(), snapshot);
                             self.connect = None;
+                            let updater = std::mem::take(&mut chat.preferences.updater);
                             *chat = Chat::new(Some(bridge));
+                            chat.preferences.updater = updater;
                             preferences::load_connected(chat, store, source, true);
                             // Noticer 配置/端口错误只显示在状态行，不阻止连接与聊天。
                             if let Some(bridge) = &chat.bridge
@@ -333,7 +346,9 @@ impl cpui::App for App {
             // 注销会丢掉当前 Chat：重建前按原账号身份把全部账号尚未落盘的草稿与本地快照写完。
             chat::composer::drafts::flush(&mut self.chat);
             crate::app::storage::sync(&mut self.chat);
+            let updater = std::mem::take(&mut self.chat.preferences.updater);
             self.chat = Chat::connecting();
+            self.chat.preferences.updater = updater;
             self.socket = app::socket::SocketUi::default();
             self.connect = Some(match restart {
                 app::account::Restart::Reconnect(path) => Startup::Pending(path),
@@ -408,6 +423,7 @@ fn main() -> anyhow::Result<()> {
     };
     let options = startup_options(&app);
     let result = cpui::run(options, app).map_err(|error| anyhow::anyhow!("窗口启动失败：{error}"));
+    let result = result.and(app::updater::restart());
     match &result {
         Ok(()) => tracing::info!("ica-native 正常退出"),
         Err(error) => tracing::error!(error = %error, "ica-native 退出异常"),

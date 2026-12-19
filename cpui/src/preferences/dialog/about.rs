@@ -38,7 +38,7 @@ fn open(address: &'static str) -> Result<(), &'static str> {
 }
 
 impl Editor {
-    pub fn about(&mut self, ui: &mut Ui<'_>) {
+    pub fn about(&mut self, ui: &mut Ui<'_>, updater: &mut crate::app::updater::Panel) {
         let tr = crate::app::i18n::text(ui);
         ui.text(tr.about_version).text_sm().muted();
         ui.row().w_fill().gap(6).items_center().children(|ui| {
@@ -79,6 +79,7 @@ impl Editor {
             }
         ))
         .text_sm();
+        updater.show(ui);
         ui.row().w_fill().gap(6).children(|ui| {
             if ui
                 .button(tr.about_homepage)

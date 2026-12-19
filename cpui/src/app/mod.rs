@@ -11,4 +11,5 @@ pub mod startup;
 pub mod storage;
 #[cfg(test)]
 mod tests;
+pub mod updater;
 pub mod windows;

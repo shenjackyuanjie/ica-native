@@ -44,6 +44,7 @@ pub struct Preferences {
     pending: usize,
     store: storage::Store,
     editor: Option<dialog::Editor>,
+    pub updater: crate::app::updater::Panel,
     apply_display: bool,
     /// 配置顶层 `lang`，演示模式没有 Bridge 时也沿用 follow-config 语言来源。
     pub config_lang: Option<String>,
@@ -68,6 +69,7 @@ impl Default for Preferences {
             pending: 0,
             store: storage::Store::default(),
             editor: None,
+            updater: crate::app::updater::Panel::default(),
             apply_display: false,
             config_lang: None,
             window_geometry: crate::bridge::config::WindowGeometry::default(),
@@ -264,6 +266,21 @@ fn locale(lang: Language, chat: &Chat) -> Locale {
 }
 
 impl Preferences {
+    pub fn install_update_if_requested(
+        &mut self,
+        unlocked: bool,
+        mode: crate::model::Mode,
+    ) -> bool {
+        let store = &self.store;
+        self.updater.install_requested(unlocked, || {
+            crate::app::updater::restart_args(
+                mode,
+                storage::connected_config_path(store),
+                std::env::args_os().skip(1),
+            )
+        })
+    }
+
     pub fn colors(&self, theme: Theme) -> shell::ChatColors {
         let display = self
             .editor
