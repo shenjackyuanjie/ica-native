@@ -157,6 +157,25 @@ fn url_text_valid(raw: &str) -> bool {
     raw.len() <= 8192 && raw.bytes().all(|b| b.is_ascii_graphic()) && !raw.contains(['\\', '#'])
 }
 
+/// 漫游列表没有消息图片的规格或刷新身份；只自动访问已知腾讯图源，旧 HTTP 地址升级到 HTTPS。
+pub fn roaming_preview_url(raw: &str) -> Option<Url> {
+    if !url_text_valid(raw) {
+        return None;
+    }
+    let mut url = Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !url.host_str().is_some_and(trusted_media_host)
+        || url.host_str().is_some_and(ftn_host) && !url.path().starts_with("/ftn_handler/")
+    {
+        return None;
+    }
+    url.set_scheme("https").ok()?;
+    Some(url)
+}
+
 // 兼容 Bridge 的全零模板和群图的数字段。原版 qqImageUrl 仅识别这三种末尾规格。
 fn classic_path(raw: &str) -> bool {
     let (path, query) = raw
@@ -519,7 +538,7 @@ fn validate(bytes: Vec<u8>) -> Result<Arc<[u8]>, &'static str> {
 }
 
 // 仅可能的过期响应允许刷新一次；重定向、超限、网络错误均不自动重试。
-async fn download(client: &Client, url: Url) -> Result<Option<Vec<u8>>, &'static str> {
+pub async fn download(client: &Client, url: Url) -> Result<Option<Vec<u8>>, &'static str> {
     let host = url.host_str().unwrap_or("unknown").to_owned();
     let failed = "图片下载失败";
     let mut response = match client.get(url).send().await {

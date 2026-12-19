@@ -112,6 +112,8 @@ pub struct Favorites {
     pub super_face: bool,
     /// 表情面板布局；由偏好每帧写入，决定右侧边栏还是停靠窗口底部。
     pub sticker_panel: StickerPanelLayout,
+    /// 漫游缩略图沿用已保存的自动加载图片偏好。
+    auto_roaming: bool,
     /// 已打开表情侧边栏的窗口集合（主窗与各独立聊天窗彼此独立）。
     open_windows: HashSet<Window>,
     /// 用户拖动后的侧边栏宽度（逻辑像素）。
@@ -720,17 +722,20 @@ pub fn show_panel(
                 (text, picked_lottie) =
                     qq_panel(ui, &mut picker, &store.recent_faces, store.super_face);
             }
-            StickerTab::Roaming => {
-                stickers::show_roaming_or_online(
+            StickerTab::Roaming if !closed => {
+                if let Some(cmd) = stickers::show_roaming(
                     ui,
                     &mut store.stickers,
                     draft,
-                    online_uid,
-                    false,
+                    account,
+                    online_uid.is_some(),
+                    store.auto_roaming,
                     bottom,
-                    &mut pending_cmd,
-                );
+                ) {
+                    pending_cmd = Some((online_uid, cmd));
+                }
             }
+            StickerTab::Roaming => {}
             StickerTab::Emoji => {
                 text = emoji_panel(ui);
             }
@@ -743,12 +748,11 @@ pub fn show_panel(
                 );
             }
             StickerTab::Online => {
-                stickers::show_roaming_or_online(
+                stickers::show_online(
                     ui,
                     &mut store.stickers,
                     draft,
                     online_uid,
-                    true,
                     bottom,
                     &mut pending_cmd,
                 );
@@ -891,6 +895,7 @@ pub fn show_layout(
     chat.favorites.stickers.sticker_sort = reading.sticker_sort;
     chat.favorites.sticker_panel = reading.sticker_panel;
     chat.favorites.super_face = !reading.disable_super_face;
+    chat.favorites.auto_roaming = !chat.preferences.committed_reading().manual_images;
 
     let open = chat.favorites.is_open(window);
     let bottom = chat.favorites.sticker_panel == StickerPanelLayout::Bottom;
@@ -1036,6 +1041,11 @@ pub fn show_layout(
     }
 
     if let Some((_, cmd)) = pending_cmd {
-        let _ = chat.dispatch_account(account, cmd);
+        let roaming =
+            matches!(&cmd, IcaCommand::SocketApiCall { event, .. } if event == "getRoamingStamp");
+        if chat.dispatch_account(account, cmd).is_err() && roaming {
+            chat.favorites.stickers.roaming.list_failed(account);
+            ui.request_repaint();
+        }
     }
 }

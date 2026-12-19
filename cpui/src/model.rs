@@ -467,6 +467,7 @@ impl Chat {
                     self.transfers.reset(account, removed);
                     self.voice.reset(account, removed);
                     self.desktop.reset(account, removed);
+                    self.favorites.stickers.roaming.reset(account);
                     crate::chat::lookup::on_reset(self, account, removed);
                     crate::chat::message_ops::on_reset(self, account, removed);
                     if removed {
@@ -480,7 +481,7 @@ impl Chat {
                 }
             }
         }
-        for (_, uin, delivery) in raw_events {
+        for (account, uin, delivery) in raw_events {
             let event = match delivery {
                 crate::bridge::Delivery::Event(event) => event,
                 crate::bridge::Delivery::Renewal(renewal) => {
@@ -500,7 +501,7 @@ impl Chat {
             crate::media::transfers::on_event(self, uin, &event);
             crate::media::voice::on_event(self, uin, &event);
             crate::app::desktop::on_event(self, uin, &event);
-            crate::chat::composer::stickers::on_event(self, uin, &event);
+            crate::chat::composer::stickers::on_event(self, account, &event);
             // 本地历史库镜像（G14）：只写已确认账号自己的库，失败写状态栏。
             crate::app::storage::on_event(self, uin, &event);
         }

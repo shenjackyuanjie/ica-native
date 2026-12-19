@@ -714,284 +714,290 @@ fn remote_placeholder_tile(
         })
 }
 
-pub fn show_roaming_or_online(
+pub fn show_online(
     ui: &mut Ui<'_>,
     hub: &mut StickerHub,
     draft: &mut Draft,
     online_uid: Option<i64>,
-    is_online_search: bool,
     bottom: bool,
     pending_cmd: &mut Option<(Option<i64>, IcaCommand)>,
-) -> bool {
+) {
     hub.poll();
     drain_notice(ui, hub);
-    let mut attached = false;
-    let mut download_url: Option<String> = None;
-    let mut attach_bytes: Option<Arc<[u8]>> = None;
-    let mut save_bytes: Option<(String, Arc<[u8]>)> = None;
-
-    if is_online_search {
-        let mut search_now = false;
-        let mut load_more = false;
-        let border = ui.theme().border;
-        ui.row()
-            .w_fill()
-            .px(8)
-            .py(6)
-            .gap(4)
-            .items_center()
-            .children(|ui| {
-                let inp = ui
-                    .text_input(&mut hub.online_query)
-                    .placeholder("输入关键词搜索在线表情")
-                    .aria_label("搜索在线表情")
-                    .clearable()
-                    .w_fill()
-                    .response();
-                if (inp.submitted()
-                    || ui
-                        .button("搜索")
-                        .icon(IconName::Search)
-                        .primary()
-                        .small()
-                        .clicked())
-                    && !hub.online_query.trim().is_empty()
-                {
-                    search_now = true;
-                }
-            });
-        ui.row().w_fill().h(1).bg(border);
-        if search_now {
-            if let Some(uid) = online_uid {
-                hub.online_cursor.clear();
-                hub.online_loading = true;
-                *pending_cmd = Some((
-                    Some(uid),
-                    IcaCommand::SocketApiCall {
-                        event: "searchEmoticons".into(),
-                        args: vec![json!(hub.online_query.trim()), json!("")],
-                        expect_ack: true,
-                    },
-                ));
-            } else {
-                ui.toast("需要连接 Bridge 才能搜索在线表情").warning();
+    let mut actions = RemoteActions::default();
+    let mut search_now = false;
+    let mut load_more = false;
+    let border = ui.theme().border;
+    ui.row()
+        .w_fill()
+        .px(8)
+        .py(6)
+        .gap(4)
+        .items_center()
+        .children(|ui| {
+            let inp = ui
+                .text_input(&mut hub.online_query)
+                .placeholder("输入关键词搜索在线表情")
+                .aria_label("搜索在线表情")
+                .clearable()
+                .w_fill()
+                .response();
+            if (inp.submitted()
+                || ui
+                    .button("搜索")
+                    .icon(IconName::Search)
+                    .primary()
+                    .small()
+                    .clicked())
+                && !hub.online_query.trim().is_empty()
+            {
+                search_now = true;
             }
-        }
-        if !hub.online_next_cursor.is_empty() && !hub.online_loading {
-            load_more = true;
-        }
-        let items = &hub.online_results;
-        if items.is_empty() {
-            let muted_fg = ui.theme().muted_foreground;
-            ui.column().fill().center().gap(8).p(16).children(|ui| {
-                ui.icon(IconName::Search).size(28).text_color(muted_fg);
-                ui.text(if hub.online_loading {
-                    "正在搜索…"
-                } else {
-                    "输入关键词搜索 QQ 在线表情"
-                })
-                .text_sm()
-                .muted();
-            });
-            return false;
-        }
-        let avail = ui.available_width();
-        let (cols, side) = grid_metrics(avail, bottom);
-        let mut clicked_more = false;
-        ui.scroll().fill().children(|ui| {
-            ui.column().w_fill().p(6).gap(4).children(|ui| {
-                render_remote_grid(
-                    ui,
-                    items,
-                    true,
-                    cols,
-                    side,
-                    &mut download_url,
-                    &mut attach_bytes,
-                    &mut save_bytes,
-                );
-                if load_more && ui.button("加载更多").outline().small().w_fill().clicked() {
-                    clicked_more = true;
-                }
-            });
         });
-        if clicked_more && let Some(uid) = online_uid {
-            let cursor = hub.online_next_cursor.clone();
-            hub.online_cursor = cursor.clone();
+    ui.row().w_fill().h(1).bg(border);
+    if search_now {
+        if let Some(uid) = online_uid {
+            hub.online_cursor.clear();
             hub.online_loading = true;
             *pending_cmd = Some((
                 Some(uid),
                 IcaCommand::SocketApiCall {
                     event: "searchEmoticons".into(),
-                    args: vec![json!(hub.online_query.trim()), json!(cursor)],
+                    args: vec![json!(hub.online_query.trim()), json!("")],
                     expect_ack: true,
                 },
             ));
+        } else {
+            ui.toast("需要连接 Bridge 才能搜索在线表情").warning();
         }
-    } else {
-        let border = ui.theme().border;
-        ui.row()
-            .w_fill()
-            .px(8)
-            .py(6)
-            .gap(6)
-            .items_center()
-            .children(|ui| {
-                ui.text(format_args!("共 {} 张", hub.roaming.len()))
-                    .text_sm()
-                    .muted();
-                ui.spacer();
-                if ui
-                    .button(if hub.roaming_loading {
-                        "拉取中…"
-                    } else {
-                        "刷新"
-                    })
-                    .icon(IconName::Refresh)
-                    .ghost()
-                    .small()
-                    .disabled(hub.roaming_loading || online_uid.is_none())
-                    .clicked()
-                {
-                    hub.roaming_loading = true;
-                    *pending_cmd = Some((
-                        online_uid,
-                        IcaCommand::SocketApiCall {
-                            event: "getRoamingStamp".into(),
-                            args: vec![json!(false)],
-                            expect_ack: true,
-                        },
-                    ));
-                }
-            });
-        ui.row().w_fill().h(1).bg(border);
-        let items = &hub.roaming;
-        if items.is_empty() {
-            let muted_fg = ui.theme().muted_foreground;
-            ui.column().fill().center().gap(10).p(16).children(|ui| {
-                ui.icon(IconName::Globe).size(28).text_color(muted_fg);
-                ui.text(if hub.roaming_loading {
-                    "正在拉取漫游表情…"
-                } else {
-                    "暂无漫游表情"
-                })
-                .text_sm()
-                .muted();
-                if ui
-                    .button("拉取漫游表情")
-                    .outline()
-                    .small()
-                    .disabled(hub.roaming_loading || online_uid.is_none())
-                    .clicked()
-                {
-                    hub.roaming_loading = true;
-                    *pending_cmd = Some((
-                        online_uid,
-                        IcaCommand::SocketApiCall {
-                            event: "getRoamingStamp".into(),
-                            args: vec![json!(false)],
-                            expect_ack: true,
-                        },
-                    ));
-                }
-            });
-            return false;
-        }
-        let avail = ui.available_width();
-        let (cols, side) = grid_metrics(avail, bottom);
-        ui.scroll().fill().children(|ui| {
-            ui.column().w_fill().p(6).gap(4).children(|ui| {
-                render_remote_grid(
-                    ui,
-                    items,
-                    false,
-                    cols,
-                    side,
-                    &mut download_url,
-                    &mut attach_bytes,
-                    &mut save_bytes,
-                );
-            });
-        });
     }
-
-    if let Some(url) = download_url {
+    if !hub.online_next_cursor.is_empty() && !hub.online_loading {
+        load_more = true;
+    }
+    let items = &hub.online_results;
+    if items.is_empty() {
+        let muted_fg = ui.theme().muted_foreground;
+        ui.column().fill().center().gap(8).p(16).children(|ui| {
+            ui.icon(IconName::Search).size(28).text_color(muted_fg);
+            ui.text(if hub.online_loading {
+                "正在搜索…"
+            } else {
+                "输入关键词搜索 QQ 在线表情"
+            })
+            .text_sm()
+            .muted();
+        });
+        return;
+    }
+    let avail = ui.available_width();
+    let (cols, side) = grid_metrics(avail, bottom);
+    let mut clicked_more = false;
+    ui.scroll().fill().children(|ui| {
+        ui.column().w_fill().py(6).gap(4).children(|ui| {
+            for (row, items) in items.chunks(cols).enumerate() {
+                render_remote_row(ui, items, row * cols, side, &mut actions);
+            }
+            if load_more && ui.button("加载更多").outline().small().w_fill().clicked() {
+                clicked_more = true;
+            }
+        });
+    });
+    if clicked_more && let Some(uid) = online_uid {
+        let cursor = hub.online_next_cursor.clone();
+        hub.online_cursor = cursor.clone();
+        hub.online_loading = true;
+        *pending_cmd = Some((
+            Some(uid),
+            IcaCommand::SocketApiCall {
+                event: "searchEmoticons".into(),
+                args: vec![json!(hub.online_query.trim()), json!(cursor)],
+                expect_ack: true,
+            },
+        ));
+    }
+    if let Some(url) = actions.download.take() {
         hub.fetch_remote(ui, &url);
     }
-    if let Some(bytes) = attach_bytes {
-        // 贴图库的图按表情通道发送。
-        let res = draft.attachments.append_stickers(std::iter::once(bytes));
-        attached = res.is_ok();
-        draft.attached(ui, res);
-    }
-    if let Some((name, bytes)) = save_bytes {
-        hub.ensure_loaded();
-        if let Some(root) = hub.dir.clone().or_else(stickers_dir) {
-            let _ = fs::create_dir_all(&root);
-            if fs::write(root.join(name), &bytes).is_ok() {
-                hub.reload();
-                ui.toast("已保存到本地贴图").success();
+    actions.apply(ui, hub, draft);
+}
+
+pub fn show_roaming(
+    ui: &mut Ui<'_>,
+    hub: &mut StickerHub,
+    draft: &mut Draft,
+    account: usize,
+    online: bool,
+    automatic: bool,
+    bottom: bool,
+) -> Option<IcaCommand> {
+    hub.poll();
+    hub.roaming.poll();
+    drain_notice(ui, hub);
+    let library = hub.roaming.library(account);
+    let mut refresh = false;
+    let border = ui.theme().border;
+    ui.row()
+        .w_fill()
+        .px(8)
+        .py(6)
+        .gap(6)
+        .items_center()
+        .children(|ui| {
+            ui.text(format_args!("共 {} 张", library.items.len()))
+                .text_sm()
+                .muted();
+            ui.spacer();
+            refresh = ui
+                .button(if library.loading {
+                    "拉取中…"
+                } else {
+                    "刷新"
+                })
+                .icon(IconName::Refresh)
+                .ghost()
+                .small()
+                .disabled(library.loading || !online)
+                .clicked();
+        });
+    ui.row().w_fill().h(1).bg(border);
+    let mut actions = RemoteActions::default();
+    let mut visible = 0..0;
+    if library.items.is_empty() {
+        let muted = ui.theme().muted_foreground;
+        ui.column().fill().center().gap(10).p(16).children(|ui| {
+            ui.icon(IconName::Globe).size(28).text_color(muted);
+            ui.text(if library.loading {
+                "正在拉取漫游表情…"
+            } else if library.failed {
+                "获取漫游表情失败"
             } else {
-                ui.toast("保存失败").warning();
+                "暂无漫游表情"
+            })
+            .text_sm()
+            .muted();
+            refresh |= ui
+                .button("拉取漫游表情")
+                .outline()
+                .small()
+                .disabled(library.loading || !online)
+                .clicked();
+        });
+    } else {
+        if library.failed {
+            ui.text("刷新漫游表情失败，仍显示上次获取的列表")
+                .text_sm()
+                .muted();
+        }
+        let (cols, side) = grid_metrics(ui.available_width(), bottom);
+        let height = side + 4.;
+        let rows = library.items.len().div_ceil(cols);
+        let list = ui.key(("roaming-grid", account), |ui| {
+            ui.list(rows).row_height(height).fill().show(|ui, row| {
+                let first = row * cols;
+                let end = (first + cols).min(library.items.len());
+                render_remote_row(ui, &library.items[first..end], first, side, &mut actions);
+            })
+        });
+        // CPUI 可为测量构建额外的行；只按实际裁剪视口决定是否取图。
+        if automatic
+            && let Some(view) = ui.scroll_viewport(&list)
+            && view.h > 0.
+        {
+            let offset = ui
+                .scroll_metrics(&list)
+                .map_or(0., |metrics| metrics.offset);
+            let first = (offset / height).floor() as usize;
+            let end = ((offset + view.h) / height).ceil() as usize;
+            visible = (first.min(rows) * cols)..(end.min(rows) * cols).min(library.items.len());
+        }
+    }
+    let request = online
+        .then(|| hub.roaming.request_list(account, refresh))
+        .flatten();
+    if online {
+        if let Some(url) = actions.download.take()
+            && !hub.roaming.fetch_one(ui, account, &url)
+        {
+            ui.toast("暂时无法载入表情，请稍后重试").warning();
+        }
+        hub.roaming.fetch_visible(ui, account, visible);
+    }
+    actions.apply(ui, hub, draft);
+    request
+}
+
+#[derive(Default)]
+struct RemoteActions {
+    download: Option<String>,
+    attach: Option<Arc<[u8]>>,
+    save: Option<(String, Arc<[u8]>)>,
+}
+
+impl RemoteActions {
+    fn apply(self, ui: &mut Ui<'_>, hub: &mut StickerHub, draft: &mut Draft) {
+        if let Some(bytes) = self.attach {
+            let res = draft.attachments.append_stickers(std::iter::once(bytes));
+            draft.attached(ui, res);
+        }
+        if let Some((name, bytes)) = self.save {
+            hub.ensure_loaded();
+            if let Some(root) = hub.dir.clone().or_else(stickers_dir) {
+                let _ = fs::create_dir_all(&root);
+                if fs::write(root.join(name), &bytes).is_ok() {
+                    hub.reload();
+                    ui.toast("已保存到本地贴图").success();
+                } else {
+                    ui.toast("保存失败").warning();
+                }
             }
         }
     }
-    attached
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_remote_grid(
+fn render_remote_row(
     ui: &mut Ui<'_>,
     items: &[RemoteSticker],
-    is_online_search: bool,
-    cols: usize,
+    first: usize,
     side: f32,
-    download_url: &mut Option<String>,
-    attach_bytes: &mut Option<Arc<[u8]>>,
-    save_bytes: &mut Option<(String, Arc<[u8]>)>,
+    actions: &mut RemoteActions,
 ) {
-    let mut index = 0usize;
-    for row in items.chunks(cols) {
-        ui.row().w_fill().gap(4).children(|ui| {
-            for item in row {
-                let i = index;
-                index += 1;
-                ui.key(("remote-sticker", is_online_search, i), |ui| {
-                    let hit = if let Some(bitmap) = &item.thumb {
-                        image_tile(ui, bitmap, side, &format!("表情 #{}", i + 1))
-                    } else {
-                        remote_placeholder_tile(ui, item, side, i)
-                    };
-                    if hit.clicked() {
-                        if let Some(bytes) = &item.bytes {
-                            *attach_bytes = Some(bytes.clone());
-                        } else if !item.loading {
-                            *download_url = Some(item.url.clone());
-                        }
+    ui.row().w_fill().px(6).gap(4).children(|ui| {
+        for (i, item) in (first..).zip(items) {
+            ui.key(("remote-sticker", i), |ui| {
+                let hit = if let Some(bitmap) = &item.thumb {
+                    image_tile(ui, bitmap, side, &format!("表情 #{}", i + 1))
+                } else {
+                    remote_placeholder_tile(ui, item, side, i)
+                };
+                if hit.clicked() {
+                    if let Some(bytes) = &item.bytes {
+                        actions.attach = Some(bytes.clone());
+                    } else if !item.loading {
+                        actions.download = Some(item.url.clone());
                     }
-                    ui.context_menu(&hit).children(|ui| {
-                        if let Some(bytes) = &item.bytes {
-                            if ui.menu_item("发送到草稿").icon(IconName::Send).clicked() {
-                                *attach_bytes = Some(bytes.clone());
-                            }
-                            if ui
-                                .menu_item("保存到本地贴图")
-                                .icon(IconName::Download)
-                                .clicked()
-                            {
-                                *save_bytes = Some((format!("remote-{i}.png"), bytes.clone()));
-                            }
-                        } else if ui
-                            .menu_item("载入表情")
+                }
+                ui.context_menu(&hit).children(|ui| {
+                    if let Some(bytes) = &item.bytes {
+                        if ui.menu_item("发送到草稿").icon(IconName::Send).clicked() {
+                            actions.attach = Some(bytes.clone());
+                        }
+                        if ui
+                            .menu_item("保存到本地贴图")
                             .icon(IconName::Download)
-                            .disabled(item.loading)
                             .clicked()
                         {
-                            *download_url = Some(item.url.clone());
+                            actions.save = Some((format!("remote-{i}.png"), bytes.clone()));
                         }
-                    });
+                    } else if ui
+                        .menu_item("载入表情")
+                        .icon(IconName::Download)
+                        .disabled(item.loading)
+                        .clicked()
+                    {
+                        actions.download = Some(item.url.clone());
+                    }
                 });
-            }
-        });
-    }
+            });
+        }
+    });
 }

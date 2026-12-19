@@ -5,6 +5,7 @@
 //! 两个面板在 `view`。
 
 mod library;
+pub mod roaming;
 mod sync;
 mod view;
 
@@ -20,7 +21,7 @@ use crate::preferences::StickerSort;
 
 pub use sync::on_event;
 pub use view::{
-    grid_metrics, handle_import_dialog, image_tile, show_local_stickers, show_roaming_or_online,
+    grid_metrics, handle_import_dialog, image_tile, show_local_stickers, show_online, show_roaming,
     trigger_import,
 };
 
@@ -63,9 +64,7 @@ pub struct StickerHub {
     pub importing: bool,
     pub notice: Option<String>,
 
-    // C18: 漫游表情
-    pub roaming_loading: bool,
-    pub roaming: Vec<RemoteSticker>,
+    pub roaming: roaming::Roaming,
 
     // C19: 在线搜索
     pub online_query: String,
