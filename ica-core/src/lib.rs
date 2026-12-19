@@ -1,6 +1,6 @@
 //! ica 协议客户端核心库：与 Icalingua Bridge 之间的 Socket.IO 主连接。
 //!
-//! 每个启用的 bridge 由 `app::runtime` 各起一个 `run_bridge` 任务，职责是：
+//! 每个启用的 Bridge 由宿主运行一个 `run_bridge` 任务，职责是：
 //! - 按 `ws://` / `wss://` 连接 Bridge，注册协议事件回调，把服务端事件转成 `BridgeEvent`
 //!   通过 unbounded channel 发回 GUI 主线程；
 //! - 从另一个 unbounded channel 接收 GUI 侧产生的 `IcaCommand`，交给 `handler` 分发执行；
@@ -13,6 +13,13 @@
 //! - 未知协议事件不静默丢弃：`on_any` 兜底会打一条日志，便于排查 Bridge 升级后
 //!   客户端"无响应"的兼容问题；确实不消费的事件则显式列入忽略清单；
 //! - 重连只由主循环调度，断开回调只负责发送内部控制信号，避免多处同时决定重连。
+
+#[cfg(test)]
+#[path = "tests/bridge_connection.rs"]
+mod bridge_connection_tests;
+#[cfg(test)]
+#[path = "tests/socketio_fixture.rs"]
+mod socketio_fixture;
 
 pub mod ack;
 pub mod client;
@@ -39,6 +46,7 @@ use rust_socketio::{Event, Payload, TransportType};
 use serde_json::Value as JsonValue;
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// 一次性「停止通知」接收端。
@@ -46,6 +54,73 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 /// 调用方持有 `oneshot::Sender<()>`，需要停机时发送或直接 drop，
 /// 都会让本接收端立即返回，从而结束 `run_bridge` 的连接与重连循环。
 pub type StopGetter = tokio::sync::oneshot::Receiver<()>;
+
+const NAMESPACE_TIMEOUT: Duration = Duration::from_secs(15);
+// Bridge 最多给主连接 30 秒完成应用鉴权；这一阶段独立于命名空间确认。
+const BRIDGE_AUTH_TIMEOUT: Duration = Duration::from_secs(30);
+
+struct MainConnection {
+    client: Arc<Client>,
+    send_task: tokio::task::JoinHandle<()>,
+    closed: bool,
+}
+
+impl MainConnection {
+    async fn close(&mut self) {
+        self.send_task.abort();
+        let _ = self.client.disconnect().await;
+        self.closed = true;
+    }
+}
+
+impl Drop for MainConnection {
+    fn drop(&mut self) {
+        self.send_task.abort();
+        // CPUI 可能先结束旧代际的 Future，不能把 fork 仍持有的驱动留在后台。
+        if !self.closed
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let client = Arc::clone(&self.client);
+            runtime.spawn(async move {
+                let _ = client.disconnect().await;
+            });
+        }
+    }
+}
+
+async fn wait_bridge_retry(
+    event_tx: &Option<UnboundedSender<BridgeEvent>>,
+    bridge_key: &str,
+    attempt: &mut usize,
+    stop: &mut StopGetter,
+) -> bool {
+    *attempt += 1;
+    if *attempt > MAX_RECONNECT_ATTEMPTS {
+        emit_ui_event(
+            event_tx,
+            bridge_key,
+            "socketReconnectExhausted",
+            json!({
+                "message": format!("连接重试已达到上限({})，停止重试", MAX_RECONNECT_ATTEMPTS),
+            }),
+        );
+        return false;
+    }
+    let delay = reconnect_delay(*attempt);
+    emit_ui_event(
+        event_tx,
+        bridge_key,
+        "socketRetryScheduled",
+        json!({
+            "message": format!("{} 秒后进行第 {}/{} 次重连", delay.as_secs(), *attempt, MAX_RECONNECT_ATTEMPTS),
+        }),
+    );
+    tokio::select! {
+        biased;
+        _ = stop => false,
+        _ = tokio::time::sleep(delay) => true,
+    }
+}
 
 /// 建立 Bridge 连接所需的最小配置。
 ///
@@ -180,7 +255,7 @@ pub async fn run_bridge(
         );
 
         let start_connect_time = std::time::Instant::now();
-        // 只把“连接断了，需要重连”这一类内部控制信号发回主循环。
+        // 连接与鉴权的控制信号交由同一主循环处理。
         let (connection_signal_tx, mut connection_signal_rx) =
             tokio::sync::mpsc::unbounded_channel::<ConnectionSignal>();
 
@@ -283,8 +358,38 @@ pub async fn run_bridge(
                 })
             }
         });
-        builder = builder.on("authFailed", make_event_cb("authFailed"));
-        builder = builder.on("message", make_event_cb("message"));
+        builder = builder.on("authFailed", {
+            let signal_tx = connection_signal_tx.clone();
+            move |payload, _| {
+                let _ = signal_tx.send(ConnectionSignal::AuthRejected {
+                    event: "authFailed",
+                    payload: payload_to_json(&payload),
+                });
+                Box::pin(async {})
+            }
+        });
+        builder = builder.on("message", {
+            let signal_tx = connection_signal_tx;
+            let tx = event_tx.clone();
+            let bridge_id = bridge_key.clone();
+            move |payload, _| {
+                let payload = payload_to_json(&payload);
+                match payload.get(0).and_then(JsonValue::as_str) {
+                    Some("authFailed") => {
+                        let _ = signal_tx.send(ConnectionSignal::AuthRejected {
+                            event: "message",
+                            payload,
+                        });
+                    }
+                    Some("authSucceed") => {
+                        let _ = signal_tx.send(ConnectionSignal::Authenticated);
+                        emit_ui_event(&tx, &bridge_id, "message", payload);
+                    }
+                    _ => emit_ui_event(&tx, &bridge_id, "message", payload),
+                }
+                Box::pin(async {})
+            }
+        });
         builder = builder.on("onlineData", make_event_cb("onlineData"));
         builder = builder.on("addMessage", make_event_cb("addMessage"));
         builder = builder.on("deleteMessage", make_event_cb("deleteMessage"));
@@ -318,71 +423,56 @@ pub async fn run_bridge(
         builder = builder.on("login-error", make_event_cb("login-error"));
         builder = builder.on("login-slider", make_event_cb("login-slider"));
 
-        let client = match builder.reconnect(false).connect().await {
+        let connecting = builder
+            .reconnect(false)
+            .reconnect_on_disconnect(false)
+            .connect_confirmed(NAMESPACE_TIMEOUT);
+        let connected = tokio::select! {
+            biased;
+            _ = &mut stop_alrm => return Ok(()),
+            result = connecting => result,
+        };
+        let client = match connected {
             Ok(client) => {
                 tracing::info!(
                     bridge = %bridge_key,
                     socket = "main",
                     elapsed = ?start_connect_time.elapsed(),
-                    "Socket.IO 已连接"
+                    "Socket.IO 命名空间已确认"
                 );
                 emit_ui_event(&event_tx, &bridge_key, "socketConnected", JsonValue::Null);
                 client
             }
-            Err(e) => {
-                tracing::error!(bridge = %bridge_key, socket = "main", error = %e, "Socket.IO 连接失败");
+            Err(error) => {
+                let message = match error {
+                    rust_socketio::Error::NamespaceRejected(_) => "Socket.IO 命名空间被拒绝".into(),
+                    rust_socketio::Error::NamespaceTimeout => {
+                        "等待 Socket.IO 命名空间确认超时".into()
+                    }
+                    error => error.to_string(),
+                };
+                tracing::warn!(bridge = %bridge_key, socket = "main", %message, "Socket.IO 连接失败");
                 emit_ui_event(
                     &event_tx,
                     &bridge_key,
                     "socketConnectFailed",
-                    json!({ "message": e.to_string() }),
+                    json!({ "message": message }),
                 );
-
-                reconnect_attempt += 1;
-                if reconnect_attempt > MAX_RECONNECT_ATTEMPTS {
-                    // 达到上限属于预期的停止条件而不是故障：正常返回，
-                    // 具体原因已经通过 socketReconnectExhausted 告知 GUI。
-                    emit_ui_event(
-                        &event_tx,
-                        &bridge_key,
-                        "socketReconnectExhausted",
-                        json!({
-                            "message": format!(
-                                "连接失败次数已达到上限({})，停止重试",
-                                MAX_RECONNECT_ATTEMPTS
-                            ),
-                        }),
-                    );
-                    return Ok(());
-                }
-
-                let delay = reconnect_delay(reconnect_attempt);
-                emit_ui_event(
+                if wait_bridge_retry(
                     &event_tx,
                     &bridge_key,
-                    "socketRetryScheduled",
-                    json!({
-                        "message": format!(
-                            "{} 秒后进行第 {}/{} 次重连",
-                            delay.as_secs(),
-                            reconnect_attempt,
-                            MAX_RECONNECT_ATTEMPTS
-                        ),
-                    }),
-                );
-
-                tokio::select! {
-                    _ = tokio::time::sleep(delay) => {
-                        continue 'connect;
-                    }
-                    _ = &mut stop_alrm => {
-                        return Ok(());
-                    }
+                    &mut reconnect_attempt,
+                    &mut stop_alrm,
+                )
+                .await
+                {
+                    continue 'connect;
                 }
+                return Ok(());
             }
         };
 
-        // 每个连接代际一条有序发送任务：发送期间事件循环仍处理事件与其他命令。
+        // 每个连接代际一条有序发送任务；主循环在应用鉴权通过前不投递业务命令。
         let client = Arc::new(client);
         let (send_tx, send_rx) = tokio::sync::mpsc::channel(send_lane::SEND_LANE_CAPACITY);
         let send_task = tokio::spawn(send_lane::run(
@@ -394,44 +484,43 @@ pub async fn run_bridge(
             http_api_url.clone(),
             http_clients.clone(),
         ));
+        let mut connection = MainConnection {
+            client,
+            send_task,
+            closed: false,
+        };
+        let mut authenticated = false;
+        let auth_deadline = tokio::time::sleep(BRIDGE_AUTH_TIMEOUT);
+        tokio::pin!(auth_deadline);
 
-        // 内层循环只负责“已连接状态下”的命令处理和断线监听。
-        let should_reconnect = loop {
+        let reason = loop {
             tokio::select! {
+                biased;
                 _ = &mut stop_alrm => {
-                    // 主动断开只做尽力尝试：失败也不影响流程走向，
-                    // 真正重要的是通知 GUI 本次连接已经结束。
-                    match client.disconnect().await {
-                        Ok(_) => {
-                            tracing::info!(bridge = %bridge_key, socket = "main", "Socket.IO 已断开");
-                        }
-                        Err(e) => {
-                            tracing::warn!(bridge = %bridge_key, socket = "main", error = %e, "断开 Socket.IO 失败");
-                        }
-                    }
-                    send_task.abort();
+                    connection.close().await;
                     emit_ui_event(&event_tx, &bridge_key, "socketDisconnected", JsonValue::Null);
                     return Ok(());
                 }
-                Some(signal) = connection_signal_rx.recv() => {
-                    match signal {
-                        ConnectionSignal::Disconnected => {
-                            break true;
-                        }
-                        // 鉴权通过才算一次真正可用的连接；Bridge 会在 authFailed 后立刻断开，
-                        // 只有在 authSucceed 时清零，重连次数上限对反复被拒才有效。
-                        ConnectionSignal::Authenticated => {
-                            reconnect_attempt = 0;
-                        }
+                signal = connection_signal_rx.recv() => match signal {
+                    Some(ConnectionSignal::Authenticated) => {
+                        authenticated = true;
+                        reconnect_attempt = 0;
                     }
-                }
-                Some(command) = command_rx.recv() => {
+                    Some(ConnectionSignal::AuthRejected { event, payload }) => {
+                        connection.close().await;
+                        emit_ui_event(&event_tx, &bridge_key, event, payload);
+                        return Ok(());
+                    }
+                    Some(ConnectionSignal::Disconnected) | None => break "连接已断开",
+                },
+                _ = &mut auth_deadline, if !authenticated => break "Bridge 应用鉴权超时",
+                Some(command) = command_rx.recv(), if authenticated => {
                     if send_lane::is_send_command(&command) {
                         send_lane::try_submit(&send_tx, command, &event_tx, &bridge_key);
                     } else {
                         handler::handle_command(
                             command,
-                            &client,
+                            &connection.client,
                             &event_tx,
                             &bridge_key,
                             &bridge_cfg.url,
@@ -443,60 +532,25 @@ pub async fn run_bridge(
                 }
             }
         };
-        // 连接代际结束：中止在途发送并丢弃排队命令，oneshot 回执随之失败。
-        send_task.abort();
+        // 先停止旧代发送和驱动，再通知可能立即接管重连的 CPUI；不重放旧代命令。
+        connection.close().await;
         drop(send_tx);
-
-        if should_reconnect {
-            reconnect_attempt += 1;
-            emit_ui_event(
-                &event_tx,
-                &bridge_key,
-                "socketDisconnected",
-                json!({ "message": "连接已断开" }),
-            );
-
-            if reconnect_attempt > MAX_RECONNECT_ATTEMPTS {
-                // 同上：断线重连达到上限后正常收尾，不再向 GUI 以外抛错。
-                emit_ui_event(
-                    &event_tx,
-                    &bridge_key,
-                    "socketReconnectExhausted",
-                    json!({
-                        "message": format!(
-                            "断线重试次数已达到上限({})，停止重连",
-                            MAX_RECONNECT_ATTEMPTS
-                        ),
-                    }),
-                );
-                return Ok(());
-            }
-
-            let delay = reconnect_delay(reconnect_attempt);
-            emit_ui_event(
-                &event_tx,
-                &bridge_key,
-                "socketRetryScheduled",
-                json!({
-                    "message": format!(
-                        "{} 秒后进行第 {}/{} 次重连",
-                        delay.as_secs(),
-                        reconnect_attempt,
-                        MAX_RECONNECT_ATTEMPTS
-                    ),
-                }),
-            );
-
-            let _ = client.disconnect().await;
-
-            tokio::select! {
-                _ = tokio::time::sleep(delay) => {
-                    continue 'connect;
-                }
-                _ = &mut stop_alrm => {
-                    return Ok(());
-                }
-            }
+        let event = if authenticated {
+            "socketDisconnected"
+        } else {
+            "socketConnectFailed"
+        };
+        emit_ui_event(&event_tx, &bridge_key, event, json!({ "message": reason }));
+        // 未通过应用鉴权的失败沿用原来的预算，不会让 CPUI 重建外层监督并清零。
+        if !wait_bridge_retry(
+            &event_tx,
+            &bridge_key,
+            &mut reconnect_attempt,
+            &mut stop_alrm,
+        )
+        .await
+        {
+            return Ok(());
         }
     }
 }
