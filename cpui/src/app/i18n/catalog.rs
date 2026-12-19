@@ -221,6 +221,8 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     shell_open_detached: ["独立窗口打开", "獨立視窗開啟", "Open in a separate window", "別ウィンドウで開く", "별도 창으로 열기"],
     shell_offline_demo: ["离线演示", "離線示範", "Offline demo", "オフラインデモ", "오프라인 데모"],
     shell_demo_guide: ["演示导览", "示範導覽", "Demo guide", "デモガイド", "데모 안내"],
+    shell_demo_message_cases: ["普通消息演练场", "一般訊息演練場", "Message workshop", "メッセージのサンプル", "메시지 연습장"],
+    shell_demo_media_cases: ["离线媒体样片", "離線媒體樣本", "Offline media samples", "オフラインメディアのサンプル", "오프라인 미디어 샘플"],
     shell_demo_chat: ["多图、回复与发送", "多圖、回覆與傳送", "Images, replies and sending", "複数画像・返信・送信", "여러 이미지, 답장 및 전송"],
     shell_demo_forward: ["合并转发与排版", "合併轉發與排版", "Merged forwards and layout", "まとめ転送と表示形式", "묶음 전달 및 레이아웃"],
     shell_demo_archive: ["长历史、检索与相册", "長篇記錄、搜尋與相簿", "Long history, search and album", "長い履歴・検索・アルバム", "긴 기록, 검색 및 앨범"],
