@@ -1,4 +1,4 @@
-//! 每个聊天窗口独立浏览合并转发；只接受本账号、原消息代际和当前层请求的响应。
+//! 合并转发详情使用独立窗口，绑定最初的会话账号和原消息代际。
 
 mod card;
 mod details;
@@ -9,7 +9,7 @@ mod view;
 
 use std::{collections::HashMap, sync::Arc, time::Instant};
 
-use cpui::Window;
+use cpui::{AppControl, Ui, Window};
 use serde_json::Value;
 
 use crate::{
@@ -26,38 +26,104 @@ pub struct Forward {
     serial: u64,
     views: HashMap<Window, View>,
     prompts: HashMap<Window, Prompt>,
+    closing: Vec<Window>,
 }
 
 impl Forward {
-    pub fn retain(&mut self, open: &[Window]) {
-        self.views.retain(|window, _| open.contains(window));
-        self.prompts.retain(|window, _| open.contains(window));
-    }
-
     pub fn disconnect(&mut self, account: usize) {
-        self.views
-            .retain(|_, view| view.page.room.account != account);
-        self.prompts.retain(|_, prompt| prompt.account != account);
+        self.views.retain(|window, view| {
+            if view.source.account == account {
+                self.closing.push(*window);
+                return false;
+            }
+            true
+        });
+        self.prompts.retain(|window, prompt| {
+            if prompt.source.account == account {
+                self.closing.push(*window);
+                return false;
+            }
+            true
+        });
     }
 }
 
+pub fn update(chat: &mut Chat, app: &mut AppControl<'_>) {
+    let mut forward = std::mem::take(&mut chat.forward);
+    let open = app.windows();
+    let mut retain = |window: &Window, source: &Source| {
+        if !open.contains(window) {
+            return false;
+        }
+        if !open.contains(&source.window) || source.index(chat).is_none() {
+            forward.closing.push(*window);
+            return false;
+        }
+        true
+    };
+    forward
+        .views
+        .retain(|window, view| retain(window, &view.source));
+    forward
+        .prompts
+        .retain(|window, prompt| retain(window, &prompt.source));
+    for window in forward.closing.drain(..) {
+        app.close_window(window);
+    }
+    chat.forward = forward;
+}
+
 struct Prompt {
-    opening: bool,
-    account: usize,
+    source: Source,
     res_id: String,
     file_name: String,
     error: Option<&'static str>,
 }
 
-enum Source {
-    Message { id: u64, root: Card },
-    Manual,
+#[derive(Clone)]
+struct Source {
+    window: Window,
+    account: usize,
+    room_id: i64,
+    remote_id: i64,
+    root: Option<(u64, Card)>,
+}
+
+impl Source {
+    fn new(window: Window, room: &Room, root: Option<(u64, Card)>) -> Self {
+        Self {
+            window,
+            account: room.account,
+            room_id: room.id,
+            remote_id: room.remote_id,
+            root,
+        }
+    }
+
+    fn index(&self, chat: &Chat) -> Option<usize> {
+        // 主窗可继续切换会话；详情始终只解析创建时的稳定会话键。
+        if self.window != Window::MAIN && windows::index(chat, self.window).is_none() {
+            return None;
+        }
+        let index = chat.rooms.iter().position(|room| {
+            !room.hidden
+                && room.account == self.account
+                && room.id == self.room_id
+                && room.remote_id == self.remote_id
+        })?;
+        if let Some((id, root)) = &self.root
+            && !Arc::ptr_eq(&root.0, &original(&chat.rooms[index], *id)?.0)
+        {
+            return None;
+        }
+        Some(index)
+    }
 }
 
 struct View {
-    opening: bool,
     source: Source,
-    parents: Vec<Page>,
+    parent: Option<Window>,
+    depth: usize,
     page: Page,
     loader: Loader,
 }
@@ -68,7 +134,6 @@ struct Page {
     state: State,
     // 仅为复用图片加载器保留来源会话键。详情消息从不写入历史或参与发送。
     room: Room,
-    anchor: Option<(usize, f32)>,
     highlight: Option<usize>,
 }
 
@@ -86,102 +151,84 @@ fn original(room: &Room, id: u64) -> Option<&Card> {
         .as_ref()
 }
 
-impl View {
-    fn source(&self, chat: &Chat, window: Window) -> Option<usize> {
-        let index = windows::index(chat, window)?;
-        let current = chat.rooms.get(index)?;
-        let expected = &self.page.room;
-        if current.account != expected.account
-            || current.id != expected.id
-            || current.remote_id != expected.remote_id
-        {
-            return None;
-        }
-        match &self.source {
-            Source::Message { id, root } => {
-                Arc::ptr_eq(&root.0, &original(current, *id)?.0).then_some(index)
-            }
-            Source::Manual => Some(index),
-        }
-    }
-}
-
-pub fn open(chat: &mut Chat, window: Window, index: usize, message: u64) {
-    if windows::index(chat, window) != Some(index) {
+pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message: u64) {
+    if windows::index(chat, ui.window()) != Some(index) {
         return;
     }
-    let Some(root) = original(&chat.rooms[index], message).cloned() else {
+    let room = &chat.rooms[index];
+    let Some(root) = original(room, message).cloned() else {
         return;
     };
-    let page = Page::begin(chat, index, root.clone(), false);
+    let source = Source::new(ui.window(), room, Some((message, root.clone())));
+    open_details(ui, chat, index, source, root, None, 1);
+}
+
+fn open_details(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    index: usize,
+    source: Source,
+    card: Card,
+    parent: Option<Window>,
+    depth: usize,
+) {
+    let page = Page::begin(chat, index, card, false);
+    let window = Window::named(("forward-details", page.token));
     chat.forward.views.insert(
         window,
         View {
-            opening: true,
-            source: Source::Message { id: message, root },
+            source,
+            parent,
+            depth,
             page,
-            parents: Vec::new(),
             loader: Loader::default(),
         },
     );
+    ui.open_window(window, view::options(ui));
 }
 
-pub fn open_manual(chat: &mut Chat, window: Window) {
-    let Some(index) = windows::index(chat, window) else {
+pub fn open_manual(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let origin = ui.window();
+    let Some(index) = windows::index(chat, origin) else {
         return;
     };
-    let account = chat.rooms[index].account;
-    chat.forward.prompts.insert(
-        window,
-        Prompt {
-            opening: true,
-            account,
+    let room = &chat.rooms[index];
+    let window = Window::named(("forward-open-res-id", origin, room.id));
+    chat.forward
+        .prompts
+        .entry(window)
+        .or_insert_with(|| Prompt {
+            source: Source::new(origin, room, None),
             res_id: String::new(),
             file_name: String::new(),
             error: None,
-        },
+        });
+    ui.open_window(
+        window,
+        windows::options("查看合并转发消息")
+            .size(420, 230)
+            .min_size(320, 210)
+            .centered()
+            .locale(ui.locale()),
     );
 }
 
-pub fn open_by_res_id(
-    chat: &mut Chat,
-    window: Window,
-    index: usize,
-    res_id: String,
-    file_name: Option<String>,
-) -> Result<(), &'static str> {
-    if windows::index(chat, window) != Some(index) {
-        return Err("会话窗口已失效");
-    }
-    let res_id = res_id.trim().to_owned();
+fn manual_card(res_id: &str, file_name: &str) -> Result<Card, &'static str> {
+    let res_id = res_id.trim();
     if res_id.is_empty() {
         return Err("请输入合并转发资源 ID");
     }
     if res_id.len() > 256 || res_id.chars().any(char::is_control) {
         return Err("合并转发资源 ID 格式无效");
     }
-    let file_name = file_name
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty());
-    if file_name
-        .as_deref()
-        .is_some_and(|value| value.len() > 256 || value.chars().any(char::is_control))
-    {
+    let file_name = file_name.trim();
+    if file_name.len() > 256 || file_name.chars().any(char::is_control) {
         return Err("合并转发文件名格式无效");
     }
-    let card = Card::manual(res_id, file_name);
-    let page = Page::begin(chat, index, card, false);
-    chat.forward.views.insert(
-        window,
-        View {
-            opening: true,
-            source: Source::Manual,
-            page,
-            parents: Vec::new(),
-            loader: Loader::default(),
-        },
-    );
-    Ok(())
+    Ok(Card::manual(
+        res_id.to_owned(),
+        (!file_name.is_empty()).then(|| file_name.to_owned()),
+    ))
 }
 
 impl Page {
@@ -192,7 +239,6 @@ impl Page {
         let mut page = Self {
             token,
             card,
-            anchor: None,
             highlight: None,
             state: State::Loading(Instant::now()),
             room: Room {
@@ -256,8 +302,7 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
     }) else {
         return;
     };
-    if view.source(chat, window).is_none() {
-        chat.forward.views.remove(&window);
+    if view.source.index(chat).is_none() {
         return;
     }
     let page = &mut chat.forward.views.get_mut(&window).unwrap().page;

@@ -60,7 +60,6 @@ impl cpui::App for App {
             // 独立聊天窗合并回主窗或被直接关掉时，先把它的草稿写完。
             chat::composer::drafts::flush(chat);
         }
-        chat.forward.retain(app.windows());
         chat.resources.update(app);
         chat.transfers.update(app);
         chat.voice.update(app);
@@ -152,6 +151,7 @@ impl cpui::App for App {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        chat::forward::update(chat, app);
         let changed = chat
             .bridge
             .as_mut()
@@ -293,9 +293,11 @@ impl cpui::App for App {
             features::auto_sign::view::show_window(ui, &mut self.chat);
             return;
         }
+        if chat::forward::show(ui, &mut self.chat) {
+            return;
+        }
         if ui.window() != Window::MAIN {
             app::windows::show(ui, &mut self.chat);
-            chat::forward::show(ui, &mut self.chat);
             directory::show(ui, &mut self.chat);
             media::gallery::show(ui, &mut self.chat);
             media::transfers::show(ui, &mut self.chat);
@@ -342,7 +344,6 @@ impl cpui::App for App {
             return;
         }
         app::socket::show(ui, &mut self.chat, &mut self.socket);
-        chat::forward::show(ui, &mut self.chat);
         directory::show(ui, &mut self.chat);
         chat::group_editor::show(ui, &mut self.chat);
         media::gallery::show(ui, &mut self.chat);

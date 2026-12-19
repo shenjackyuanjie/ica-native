@@ -326,7 +326,7 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             *windows::focus(chat, ui.window()) = true;
         }
         Action::OpenForward => {
-            crate::chat::forward::open(chat, ui.window(), index, msg.id);
+            crate::chat::forward::open(ui, chat, index, msg.id);
         }
         Action::LocateQuote => {
             if let Some(remote) = msg.quote_id.as_deref().filter(|s| !s.is_empty()) {

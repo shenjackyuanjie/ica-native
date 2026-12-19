@@ -1,30 +1,54 @@
-//! 卡片和可返回的详情。窗口关闭、来源失效或用户离开会话后，不再保留图片任务。
+//! 独立、只读的合并转发窗口，以及聊天中的整张转发卡片。
 
-use std::{mem, slice, time::Duration};
+use std::{slice, time::Duration};
 
-use cpui::{IconName, Shortcut, Ui};
+use cpui::{IconName, Key, Options, Shortcut, Ui};
 
-use crate::chat::forward::{Card, Page, State, View, details, open_by_res_id, open_manual};
+use super::{Card, Page, Prompt, State, View, details, manual_card, open_details, open_manual};
 use crate::{
     app::windows,
-    media::Thumbnails,
-    model::{Chat, Message},
+    chat::history::{self, show_body},
+    media::{Thumbnails, avatars},
+    model::{Chat, Message, Room},
 };
 
-const DIALOG: &str = "forward-details";
-const MANUAL_DIALOG: &str = "forward-open-res-id";
+const TITLE: &str = "查看转发的消息记录";
 const MAX_DEPTH: usize = 16;
 
 impl Card {
     pub fn show(&self, ui: &mut Ui<'_>) -> bool {
-        for line in &self.0.preview {
-            ui.text(line).text_sm().muted().line_clamp(1);
-        }
-        ui.button("查看合并转发")
-            .small()
-            .outline()
-            .icon(IconName::File)
-            .clicked()
+        let theme = ui.theme();
+        let title = self.0.title.as_deref().unwrap_or("聊天记录");
+        let footer = self.0.footer.as_deref().unwrap_or("聊天记录");
+        ui.column()
+            .w_fill()
+            .max_w(360)
+            .rounded(9)
+            .bg(theme.muted)
+            .children(|ui| {
+                ui.column().w_fill().px(14).py(9).gap(3).children(|ui| {
+                    ui.text(title)
+                        .text_size(17)
+                        .font_semibold()
+                        .truncate()
+                        .w_fill();
+                    for line in &self.0.preview {
+                        ui.text(line).text_sm().muted().truncate().w_fill();
+                    }
+                });
+                ui.separator();
+                ui.column().w_fill().px(14).py(6).children(|ui| {
+                    ui.text(footer).text_size(12).muted().truncate().w_fill();
+                });
+                // 用覆盖整卡的原生按钮保留键盘与辅助技术的点击入口。
+                ui.button("")
+                    .link()
+                    .absolute()
+                    .inset(0)
+                    .aria_label(format_args!("查看聊天记录：{title}"))
+                    .response()
+                    .clicked()
+            })
     }
 }
 
@@ -32,44 +56,84 @@ impl Card {
 enum Action {
     #[default]
     None,
-    Close,
     Enter(Card),
     Back,
     Retry,
-    OpenManual,
     Image(u64, usize),
 }
 
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+pub fn options(ui: &Ui<'_>) -> Options {
+    windows::options(TITLE)
+        .size(800, 720)
+        .min_size(380, 320)
+        .centered()
+        .locale(ui.locale())
+}
+
+/// 返回是否接管了当前视口；普通聊天窗不渲染任何转发遮罩。
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
     let window = ui.window();
+    if let Some(prompt) = chat.forward.prompts.remove(&window) {
+        show_prompt(ui, chat, prompt);
+        return true;
+    }
+    if let Some(view) = chat.forward.views.remove(&window) {
+        show_details(ui, chat, view);
+        return true;
+    }
     if ui.shortcut_pressed(Shortcut::command('m').shift()) {
-        open_manual(chat, window);
+        open_manual(ui, chat);
     }
-    show_manual_prompt(ui, chat);
-    let Some(mut view) = chat.forward.views.remove(&window) else {
-        if ui.is_dialog_open(DIALOG) {
-            ui.close_dialog(DIALOG);
-        }
+    false
+}
+
+fn show_details(ui: &mut Ui<'_>, chat: &mut Chat, mut view: View) {
+    let window = ui.window();
+    let Some(index) = view.source.index(chat) else {
+        ui.close_window();
         return;
     };
-    let Some(index) = view.source(chat, window) else {
-        ui.close_dialog(DIALOG);
-        return;
-    };
-    if mem::take(&mut view.opening) {
-        ui.open_dialog(DIALOG);
-    }
+    let parent = view
+        .parent
+        .filter(|parent| ui.is_window_open(*parent) && chat.forward.views.contains_key(parent));
     view.loader.poll(slice::from_mut(&mut view.page.room));
-    let mut action = Action::Close;
-    ui.dialog(DIALOG).title("合并转发").children(|ui| {
-        let height = (ui.window_size().1 - 144.).clamp(260., 580.);
-        ui.column().w_fill().h(height).gap(8).children(|ui| {
-            action = view.contents(ui, chat.bridge.is_some(), &mut chat.thumbnails);
-        });
+    let theme = ui.theme();
+    let mut action = ui.column().fill().bg(theme.background).children(|ui| {
+        let back = ui
+            .row()
+            .w_fill()
+            .h(46)
+            .px(14)
+            .gap(8)
+            .items_center()
+            .bg(theme.surface)
+            .children(|ui| {
+                let back = parent.is_some()
+                    && ui
+                        .button("返回上层")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ArrowLeft)
+                        .clicked();
+                ui.text("转发的消息记录").font_semibold();
+                back
+            });
+        ui.separator();
+        if back {
+            return Action::Back;
+        }
+        view.page.contents(ui, chat, index)
     });
+    if matches!(action, Action::None) && ui.take_key(Key::Escape) {
+        action = Action::Back;
+    }
     match action {
-        Action::Close => {
-            ui.close_dialog(DIALOG);
+        Action::Back => {
+            if let Some(parent) = parent {
+                // 已打开的同名视口只聚焦，原列表与滚动位置原封不动。
+                ui.open_window(parent, options(ui));
+            }
+            ui.close_window();
             return;
         }
         Action::None => {}
@@ -86,115 +150,71 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             }
         }
         Action::Enter(card) => {
-            if view.parents.len() + 1 >= MAX_DEPTH {
+            if view.depth >= MAX_DEPTH {
                 ui.toast("嵌套层数过多");
             } else {
-                let next = Page::begin(chat, index, card, false);
-                view.cancel_images();
-                view.parents.push(mem::replace(&mut view.page, next));
-            }
-        }
-        Action::Back => {
-            if let Some(parent) = view.parents.pop() {
-                view.cancel_images();
-                view.page = parent;
+                open_details(
+                    ui,
+                    chat,
+                    index,
+                    view.source.clone(),
+                    card,
+                    Some(window),
+                    view.depth + 1,
+                );
             }
         }
         Action::Retry => {
             view.page = Page::begin(chat, index, view.page.card.clone(), true);
         }
-        Action::OpenManual => {
-            ui.close_dialog(DIALOG);
-            open_manual(chat, window);
-            return;
-        }
     }
     chat.forward.views.insert(window, view);
 }
 
-fn show_manual_prompt(ui: &mut Ui<'_>, chat: &mut Chat) {
+fn show_prompt(ui: &mut Ui<'_>, chat: &mut Chat, mut prompt: Prompt) {
     let window = ui.window();
-    let Some(mut prompt) = chat.forward.prompts.remove(&window) else {
-        if ui.is_dialog_open(MANUAL_DIALOG) {
-            ui.close_dialog(MANUAL_DIALOG);
-        }
+    let Some(index) = prompt.source.index(chat) else {
+        ui.close_window();
         return;
     };
-    let Some(index) = windows::index(chat, window) else {
-        ui.close_dialog(MANUAL_DIALOG);
-        return;
-    };
-    if chat.rooms[index].account != prompt.account {
-        ui.close_dialog(MANUAL_DIALOG);
-        return;
-    }
-    if mem::take(&mut prompt.opening) {
-        ui.open_dialog(MANUAL_DIALOG);
-    }
-    let mut open = false;
-    let mut submit = false;
     let mut close = false;
-    ui.dialog(MANUAL_DIALOG)
-        .title("按资源 ID 查看合并转发")
-        .children(|ui| {
-            open = true;
-            ui.column().w(380).gap(10).children(|ui| {
-                ui.text("输入合并转发的 res_id（可选填文件名），立即拉取聊天记录。")
-                    .text_sm()
-                    .muted();
-                let id_input = ui
-                    .text_input(&mut prompt.res_id)
-                    .placeholder("输入 res_id")
-                    .aria_label("合并转发资源 ID")
-                    .w_fill()
-                    .response();
-                if id_input.submitted() {
-                    submit = true;
-                }
-                if id_input.changed() {
-                    prompt.error = None;
-                }
-                let file_input = ui
-                    .text_input(&mut prompt.file_name)
-                    .placeholder("文件名（可选，嵌套转发使用）")
-                    .aria_label("合并转发文件名")
-                    .w_fill()
-                    .response();
-                if file_input.submitted() {
-                    submit = true;
-                }
-                if file_input.changed() {
-                    prompt.error = None;
-                }
-                if let Some(error) = prompt.error {
-                    let danger = ui.theme().danger;
-                    ui.text(error).text_sm().text_color(danger);
-                }
-                ui.row().w_fill().gap(8).children(|ui| {
-                    ui.spacer();
-                    if ui.button("取消").ghost().clicked() {
-                        close = true;
-                    }
-                    if ui
-                        .button("查看记录")
-                        .primary()
-                        .icon(IconName::File)
-                        .clicked()
-                    {
-                        submit = true;
-                    }
-                });
-            });
+    let mut submit = false;
+    ui.column().fill().p(16).gap(10).children(|ui| {
+        ui.text("输入 Res ID 和可选的 m_fileName").muted();
+        let id = ui
+            .text_input(&mut prompt.res_id)
+            .placeholder("Res ID")
+            .aria_label("合并转发资源 ID")
+            .w_fill()
+            .response();
+        let file = ui
+            .text_input(&mut prompt.file_name)
+            .placeholder("m_fileName（可选）")
+            .aria_label("合并转发文件名")
+            .w_fill()
+            .response();
+        if id.changed() || file.changed() {
+            prompt.error = None;
+        }
+        if let Some(error) = prompt.error {
+            let danger = ui.theme().danger;
+            ui.text(error).text_sm().text_color(danger);
+        }
+        ui.row().w_fill().gap(8).children(|ui| {
+            ui.spacer();
+            close = ui.button("取消").ghost().clicked();
+            submit = ui.button("打开").primary().clicked() || id.submitted() || file.submitted();
         });
-    if !open || close {
-        ui.close_dialog(MANUAL_DIALOG);
+    });
+    if close || ui.take_key(Key::Escape) {
+        ui.close_window();
         return;
     }
     if submit {
-        let file = (!prompt.file_name.trim().is_empty()).then(|| prompt.file_name.clone());
-        match open_by_res_id(chat, window, index, prompt.res_id.clone(), file) {
-            Ok(()) => {
-                ui.close_dialog(MANUAL_DIALOG);
+        match manual_card(&prompt.res_id, &prompt.file_name) {
+            Ok(card) => {
+                open_details(ui, chat, index, prompt.source, card, None, 1);
+                ui.close_window();
                 return;
             }
             Err(error) => prompt.error = Some(error),
@@ -203,50 +223,19 @@ fn show_manual_prompt(ui: &mut Ui<'_>, chat: &mut Chat) {
     chat.forward.prompts.insert(window, prompt);
 }
 
-impl View {
-    fn cancel_images(&mut self) {
-        let room = &mut self.page.room;
-        self.loader.cancel(room.account, slice::from_mut(room));
-    }
-
-    fn contents(&mut self, ui: &mut Ui<'_>, online: bool, images: &mut Thumbnails) -> Action {
+impl Page {
+    fn contents(&mut self, ui: &mut Ui<'_>, chat: &mut Chat, index: usize) -> Action {
         let mut action = Action::None;
-        let page = &mut self.page;
-        let depth = self.parents.len() + 1;
-        ui.row().w_fill().gap(8).items_center().children(|ui| {
-            if depth > 1 && ui.button("返回上层").small().outline().clicked() {
-                action = Action::Back;
-            }
-            let label = if matches!(page.state, State::Ready) {
-                format!("第 {depth} 层 · {} 条", page.room.messages.len())
-            } else {
-                format!("第 {depth} 层")
-            };
-            ui.text(label).text_sm().muted();
-            ui.spacer();
-            if ui
-                .button("按 ID 打开")
-                .small()
-                .outline()
-                .tooltip("按 res_id 查看其他合并转发 · Ctrl+Shift+M")
-                .clicked()
-            {
-                action = Action::OpenManual;
-            }
-            if ui.button("关闭").small().ghost().clicked() {
-                action = Action::Close;
-            }
-        });
         // 协议本身有超时通知；即使命令通道未收到通知也允许恢复。
-        if let State::Loading(start) = page.state {
+        if let State::Loading(start) = self.state {
             let left = Duration::from_secs(35).saturating_sub(start.elapsed());
             if left.is_zero() {
-                page.state = State::Error("获取聊天记录超时");
+                self.state = State::Error("获取聊天记录超时");
             } else {
                 ui.request_repaint_after(left);
             }
         }
-        match page.state {
+        match self.state {
             State::Loading(_) => {
                 ui.column().fill().center().gap(8).children(|ui| {
                     ui.spinner();
@@ -256,33 +245,26 @@ impl View {
             State::Error(error) => {
                 ui.column().fill().center().gap(8).children(|ui| {
                     ui.text(error).muted();
-                    if online
-                        && !page.card.0.id.is_empty()
+                    if chat.bridge.is_some()
+                        && !self.card.0.id.is_empty()
                         && ui.button("重试").icon(IconName::Refresh).clicked()
                     {
                         action = Action::Retry;
                     }
                 });
             }
-            State::Ready => ui.key(page.token, |ui| {
-                page.list(ui, images, &mut action, online);
+            State::Ready => ui.key(self.token, |ui| {
+                self.list(ui, chat, index, &mut action);
             }),
         }
         action
     }
-}
 
-impl Page {
-    fn list(
-        &mut self,
-        ui: &mut Ui<'_>,
-        images: &mut Thumbnails,
-        action: &mut Action,
-        online: bool,
-    ) {
+    fn list(&mut self, ui: &mut Ui<'_>, chat: &mut Chat, index: usize, action: &mut Action) {
         let messages = &self.room.messages;
         let mut jump = None;
-        let highlight = ui.theme().accent.alpha(0.13);
+        let theme = ui.theme();
+        let colors = chat.preferences.colors(theme);
         let list = ui
             .list(messages.len())
             .estimated_row_height(86)
@@ -290,133 +272,204 @@ impl Page {
             .row_key(|i| messages[i].id)
             .show(|ui, i| {
                 let msg = &messages[i];
-                ui.column()
+                if msg.system {
+                    ui.row().w_fill().center().py(8).children(|ui| {
+                        ui.text(&msg.text).text_sm().muted();
+                    });
+                    return;
+                }
+                let cap = (ui.available_width() - 88.).clamp(100., 620.);
+                ui.row()
                     .w_fill()
-                    .px(8)
-                    .py(9)
-                    .gap(5)
-                    .when(self.highlight == Some(i), |row| row.bg(highlight))
+                    .px(16)
+                    .py(6)
+                    .gap(9)
+                    .items_start()
                     .children(|ui| {
-                        if msg.system {
-                            ui.text(&msg.text).muted();
-                            return;
-                        }
-                        ui.row().w_fill().gap(6).items_center().children(|ui| {
-                            let width = (ui.available_width() - 145.).max(50.);
-                            ui.column().max_w(width).children(|ui| {
+                        avatar(ui, chat, &chat.rooms[index], msg);
+                        ui.column()
+                            .max_w(cap)
+                            .px(12)
+                            .py(8)
+                            .gap(4)
+                            .rounded(12)
+                            .rounded_tl(4)
+                            .bg(if self.highlight == Some(i) {
+                                colors.received.mix(theme.accent, 0.22)
+                            } else {
+                                colors.received
+                            })
+                            .children(|ui| {
                                 ui.text(&msg.author)
-                                    .font_semibold()
+                                    .text_sm()
+                                    .muted()
                                     .truncate()
                                     .tooltip(&msg.author);
-                            });
-                            ui.text(&msg.time).text_size(12).muted();
-                        });
-                        if let Some(id) = &msg.quote_id {
-                            if let Some(target) = details::target(messages, id) {
-                                let source = &messages[target];
-                                let body = if source.text.is_empty() {
-                                    source.file.as_deref().unwrap_or("[图片]")
-                                } else {
-                                    &source.text
-                                };
-                                ui.text(format!(
-                                    "{}：{}",
-                                    source.author,
-                                    body.chars().take(80).collect::<String>()
-                                ))
-                                .text_sm()
-                                .muted()
-                                .line_clamp(2);
-                                if ui
-                                    .button("定位引用")
-                                    .small()
-                                    .ghost()
-                                    .icon(IconName::Quote)
-                                    .clicked()
-                                {
-                                    jump = Some(target);
+                                if let Some(id) = &msg.quote_id {
+                                    jump = quote(ui, messages, id).or(jump);
                                 }
-                            } else {
-                                ui.text("引用内容不在本层或不可见").text_sm().muted();
-                            }
-                        }
-                        if !msg.text.is_empty()
-                            && (msg.forward.is_none() || msg.text != "[合并转发]")
-                        {
-                            ui.text(&msg.text)
-                                .text_size(15)
-                                .line_height(22)
-                                .selectable();
-                        }
-                        if let Some(file) = &msg.file {
-                            ui.row().gap(6).children(|ui| {
-                                ui.icon(IconName::File);
-                                ui.text(file).selectable();
+                                content(ui, chat, msg, cap - 24., action);
+                                if let Some(file) = &msg.file {
+                                    ui.row().gap(8).py(4).items_center().children(|ui| {
+                                        ui.icon(IconName::File).size(18).text_color(theme.accent);
+                                        ui.text(file).selectable();
+                                    });
+                                }
+                                if let Some(card) = &msg.forward
+                                    && card.show(ui)
+                                {
+                                    *action = Action::Enter(card.clone());
+                                }
+                                ui.column().w_fill().items_end().children(|ui| {
+                                    ui.text(&msg.time).text_size(11).muted();
+                                });
                             });
-                        }
-                        pictures(ui, images, msg, action, online);
-                        if let Some(card) = &msg.forward
-                            && card.show(ui)
-                        {
-                            *action = Action::Enter(card.clone());
-                        }
                     });
             });
         if let Some(target) = jump {
             self.highlight = Some(target);
             ui.set_top_row(&list, target, 0.);
             ui.request_repaint();
-        } else if ui.scroll_metrics(&list).is_none() {
-            if let Some((index, offset)) = self.anchor {
-                ui.set_top_row(&list, index, offset);
-            }
-        } else {
-            self.anchor = Some(ui.top_row(&list));
         }
     }
 }
 
-fn pictures(
-    ui: &mut Ui<'_>,
-    images: &mut Thumbnails,
-    msg: &Message,
-    action: &mut Action,
-    online: bool,
-) {
-    for (slot, picture) in msg.images.iter().enumerate() {
-        if let Some(bytes) = &picture.bytes {
-            if let Some(bitmap) = images.get(bytes) {
-                let (w, h) = bitmap.size();
-                let scale = (ui.available_width() / w as f32)
-                    .min(320. / h as f32)
-                    .min(1.);
-                ui.image(&bitmap)
-                    .size(w as f32 * scale, h as f32 * scale)
-                    .alt("转发图片");
-            } else {
-                ui.text("图片无法显示").text_sm().muted();
-            }
-        } else if picture.loading {
-            ui.spinner();
-        } else if picture.remote.is_some() && online {
-            let label = if let Some(error) = picture.error {
-                ui.text(error).text_sm().muted();
-                "重试加载图片"
-            } else {
-                "加载图片"
-            };
-            if ui
-                .button(format!("{label} {}/{}", slot + 1, msg.images.len()))
-                .small()
-                .outline()
+fn avatar(ui: &mut Ui<'_>, chat: &Chat, room: &Room, msg: &Message) {
+    use crate::chat::shell::AvatarShapeUi as _;
+    let image = avatars::for_room(
+        chat.bridge.as_ref(),
+        &chat.preferences,
+        room,
+        Some(msg.sender_id),
+    );
+    let initial = msg.author.chars().next().unwrap_or('·').to_string();
+    chat.preferences
+        .reading()
+        .avatar_shape
+        .show(ui, &initial, 0x4789af, 32., image.as_ref());
+}
+
+fn quote(ui: &mut Ui<'_>, messages: &[Message], id: &str) -> Option<usize> {
+    let Some(target) = details::target(messages, id) else {
+        ui.text("引用内容不在本层或不可见").text_sm().muted();
+        return None;
+    };
+    let source = &messages[target];
+    let body = if source.text.is_empty() {
+        source.file.as_deref().unwrap_or("[图片]")
+    } else {
+        &source.text
+    };
+    let body = history::readable(body);
+    let background = ui.theme().muted;
+    ui.column()
+        .w_fill()
+        .px(9)
+        .py(6)
+        .gap(2)
+        .rounded(5)
+        .bg(background)
+        .children(|ui| {
+            ui.text(&source.author)
+                .text_sm()
+                .font_medium()
+                .truncate()
+                .w_fill();
+            ui.text(body.chars().take(80).collect::<String>())
+                .text_sm()
+                .muted()
+                .line_clamp(2)
+                .w_fill();
+            ui.button("")
+                .link()
+                .absolute()
+                .inset(0)
+                .aria_label("定位引用")
+                .tooltip("定位引用")
+                .response()
                 .clicked()
-            {
-                *action = Action::Image(msg.id, slot);
-            }
-        } else {
-            ui.text(picture.error.unwrap_or("图片不可用"))
+                .then_some(target)
+        })
+}
+
+fn content(ui: &mut Ui<'_>, chat: &mut Chat, msg: &Message, width: f32, action: &mut Action) {
+    let reading = chat.preferences.reading();
+    let body = |ui: &mut Ui<'_>, range: std::ops::Range<usize>| {
+        if !range.is_empty() {
+            let _ = show_body(ui, msg, range, false, reading, |_, _| {});
+        }
+    };
+    let hide_images = chat.preferences.hide_images || reading.density.text_only();
+    let online = chat.bridge.is_some();
+    let slots = (!hide_images && !msg.markdown)
+        .then(|| history::image_positions(msg))
+        .flatten();
+    if let Some(slots) = slots {
+        let mut cursor = 0;
+        for (offset, slot) in slots {
+            body(ui, cursor..offset);
+            picture(ui, &mut chat.thumbnails, msg, slot, width, action, online);
+            cursor = offset;
+        }
+        body(ui, cursor..msg.text.len());
+        return;
+    }
+    if msg.forward.is_none() || msg.text.trim() != "[合并转发]" {
+        body(ui, 0..msg.text.len());
+    }
+    if hide_images {
+        if !msg.images.is_empty() {
+            ui.text(format_args!("已隐藏 {} 张图片", msg.images.len()))
                 .text_sm()
                 .muted();
         }
+    } else {
+        for slot in 0..msg.images.len() {
+            picture(ui, &mut chat.thumbnails, msg, slot, width, action, online);
+        }
+    }
+}
+
+fn picture(
+    ui: &mut Ui<'_>,
+    images: &mut Thumbnails,
+    msg: &Message,
+    slot: usize,
+    width: f32,
+    action: &mut Action,
+    online: bool,
+) {
+    let picture = &msg.images[slot];
+    if let Some(bytes) = &picture.bytes {
+        if let Some(bitmap) = images.get(bytes) {
+            let (w, h) = bitmap.size();
+            let scale = (width / w as f32).min(320. / h as f32).min(1.);
+            ui.image(&bitmap)
+                .size(w as f32 * scale, h as f32 * scale)
+                .alt("转发图片");
+        } else {
+            ui.text("图片无法显示").text_sm().muted();
+        }
+    } else if picture.loading {
+        ui.spinner();
+    } else if picture.remote.is_some() && online {
+        let label = if let Some(error) = picture.error {
+            ui.text(error).text_sm().muted();
+            "重试加载图片"
+        } else {
+            "加载图片"
+        };
+        if ui
+            .button(format!("{label} {}/{}", slot + 1, msg.images.len()))
+            .small()
+            .outline()
+            .clicked()
+        {
+            *action = Action::Image(msg.id, slot);
+        }
+    } else {
+        ui.text(picture.error.unwrap_or("图片不可用"))
+            .text_sm()
+            .muted();
     }
 }

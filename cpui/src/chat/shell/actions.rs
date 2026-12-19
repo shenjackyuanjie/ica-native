@@ -236,6 +236,7 @@ pub enum Action {
     Album,
     Search,
     Tools,
+    ForwardById,
     Gallery,
     Transfers,
     UnreadPosition,
@@ -306,6 +307,14 @@ fn menu_inner(
         ui.menu_separator();
     }
     item(ui, "高级检索与漫游", IconName::Search, Action::Tools);
+    if !context || topbar {
+        item(
+            ui,
+            "按 ID 查看合并转发",
+            IconName::File,
+            Action::ForwardById,
+        );
+    }
     item(ui, "会话相册", IconName::Image, Action::Gallery);
     item(
         ui,
@@ -502,6 +511,7 @@ fn execute(
             }
         }
         Action::Tools => lookup::open_tools(ui, chat, index, lookup::Tab::Room),
+        Action::ForwardById => crate::chat::forward::open_manual(ui, chat),
         Action::Transfers => transfers::open_manager(chat),
         Action::Quick => {
             let key = crate::chat::shell::manage::room_key(&chat.groups, chat, room.account);

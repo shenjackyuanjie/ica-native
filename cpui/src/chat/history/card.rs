@@ -182,7 +182,7 @@ pub fn show(
 
 /// 按 UTF-16 偏移稳定排序，返回 UTF-8 字节边界和原图槽位。缺字段、越界、
 /// 拆开代理对或混有普通文件时整条回退到旧布局，不显示半条消息。
-fn image_positions(msg: &Message) -> Option<Vec<(usize, usize)>> {
+pub fn image_positions(msg: &Message) -> Option<Vec<(usize, usize)>> {
     if msg.text.is_empty()
         || msg.images.is_empty()
         || msg.file.is_some()
