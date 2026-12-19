@@ -26,7 +26,9 @@ pub struct Resource {
     pub file: Option<String>,
     pub fallback: Option<String>,
     pub inline: Option<Vec<Value>>,
+    pub title: Option<String>,
     pub preview: Vec<String>,
+    pub footer: Option<String>,
 }
 
 fn marker(text: &str) -> Option<(&str, &str, bool)> {
@@ -55,15 +57,22 @@ fn field(value: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-impl Resource {
-    fn preview(&mut self, text: &str) {
-        let text = crate::chat::history::readable(text);
-        let line: String = text.trim().chars().take(96).collect();
-        if !line.is_empty() && self.preview.last() != Some(&line) {
-            self.preview.push(line);
-        }
-    }
+fn preview_line(value: Option<&str>) -> Option<String> {
+    let text = crate::chat::history::readable(value?);
+    let line: String = text.trim().chars().take(160).collect();
+    (!line.is_empty()).then_some(line)
+}
 
+fn footer(value: Option<&str>) -> Option<String> {
+    let value = value?.trim();
+    let value = value
+        .strip_prefix('[')
+        .and_then(|text| text.strip_suffix(']'))
+        .unwrap_or(value);
+    preview_line(Some(value))
+}
+
+impl Resource {
     fn metadata(code: &Value) -> Self {
         let mut data = Self::default();
         let parsed;
@@ -77,14 +86,18 @@ impl Resource {
                         data.id = field(node.attribute("m_resid")).unwrap_or_default();
                         data.file = field(node.attribute("m_fileName"));
                     }
-                    for line in doc
+                    let root = doc.root_element();
+                    let mut titles = root
                         .descendants()
-                        .filter(|n| n.has_tag_name("title"))
-                        .filter_map(|n| n.text())
-                        .take(4)
-                    {
-                        data.preview(line);
-                    }
+                        .filter(|node| node.has_tag_name("title"))
+                        .filter_map(|node| preview_line(node.text()));
+                    data.title = titles.next();
+                    data.preview = titles.take(4).collect();
+                    data.footer = root
+                        .descendants()
+                        .filter(|node| node.has_tag_name("summary"))
+                        .find_map(|node| footer(node.text()))
+                        .or_else(|| footer(root.attribute("brief")));
                 }
                 return data;
             }
@@ -98,14 +111,20 @@ impl Resource {
         } else if let Some(detail) = code.pointer("/meta/detail") {
             data.id = field(detail["resid"].as_str()).unwrap_or_default();
             data.file = field(detail["uniseq"].as_str());
-            if let Some(source) = detail["source"].as_str() {
-                data.preview(source);
-            }
+            data.title = preview_line(detail["source"].as_str())
+                .or_else(|| preview_line(detail["title"].as_str()));
             if let Some(lines) = detail["news"].as_array() {
-                for line in lines.iter().filter_map(|n| n["text"].as_str()).take(3) {
-                    data.preview(line);
-                }
+                data.preview = lines
+                    .iter()
+                    .filter_map(|line| {
+                        preview_line(line["text"].as_str().or_else(|| line.as_str()))
+                    })
+                    .take(4)
+                    .collect();
             }
+            data.footer = footer(detail["summary"].as_str())
+                .or_else(|| footer(code["prompt"].as_str()))
+                .or_else(|| footer(code["desc"].as_str()));
         }
         data
     }
@@ -118,8 +137,13 @@ pub fn parse(wire: &Wire) -> Option<Card> {
 pub fn nested(wire: &Wire, parent: Option<&str>) -> Option<Card> {
     let (_, value, inner) = marker(&wire.content)?;
     let mut data = Resource::metadata(&wire.code);
-    if inner {
-        data.file.get_or_insert_with(|| value.to_owned());
+    if inner || (parent.is_some() && data.file.is_some()) {
+        if inner {
+            data.file.get_or_insert_with(|| value.to_owned());
+        } else if data.id.is_empty() {
+            data.id = value.to_owned();
+        }
+        // Electron 对详情里的带文件名卡片先查父资源，独立资源留作回退。
         if let Some(parent) = parent {
             if !data.id.is_empty() && data.id != parent {
                 data.fallback = Some(data.id);
@@ -142,10 +166,9 @@ pub fn nested(wire: &Wire, parent: Option<&str>) -> Option<Card> {
 pub fn demo() -> Card {
     Card(Arc::new(Resource {
         id: "demo-input".into(),
-        preview: vec![
-            "白描 · 输入体验验收".into(),
-            "许帆：中文和换行都通过了。".into(),
-        ],
+        title: Some("白描 · 输入体验验收".into()),
+        preview: vec!["许帆：中文和换行都通过了。".into()],
+        footer: Some("查看 3 条转发消息".into()),
         inline: Some(vec![
             json!({"_id":"a", "username":"许帆", "time":1_760_000_000, "content":"中文和换行都通过了。"}),
             json!({"_id":"b", "username":"阿遥", "time":1_760_000_030, "content":"详细步骤在这里。",
