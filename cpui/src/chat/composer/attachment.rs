@@ -9,6 +9,11 @@ use crate::model::{MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Picture};
 use cpui::{Bitmap, FileDialog, FileDialogOutcome, Ui};
 
 const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+const DEMO_IMAGES: [&[u8]; 3] = [
+    include_bytes!("../../app/demo/city.png"),
+    include_bytes!("../../app/demo/lake.png"),
+    include_bytes!("../../app/demo/summit.png"),
+];
 
 /// 待入队的一张图：编码数据，以及发送时是否按表情走 QQ 的 as_sticker 通道。
 pub type Queued = Result<(Arc<[u8]>, bool), &'static str>;
@@ -59,6 +64,11 @@ impl Attachments {
         batch: impl ExactSizeIterator<Item = Result<Arc<[u8]>, &'static str>>,
     ) -> Result<(), &'static str> {
         self.append_marked(batch.map(|item| item.map(|bytes| (bytes, false))))
+    }
+
+    /// 随包演示图也是一批普通图片，复用正常预览、互斥和容量校验。
+    pub fn append_demo_images(&mut self) -> Result<(), &'static str> {
+        self.append(DEMO_IMAGES.into_iter().map(|bytes| Ok(Arc::from(bytes))))
     }
 
     /// 贴图库的图：与普通图片共用同一套数量与容量限制，只是发送时走表情通道。
