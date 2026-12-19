@@ -15,6 +15,7 @@ pub use body::launch as launch_browser;
 pub use content::{pangu_skipping, readable};
 pub use media::auto_ready;
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -407,6 +408,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let mut request_members = false;
     let mut command = None;
     let mut requests = media::Requests::default();
+    let quoted_sources = OnceCell::new();
     // 默认自动补图；偏好要求手动时只保留占位按钮，等用户点按。
     // 自动补图会发出不可撤销的远程请求：只看已保存的偏好，草稿不生效。
     let auto_images = !chat.preferences.committed_reading().manual_images;
@@ -450,6 +452,34 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 .row_key(|index| room.messages[index].id)
                 .show(|ui, index| {
                     let message = &room.messages[index];
+                    let quote_source = (!reading.density.text_only()
+                        && !message.system
+                        && !message.hidden
+                        && message.quote.is_some())
+                    .then_some(message.quote_id.as_deref())
+                    .flatten()
+                    .filter(|id| !id.is_empty())
+                    .and_then(|id| {
+                        // 只索引此窗口绑定账号和会话的已加载消息；不信任嵌套引用里的 URL。
+                        quoted_sources
+                            .get_or_init(|| {
+                                room.messages
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, m)| {
+                                        !m.remote_id.is_empty()
+                                            && !m.system
+                                            && !m.hidden
+                                            && m.visibility.redaction().is_none()
+                                            && (!m.images.is_empty() || m.file.is_some())
+                                    })
+                                    .map(|(index, m)| (m.remote_id.clone(), index))
+                                    .collect::<HashMap<_, _>>()
+                            })
+                            .get(id)
+                            .filter(|&&source| source != index)
+                            .map(|&source| &room.messages[source])
+                    });
                     let can_recall_other = self_rank > 0
                         && message.sender_id > 1
                         && !message.role.eq_ignore_ascii_case("owner")
@@ -524,6 +554,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                 avatar,
                                 Some(media::Photo {
                                     messages: &room.messages,
+                                    quote_source,
                                     origin: Origin {
                                         account: room.account,
                                         room: room.id,

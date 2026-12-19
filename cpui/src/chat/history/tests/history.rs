@@ -550,6 +550,186 @@ fn set_quote(message: &mut Message, author: &str, body: &str) {
     message.quote_id = Some("source".into());
 }
 
+fn quote_picture(rgb: [u8; 3]) -> Picture {
+    let image = image::RgbImage::from_pixel(160, 80, image::Rgb(rgb));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    Picture::local(png.into_inner())
+}
+
+#[test]
+fn quote_photo_reuses_one_original_slot_without_stealing_the_quote_jump() {
+    let mut chat = connected_chat();
+    let remote = crate::media::Remote::parse(
+        "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=demo&rkey=old",
+    )
+    .unwrap();
+    let mut messages: Vec<_> = (1..90).map(message).collect();
+    let source = &mut messages[0];
+    source.remote_id = "source".into();
+    source.time = "06:27".into();
+    source.text.clear();
+    let external = "https://example.invalid/quote.png";
+    source.images = vec![
+        Picture::local(&b"invalid image"[..]),
+        Picture {
+            external: Some(external.into()),
+            remote: crate::media::Remote::parse_external(external),
+            ..Default::default()
+        },
+        Picture {
+            remote: Some(remote.clone()),
+            ..Default::default()
+        },
+        Picture {
+            remote: Some(remote),
+            ..Default::default()
+        },
+    ];
+    crate::bridge::messages::apply_quote(
+        messages.last_mut().unwrap(),
+        Some(crate::ica::types::message::ReplyMessage {
+            msg_id: "source".into(),
+            content: String::new(),
+            file: None,
+            files: vec![MessageFile {
+                file_type: "image/png".into(),
+                ..Default::default()
+            }],
+            sender_name: "被引用作者".into(),
+        }),
+        chat.room().remote_id,
+        &Default::default(),
+    );
+    chat.room_mut().messages = messages;
+    chat.room_mut().draft.text = "未发草稿".into();
+    chat.preferences.reading.manual_images = true;
+    let mut h = Harness::with(Setup::new().size(300, 360), Timeline(chat));
+    h.get(Role::Label, "[图片或附件]");
+    assert!(!h.app.0.room().messages[0].images[2].loading);
+    assert!(h.find(Role::Label, "06:27").is_none());
+
+    // 原消息不在视口；首个可请求槽位使用离线测试传输，失败不重试也不拉后续槽。
+    h.app.0.preferences.reading.manual_images = false;
+    h.frame();
+    assert!(h.app.0.room().messages[0].images[2].loading);
+    for _ in 0..200 {
+        pump(&mut h.app.0);
+        if h.app.0.room().messages[0].images[2].error.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.frame();
+    let pictures = &h.app.0.room().messages[0].images;
+    assert!(!pictures[1].loading, "引用不得再次发起手动外链请求");
+    assert!(pictures[2].error.is_some());
+    assert!(!pictures[3].loading && pictures[3].error.is_none());
+    h.get(Role::Label, "[图片或附件]");
+
+    // 模拟原消息成功加载图片；返回引用时直接用同一槽位已有的缓存。
+    h.app.0.room_mut().messages[0].images[2..]
+        .clone_from_slice(&[quote_picture([41, 113, 223]), quote_picture([31, 173, 83])]);
+    h.frame();
+    let thumbnail = h.get(Role::Image, "引用图片").rect();
+    assert!(thumbnail.w > 0.0 && thumbnail.w <= 70.0);
+    assert!((thumbnail.w / thumbnail.h - 2.0).abs() < 0.05);
+    assert!(solid_extent(h.snapshot(), 0x2971df, 10).is_some());
+    assert!(solid_extent(h.snapshot(), 0x1fad53, 10).is_none());
+    assert!(h.find(Role::Label, "[图片或附件]").is_none());
+
+    h.app.0.preferences.hide_images = true;
+    h.frame();
+    assert!(h.find(Role::Image, "引用图片").is_none());
+    h.get(Role::Label, "[图片或附件]");
+    h.app.0.preferences.hide_images = false;
+    h.frame();
+    let frame = h.click(Role::Image, "引用图片");
+    assert!(
+        frame
+            .open_windows
+            .iter()
+            .any(|(w, _)| *w == crate::media::viewer::window())
+    );
+    let opened = h.app.0.viewer.opened.as_ref().unwrap();
+    assert_eq!(
+        (opened.origin.account, opened.origin.message, opened.slot),
+        (1, 1, 2)
+    );
+    assert_eq!(opened.origin.room, h.app.0.room().id);
+    h.frame();
+    assert!(h.find(Role::Label, "06:27").is_none(), "点图不能同时定位");
+    // 定位后的原消息会自行绘制所有附件；本段只验证定位，不启动普通图片槽的下载。
+    h.app.0.preferences.reading.manual_images = true;
+    h.click(Role::Label, "被引用作者");
+    h.settle();
+    assert!(h.get(Role::Label, "06:27").rect().y < 240.0);
+    assert_eq!(h.app.0.room().draft.text, "未发草稿");
+}
+
+#[test]
+fn mixed_quote_keeps_readable_text_and_only_draws_visible_source_in_its_room() {
+    let mut chat = Chat::connecting();
+    let mut messages: Vec<_> = (1..90).map(message).collect();
+    let caption = "<IcaAt qq=1001>@小林</IcaAt>，请看第一张图，再核对图里的标题、文字和设计稿";
+    set_quote(messages.last_mut().unwrap(), "被引用作者", caption);
+    let source = Message {
+        id: 900,
+        remote_id: "source".into(),
+        text: caption.into(),
+        images: vec![quote_picture([31, 173, 83]), quote_picture([41, 113, 223])],
+        reply_files: [caption.encode_utf16().count() as u32, 0]
+            .map(|order| MessageFile {
+                file_type: "image/png".into(),
+                order: Some(order),
+                ..Default::default()
+            })
+            .into(),
+        ..message(900)
+    };
+    chat.rooms = vec![
+        Room {
+            id: 1,
+            account: 1,
+            remote_id: -7,
+            messages,
+            ..Default::default()
+        },
+        Room {
+            id: 2,
+            account: 2,
+            remote_id: -7,
+            messages: vec![source.clone()],
+            ..Default::default()
+        },
+    ];
+    let mut h = Harness::with(Setup::new().size(300, 360), Timeline(chat));
+    let readable = "@小林，请看第一张图，再核对图里的标题、文字和设计稿";
+    h.get(Role::Label, readable);
+    assert!(
+        h.find(Role::Image, "引用图片").is_none(),
+        "不能使用另一账号的同 ID 原消息"
+    );
+
+    h.app.0.room_mut().messages.insert(0, source);
+    h.frame();
+    let summary = h.get(Role::Label, readable).rect();
+    assert!((24.0..=36.0).contains(&summary.h));
+    h.get(Role::Image, "引用图片");
+    assert!(
+        solid_extent(h.snapshot(), 0x2971df, 10).is_some(),
+        "应按原文混排顺序取图"
+    );
+    assert!(solid_extent(h.snapshot(), 0x1fad53, 10).is_none());
+
+    let source = &mut h.app.0.room_mut().messages[0];
+    source.mark_recalled(None);
+    assert!(!source.images.is_empty(), "测试撤回仍持有字节时的渲染门禁");
+    h.frame();
+    assert!(h.find(Role::Image, "引用图片").is_none());
+    h.get(Role::Label, readable);
+}
+
 fn set_ica_reply_display(chat: &mut Chat, dark: bool) {
     use crate::preferences::Display;
     chat.preferences.display = Display {

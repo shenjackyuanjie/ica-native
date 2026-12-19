@@ -17,6 +17,7 @@ pub struct Requests {
 pub struct Photo<'a> {
     pub origin: Origin,
     pub messages: &'a [Message],
+    pub quote_source: Option<&'a Message>,
     pub images: &'a mut Thumbnails,
     pub viewer: &'a mut Viewer,
     pub requests: &'a mut Requests,
@@ -27,6 +28,88 @@ pub struct Photo<'a> {
 }
 
 impl Photo<'_> {
+    /// 只以原消息槽位选一张；禁用自动加载时仅使用已可解码的图片。
+    pub fn quote_image(
+        &mut self,
+        source: &Message,
+        slots: impl Iterator<Item = usize>,
+    ) -> Option<(usize, Bitmap)> {
+        let mut may_request = self.auto;
+        for slot in slots {
+            let pic = &source.images[slot];
+            if let Some(bytes) = pic.display_bytes() {
+                if let Some(bitmap) = self.images.get(bytes) {
+                    return Some((slot, bitmap));
+                }
+            } else if pic.remote.is_some()
+                && pic.external.is_none()
+                && std::mem::take(&mut may_request)
+            {
+                // 手动批准过的外链也只复用现有字节，不由引用重新触发外链请求。
+                if auto_ready(pic) {
+                    self.requests.auto.push((source.id, slot));
+                    return None;
+                }
+                if pic.loading {
+                    return None;
+                }
+                // 第一张待取的图失败或被淘汰后，只看其余槽位的缓存，不自动逐张试下载。
+            }
+        }
+        None
+    }
+
+    pub fn show_quote(
+        &mut self,
+        ui: &mut Ui<'_>,
+        source: &Message,
+        slot: usize,
+        image: &Bitmap,
+        width: f32,
+    ) -> Response {
+        let (w, h) = fitted(image, width.min(70.0), 70.0);
+        let ((), target) = ui
+            .column()
+            .size(w, h)
+            .rounded(4)
+            .overflow_hidden()
+            .children_with_response(|ui| {
+                ui.image(image).size(w, h).alt("引用图片");
+            });
+        self.open_tile(ui, &target, source, slot);
+        target
+    }
+
+    fn open_tile(&mut self, ui: &mut Ui<'_>, target: &Response, message: &Message, slot: usize) {
+        if target.hovered() {
+            ui.set_cursor(CursorIcon::ZoomIn);
+        }
+        if target.clicked() {
+            let origin = Origin {
+                message: message.id,
+                ..self.origin
+            };
+            if self.system_viewer {
+                // 只有预览时登记原槽，由现有流程加载真正原图。
+                crate::media::viewer::click_for_system_viewer(
+                    ui,
+                    self.viewer,
+                    origin,
+                    message,
+                    slot,
+                );
+            } else {
+                self.viewer.open(
+                    ui,
+                    origin,
+                    message,
+                    slot,
+                    crate::media::viewer::room_pictures(self.messages),
+                );
+            }
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
@@ -89,29 +172,7 @@ impl Photo<'_> {
                                     ));
                                 });
                                 self.viewer.note_tile(&photo);
-                                if photo.hovered() {
-                                    ui.set_cursor(CursorIcon::ZoomIn);
-                                }
-                                if photo.clicked() {
-                                    if self.system_viewer {
-                                        // 只认真实原图字节；远程图仅有预览时登记来源键，稍后按原图加载。
-                                        crate::media::viewer::click_for_system_viewer(
-                                            ui,
-                                            self.viewer,
-                                            self.origin,
-                                            message,
-                                            slot,
-                                        );
-                                    } else {
-                                        self.viewer.open(
-                                            ui,
-                                            self.origin,
-                                            message,
-                                            slot,
-                                            crate::media::viewer::room_pictures(self.messages),
-                                        );
-                                    }
-                                }
+                                self.open_tile(ui, &photo, message, slot);
                                 menu(ui, &photo, slot);
                             } else {
                                 let (clicked, target) = tile.children_with_response(|ui| {
