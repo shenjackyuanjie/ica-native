@@ -3,6 +3,7 @@
 mod avatars;
 mod feed;
 mod forward;
+mod media;
 mod rooms;
 mod stories;
 use crate::model::{Message, Room};
@@ -11,6 +12,7 @@ use stories::{album, conversation, follow_up};
 
 pub use avatars::avatar;
 pub use feed::Feed;
+pub use media::VOICE_SAMPLE;
 
 pub const WALK: i64 = 1;
 pub const DEVELOPMENT: i64 = 2;
@@ -55,6 +57,7 @@ pub fn rooms() -> Vec<Room> {
                 .map_or(0, |message| message.timestamp_ms);
             room
         })
+        .chain([media::room(now)])
         .collect()
 }
 

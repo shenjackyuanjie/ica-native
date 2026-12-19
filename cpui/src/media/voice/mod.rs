@@ -344,10 +344,11 @@ pub fn toggle_message_voice(
     chat.voice.stop_playback();
     if url.trim().is_empty() {
         if chat.is_demo() {
-            // 演示模式生成一段合成提示音试听
-            if let Ok(demo_wav) = wav::encode(&vec![0.05; 12_000], 24_000) {
-                start_preview_play(&mut chat.voice, target, Arc::from(demo_wav));
-            }
+            start_preview_play(
+                &mut chat.voice,
+                target,
+                Arc::from(crate::app::demo::VOICE_SAMPLE),
+            );
         } else {
             ui.toast("语音地址未就绪，请尝试在消息菜单点击“重新获取”")
                 .warning();
@@ -606,12 +607,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             }
         }
         Some(6) => {
-            if let Ok(bytes) = wav::encode(&vec![0.1; 24_000], 24_000) {
-                chat.voice.recorder.wav = Some(Arc::from(bytes));
-                chat.voice.recorder.duration = Duration::from_secs(1);
-                chat.voice.recorder.stage = RecordStage::Ready;
-                chat.voice.recorder.error = None;
-            }
+            chat.voice.recorder.wav = Some(Arc::from(crate::app::demo::VOICE_SAMPLE));
+            chat.voice.recorder.duration = Duration::from_secs(1);
+            chat.voice.recorder.stage = RecordStage::Ready;
+            chat.voice.recorder.error = None;
         }
         Some(9) => {
             chat.voice.close_recorder();
