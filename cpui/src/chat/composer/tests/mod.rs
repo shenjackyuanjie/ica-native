@@ -1,5 +1,6 @@
 mod drafts;
 mod mentions;
+mod offline_demo;
 
 use super::*;
 use cpui::{App, Bitmap, ClipboardImage};

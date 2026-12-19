@@ -21,6 +21,7 @@ pub fn show(
     editor: Response,
 ) -> (bool, bool, bool) {
     let tr = crate::app::i18n::text(ui);
+    let demo = chat.is_demo();
     let room = &mut chat.rooms[index];
     let id = room.id;
     let window = ui.window();
@@ -49,6 +50,7 @@ pub fn show(
     let is_retry = room.draft.retry;
     let mut game_action: Option<u8> = None;
     let mut open_voice = false;
+    let mut add_demo_images = false;
     let mut menu_open = false;
     ui.row()
         .w_fill()
@@ -69,7 +71,20 @@ pub fn show(
             if face_btn.clicked() {
                 toggle_faces = true;
             }
-            if icon(ui, IconName::Image, tr.composer_add_image).clicked() {
+            let images = icon(ui, IconName::Image, tr.composer_add_image);
+            if demo {
+                menu_open |= ui
+                    .dropdown_menu(&images)
+                    .side(Side::Top)
+                    .align(Align::Start)
+                    .children(|ui| {
+                        if ui.menu_item("选择本地图片…").clicked() {
+                            attachment::choose(ui, id, true);
+                        }
+                        add_demo_images = ui.menu_item("添加三张演示图片").clicked();
+                    })
+                    .is_some();
+            } else if images.clicked() {
                 attachment::choose(ui, id, true);
             }
             if icon(ui, IconName::Paperclip, tr.composer_add_file).clicked() {
@@ -159,6 +174,12 @@ pub fn show(
                 .is_some();
         });
 
+    if add_demo_images {
+        let result = room.draft.attachments.append_demo_images();
+        room.draft.attached(ui, result);
+        focus = true;
+        ui.request_repaint();
+    }
     if open_voice && let Err(error) = crate::media::voice::open_recorder(chat, index) {
         ui.toast(error).warning();
     }
