@@ -28,6 +28,7 @@ pub fn start_download(
     let account = room.account;
     let is_group = room.group;
     let room_path = room.download_path.clone();
+    let explicit_folder = folder.is_some();
     let target_dir = folder.unwrap_or_else(|| {
         room_path
             .as_deref()
@@ -39,11 +40,21 @@ pub fn start_download(
         .clone()
         .filter(|s| storage::safe_name(s))
         .unwrap_or_else(|| "ica-download.bin".into());
-    let expected = file.size.filter(|&n| n > 0).map(|n| n as u64);
+
+    if let Some(bytes) = crate::app::demo::bundled_demo_file(chat.mode(), file) {
+        if !explicit_folder {
+            ui.toast("请使用另存为并选择本地目录").warning();
+            return;
+        }
+        chat.transfers.next_id += 1;
+        let job_id = chat.transfers.next_id;
+        save_bundled_demo(ui, chat, job_id, account, file_name, target_dir, bytes);
+        return;
+    }
 
     chat.transfers.next_id += 1;
     let job_id = chat.transfers.next_id;
-
+    let expected = file.size.filter(|&n| n > 0).map(|n| n as u64);
     if !file.url.trim().is_empty() {
         let mut job = TransferJob {
             id: job_id,
@@ -100,6 +111,52 @@ pub fn start_download(
         group: is_group,
     };
     ui.toast(resolve_download(chat, request));
+}
+
+/// 把已精确识别的演示文档交给现有排他保存，不经过网络、URL 解析或外部打开。
+fn save_bundled_demo(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    job_id: u64,
+    account: usize,
+    file_name: String,
+    folder: PathBuf,
+    bytes: &'static [u8],
+) {
+    let total = bytes.len() as u64;
+    let (status, saved_name, error) = match storage::save(&folder, &file_name, bytes) {
+        Ok(saved_name) => {
+            tracing::info!(job_id, account, bytes = total, "离线演示附件已保存");
+            (JobStatus::Done, Some(saved_name), None)
+        }
+        Err(error) => {
+            tracing::warn!(job_id, account, error, "离线演示附件保存失败");
+            (JobStatus::Failed, None, Some(error))
+        }
+    };
+    let progress = if status == JobStatus::Done { total } else { 0 };
+    chat.transfers.jobs.insert(
+        0,
+        TransferJob {
+            id: job_id,
+            account,
+            file_name,
+            url: None,
+            folder,
+            saved_name: saved_name.clone(),
+            expected_size: Some(total),
+            progress: Arc::new(AtomicU64::new(progress)),
+            status,
+            error: error.map(str::to_owned),
+            open_after: false,
+            rx: None,
+        },
+    );
+    if let Some(saved_name) = saved_name {
+        ui.toast(format!("已保存：{saved_name}")).success();
+    } else if let Some(error) = error {
+        ui.toast(error).warning();
+    }
 }
 
 /// 排一次地址解析并返回给用户的一句话；同一账号同一目标串行，前面的回包到了才派发下一个。

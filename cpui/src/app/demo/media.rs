@@ -1,13 +1,21 @@
-//! 随包媒体样片：只构造本地图片和合成附件卡片，不提供任何远端地址。
+//! 随包媒体样片：本地图片、合成附件卡片与一份可另存的随包文档，不提供任何远端地址。
 
 use super::{RESERVE, origin, stamp, stories::LAKE};
 use crate::ica::types::files::MessageFile;
-use crate::model::{Message, Picture, Room};
+use crate::model::{Message, Mode, Picture, Room};
 use chrono::{DateTime, Datelike, Local, Months};
 
 pub const ID: i64 = 17;
 const LANTERN: &[u8] = include_bytes!("media-lantern.gif");
 pub const VOICE_SAMPLE: &[u8] = include_bytes!("media-chime.wav");
+const SAMPLE_NOTE: &[u8] = include_bytes!("media-note.md");
+const SAMPLE_NOTE_FID: &str = "demo:media:sample-note";
+
+/// 仅演示模式下、下载地址为空且精确匹配固定合成 fid 时，返回随包文档字节。
+pub fn bundled_demo_file(mode: Mode, file: &MessageFile) -> Option<&'static [u8]> {
+    (mode == Mode::Demo && file.url.is_empty() && file.fid.as_deref() == Some(SAMPLE_NOTE_FID))
+        .then_some(SAMPLE_NOTE)
+}
 
 pub fn room(now: DateTime<Local>) -> Room {
     // 从月中倒推日历月，避免月末日期、跨年以及本地换日影响月份对照。
@@ -67,6 +75,16 @@ pub fn room(now: DateTime<Local>) -> Room {
                 "text/plain",
                 None,
                 Some("demo:media:file"),
+            ),
+        ),
+        (
+            now,
+            attachment(
+                "可保存文档：随包合成 Markdown，点「另存为」并选择目录后可写入传输列表。",
+                "离线样片说明.md",
+                "text/markdown",
+                Some(SAMPLE_NOTE.len() as i64),
+                Some(SAMPLE_NOTE_FID),
             ),
         ),
         (

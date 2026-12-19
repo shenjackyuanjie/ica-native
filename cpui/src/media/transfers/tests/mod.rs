@@ -5,14 +5,17 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cpui::Shortcut;
+use cpui_test::{Harness, Role, Setup};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::App;
+use crate::app::demo::bundled_demo_file;
 use crate::bridge::Bridge;
 use crate::directory::Key;
 use crate::ica::{BridgeEvent, IcaCommand};
 use crate::media::transfers::{JobStatus, PendingResolve, TransferJob, queue::resolve_download};
-use crate::model::Chat;
+use crate::model::{Chat, Mode};
 use serde_json::{Value, json};
 
 #[test]
@@ -40,6 +43,141 @@ fn file_storage_rejects_unsafe_inputs_and_never_overwrites_existing_files() {
     assert_eq!(name, "note.txt");
     assert_eq!(size, 5);
     let _ = fs::remove_dir_all(&dir);
+}
+
+const SAMPLE_NOTE_NAME: &str = "离线样片说明.md";
+const SAMPLE_NOTE: &[u8] = include_bytes!("../../../app/demo/media-note.md");
+
+fn button_near(h: &Harness<App>, anchor: &str, name: &str) -> (f32, f32) {
+    let rect = h.get(Role::Label, anchor).rect();
+    let y = rect.y + rect.h / 2.0;
+    h.all(Role::Button)
+        .into_iter()
+        .filter(|button| button.name() == Some(name))
+        .min_by(|a, b| {
+            (a.center().1 - y)
+                .abs()
+                .total_cmp(&(b.center().1 - y).abs())
+        })
+        .expect("卡片操作按钮应可见")
+        .center()
+}
+
+#[test]
+fn bundled_demo_note_saves_from_its_file_card_while_unavailable_samples_stay_offline() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "ica-native-bundled-note-{}-{unique}",
+        std::process::id()
+    ));
+    let selected = root.join("selected");
+    let default_dir = root.join("default");
+    fs::create_dir_all(&selected).unwrap();
+    fs::create_dir_all(&default_dir).unwrap();
+    let mut h = Harness::with(Setup::new().size(1100, 980), App::default());
+    h.app.chat.preferences.download_dir = default_dir.to_string_lossy().into_owned();
+    h.click(Role::Button, "离线媒体样片");
+    h.settle();
+
+    // 随包文档不能借普通「下载」落进默认目录，必须由用户在另存对话框明确选择目录。
+    let (x, y) = button_near(&h, SAMPLE_NOTE_NAME, "下载");
+    h.click_at((x, y));
+    h.settle();
+    h.get(Role::Status, "请使用另存为并选择本地目录");
+    assert!(h.app.chat.transfers.jobs.is_empty(), "未选目录不得创建任务");
+    assert!(
+        fs::read_dir(&selected).unwrap().next().is_none()
+            && fs::read_dir(&default_dir).unwrap().next().is_none(),
+        "未选目录不得写盘"
+    );
+    assert!(h.app.chat.transfers.video.is_none());
+
+    let (x, y) = button_near(&h, SAMPLE_NOTE_NAME, "另存为");
+    let (dialog, _) = h
+        .click_at((x, y))
+        .file_dialog
+        .expect("随包文档应打开文件夹选择器");
+    assert!(h.app.chat.transfers.jobs.is_empty(), "选择目录前不得保存");
+    assert!(fs::read_dir(&selected).unwrap().next().is_none());
+    h.ctx.input.file_dialog = Some((dialog, vec![selected.clone()]));
+    h.settle();
+
+    let job = h
+        .app
+        .chat
+        .transfers
+        .jobs
+        .first()
+        .expect("另存完成后应出现传输记录");
+    assert_eq!(job.status, JobStatus::Done);
+    assert_eq!(job.url, None);
+    assert_eq!(job.file_name, SAMPLE_NOTE_NAME);
+    assert_eq!(job.saved_name.as_deref(), Some(SAMPLE_NOTE_NAME));
+    assert!(!job.open_after, "本地另存不交给外部程序打开");
+    let saved = fs::read(selected.join(SAMPLE_NOTE_NAME)).unwrap();
+    assert_eq!(saved, SAMPLE_NOTE, "落盘字节应与随包文档完全一致");
+    assert!(h.app.chat.transfers.video.is_none(), "另存不应打开播放器");
+
+    // 既有的不可用文件仍走离线提示，不创建成功任务，也不受影响地保留为对照。
+    let (x, y) = button_near(&h, "拍摄清单.txt", "下载");
+    h.click_at((x, y));
+    h.settle();
+    h.get(Role::Status, "离线演示附件没有远端地址");
+    assert_eq!(h.app.chat.transfers.jobs.len(), 1);
+    assert!(h.app.chat.transfers.video.is_none());
+
+    h.shortcut(Shortcut::command('d').shift());
+    h.settle();
+    h.get(Role::Label, &format!("已完成：{SAMPLE_NOTE_NAME}"));
+    assert_eq!(fs::read_dir(&selected).unwrap().count(), 1);
+    assert!(
+        fs::read_dir(&default_dir).unwrap().next().is_none(),
+        "普通「下载」被拒绝后默认下载目录也不得出现文件"
+    );
+    drop(h);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn bundled_demo_note_requires_demo_mode_empty_url_and_exact_synthetic_fid() {
+    let chat = Chat::new(None);
+    let room = chat
+        .rooms
+        .iter()
+        .find(|room| room.name == "离线媒体样片")
+        .unwrap();
+    let files: Vec<_> = room
+        .messages
+        .iter()
+        .flat_map(|message| &message.downloads)
+        .collect();
+    let note = files
+        .iter()
+        .find(|file| file.fid.as_deref() == Some("demo:media:sample-note"))
+        .unwrap();
+    assert_eq!(bundled_demo_file(Mode::Demo, note), Some(SAMPLE_NOTE));
+
+    for mode in [Mode::ReadOnly, Mode::Live] {
+        assert_eq!(bundled_demo_file(mode, note), None);
+    }
+    for url in ["file:///tmp/note.md", "http://localhost/note.md", " "] {
+        let mut forged = (**note).clone();
+        forged.url = url.into();
+        assert_eq!(bundled_demo_file(Mode::Demo, &forged), None);
+    }
+    for fid in [Some("demo:media:file"), Some("../media-note.md"), None] {
+        let mut forged = (**note).clone();
+        forged.fid = fid.map(str::to_owned);
+        assert_eq!(bundled_demo_file(Mode::Demo, &forged), None);
+    }
+    assert!(
+        files.iter().all(|file| bundled_demo_file(Mode::Demo, file)
+            == (file.fid.as_deref() == Some("demo:media:sample-note")).then_some(SAMPLE_NOTE)),
+        "其余语音、视频和文件对照不得命中随包另存"
+    );
 }
 
 fn inject(app: &mut App, account: usize, name: &str, data: Value) {

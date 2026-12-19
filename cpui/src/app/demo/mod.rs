@@ -16,6 +16,7 @@ pub use chat::ROOM_ID as CHAT_SAMPLE;
 pub use feed::Feed;
 pub use media::ID as MEDIA_SAMPLE;
 pub use media::VOICE_SAMPLE;
+pub use media::bundled_demo_file;
 
 pub const WALK: i64 = 1;
 pub const DEVELOPMENT: i64 = 2;
