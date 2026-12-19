@@ -8,12 +8,16 @@
 //! 结果统一以 `fileManagerResponse` 事件回传 GUI，字段按是否需要 ACK 二选一：
 //! `expect_ack` 为真时带 `ack`，否则带 `sent: true`。
 
+#[cfg(test)]
+#[path = "tests/file_manager.rs"]
+mod tests;
+
 use super::ack::{self, payload_values as ack_payload_values};
 use super::command::emit_ui_event;
 use crate::event::BridgeEvent;
-use futures_util::future::BoxFuture;
+use futures_util::FutureExt;
 use rust_socketio::asynchronous::{Client, ClientBuilder};
-use rust_socketio::{Payload, TransportType};
+use rust_socketio::{Event, TransportType};
 use serde_json::{Value as JsonValue, json};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -40,59 +44,44 @@ pub async fn call_file_manager(
     args: Vec<JsonValue>,
     expect_ack: bool,
 ) -> Result<(), String> {
-    let token = request_gfs_token(main_client, gin).await?;
-    // 鉴权结果用 channel 从事件回调传到本函数：回调是 'static 的，
-    // 无法直接把结果交还给这里的栈帧，只能借 channel 中转。
-    let (auth_tx, mut auth_rx) = mpsc::unbounded_channel::<Result<JsonValue, String>>();
-    let auth_bridge_key = bridge_key.to_string();
-
-    let mut builder =
-        ClientBuilder::new(socket_url.to_string()).transport_type(TransportType::Websocket);
-    {
-        let token = token.clone();
-        let auth_bridge_key = auth_bridge_key.clone();
-        builder = builder.on(
-            "requireAuth",
-            move |_payload: Payload, client: Client| -> BoxFuture<'static, ()> {
-                let token = token.clone();
-                let auth_bridge_key = auth_bridge_key.clone();
-                Box::pin(async move {
-                    if let Err(e) = client
+    let mut token = Some(request_gfs_token(main_client, gin).await?);
+    // 只接收首个鉴权结果；连接驱动收尾时丢弃回调也会关闭通道。
+    let (auth_tx, mut auth_rx) = mpsc::channel(1);
+    let send_failed = auth_tx.clone();
+    let authenticated = auth_tx.clone();
+    let rejected = auth_tx.clone();
+    let file_client = ClientBuilder::new(socket_url.to_string())
+        .transport_type(TransportType::Websocket)
+        // 每次调用只拥有一条连接，不在新连接上重用 token 或重发文件动作。
+        .reconnect(false)
+        .reconnect_on_disconnect(false)
+        .on("requireAuth", move |_, client| {
+            let token = token.take();
+            let send_failed = send_failed.clone();
+            async move {
+                if let Some(token) = token
+                    && client
                         .emit("auth", vec![json!(token), json!("fileMgr")])
                         .await
-                    {
-                        tracing::warn!(bridge = %auth_bridge_key, socket = "file_manager", error = %e, "发送 fileMgr 认证事件失败");
-                    }
-                })
-            },
-        );
-    }
-    {
-        let auth_tx = auth_tx.clone();
-        builder = builder.on(
-            "authSucceed",
-            move |payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
-                let auth_tx = auth_tx.clone();
-                Box::pin(async move {
-                    let _ = auth_tx.send(Ok(JsonValue::Array(ack_payload_values(&payload))));
-                })
-            },
-        );
-    }
-    {
-        let auth_tx = auth_tx.clone();
-        builder = builder.on(
-            "authFailed",
-            move |_payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
-                let auth_tx = auth_tx.clone();
-                Box::pin(async move {
-                    let _ = auth_tx.send(Err("fileMgr 鉴权失败".to_string()));
-                })
-            },
-        );
-    }
-
-    let file_client = builder
+                        .is_err()
+                {
+                    let _ = send_failed.try_send(Err("发送 fileMgr 认证事件失败".to_string()));
+                }
+            }
+            .boxed()
+        })
+        .on("authSucceed", move |payload, _| {
+            let _ = authenticated.try_send(Ok(JsonValue::Array(ack_payload_values(&payload))));
+            async {}.boxed()
+        })
+        .on("authFailed", move |_, _| {
+            let _ = rejected.try_send(Err("fileMgr 鉴权失败".to_string()));
+            async {}.boxed()
+        })
+        .on(Event::Close, move |_, _| {
+            let _ = auth_tx.try_send(Err("fileMgr 鉴权完成前连接已断开".to_string()));
+            async {}.boxed()
+        })
         .connect()
         .await
         .map_err(|e| format!("fileMgr 连接失败: {}", e))?;
@@ -100,17 +89,10 @@ pub async fn call_file_manager(
     let result = async {
         // 鉴权单独设 10 秒超时：它只验证 token，比真正的文件操作短得多，
         // 卡住时能更快把错误暴露给 GUI。
-        let auth_result = tokio::time::timeout(Duration::from_secs(10), auth_rx.recv())
+        let auth_payload = tokio::time::timeout(Duration::from_secs(10), auth_rx.recv())
             .await
             .map_err(|_| "fileMgr 鉴权超时".to_string())?
-            .ok_or_else(|| "fileMgr 鉴权通道关闭".to_string())?;
-
-        let auth_payload = match auth_result {
-            Ok(payload) => payload,
-            Err(e) => {
-                return Err(e);
-            }
-        };
+            .ok_or_else(|| "fileMgr 鉴权通道关闭".to_string())??;
 
         if expect_ack {
             let ack = emit_file_manager_with_ack(&file_client, &event, args).await?;
