@@ -121,10 +121,11 @@ pub fn summary(text: &str, file: Option<&str>, keyword: &str) -> Summary {
             body.find(keyword)
         }
     };
+    let readable = crate::chat::history::readable(text);
     let mut body = if text.trim().is_empty() {
         file.unwrap_or("[附件]")
     } else {
-        text
+        readable.as_ref()
     };
     let mut hit = find(body);
     if hit.is_none()

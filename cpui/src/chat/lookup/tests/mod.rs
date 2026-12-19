@@ -249,7 +249,7 @@ fn archive_global_and_sender_search_jump_and_respect_redaction() {
             sender_id: 5002,
             author: "李四".into(),
             timestamp_ms: ts_feb,
-            text: "二月总结报告".into(),
+            text: "二月总结报告 <IcaAt qq=23>@演示成员</IcaAt>".into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -266,6 +266,11 @@ fn archive_global_and_sender_search_jump_and_respect_redaction() {
     archive::request(&mut chat, 0, Tab::Global, false);
     assert_eq!(chat.rooms[0].lookup.global.results.len(), 1);
     let hit = chat.rooms[0].lookup.global.results[0].clone();
+    assert_eq!(hit.summary.text, "二月总结报告 @演示成员");
+    assert_eq!(
+        &hit.summary.text[hit.summary.emphasis.clone().unwrap()],
+        "二月"
+    );
     assert_eq!(archive::jump_to_hit(&mut chat, &hit, false), Some(1));
     assert_eq!(chat.selected, 1);
 
