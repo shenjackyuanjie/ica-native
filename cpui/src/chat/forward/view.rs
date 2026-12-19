@@ -414,8 +414,8 @@ fn content(ui: &mut Ui<'_>, chat: &mut Chat, msg: &Message, width: f32, action: 
         body(ui, cursor..msg.text.len());
         return;
     }
-    if msg.forward.is_none() || msg.text.trim() != "[合并转发]" {
-        body(ui, 0..msg.text.len());
+    for range in super::body_ranges(&msg.text, msg.forward.as_ref()) {
+        body(ui, range);
     }
     if hide_images {
         if !msg.images.is_empty() {

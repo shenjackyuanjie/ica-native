@@ -173,7 +173,7 @@ fn body(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading, right: boo
                 {
                     ui.text(title).selectable();
                 }
-            } else if msg.forward.is_none() || msg.text.trim() != "[合并转发]" {
+            } else {
                 message_text(ui, actions, reading);
             }
         });

@@ -20,6 +20,82 @@ fn forward_card_decodes_mentions_in_bridge_preview_lines() {
 }
 
 #[test]
+fn only_the_protocol_preview_is_replaced_in_chat_and_nested_forward() {
+    let mut h = demo();
+    let code = |id: &str, file: Option<&str>, title: &str, line: &str| {
+        json!({"app":"com.tencent.multimsg", "meta":{"detail":{
+            "resid":id, "uniseq":file, "source":title, "news":[{"text":line}], "summary":"[查看 3 条转发消息]"
+        }}})
+    };
+    let wire = |id: &str, content: &str, code: Value| json!({"_id":id,"username":"合成发言人","content":content,"time":1_760_000_000,"code":code});
+    let room = h.app.chat.room_mut();
+    room.messages.clear();
+    let content = [
+        "请核对原文 [合并转发]",
+        "样例转发标题",
+        "合成摘要一",
+        "[Forward: parent]",
+    ]
+    .join("\n");
+    let messages = [
+        wire(
+            "copy",
+            &content,
+            code("parent", None, "样例转发标题", "合成摘要一"),
+        ),
+        wire("plain", "这里是手写的 [Forward: 示例文字]", Value::Null),
+    ];
+    let mut next = 90_000;
+    for value in messages {
+        crate::bridge::messages::push(
+            room,
+            serde_json::from_value(value).unwrap(),
+            None,
+            &mut next,
+            -1,
+            &Default::default(),
+        );
+    }
+    let card = room.messages[0].forward.as_mut().expect("真实转发卡");
+    let nested = [
+        "我要保留：子摘要一",
+        "子记录标题",
+        "子摘要一",
+        "[NestedForward: child.json]",
+        "这是卡片后面的真实正文",
+    ]
+    .join("\r\n");
+    Arc::get_mut(&mut card.0).unwrap().inline = Some(vec![wire(
+        "nested",
+        &nested,
+        code("child", Some("child.json"), "子记录标题", "子摘要一"),
+    )]);
+    h.settle();
+    let count_label = |h: &Harness<App>, label| {
+        h.all(Role::Label)
+            .iter()
+            .filter(|node| node.name() == Some(label))
+            .count()
+    };
+    assert_eq!(count_label(&h, "样例转发标题"), 1);
+    assert_eq!(count_label(&h, "合成摘要一"), 1);
+    h.get(Role::Label, "请核对原文 [合并转发]");
+    assert!(h.app.chat.room().messages[1].forward.is_none());
+    assert!(count_label(&h, "这里是手写的 [Forward: 示例文字]") > 0);
+    let window = h
+        .click(Role::Button, "查看聊天记录：样例转发标题")
+        .open_windows[0]
+        .0;
+    h.ctx.set_windows(window, &[Window::MAIN, window]);
+    h.settle();
+    assert_eq!(count_label(&h, "子记录标题"), 1);
+    assert_eq!(count_label(&h, "子摘要一"), 1);
+    h.get(Role::Label, "我要保留：子摘要一");
+    h.get(Role::Label, "这是卡片后面的真实正文");
+    h.get(Role::Button, "查看聊天记录：子记录标题");
+}
+
+#[test]
 fn nested_history_returns_to_original_and_closes_on_redaction() {
     let mut h = demo();
     let root_card = "查看聊天记录：白描 · 输入体验验收";

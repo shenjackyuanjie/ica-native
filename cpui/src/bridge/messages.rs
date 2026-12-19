@@ -782,8 +782,8 @@ fn convert(
     let flags = Visibility::from_wire(&wire);
     let recall_info = wire.recall_info.clone();
     let forward = crate::chat::forward::parse(&wire);
-    let text = if forward.is_some() {
-        crate::chat::forward::summary(&wire.content)
+    let text = if let Some(card) = &forward {
+        card.summary(&wire.content)
     } else {
         wire.content
     };

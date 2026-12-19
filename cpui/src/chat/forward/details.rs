@@ -58,7 +58,11 @@ pub fn populate(room: &mut Room, rows: &[Value], parent: &str) -> State {
             } else {
                 wire.sender_name
             };
-            msg.text = card::summary(&wire.content);
+            msg.text = if let Some(card) = &msg.forward {
+                card.summary(&wire.content)
+            } else {
+                wire.content
+            };
             msg.markdown = row["markdown"].as_bool() == Some(true);
             msg.quote_id = wire.reply.map(|r| r.msg_id);
             let mut files = Vec::new();

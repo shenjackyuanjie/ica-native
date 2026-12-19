@@ -213,7 +213,12 @@ pub fn image_positions(msg: &Message) -> Option<Vec<(usize, usize)>> {
 }
 
 fn message_text(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading) {
-    text_part(ui, actions, reading, 0..actions.message.text.len());
+    let msg = actions.message;
+    for range in crate::chat::forward::body_ranges(&msg.text, msg.forward.as_ref()) {
+        if !range.is_empty() {
+            text_part(ui, actions, reading, range);
+        }
+    }
 }
 
 fn text_part(
@@ -487,9 +492,7 @@ fn bubble(
                     .children(|ui| {
                         ui.text(game).font_semibold().text_color(theme.accent);
                     });
-            } else if !msg.text.is_empty()
-                && (msg.forward.is_none() || msg.text.trim() != "[合并转发]")
-            {
+            } else if !msg.text.is_empty() {
                 message_text(ui, actions, reading);
             }
         });

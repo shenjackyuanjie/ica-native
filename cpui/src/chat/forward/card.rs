@@ -1,10 +1,12 @@
 //! 沿用 Bridge 的 Forward / NestedForward 标记。只有展开当前层时才解析其子消息。
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use serde_json::Value;
 
 use crate::ica::types::message::Message as Wire;
+
+const LABEL: &str = "[合并转发]";
 
 /// 用同一个 Arc 区分原卡片和相同消息 ID 下重新下发的卡片。
 #[derive(Clone)]
@@ -18,6 +20,19 @@ impl Card {
             ..Default::default()
         }))
     }
+
+    /// 列表、复制等现有用途仍有可读占位；只替换已识别的转发段。
+    pub fn summary(&self, content: &str) -> String {
+        let Some((before, after)) = self
+            .0
+            .protocol_span
+            .as_ref()
+            .and_then(|span| content.get(..span.start).zip(content.get(span.end..)))
+        else {
+            return content.to_owned();
+        };
+        format!("{before}{LABEL}{after}")
+    }
 }
 
 #[derive(Default)]
@@ -29,24 +44,40 @@ pub struct Resource {
     pub title: Option<String>,
     pub preview: Vec<String>,
     pub footer: Option<String>,
+    /// 解析时确认的协议段，起点也用于派生正文中定位唯一的占位标记。
+    pub protocol_span: Option<Range<usize>>,
 }
 
-fn marker(text: &str) -> Option<(&str, &str, bool)> {
-    ["[Forward:", "[NestedForward:"]
-        .into_iter()
-        .enumerate()
-        .find_map(|(n, tag)| {
-            let tail = &text[text.find(tag)?..];
-            let end = tail.find(']')?;
-            let value = tail[tag.len()..end].trim();
-            (!value.is_empty()).then_some((&tail[..=end], value, n == 1))
-        })
+fn markers(text: &str) -> impl Iterator<Item = (Range<usize>, &str, bool)> {
+    text.match_indices('[').filter_map(move |(offset, _)| {
+        let rest = &text[offset..];
+        let (body, nested) = if let Some(body) = rest.strip_prefix("[Forward: ") {
+            (body, false)
+        } else {
+            (rest.strip_prefix("[NestedForward: ")?, true)
+        };
+        let end = body.find([']', '[', '\r', '\n'])?;
+        let value = body[..end].trim();
+        (!value.is_empty() && body.as_bytes()[end] == b']').then_some((
+            offset..offset + rest.len() - body.len() + end + 1,
+            value,
+            nested,
+        ))
+    })
 }
 
-pub fn summary(text: &str) -> String {
-    match marker(text) {
-        Some((tag, _, _)) => text.replacen(tag, "[合并转发]", 1),
-        None => text.to_owned(),
+/// 气泡和转发详情共用：只省略这张卡自己生成的占位，不匹配用户输入的同形字样。
+pub fn body_ranges(text: &str, card: Option<&Card>) -> [Range<usize>; 2] {
+    if let Some(span) = card.and_then(|card| card.0.protocol_span.as_ref())
+        && let Some(suffix) = text
+            .get(span.start..)
+            .and_then(|tail| tail.strip_prefix(LABEL))
+    {
+        let before = text[..span.start].trim_end_matches(['\r', '\n']);
+        let after = suffix.trim_start_matches(['\r', '\n']);
+        [0..before.len(), text.len() - after.len()..text.len()]
+    } else {
+        [0..text.len(), 0..0]
     }
 }
 
@@ -73,8 +104,9 @@ fn footer(value: Option<&str>) -> Option<String> {
 }
 
 impl Resource {
-    fn metadata(code: &Value) -> Self {
+    fn metadata(code: &Value) -> (Self, Option<String>) {
         let mut data = Self::default();
+        let mut legacy = None;
         let parsed;
         let code = if let Some(raw) = code.as_str() {
             if raw.trim_start().starts_with('<') {
@@ -99,7 +131,7 @@ impl Resource {
                         .find_map(|node| footer(node.text()))
                         .or_else(|| footer(root.attribute("brief")));
                 }
-                return data;
+                return (data, None);
             }
             parsed = serde_json::from_str::<Value>(raw).unwrap_or_default();
             &parsed
@@ -125,9 +157,46 @@ impl Resource {
             data.footer = footer(detail["summary"].as_str())
                 .or_else(|| footer(code["prompt"].as_str()))
                 .or_else(|| footer(code["desc"].as_str()));
+            if code["app"] == "com.tencent.multimsg" {
+                legacy = legacy_preview(detail);
+            }
         }
-        data
+        (data, legacy)
     }
+}
+
+// 与 Electron formatForwardPreview 使用相同字段和顺序；只接受完整的标题 + 摘要块。
+// 不使用界面截断或 @ 转换后的文字，也不按关键字/单行模糊匹配。
+fn legacy_preview(detail: &Value) -> Option<String> {
+    let title = detail["source"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| detail["title"].as_str())?;
+    let mut lines = vec![title];
+    lines.extend(detail["news"].as_array()?.iter().filter_map(|line| {
+        line["text"]
+            .as_str()
+            .or_else(|| line.as_str())
+            .filter(|s| !s.is_empty())
+    }));
+    (lines.len() >= 2
+        && lines
+            .iter()
+            .all(|line| !line.trim().is_empty() && !line.contains(['\r', '\n'])))
+    .then(|| lines.join("\n"))
+}
+
+fn legacy_start(before: &str, preview: &str) -> Option<usize> {
+    let end = before.strip_suffix('\n')?;
+    let prefix = end
+        .strip_suffix('\r')
+        .unwrap_or(end)
+        .strip_suffix(preview)
+        .or_else(|| {
+            end.strip_suffix('\r')?
+                .strip_suffix(&preview.replace('\n', "\r\n"))
+        })?;
+    (prefix.is_empty() || prefix.ends_with('\n')).then_some(prefix.len())
 }
 
 pub fn parse(wire: &Wire) -> Option<Card> {
@@ -135,8 +204,32 @@ pub fn parse(wire: &Wire) -> Option<Card> {
 }
 
 pub fn nested(wire: &Wire, parent: Option<&str>) -> Option<Card> {
-    let (_, value, inner) = marker(&wire.content)?;
-    let mut data = Resource::metadata(&wire.code);
+    if wire.code.is_null()
+        || wire
+            .code
+            .as_str()
+            .is_some_and(|code| code.trim().is_empty())
+    {
+        return None;
+    }
+    let (mut data, legacy) = Resource::metadata(&wire.code);
+    let matches_resource = |value: &str, inner: bool| {
+        if inner {
+            data.file.as_deref() == Some(value)
+        } else {
+            data.id == value
+        }
+    };
+    let (mut span, value, inner) = markers(&wire.content)
+        .find(|(_, value, inner)| matches_resource(value, *inner))
+        .or_else(|| markers(&wire.content).next())?;
+    if matches_resource(value, inner)
+        && let Some(preview) = legacy
+        && let Some(start) = legacy_start(&wire.content[..span.start], &preview)
+    {
+        span.start = start;
+    }
+    data.protocol_span = Some(span);
     if inner || (parent.is_some() && data.file.is_some()) {
         if inner {
             data.file.get_or_insert_with(|| value.to_owned());
