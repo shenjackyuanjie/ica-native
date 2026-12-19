@@ -1,3 +1,5 @@
+mod legacy_config;
+
 use crate::{
     App,
     bridge::Bridge,

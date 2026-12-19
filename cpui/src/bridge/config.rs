@@ -117,9 +117,8 @@ pub fn parse(source: &str) -> Result<Parsed, &'static str> {
     Ok(Parsed { cfg, bridges })
 }
 
-/// 读取源文本一次并生成校验后的配置、共享存储与连接列表。
-pub fn load(path: &Path) -> Result<Loaded, &'static str> {
-    let source = std::fs::read_to_string(path).map_err(|_| "无法读取 Bridge 配置")?;
+/// 以已读取的同一份源文本生成校验后的配置、共享存储与连接列表。
+pub fn from_source(path: &Path, source: String) -> Result<Loaded, &'static str> {
     let parsed = parse(&source)?;
     let store = ConfigStore::from_config(parsed.cfg.clone(), path);
     Ok(Loaded {

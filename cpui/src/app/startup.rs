@@ -1,9 +1,12 @@
 //! 默认连接已有配置；显式离线不探测配置，手动选文件仍需确认。
 
+mod legacy;
+
 use std::{ffi::OsString, path::PathBuf, sync::OnceLock};
 
 use cpui::{Bitmap, FileDialog, FileDialogOutcome, IconName, Shortcut, Ui};
 
+use crate::bridge::config;
 use crate::{
     App, app::lock::Lock, model::Chat, preferences, preferences::config_editor::ConfigEditor,
 };
@@ -15,8 +18,27 @@ pub enum Startup {
     Selected(PathBuf),
     Pending(PathBuf),
     Failed(PathBuf, &'static str),
+    Legacy(Box<legacy::Migration>),
+    Migrated(PathBuf, PathBuf),
     /// 只读历史库打不开：保留可读原因，允许改选配置文件或进入离线体验。
     Offline(String),
+}
+
+/// 默认启动与手选文件共用同一次读取；旧格式在写盘或连接前停在确认页。
+pub fn read_config(path: PathBuf) -> Result<config::Loaded, Startup> {
+    let Ok(source) = std::fs::read_to_string(&path) else {
+        return Err(Startup::Failed(path, "无法读取 Bridge 配置"));
+    };
+    match ica_config::legacy::convert(&source) {
+        Ok(Some(cfg)) => match legacy::Migration::new(path.clone(), source, &cfg) {
+            Ok(migration) => Err(Startup::Legacy(Box::new(migration))),
+            Err(error) => Err(Startup::Failed(path, error)),
+        },
+        Ok(None) => {
+            config::from_source(&path, source).map_err(|error| Startup::Failed(path, error))
+        }
+        Err(error) => Err(Startup::Failed(path, error)),
+    }
 }
 
 fn default_config() -> PathBuf {
@@ -144,8 +166,9 @@ fn connection(ui: &mut Ui<'_>, state: &mut Startup, editor: &mut ConfigEditor) -
             ui.spinner();
             return false;
         }
-        Startup::Selected(path) => (path, None),
+        Startup::Selected(path) | Startup::Migrated(path, _) => (path, None),
         Startup::Failed(path, reason) => (path, Some(*reason)),
+        Startup::Legacy(migration) => (&migration.path, None),
         Startup::Offline(reason) => {
             let danger = ui.theme().danger;
             ui.text(format!("无法打开本地历史库：{reason}"))
@@ -182,6 +205,17 @@ fn connection(ui: &mut Ui<'_>, state: &mut Startup, editor: &mut ConfigEditor) -
         });
         ui.button("重新选择").small().outline().clicked()
     });
+    if let Startup::Legacy(_) = state {
+        legacy::entry(ui);
+        return choose;
+    }
+    if let Startup::Migrated(_, backup) = &*state {
+        ui.text("配置迁移完成，旧文件已备份。").text_sm();
+        ui.text(backup.display().to_string())
+            .text_sm()
+            .muted()
+            .truncate();
+    }
     let (label, glyph) = if let Some(reason) = error {
         let color = ui.theme().danger;
         ui.text(reason).text_color(color).text_sm();
@@ -240,7 +274,10 @@ pub fn show(ui: &mut Ui<'_>, app: &mut App) {
     match ui.file_dialog_outcome(PICKER) {
         Some(FileDialogOutcome::Chosen(paths)) => {
             if let Some(path) = paths.first() {
-                *state = Startup::Selected(path.clone());
+                *state = match read_config(path.clone()) {
+                    Ok(_) => Startup::Selected(path.clone()),
+                    Err(issue) => issue,
+                };
             }
         }
         Some(FileDialogOutcome::Unavailable) => {
@@ -313,6 +350,11 @@ pub fn show(ui: &mut Ui<'_>, app: &mut App) {
         *app = demo();
         ui.request_repaint();
         ui.waker().wake();
+    } else if let Startup::Legacy(migration) = state
+        && let Some(backup) = migration.show(ui)
+    {
+        *state = Startup::Migrated(migration.path.clone(), backup);
+        ui.request_repaint();
     }
     app.config_editor.show(ui);
 }
