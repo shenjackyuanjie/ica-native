@@ -78,7 +78,7 @@ impl cpui::App for App {
             let path = path.clone();
             let waker = app.waker();
             // 只读取一次源文本：完整配置、账号快照与偏好存储来自同一份内容。
-            match bridge::config::load(&path) {
+            match app::startup::read_config(path.clone()) {
                 Ok(loaded) => {
                     let config_name = path
                         .file_name()
@@ -127,14 +127,16 @@ impl cpui::App for App {
                         }
                     }
                 }
-                Err(error) => {
-                    tracing::error!(
-                        config = %path.file_name().unwrap_or_default().to_string_lossy(),
-                        error = %error,
-                        "Bridge 配置加载失败"
-                    );
+                Err(issue) => {
+                    if let Startup::Failed(_, error) = &issue {
+                        tracing::error!(
+                            config = %path.file_name().unwrap_or_default().to_string_lossy(),
+                            error = %error,
+                            "Bridge 配置加载失败"
+                        );
+                    }
                     self.account.unbind();
-                    self.connect = Some(Startup::Failed(path, error));
+                    self.connect = Some(issue);
                 }
             }
         }

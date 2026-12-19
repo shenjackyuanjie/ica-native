@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::preferences::config_editor::{ConfigEditor, save_to};
+use crate::preferences::config_editor::{ConfigEditor, replace_with_backup, save_to};
 
 fn temp_dir() -> PathBuf {
     let stamp = SystemTime::now()
@@ -27,6 +27,17 @@ fn leftovers(dir: &std::path::Path) -> Vec<String> {
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| name.contains(".tmp-"))
         .collect()
+}
+
+#[test]
+fn migration_refuses_a_configuration_changed_after_preview() {
+    let (dir, path) = temp_target();
+    let backup = dir.join("ica_native.toml.bak");
+    fs::write(&path, "# 外部编辑的新内容\n").unwrap();
+    assert!(replace_with_backup(&path, "# 原预览\n", "lang = \"zh-CN\"\n", &backup).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# 外部编辑的新内容\n");
+    assert!(!backup.exists() && leftovers(&dir).is_empty());
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]

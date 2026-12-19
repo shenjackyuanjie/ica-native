@@ -4,7 +4,7 @@
 mod tests;
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -173,6 +173,65 @@ fn temp_path(path: &Path, parent: &Path) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
     parent.join(format!(".{name}.tmp-{}-{stamp}", std::process::id()))
+}
+
+/// 用已校验的新内容替换原路径，先排他写入并同步原版备份。
+pub fn replace_with_backup(
+    path: &Path,
+    expected: &str,
+    text: &str,
+    backup: &Path,
+) -> Result<(), &'static str> {
+    fn unchanged(path: &Path, expected: &str) -> Result<(), &'static str> {
+        let metadata = fs::symlink_metadata(path).map_err(|_| "无法读取原配置，请重新选择文件")?;
+        if !metadata.is_file() || metadata.permissions().readonly() {
+            return Err("只支持迁移可写的普通文件；请直接选择实际配置文件");
+        }
+        let current = fs::read_to_string(path).map_err(|_| "无法读取原配置，请重新选择文件")?;
+        if current != expected {
+            return Err("原配置已变化，请重新选择并检查后再迁移");
+        }
+        Ok(())
+    }
+
+    unchanged(path, expected)?;
+    let temp = temp_path(path, path.parent().unwrap_or_else(|| Path::new(".")));
+    create_synced(&temp, text).map_err(|_| "无法写入临时配置，原配置未修改")?;
+    let result = (|| {
+        unchanged(path, expected)?;
+        create_synced(backup, expected).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                "同名 .bak 备份已存在，原配置未修改；请先移走已有备份"
+            } else {
+                "无法保存旧配置备份，原配置未修改"
+            }
+        })?;
+        unchanged(path, expected)?;
+        replace_file(&temp, path).map_err(|_| "无法替换配置，原配置未修改；已保留 .bak 备份")
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
+fn create_synced(path: &Path, text: &str) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    let result = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
 }
 
 #[cfg(windows)]

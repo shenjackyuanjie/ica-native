@@ -6,6 +6,7 @@
 
 pub mod chat_groups;
 pub mod cpui;
+pub mod legacy;
 pub mod migration;
 pub mod noticer;
 pub mod paths;

@@ -307,7 +307,7 @@ fn logging_out_preserves_the_viewer_geometry_and_other_account() {
     let path = dir.join("bridge.toml");
     fs::write(&path, sample(false)).unwrap();
     let (mut h, _commands) = connected(2, &path);
-    let loaded = bridge::config::load(&path).unwrap();
+    let loaded = bridge::config::from_source(&path, fs::read_to_string(&path).unwrap()).unwrap();
     crate::preferences::load_connected(&mut h.app.chat, loaded.store, loaded.source, true);
     h.app.account.request_logout(1);
     h.settle();
@@ -316,7 +316,7 @@ fn logging_out_preserves_the_viewer_geometry_and_other_account() {
     h.app.chat.viewer.remember_window(1920.0, 1040.0, true);
     let expected = h.app.chat.viewer.window_state();
     h.click(Role::Button, "注销账号");
-    let loaded = bridge::config::load(&path).unwrap();
+    let loaded = bridge::config::from_source(&path, fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(loaded.cfg.cpui.viewer, Some(expected));
     assert!(!loaded.source.contains(KEY_ONE));
     assert_eq!(loaded.bridges.len(), 1);
