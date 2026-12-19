@@ -14,13 +14,16 @@ mod tests;
 
 use crate::{
     ack::{self, AckError},
-    client,
     types::message::{FileAttachment, Mention, ReplyMessage, SendMessage},
 };
 use rust_socketio::{Payload, asynchronous::Client};
 use serde_json::{Value as JsonValue, json};
 use sha2::{Digest, Sha256};
-use std::{future::Future, time::Duration};
+use std::{future::Future, io::SeekFrom, time::Duration};
+use tokio::{
+    fs::File,
+    io::{AsyncReadExt, AsyncSeekExt},
+};
 
 /// 单个分片的大小：512 KiB。
 ///
@@ -30,6 +33,12 @@ const CHUNK_SIZE: usize = 512 * 1024;
 ///
 /// 比群文件提交短：分片小、失败可以重传；群文件提交见 `upload_group_file` 的独立超时。
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 上传失败保证尚未发出消息；只有最后的 emit 可能结果不明。
+pub enum FileSendFailure {
+    Upload(String),
+    SubmissionUnknown,
+}
 
 /// 上传文件并把引用作为附件随消息发出。
 ///
@@ -44,20 +53,87 @@ pub async fn upload_and_send_file(
     mentions: Vec<Mention>,
     file_name: &str,
     file_type: &str,
-    file_data: &[u8],
-) -> Result<(), String> {
-    let file_hash = upload_file_to_bridge(client, file_name, file_data).await?;
+    source: std::fs::File,
+    file_size: u64,
+) -> Result<(), FileSendFailure> {
+    let size =
+        usize::try_from(file_size).map_err(|_| FileSendFailure::Upload("文件大小无效".into()))?;
+    let file_hash = upload_file_streamed(client, file_name, File::from_std(source), size)
+        .await
+        .map_err(FileSendFailure::Upload)?;
     let mut message = SendMessage::new(content, room_id, reply_to);
     message.set_mentions(&mentions);
     message.file = Some(FileAttachment {
         file_type: file_type.into(),
         path: file_hash,
-        size: file_data.len(),
+        size,
     });
-    if !client::send_message(client, &message).await {
-        return Err("sendMessage 发送失败".into());
+    // Socket.IO 的 emit 不是投递回执；发送结果不明确时不能重发。
+    client
+        .emit("sendMessage", message.as_value())
+        .await
+        .map_err(|_| FileSendFailure::SubmissionUnknown)
+}
+
+/// 通过同一文件句柄分两遍处理。首遍保存每块摘要，第二遍只读取缺块，
+/// 与首遍比较后才允许上传；文件大小不变但内容改变也不会交出错误的引用。
+async fn upload_file_streamed(
+    client: &Client,
+    file_name: &str,
+    mut source: File,
+    size: usize,
+) -> Result<String, String> {
+    let mut data = vec![0; size.min(CHUNK_SIZE)];
+    let mut whole = Sha256::new();
+    let mut chunks = Vec::with_capacity(size.div_ceil(CHUNK_SIZE));
+    for offset in (0..size).step_by(CHUNK_SIZE) {
+        let chunk = &mut data[..CHUNK_SIZE.min(size - offset)];
+        read_chunk(&mut source, chunk).await?;
+        whole.update(&*chunk);
+        chunks.push(sha256(chunk));
     }
-    Ok(())
+    if source.read(&mut [0_u8]).await.map_err(|_| "读取文件失败")? != 0 {
+        return Err("文件大小已变化，请重新选择".into());
+    }
+    let file_hash = hex::encode(whole.finalize());
+    let mut request = |event, args, timeout| ack::request(client, event, args, timeout);
+    let (complete, uploaded) =
+        request_upload_with(file_name, &file_hash, size, &mut request).await?;
+    if !complete {
+        if (0..size)
+            .step_by(CHUNK_SIZE)
+            .all(|offset| uploaded.contains(&offset))
+        {
+            return Err("Bridge 未确认已有文件完整，文件消息未提交".into());
+        }
+        for (index, expected) in chunks.into_iter().enumerate() {
+            let offset = index * CHUNK_SIZE;
+            if uploaded.contains(&offset) {
+                continue;
+            }
+            source
+                .seek(SeekFrom::Start(offset as u64))
+                .await
+                .map_err(|_| "读取文件失败")?;
+            let chunk = &mut data[..CHUNK_SIZE.min(size - offset)];
+            read_chunk(&mut source, chunk).await?;
+            if sha256(chunk) != expected {
+                return Err("文件已变化，请重新选择".into());
+            }
+            upload_chunk_with(&file_hash, offset, chunk, &expected, &mut request).await?;
+        }
+    }
+    Ok(file_hash)
+}
+
+async fn read_chunk(source: &mut File, chunk: &mut [u8]) -> Result<(), String> {
+    source.read_exact(chunk).await.map(|_| ()).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            "文件大小已变化，请重新选择".into()
+        } else {
+            "读取文件失败".into()
+        }
+    })
 }
 
 /// 上传文件到群文件目录。
@@ -126,27 +202,38 @@ where
     Fut: Future<Output = Result<Payload, AckError>>,
 {
     let file_hash = sha256(file_data);
-    let payload = request(
-        "requestUpload",
-        // 参数顺序是 Bridge 的约定：文件名、整包 hash、总长度。
-        vec![json!(file_name), json!(file_hash), json!(file_data.len())],
-        UPLOAD_TIMEOUT,
-    )
-    .await
-    .map_err(|error| error.to_string())?;
     let (all_success, uploaded) =
-        parse_upload_status(&payload).map_err(|error| error.to_string())?;
+        request_upload_with(file_name, &file_hash, file_data.len(), &mut request).await?;
     if !all_success {
-        // 按偏移量而不是下标比对：Bridge 只报"已有分片的偏移"，
-        // 中途改过 CHUNK_SIZE 时下标会对不上，偏移不会。
         for (index, chunk) in file_data.chunks(CHUNK_SIZE).enumerate() {
             let offset = index * CHUNK_SIZE;
             if !uploaded.contains(&offset) {
-                upload_chunk_with(&file_hash, offset, chunk, &mut request).await?;
+                upload_chunk_with(&file_hash, offset, chunk, &sha256(chunk), &mut request).await?;
             }
         }
     }
     Ok(file_hash)
+}
+
+async fn request_upload_with<F, Fut>(
+    file_name: &str,
+    file_hash: &str,
+    size: usize,
+    request: &mut F,
+) -> Result<(bool, Vec<usize>), String>
+where
+    F: FnMut(&'static str, Vec<JsonValue>, Duration) -> Fut,
+    Fut: Future<Output = Result<Payload, AckError>>,
+{
+    let payload = request(
+        "requestUpload",
+        // 参数顺序是 Bridge 的约定：文件名、整包 hash、总长度。
+        vec![json!(file_name), json!(file_hash), json!(size)],
+        UPLOAD_TIMEOUT,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    parse_upload_status(&payload).map_err(|error| error.to_string())
 }
 
 /// 解析 `requestUpload` 的响应：是否已全部就绪 + 已有分片的偏移列表。
@@ -190,13 +277,13 @@ async fn upload_chunk_with<F, Fut>(
     file_hash: &str,
     offset: usize,
     chunk: &[u8],
+    chunk_hash: &str,
     request: &mut F,
 ) -> Result<(), String>
 where
     F: FnMut(&'static str, Vec<JsonValue>, Duration) -> Fut,
     Fut: Future<Output = Result<Payload, AckError>>,
 {
-    let chunk_hash = sha256(chunk);
     let mut last_error = String::new();
     // 保留既有的幂等分片重试次数；最终消息提交不在此重试循环中。
     for _ in 0..3 {

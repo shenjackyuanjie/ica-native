@@ -453,7 +453,7 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
         .cloned()
         .collect();
     if let Some(pending) = &message.pending_file {
-        let file_data = crate::media::transfers::storage::load(&pending.path, pending.size)?;
+        let file = crate::media::transfers::storage::open_source(&pending.path, pending.size)?;
         return Ok(IcaCommand::SendFileMessage {
             room_id: remote,
             content,
@@ -461,7 +461,8 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
             mentions,
             file_name: pending.name.clone(),
             file_type: pending.file_type.clone(),
-            file_data,
+            file,
+            file_size: pending.size,
         });
     }
     if message.file.is_some() {

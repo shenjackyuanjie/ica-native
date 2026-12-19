@@ -80,6 +80,27 @@ pub fn load(path: &Path, expected: u64) -> Result<Arc<[u8]>> {
     Ok(data.into())
 }
 
+/// 发送普通聊天附件时交出已打开的句柄，网络任务不再按路径重新打开文件。
+pub fn open_source(path: &Path, expected: u64) -> Result<File> {
+    if source(path)?.1 != expected {
+        return Err("文件已变化，请重新选择");
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path).map_err(|_| "文件读取失败")?;
+    let meta = file.metadata().map_err(|_| "无法查看文件")?;
+    if !meta.is_file() || meta.len() != expected {
+        return Err("文件已变化，请重新选择");
+    }
+    Ok(file)
+}
+
 pub fn validate(link: &str) -> Result<Url> {
     let invalid = "下载地址不受支持，仅允许 QQ 文件服务地址";
     if link.len() > 8192 || link.contains('\\') || link.chars().any(|c| c.is_control()) {

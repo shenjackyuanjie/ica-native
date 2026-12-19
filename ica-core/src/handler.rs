@@ -380,7 +380,8 @@ pub async fn handle_command(
             mentions,
             file_name,
             file_type,
-            file_data,
+            file,
+            file_size,
         } => {
             message_commands::send_file_message(
                 ctx,
@@ -391,7 +392,8 @@ pub async fn handle_command(
                 message_commands::OutgoingFile {
                     name: file_name,
                     file_type,
-                    data: file_data,
+                    source: file,
+                    size: file_size,
                 },
             )
             .await

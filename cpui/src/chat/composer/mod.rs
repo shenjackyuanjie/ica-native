@@ -156,9 +156,23 @@ impl Draft {
         images: Vec<Picture>,
         mentions: Vec<Mention>,
     ) -> bool {
-        if !self.is_empty() || !self.attachments.restore(images) {
+        self.restore_with_attachments(text, images, None, mentions)
+    }
+
+    pub fn restore_with_attachments(
+        &mut self,
+        text: String,
+        images: Vec<Picture>,
+        file: Option<crate::model::PendingFile>,
+        mentions: Vec<Mention>,
+    ) -> bool {
+        if !self.is_empty()
+            || (file.is_some() && !images.is_empty())
+            || !self.attachments.restore(images)
+        {
             return false;
         }
+        self.attachments.file = file;
         self.tags = mentions::Tags::restored(&text, mentions);
         self.text = text;
         // 正文来自恢复流程而不是面板选择：清掉旧意图，由真实来源决定是否重新标记。
