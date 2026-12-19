@@ -12,7 +12,7 @@ mod tests;
 
 // 会话列表的单行摘要与正文共用同一套 @ 标记解析；发送端复用同一套链接与排版判定。
 pub use body::launch as launch_browser;
-pub use content::{pangu_skipping, readable};
+pub use content::{Part, face_safe_prefix, pangu_skipping, parse_with, readable};
 pub use media::auto_ready;
 
 use std::cell::OnceCell;

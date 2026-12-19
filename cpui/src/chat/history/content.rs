@@ -4,6 +4,8 @@ use crate::{chat::face_data, ica::types::message::Mention};
 use linkify::{LinkFinder, LinkKind};
 use std::{borrow::Cow, ops::Range};
 
+const FACE_PREFIX: &str = "[Face: ";
+
 pub enum Part<'a> {
     Text(&'a str),
     Link(&'a str),
@@ -89,7 +91,7 @@ pub fn pangu_skipping<'a>(text: &'a str, keep: &[Range<usize>]) -> Cow<'a, str> 
 }
 
 fn marker<'a>(tail: &'a str, mentions: &[Mention]) -> Option<(Part<'a>, usize)> {
-    if let Some(body) = tail.strip_prefix("[Face: ") {
+    if let Some(body) = tail.strip_prefix(FACE_PREFIX) {
         let end = body.bytes().take(6).position(|b| b == b']')?;
         let id = body[..end].parse::<u16>().ok()?;
         let len = tail.len() - body.len() + end + 1;
@@ -129,6 +131,23 @@ fn marker<'a>(tail: &'a str, mentions: &[Mention]) -> Option<(Part<'a>, usize)> 
         Part::At(id, name),
         tail.len() - encoded.len() + len + close.len(),
     ))
+}
+
+/// 摘要的字符上限不应留下半个 QQ 表情标记；原本残缺的文字不做解释。
+pub fn face_safe_prefix(text: &str, limit: usize) -> &str {
+    let Some((end, _)) = text.char_indices().nth(limit) else {
+        return text;
+    };
+    let kept = &text[..end];
+    if let Some(start) = kept.rfind('[')
+        && text[start..].starts_with(FACE_PREFIX)
+        && text[start..]
+            .find(']')
+            .is_some_and(|close| start + close >= end)
+    {
+        return &text[..start];
+    }
+    kept
 }
 
 // 沿用原版 ASCII 分段策略，避免把中文标点和紧邻 URL 的正文拼进目标。

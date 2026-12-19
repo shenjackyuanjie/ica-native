@@ -159,11 +159,31 @@ fn previews_decode_mention_markup_before_truncating() {
         "前".repeat(78)
     );
     let preview = super::preview::excerpt(&text);
+    let [super::preview::Run::Text(preview)] = preview.0.as_slice() else {
+        panic!("提及应合入一段摘要文字");
+    };
     assert_eq!(preview.chars().count(), 80);
     assert!(preview.ends_with("@小"), "{preview}");
     assert!(
         !preview.contains('<') && !preview.contains("IcaAt"),
         "{preview}"
+    );
+}
+
+#[test]
+fn preview_character_limit_leaves_qq_face_markers_whole() {
+    use super::preview::Run;
+
+    let prefix = "前".repeat(79);
+    let known = super::preview::excerpt(&format!("{prefix}[Face: 212]后"));
+    assert!(
+        matches!(known.0.as_slice(), [Run::Text(text), Run::Face(212)] if text == &prefix),
+        "已知表情应完整占用最后一个摘要字符"
+    );
+    let unknown = super::preview::excerpt(&format!("{prefix}[Face: 54321]后"));
+    assert!(
+        matches!(unknown.0.as_slice(), [Run::Text(text)] if text == &prefix),
+        "未知表情回退不能在边界处留下半截标记"
     );
 }
 
@@ -269,6 +289,75 @@ fn short_group_preview_keeps_speaker_and_summary_separate() {
         accent_right < muted_left,
         "强调色发言人应完整位于次要色摘要左侧：强调色最右 {accent_right}，次要色最左 {muted_left}，文本框 {preview:?}"
     );
+}
+
+#[test]
+fn room_preview_paints_inline_qq_faces_without_covering_the_chinese_text() {
+    let mut app = App::default();
+    app.chat.rooms = vec![
+        Room {
+            id: 2,
+            name: "当前会话".into(),
+            remote_id: 2,
+            priority: 3,
+            ..Room::default()
+        },
+        Room {
+            id: 1,
+            name: "合成讨论组".into(),
+            remote_id: -1,
+            group: true,
+            priority: 3,
+            unread: 3,
+            messages: vec![Message {
+                author: "小明".into(),
+                sender_id: 7,
+                text: "收到[Face: 212][Face: 14]处理".into(),
+                time: "12:30".into(),
+                ..Default::default()
+            }],
+            ..Room::default()
+        },
+    ];
+    let h = Harness::with(Setup::new().size(930, 680).theme(cpui::Theme::dark()), app);
+    let first = h.get(Role::Image, "托腮").rect();
+    let second = h
+        .get(Role::Image, crate::chat::composer::faces::name(14).unwrap())
+        .rect();
+    let head = h.get(Role::Label, "小明：收到").rect();
+    let tail = h.get(Role::Label, "处理").rect();
+    assert!(head.x + head.w <= first.x && first.x + first.w <= second.x);
+    assert!(second.x + second.w <= tail.x && (tail.y - head.y).abs() < 1.);
+    h.get(Role::Label, "12:30");
+    h.get(Role::Label, "3");
+
+    let snapshot = h.snapshot();
+    let pixels_in = |rect: cpui::Rect, matches: fn(u32, u32, u32) -> bool| {
+        let mut xs = Vec::new();
+        for y in rect.y.ceil() as usize..(rect.y + rect.h).floor() as usize {
+            for x in rect.x.ceil() as usize..(rect.x + rect.w).floor() as usize {
+                let p = snapshot.pixels[y * snapshot.width as usize + x];
+                if matches((p >> 16) & 255, (p >> 8) & 255, p & 255) {
+                    xs.push(x);
+                }
+            }
+        }
+        xs
+    };
+    let accent = pixels_in(head, |r, g, b| b.saturating_sub(r) > 35 && b > g);
+    let muted = |r: u32, g: u32, b: u32| r.abs_diff(g) <= 8 && b.abs_diff(g) <= 14 && g >= 64;
+    let opening = pixels_in(head, muted);
+    assert!(accent.len() > 20 && opening.len() > 10 && pixels_in(tail, muted).len() > 10);
+    assert!(
+        accent.iter().max() < opening.iter().min(),
+        "正文不能叠画到发言人上"
+    );
+    for image in [first, second] {
+        let warm = pixels_in(image, |r, g, b| {
+            r > 130 && r.saturating_sub(b) > 35 && g > b
+        });
+        assert!(warm.len() > 20, "语义节点内应有表情图片的像素：{image:?}");
+    }
 }
 
 #[test]

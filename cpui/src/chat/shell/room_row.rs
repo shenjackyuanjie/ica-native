@@ -109,9 +109,9 @@ pub fn room_row(
                             }
                             // 草稿和隐藏预览不带发言人；群聊正文前置发言人名，只给名字着色。
                             let (speaker, summary) = if hide_previews {
-                                (None, room_kind(room, tr).to_owned())
+                                (None, preview::Summary::plain(room_kind(room, tr)))
                             } else if draft && room.draft.text.trim().is_empty() {
-                                (None, tr.shell_attachment.to_owned())
+                                (None, preview::Summary::plain(tr.shell_attachment))
                             } else if draft {
                                 (None, preview::excerpt(&room.draft.text))
                             } else {
@@ -120,19 +120,7 @@ pub fn room_row(
                                     preview::summary(latest, &room.subtitle, tr),
                                 )
                             };
-                            ui.rich_text::<()>(|run| {
-                                if let Some(speaker) = &speaker {
-                                    // CPUI 0.4.0 会把相邻非 ASCII、同字体的富文本分段合并排版，
-                                    // 却又把每段叠画到组首（上游 #534）。让发言人使用等宽数字，
-                                    // 与摘要的字体区别开，避免两段被合并；只影响发言人中的数字。
-                                    run.text(speaker).tabular_nums(true).text_color(t.accent);
-                                }
-                                run.text(&summary).tabular_nums(false).muted();
-                            })
-                            // 原版摘要为 12px。
-                            .text_size(12)
-                            .truncate()
-                            .w_fill();
+                            summary.show(ui, speaker.as_deref());
                             let surfaced = if mention_only {
                                 assistant::mentions(room, reading.mute_all)
                             } else {
