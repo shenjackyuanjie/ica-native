@@ -1,4 +1,4 @@
-//! 内存中的离线会话；不会申请账号、读写草稿或发起网络请求。
+//! 离线故事、附件和消息均为合成数据；本机草稿、偏好与分组沿用独立演示存储。
 
 mod avatars;
 mod chat;
@@ -12,7 +12,9 @@ use chrono::{DateTime, Local, TimeDelta};
 use stories::{album, conversation, follow_up};
 
 pub use avatars::avatar;
+pub use chat::ROOM_ID as CHAT_SAMPLE;
 pub use feed::Feed;
+pub use media::ID as MEDIA_SAMPLE;
 pub use media::VOICE_SAMPLE;
 
 pub const WALK: i64 = 1;

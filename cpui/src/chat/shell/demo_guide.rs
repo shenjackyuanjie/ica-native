@@ -15,6 +15,8 @@ pub fn pick(ui: &mut Ui<'_>, chat: &Chat) -> Option<usize> {
         .children(|ui| {
             let mut has_samples = false;
             for (id, topic) in [
+                (demo::CHAT_SAMPLE, tr.shell_demo_message_cases),
+                (demo::MEDIA_SAMPLE, tr.shell_demo_media_cases),
                 (demo::WALK, tr.shell_demo_chat),
                 (demo::DEVELOPMENT, tr.shell_demo_forward),
                 (demo::ARCHIVE, tr.shell_demo_archive),
