@@ -3,6 +3,7 @@
 mod avatars;
 mod feed;
 mod forward;
+mod rooms;
 mod stories;
 use crate::model::{Message, Room};
 use chrono::{DateTime, Local, TimeDelta};
@@ -32,19 +33,29 @@ fn stamp(message: &mut Message, id: u64, at: DateTime<Local>) {
 
 pub fn rooms() -> Vec<Room> {
     let now = Local::now();
-    let mut rooms = stories::rooms();
-    for (rank, room) in rooms.iter_mut().enumerate() {
-        room.remote_id = room.id;
-        room.priority = if room.muted { 1 } else { 3 };
-        let end = now - TimeDelta::minutes(1 + rank as i64 * 7);
-        let len = room.messages.len();
-        for (index, message) in room.messages.iter_mut().enumerate() {
-            let age = STEP * (len - index - 1) as i32;
-            stamp(message, origin(room.id) + RESERVE + index as u64, end - age);
-        }
+    let stories = stories::rooms().into_iter().map(|mut room| {
         room.has_older = true;
-    }
-    rooms
+        (room, TimeDelta::zero())
+    });
+    let scenes = stories.chain(rooms::scenes()).enumerate();
+    scenes
+        .map(|(rank, (mut room, age))| {
+            room.remote_id = room.id;
+            room.priority = if room.muted { 1 } else { 3 };
+            let end = now - age - TimeDelta::minutes(1 + rank as i64 * 7);
+            let len = room.messages.len();
+            for (index, message) in room.messages.iter_mut().enumerate() {
+                let age = STEP * (len - index - 1) as i32;
+                stamp(message, origin(room.id) + RESERVE + index as u64, end - age);
+            }
+            // 日期清理和列表排序使用与最后一条消息相同的时间。
+            room.activity_ms = room
+                .messages
+                .last()
+                .map_or(0, |message| message.timestamp_ms);
+            room
+        })
+        .collect()
 }
 
 pub fn load_older(room: &mut Room) {

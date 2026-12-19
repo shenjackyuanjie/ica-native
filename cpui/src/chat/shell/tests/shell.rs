@@ -656,6 +656,61 @@ fn names(chat: &crate::model::Chat) -> Vec<&str> {
 }
 
 #[test]
+fn offline_room_scenes_exercise_assistant_filters_and_date_cleanup() {
+    let mut h = Harness::with(Setup::new().size(960, 680), App::default());
+    assert_eq!(h.app.chat.room().name, "周末散步社");
+    assert!(h.find(Role::Button, "邮局·失物").is_none());
+    h.click(Role::Button, "群助手 · 3");
+    h.settle();
+    h.get(Role::Button, "邮局·失物");
+
+    h.click(Role::TextInput, "搜索会话");
+    h.type_text("邮局");
+    h.click(Role::Button, "私聊");
+    assert!(h.find(Role::Button, "邮局·大厅").is_none());
+    assert!(h.find(Role::Button, "群助手 · 3").is_none());
+    h.click(Role::Button, "群聊");
+    h.get(Role::Label, "999+");
+    h.get(Role::Label, "125");
+    assert!(
+        h.find(Role::Label, "7").is_none(),
+        "仅提及的普通未读不显示徽标"
+    );
+    h.click(Role::Button, "未读");
+    h.get(Role::Button, "群助手 · 2");
+    h.get(Role::Button, "邮局·值班");
+    h.get(Role::Button, "邮局·公告");
+    assert!(h.find(Role::Button, "邮局·失物").is_none());
+    h.click(Role::Button, "未读");
+
+    let cleanup = |h: &mut Harness<App>, days| {
+        h.click(Role::Button, "会话管理");
+        h.click(Role::MenuItem, &format!("清理 {days} 天无新消息的会话"));
+        h.settle();
+    };
+    cleanup(&mut h, 30);
+    h.click(Role::Button, "取消");
+    assert!(names(&h.app.chat).contains(&"邮局·旧回执"));
+    cleanup(&mut h, 30);
+    h.click(Role::Button, "确认");
+    h.settle();
+    assert!(!names(&h.app.chat).contains(&"邮局·旧回执"));
+    h.get(Role::Button, "邮局·旧批次");
+
+    cleanup(&mut h, 7);
+    h.click(Role::Button, "确认");
+    h.settle();
+    assert!(!names(&h.app.chat).contains(&"邮局·旧批次"));
+    h.get(Role::Button, "邮局·大厅");
+    h.get(Role::Button, "邮局·失物");
+    assert_eq!(
+        h.app.chat.room().name,
+        "周末散步社",
+        "清理不切走仍有效的主会话"
+    );
+}
+
+#[test]
 fn batch_cleanup_removes_rooms_instead_of_only_hiding() {
     let now = chrono::Utc::now().timestamp_millis();
     let day = 86_400_000;
