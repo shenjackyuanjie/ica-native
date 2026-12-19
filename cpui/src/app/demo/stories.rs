@@ -1,6 +1,6 @@
 //! 只保留虚构的会话和随包插画。所有消息（包括文件分享）都不依赖外部资源。
 
-use crate::app::demo::{ARCHIVE, DEVELOPMENT, RESERVE, WALK};
+use crate::app::demo::{ARCHIVE, DEVELOPMENT, LIN_ZHI, RESERVE, WALK};
 use crate::model::{Message, Picture, Room};
 
 type Person = (&'static str, u32);
@@ -176,7 +176,7 @@ pub fn rooms() -> Vec<Room> {
         Room {
             unread: 1,
             ..direct(
-                3,
+                LIN_ZHI,
                 ZHI,
                 vec![
                     say(ZHI, "上回你说要的那张竖图，我又改了一版。"),
@@ -386,7 +386,7 @@ pub fn conversation(room: &Room) -> Vec<Message> {
             "我在，哪个平台？",
             "我去找台 Windows 机器试一下。",
         ),
-        3 => (
+        LIN_ZHI => (
             ZHI,
             "你喜欢横版还是竖版？",
             "竖版！我正好缺一张书签。",
@@ -452,7 +452,7 @@ pub fn follow_up(room: &Room, id: u64) -> Message {
                 "可以麻烦你帮我看一眼快捷键说明吗？",
             ],
         ),
-        3 => (
+        LIN_ZHI => (
             ZHI,
             [
                 "印刷店说可以先打一张样。",

@@ -5,6 +5,30 @@ use cpui::{Key, Shortcut};
 use cpui_test::{Harness, Role, Setup};
 
 #[test]
+fn demo_guide_opens_only_the_chosen_sample_and_is_reachable_without_a_chat() {
+    let mut h = Harness::with(Setup::new().size(1040, 700), App::default());
+    let first = h.app.chat.main_room_index().unwrap();
+    h.click(Role::MultilineTextInput, "消息输入框");
+    h.type_text("先保留这份合成草稿");
+    h.click(Role::Button, "离线演示");
+    h.click(Role::MenuItem, "演示导览");
+    assert_eq!(h.app.chat.main_room_index(), Some(first));
+    h.click(Role::MenuItem, "合并转发与排版");
+    assert_eq!(h.app.chat.room().name, "白描开发组");
+    assert_eq!(h.app.chat.rooms[first].draft.text, "先保留这份合成草稿");
+
+    h.resize(390, 720);
+    h.key(Key::Escape);
+    assert!(h.app.chat.main_room_index().is_none());
+    h.click(Role::Button, "选项");
+    h.click(Role::MenuItem, "演示导览");
+    h.click(Role::MenuItem, "多图、回复与发送");
+    assert_eq!(h.app.chat.main_room_index(), Some(first));
+    assert_eq!(h.app.chat.room().draft.text, "先保留这份合成草稿");
+    assert!(h.app.chat.bridge.is_none());
+}
+
+#[test]
 fn escape_returns_to_the_account_list_without_losing_draft_or_unreads() {
     let (bridge, _) = crate::bridge::Bridge::simulated(2);
     let mut app = App {

@@ -3,8 +3,8 @@
 use cpui::{IconName, Ui};
 
 use crate::chat::groups;
-use crate::chat::shell::actions::options;
-use crate::chat::shell::{room_avatar, status_line};
+use crate::chat::shell::actions::{self, Action, options};
+use crate::chat::shell::{demo_guide, room_avatar, status_line};
 use crate::model::Chat;
 use crate::{app::windows, chat::lookup, directory};
 
@@ -99,7 +99,9 @@ fn demo_menu(ui: &mut Ui<'_>, chat: &mut Chat) {
         button.icon_end(IconName::ChevronDown)
     }
     .response();
-    ui.dropdown_menu(&trigger).children(|ui| {
+    let target = ui.dropdown_menu(&trigger).children(|ui| {
+        let target = demo_guide::pick(ui, chat);
+        ui.menu_separator();
         if ui
             .menu_item(tr.shell_simulate_message)
             .icon(IconName::MessageCircle)
@@ -115,5 +117,9 @@ fn demo_menu(ui: &mut Ui<'_>, chat: &mut Chat) {
             chat.auto_push = !chat.auto_push;
             ui.request_repaint();
         }
+        target
     });
+    if let Some(Some(index)) = target {
+        actions::apply(ui, chat, index, Action::Open);
+    }
 }
