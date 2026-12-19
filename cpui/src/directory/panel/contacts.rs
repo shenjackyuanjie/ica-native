@@ -3,7 +3,7 @@
 use cpui::{FileDialog, Ui};
 
 use crate::directory::panel::{Panel, pages, request_user_profile, short};
-use crate::directory::{Key, contacts, load_members};
+use crate::directory::{Key, contacts, demo, load_members};
 use crate::model::Chat;
 
 impl Panel {
@@ -132,7 +132,11 @@ impl Panel {
             },
         );
         if let Some((c, show_details)) = choice {
-            let remote = c.remote;
+            let remote = if chat.is_demo() && !self.groups {
+                demo::direct_room(c.remote)
+            } else {
+                c.remote
+            };
             let name = c.name.clone();
             match chat.open_room(self.account, remote, name) {
                 Ok(index) => {

@@ -1,6 +1,7 @@
 //! 通讯录与群资料。查询结果属于账号和协议房间，不属于当前选中的列表下标。
 mod board;
 mod contacts;
+mod demo;
 pub mod essence;
 pub mod events;
 pub mod export;
@@ -223,19 +224,21 @@ impl Roster {
         self.note = None;
     }
     fn demo(room: &Room) -> Self {
-        let mut names = HashMap::new();
+        let mut seen = HashSet::new();
         let mut entries = vec![];
         for m in &room.messages {
-            if m.system || m.author.is_empty() || names.contains_key(&m.author) {
+            if m.system || m.author.is_empty() || m.sender_id <= 1 || !seen.insert(m.sender_id) {
                 continue;
             }
-            let id = if m.sender_id > 1 {
-                m.sender_id
-            } else {
-                80001 + names.len() as i64
-            };
-            names.insert(&m.author, id);
-            entries.push(json!({"user_id":id,"nickname":m.author,"role":if m.mine {"owner"} else {"member"}}));
+            let mut entry = json!({"user_id":m.sender_id,"nickname":m.author,"role":if m.mine {"owner"} else {"member"}});
+            if room.id == demo::WALK_ROOM && m.sender_id == 10002 {
+                entry["role"] = json!("admin");
+                entry["card"] = json!("林栀 · 摄影");
+                entry["remark"] = json!("明信片搭档");
+                entry["title"] = json!("取景向导");
+                entry["level"] = json!("3");
+            }
+            entries.push(entry);
         }
         let mut result = Self::default();
         result.apply(&Value::Array(entries));
@@ -297,7 +300,19 @@ pub fn load_members(chat: &mut Chat, index: usize, refresh: bool) -> Result<(), 
         return r.error.map_or(Ok(()), |e| Err(e.into()));
     }
     if chat.is_demo() {
-        chat.directory.groups.insert(key, Roster::demo(room));
+        let mut roster = Roster::demo(room);
+        if let Some(uid) = chat.account_uid(key.account)
+            && let Some(edited) = chat
+                .directory
+                .groups
+                .get(&key)
+                .and_then(|old| old.find(uid))
+            && let Some(member) = roster.rows.iter_mut().find(|m| m.id == uid)
+        {
+            member.raw.card.clone_from(&edited.card);
+        }
+        chat.directory.groups.insert(key, roster);
+        chat.directory.changed();
         return Ok(());
     }
     if key.remote >= 0 || key.remote == i64::MIN {

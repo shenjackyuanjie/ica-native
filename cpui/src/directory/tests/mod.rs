@@ -1,4 +1,5 @@
 //! 仅通过内存命令通道与合成的 Bridge 事件验证。
+mod demo;
 mod group_files;
 mod group_info;
 

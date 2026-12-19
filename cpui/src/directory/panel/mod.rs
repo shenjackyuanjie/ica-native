@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::app::windows;
 use crate::directory::manage::Action;
-use crate::directory::{Key, avatar_url, export, members as group_members};
+use crate::directory::{Key, avatar_url, demo, export, members as group_members};
 use crate::ica::IcaCommand;
 use crate::model::Chat;
 
@@ -220,6 +220,13 @@ fn handle_file_dialogs(ui: &mut Ui<'_>, chat: &mut Chat) {
             Some(FileDialogOutcome::Chosen(paths)) => {
                 chat.directory.extras.pending_save_avatar = None;
                 if let Some(path) = paths.first() {
+                    if chat.is_demo() {
+                        match demo::save_avatar(path, remote, is_group) {
+                            Ok(()) => ui.toast("已保存本地演示头像").success(),
+                            Err(error) => ui.toast(error).warning(),
+                        };
+                        return;
+                    }
                     let url = avatar_url(remote, is_group);
                     let dest = path.clone();
                     let waker = ui.waker();

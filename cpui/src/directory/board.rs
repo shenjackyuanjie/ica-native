@@ -40,7 +40,12 @@ pub fn fetch(chat: &mut Chat, key: Key) -> Result<(), &'static str> {
     let index = key.index(chat).ok_or("群聊已失效")?;
     if chat.is_demo() {
         let board = chat.directory.boards.entry(key).or_default();
-        board.items=parse_announcement_list(&json!({"feeds":[{"fid":"demo","u":10001,"msg":{"text":"欢迎加入！这是离线示例公告。"}}]})).unwrap_or_default();
+        board.items = parse_announcement_list(&json!({
+            "feeds": [{"fid":"demo-welcome","u":10001,"pinned":1,"read_num":4,
+                "msg":{"title":"本周安排","text":"活动前请查看群文件里的备忘。改期时在群内留言。"}}],
+            "inst": [{"fid":"demo-new","u":10001,
+                "msg":{"title":"欢迎新成员","text":"可按备注或头衔搜索群成员。"}}]
+        })).unwrap_or_default();
         return Ok(());
     }
     let request_id = chat.directory.request();
@@ -149,6 +154,7 @@ fn submit(chat: &mut Chat, key: Key, change: Change) -> Result<(), &'static str>
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
     let can_write = allowed(chat, key);
+    let demo = chat.is_demo();
     let b = chat.directory.boards.entry(key).or_default();
     if let Some(msg) = b.error {
         ui.text(msg).text_sm();
@@ -237,7 +243,13 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
             b.draft = Some(Draft::default());
         }
         if !can_write {
-            ui.text("仅群主、管理员可编辑").text_sm().muted();
+            ui.text(if demo {
+                "离线仅浏览示例公告；在线时仅群主、管理员可编辑"
+            } else {
+                "仅群主、管理员可编辑"
+            })
+            .text_sm()
+            .muted();
         }
         ui.spacer();
         ui.button("刷新公告")
