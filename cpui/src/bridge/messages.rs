@@ -293,10 +293,8 @@ fn clear_quote(message: &mut Message) {
 }
 /// 单行摘要：超级表情显示为 `[表情名]`，其余正文照旧截取前 96 个字符。
 fn preview_text(text: &str) -> String {
-    crate::chat::superface::summary(text)
-        .chars()
-        .take(96)
-        .collect()
+    let summary = crate::chat::superface::summary(text);
+    crate::chat::history::face_safe_prefix(&summary, 96).to_owned()
 }
 
 fn update_subtitle(room: &mut Room) {
@@ -368,10 +366,10 @@ fn clip(text: &str) -> String {
     if text.chars().nth(SUMMARY_CHARS).is_none() {
         return text.to_owned();
     }
-    let kept: String = text.chars().take(SUMMARY_CHARS).collect();
+    let kept = crate::chat::history::face_safe_prefix(text, SUMMARY_CHARS);
     match kept.rfind('<') {
         Some(at) if !kept[at..].contains('>') => kept[..at].to_owned(),
-        _ => kept,
+        _ => kept.to_owned(),
     }
 }
 
