@@ -19,7 +19,10 @@ use crate::model::MAX_IMAGE_BYTES;
 use crate::preferences::StickerSort;
 
 pub use sync::on_event;
-pub use view::{show_local_stickers, show_roaming_or_online};
+pub use view::{
+    grid_metrics, handle_import_dialog, image_tile, show_local_stickers, show_roaming_or_online,
+    trigger_import,
+};
 
 pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 
@@ -55,6 +58,7 @@ pub struct StickerHub {
     /// 本地贴图排序；由偏好每帧写入，选择器只读，不改动 locals 本身。
     pub sticker_sort: StickerSort,
     pub new_category: String,
+    pub creating_category: bool,
     pub locals: Vec<LocalSticker>,
     pub importing: bool,
     pub notice: Option<String>,
@@ -114,11 +118,20 @@ fn modified_at(entry: &fs::DirEntry) -> Option<std::time::SystemTime> {
 
 pub fn make_thumb(bytes: &[u8]) -> Option<Bitmap> {
     let img = crate::media::viewer::decode(bytes)?;
-    let thumb = img.thumbnail(48, 48).into_rgba8();
+    let thumb = img.thumbnail(160, 160).into_rgba8();
     Bitmap::from_rgba(thumb.width(), thumb.height(), thumb.into_raw())
 }
 
 impl StickerHub {
+    pub fn current_dir(&self) -> Option<PathBuf> {
+        let root = self.dir.clone().or_else(stickers_dir)?;
+        Some(if self.selected_category.is_empty() {
+            root
+        } else {
+            root.join(&self.selected_category)
+        })
+    }
+
     pub fn ensure_loaded(&mut self) {
         if self.loaded {
             return;

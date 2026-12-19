@@ -185,14 +185,18 @@ fn conversation(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     if lookup::show(ui, chat) {
         return;
     }
-    ui.column().fill().children(|ui| history::show(ui, chat));
-    if message_ops::show(ui, chat) {
-        return;
-    }
-    let footer = chat.preferences.colors(ui.theme()).footer;
-    ui.column()
-        .w_fill()
-        .h(composer::height(&chat.rooms[index]))
-        .bg(footer)
-        .children(|ui| composer::show(ui, chat));
+    composer::faces::show_layout(ui, chat, index, |ui, chat| {
+        ui.column().fill().children(|ui| {
+            ui.column().fill().children(|ui| history::show(ui, chat));
+            if message_ops::show(ui, chat) {
+                return;
+            }
+            let footer = chat.preferences.colors(ui.theme()).footer;
+            ui.column()
+                .w_fill()
+                .h(composer::height(&chat.rooms[index]))
+                .bg(footer)
+                .children(|ui| composer::show(ui, chat));
+        });
+    });
 }

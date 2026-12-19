@@ -299,7 +299,7 @@ pub fn escape(ui: &mut Ui<'_>, chat: &mut Chat, composing: bool) {
     }
     ui.take_key(Key::Escape);
     let room = &mut chat.rooms[index];
-    if !room.lookup.dismiss() {
+    if !room.lookup.dismiss() && !chat.favorites.close(ui.window()) {
         if room.selection.active() {
             room.selection.ids.clear();
         } else if room.draft.editing.is_some() || room.reply.take().is_none() {
