@@ -1,44 +1,30 @@
 use super::*;
 use crate::{App, bridge::Bridge, model::Message};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use cpui::Key;
 use cpui_test::{Harness, Role, Setup};
 use serde_json::json;
 
+fn demo() -> Harness<App> {
+    let mut h = Harness::with(Setup::new().size(960, 760), App::default());
+    h.click(Role::Button, "白描开发组");
+    h.settle();
+    h
+}
+
 #[test]
 fn forward_card_decodes_mentions_in_bridge_preview_lines() {
-    let wire: crate::ica::types::message::Message = serde_json::from_value(json!({
-        "_id": "synthetic-forward",
-        "senderId": 23,
-        "username": "合成发言人",
-        "content": "[Forward: synthetic-resource]",
-        "code": {"meta": {"detail": {"source": "合成群聊的聊天记录", "summary": "[查看 1 条转发消息]", "news": [
-            {"text": "合成发言人：请看 <IcaAt qq=23>@演示成员</IcaAt>"}
-        ]}}}
-    }))
-    .unwrap();
-    let mut app = App::default();
-    app.chat.room_mut().messages = vec![Message {
-        id: 1,
-        forward: parse(&wire),
-        ..Default::default()
-    }];
-    let h = Harness::with(Setup::new().size(960, 760), app);
-    h.get(Role::Button, "查看聊天记录：合成群聊的聊天记录");
-    h.get(Role::Label, "合成发言人：请看 @演示成员");
-    h.get(Role::Label, "查看 1 条转发消息");
+    let h = demo();
+    h.get(Role::Button, "查看聊天记录：白描 · 图文与 Markdown");
+    h.get(Role::Label, "陈安：请 @许帆 看桥图和排版");
+    h.get(Role::Label, "查看 2 条转发消息");
 }
 
 #[test]
 fn nested_history_returns_to_original_and_closes_on_redaction() {
-    let mut app = App::default();
-    app.chat.select(1);
-    let origin = app.chat.room().id;
-    let mut h = Harness::with(Setup::new().size(960, 760), app);
-    let root = h
-        .click(Role::Button, "查看聊天记录：白描 · 输入体验验收")
-        .open_windows[0]
-        .0;
+    let mut h = demo();
+    let root_card = "查看聊天记录：白描 · 输入体验验收";
+    let nested_card = "查看聊天记录：聊天记录";
+    let root = h.click(Role::Button, root_card).open_windows[0].0;
     let root_windows = [Window::MAIN, root];
     h.ctx.set_windows(root, &root_windows);
     h.app.chat.select(0);
@@ -46,8 +32,10 @@ fn nested_history_returns_to_original_and_closes_on_redaction() {
     h.get(Role::Label, "转发的消息记录");
     assert!(h.find(Role::Button, "按 ID 打开").is_none());
     assert!(h.find(Role::MultilineTextInput, "消息输入框").is_none());
+    h.get(Role::Label, "引用内容不在本层或不可见");
+    assert!(h.find(Role::Label, "未随记录转发的旧正文").is_none());
     h.click(Role::Button, "定位引用");
-    let child = h.click(Role::Button, "查看聊天记录：聊天记录").open_windows[0].0;
+    let child = h.click(Role::Button, nested_card).open_windows[0].0;
     assert_ne!(root, child);
     h.ctx.set_windows(child, &[Window::MAIN, root, child]);
     h.settle();
@@ -59,58 +47,74 @@ fn nested_history_returns_to_original_and_closes_on_redaction() {
     h.settle();
     h.get(Role::Button, "定位引用");
     assert_eq!(h.app.chat.forward.views[&root].page.highlight, Some(0));
-    h.app
-        .chat
-        .rooms
-        .iter_mut()
-        .find(|room| room.id == origin)
-        .unwrap()
-        .messages
-        .iter_mut()
-        .find(|msg| msg.forward.is_some())
-        .unwrap()
-        .forward = None;
-    assert!(h.key(Key::Enter).close_window);
+
+    // 回主窗走正常离线撤回入口；不是直接改卡片或注入 Bridge 撤回事件。
+    let child = h.click(Role::Button, nested_card).open_windows[0].0;
+    let windows = [Window::MAIN, root, child];
+    h.ctx.set_windows(Window::MAIN, &windows);
+    h.settle();
+    h.click(Role::Button, "白描开发组");
+    h.settle();
+    h.secondary_click(Role::Label, "来源撤回对照");
+    h.click(Role::MenuItem, "撤回消息");
+    h.click(Role::Button, "确认撤回");
+    assert!(h.find(Role::Button, root_card).is_none());
+    for window in [child, root] {
+        h.ctx.set_windows(window, &windows);
+        assert!(h.frame().close_window);
+    }
     assert!(h.app.chat.forward.views.is_empty());
 }
 
 #[test]
 fn forwarded_body_renders_markdown_and_keeps_images_at_their_text_offset() {
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::RgbImage::from_pixel(24, 16, image::Rgb([20, 110, 200]))
-        .write_to(&mut png, image::ImageFormat::Png)
-        .unwrap();
-    let url = format!(
-        "data:image/png;base64,{}",
-        STANDARD.encode(png.into_inner())
-    );
-    let mut app = App::default();
-    app.chat.room_mut().messages = vec![Message {
-        id: 1,
-        forward: Some(Card(Arc::new(card::Resource {
-            inline: Some(vec![
-                json!({"_id":"markdown", "username":"合成甲", "content":"# 只读标题", "markdown":true}),
-                json!({"_id":"mixed", "username":"合成乙", "content":"图前😀图后",
-                    "files":[{"type":"image/png", "url":url, "order":4}]}),
-            ]),
-            ..Default::default()
-        }))),
-        ..Default::default()
-    }];
-    let mut h = Harness::with(Setup::new().size(460, 520), app);
-    let window = h.click(Role::Button, "查看聊天记录：聊天记录").open_windows[0].0;
-    h.ctx.set_windows(window, &[Window::MAIN, window]);
+    let mut h = demo();
+    let window = h
+        .click(Role::Button, "查看聊天记录：白描 · 图文与 Markdown")
+        .open_windows[0]
+        .0;
+    let windows = [Window::MAIN, window];
+    h.ctx.set_windows(window, &windows);
     h.settle();
-    h.get(Role::Label, "只读标题");
-    let before = h.get(Role::Label, "图前😀").rect();
+    h.get(Role::Label, "排版检查");
+    h.get(Role::Label, "• 检查换行");
+    h.get(Role::Label, "Shift + Enter");
+    let before = h.get(Role::Label, "桥图前😀").rect();
     let image = h.get(Role::Image, "转发图片").rect();
-    let after = h.get(Role::Label, "图后").rect();
+    let after = h.get(Role::Label, "桥图后").rect();
     assert!(before.y < image.y && image.y < after.y);
 
-    h.app.chat.preferences.hide_images = true;
+    h.ctx.set_windows(Window::MAIN, &windows);
+    h.settle();
+    h.click(Role::Button, "偏好设置");
+    h.click(Role::Switch, "隐藏聊天图片");
+    h.click(Role::Button, "完成");
+    h.ctx.set_windows(window, &windows);
     h.settle();
     assert!(h.find(Role::Image, "转发图片").is_none());
-    h.get(Role::Label, "图前😀图后");
+    h.get(Role::Label, "桥图前😀桥图后");
+    h.get(Role::Label, "已隐藏 1 张图片");
+}
+
+#[test]
+fn demo_unavailable_cards_open_distinct_empty_and_expired_states() {
+    let mut h = demo();
+    for (card, error) in [
+        ("白描 · 空记录", "没有可显示的聊天记录"),
+        ("白描 · 失效记录", "转发记录已失效或暂不可用"),
+    ] {
+        let detail = h
+            .click(Role::Button, &format!("查看聊天记录：{card}"))
+            .open_windows[0]
+            .0;
+        h.ctx.set_windows(detail, &[Window::MAIN, detail]);
+        h.settle();
+        h.get(Role::Label, error);
+        assert!(h.find(Role::Button, "重试").is_none());
+        assert!(h.key(Key::Escape).close_window);
+        h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+        h.settle();
+    }
 }
 
 #[test]
@@ -192,7 +196,7 @@ fn wrong_account_and_replaced_source_cannot_open_a_late_response() {
     assert_eq!(file_name.as_deref(), Some("子记录文件"));
     assert_eq!(fallback_res_id.as_deref(), Some("独立资源"));
     let chat = &mut h.app.chat;
-    chat.room_mut().messages[0].forward = Some(demo());
+    chat.room_mut().messages[0].forward = Some(Card::manual("演示资源".into(), None));
     event(
         chat,
         1,
