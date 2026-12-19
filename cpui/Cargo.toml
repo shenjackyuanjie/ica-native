@@ -50,6 +50,9 @@ windows-sys = { version = "0.101", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 cpui-test = "0.4"
 

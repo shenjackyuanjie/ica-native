@@ -1645,6 +1645,7 @@ dependencies = [
  "ica-config",
  "ica-core",
  "image",
+ "libc",
  "linkify",
  "rand 0.10.5",
  "reqwest",

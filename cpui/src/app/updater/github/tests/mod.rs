@@ -32,6 +32,7 @@ fn update_channels_choose_by_semver_and_never_offer_a_downgrade() {
             },
         ]
     };
+    let pick = |releases, current: &Version| super::pick(releases, current, Platform::WindowsAmd64);
     let rc = pick(releases(), &Version::parse("0.2.10-rc.6").unwrap()).unwrap();
     assert_eq!(rc.version.to_string(), "0.2.10-rc.10");
     let package = rc.package.unwrap();
@@ -58,7 +59,9 @@ fn changing_a_staged_package_after_download_blocks_installation() {
     fixture[60] = 64;
     fixture[64..70].copy_from_slice(b"PE\0\0\x64\x86");
     fixture[88..90].copy_from_slice(&[0x0b, 0x02]);
-    assert!(windows_x64(Cursor::new(&fixture), 100));
+    let platform = Platform::WindowsAmd64;
+    assert!(platform.matches_binary(Cursor::new(&fixture), 100));
+    assert!(!Platform::WindowsArm64.matches_binary(Cursor::new(&fixture), 100));
     staged.write_all(&fixture).unwrap();
     let downloaded = Downloaded {
         version: Version::new(1, 0, 0),
@@ -68,12 +71,41 @@ fn changing_a_staged_package_after_download_blocks_installation() {
             url: Url::parse(RELEASES).unwrap(),
             size: 100,
             digest: Sha256::digest(fixture).into(),
+            platform,
         },
     };
     assert!(downloaded.recheck().is_ok());
     fixture[69] = 0xaa;
     std::fs::write(&downloaded.staged, fixture).unwrap();
-    assert!(!windows_x64(Cursor::new(&fixture), 100));
+    assert!(!platform.matches_binary(Cursor::new(&fixture), 100));
+    assert!(Platform::WindowsArm64.matches_binary(Cursor::new(&fixture), 100));
     assert!(downloaded.recheck().is_err());
     assert!(!downloaded.target.exists());
+}
+
+#[test]
+fn linux_never_accepts_windows_or_the_other_architecture() {
+    let version = Version::new(1, 0, 0);
+    let amd64 = Platform::LinuxAmd64;
+    let arm64 = Platform::LinuxArm64;
+    let digest = Some(format!("sha256:{}", "ab".repeat(32)));
+    let mut newer = release("1.0.0", false, digest);
+    assert!(package(&version, &newer, amd64).is_none());
+    newer.assets[0].name = amd64.asset_name(&version);
+    assert!(package(&version, &newer, amd64).is_some());
+    assert!(package(&version, &newer, arm64).is_none());
+
+    let mut elf = [0; 120];
+    elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    elf[16] = 3;
+    elf[18] = 62;
+    elf[20] = 1;
+    elf[52] = 64;
+    elf[56] = 1;
+    assert!(amd64.matches_binary(Cursor::new(elf), 120));
+    assert!(!arm64.matches_binary(Cursor::new(elf), 120));
+    elf[18] = 183;
+    assert!(arm64.matches_binary(Cursor::new(elf), 120));
+    elf[8..10].copy_from_slice(b"AI");
+    assert!(!arm64.matches_binary(Cursor::new(elf), 120));
 }

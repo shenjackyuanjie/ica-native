@@ -24,7 +24,13 @@ fn restart_preserves_the_active_mode_instead_of_reopening_default_bridge() {
     );
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
 #[test]
 fn about_update_result_survives_closing_and_reopening_preferences() {
     use cpui::Shortcut;

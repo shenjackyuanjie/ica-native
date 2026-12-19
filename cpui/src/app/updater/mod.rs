@@ -2,6 +2,7 @@
 
 mod github;
 mod install;
+mod platform;
 #[cfg(test)]
 mod tests;
 
@@ -94,7 +95,7 @@ impl Panel {
     }
 
     pub fn show(&mut self, ui: &mut Ui<'_>) {
-        let supported = cfg!(all(windows, target_arch = "x86_64"));
+        let supported = platform::Platform::current().is_some();
         self.poll();
         let (status, label, busy) = if supported {
             match &self.state {
@@ -102,9 +103,19 @@ impl Panel {
                 State::Checking => ("正在检查 GitHub 发布…".into(), "检查更新", true),
                 State::Latest => ("当前已是本通道的最新版本".into(), "检查更新", false),
                 State::Available(item) => match item.package {
-                    Some(_) => (format!("有新版本：{}", item.version), "更新", false),
+                    Some(_) if item.installable => {
+                        (format!("有新版本：{}", item.version), "更新", false)
+                    }
+                    Some(_) => (
+                        format!(
+                            "有新版本：{}；此安装方式请手动或通过包管理器更新",
+                            item.version
+                        ),
+                        "打开发布页",
+                        false,
+                    ),
                     None => (
-                        format!("{} 没有可校验的 Windows x64 附件", item.version),
+                        format!("{} 没有适用于当前平台且可校验的附件", item.version),
                         "打开发布页",
                         false,
                     ),
@@ -141,7 +152,8 @@ impl Panel {
                 .clicked()
         });
         if clicked {
-            if !supported || matches!(&self.state, State::Available(item) if item.package.is_none())
+            if !supported
+                || matches!(&self.state, State::Available(item) if item.package.is_none() || !item.installable)
             {
                 if !reqwest::Url::parse(github::RELEASES)
                     .is_ok_and(|url| crate::chat::history::launch_browser(&url).is_ok())

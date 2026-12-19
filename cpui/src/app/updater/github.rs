@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -14,6 +14,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tempfile::TempPath;
 
+use super::platform::{self, Platform};
+
 const API: &str = "https://api.github.com/repos/shenjackyuanjie/ica-native/releases?per_page=50";
 pub const RELEASES: &str = "https://github.com/shenjackyuanjie/ica-native/releases";
 const MAX_FEED: usize = 8 * 1024 * 1024;
@@ -23,6 +25,7 @@ const MAX_BINARY: u64 = 128 * 1024 * 1024;
 pub struct Available {
     pub version: Version,
     pub package: Option<Package>,
+    pub installable: bool,
 }
 
 #[derive(Clone)]
@@ -30,6 +33,7 @@ pub struct Package {
     url: Url,
     pub size: u64,
     digest: [u8; 32],
+    platform: Platform,
 }
 
 pub struct Downloaded {
@@ -77,7 +81,7 @@ struct Asset {
     state: String,
 }
 
-fn pick(releases: Vec<Release>, current: &Version) -> Option<Available> {
+fn pick(releases: Vec<Release>, current: &Version, platform: Platform) -> Option<Available> {
     let (version, release) = releases
         .into_iter()
         .filter_map(|release| {
@@ -97,12 +101,16 @@ fn pick(releases: Vec<Release>, current: &Version) -> Option<Available> {
             Some((version, release))
         })
         .max_by(|(a, _), (b, _)| a.cmp_precedence(b))?;
-    let package = package(&version, &release);
-    Some(Available { version, package })
+    let package = package(&version, &release, platform);
+    Some(Available {
+        version,
+        package,
+        installable: false,
+    })
 }
 
-fn package(version: &Version, release: &Release) -> Option<Package> {
-    let name = format!("ica-native-windows-amd64-{version}.exe");
+fn package(version: &Version, release: &Release, platform: Platform) -> Option<Package> {
+    let name = platform.asset_name(version);
     let mut matches = release.assets.iter().filter(|asset| asset.name == name);
     let asset = matches.next()?;
     if matches.next().is_some()
@@ -125,6 +133,7 @@ fn package(version: &Version, release: &Release) -> Option<Package> {
         url,
         size: asset.size,
         digest,
+        platform,
     })
 }
 
@@ -165,6 +174,7 @@ async fn chunk(response: &mut Response) -> Result<Option<impl AsRef<[u8]>>, &'st
 }
 
 pub async fn check() -> Result<Option<Available>, &'static str> {
+    let platform = Platform::current().ok_or("当前平台不支持应用内更新")?;
     let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| "当前版本号无效")?;
     let mut response = client(Duration::from_secs(20))?
         .get(API)
@@ -187,7 +197,10 @@ pub async fn check() -> Result<Option<Available>, &'static str> {
         bytes.extend_from_slice(block);
     }
     let releases = serde_json::from_slice(&bytes).map_err(|_| "GitHub 发布列表格式不受支持")?;
-    Ok(pick(releases, &current))
+    Ok(pick(releases, &current, platform).map(|mut item| {
+        item.installable = std::env::current_exe().is_ok_and(|path| platform::installable(&path));
+        item
+    }))
 }
 
 pub async fn download(
@@ -197,9 +210,9 @@ pub async fn download(
     let package = available
         .package
         .as_ref()
-        .ok_or("此版本没有可校验的 Windows x64 附件")?;
+        .ok_or("此版本没有适用于当前平台且可校验的附件")?;
     let target = std::env::current_exe().map_err(|_| "无法定位当前程序")?;
-    if !std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_file()) {
+    if !platform::installable(&target) {
         return Err("当前程序路径不支持原位更新，请下载后手动替换");
     }
     let dir = target.parent().ok_or("无法定位程序目录")?;
@@ -235,8 +248,11 @@ pub async fn download(
     if length != package.size || hash.finalize()[..] != package.digest {
         return Err("更新校验失败：长度或 SHA-256 不符");
     }
-    if !windows_x64(staged.as_file_mut(), length) {
-        return Err("更新附件不是 Windows x64 可执行程序");
+    if !package
+        .platform
+        .matches_binary(staged.as_file_mut(), length)
+    {
+        return Err("更新附件的程序格式或架构不符");
     }
     staged
         .as_file()
@@ -248,23 +264,4 @@ pub async fn download(
         staged: staged.into_temp_path(),
         package: package.clone(),
     })
-}
-
-fn windows_x64(mut file: impl Read + Seek, length: u64) -> bool {
-    let mut dos = [0; 64];
-    if file.seek(SeekFrom::Start(0)).is_err()
-        || file.read_exact(&mut dos).is_err()
-        || &dos[..2] != b"MZ"
-    {
-        return false;
-    }
-    let offset = u64::from(u32::from_le_bytes([dos[60], dos[61], dos[62], dos[63]]));
-    let mut pe = [0; 26];
-    offset >= 64
-        && offset + 26 <= length
-        && file.seek(SeekFrom::Start(offset)).is_ok()
-        && file.read_exact(&mut pe).is_ok()
-        && &pe[..6] == b"PE\0\0\x64\x86"
-        && pe[24..26] == [0x0b, 0x02]
-        && pe[23] & 0x20 == 0
 }
