@@ -1,0 +1,108 @@
+name: 发布客户端
+
+on:
+  push:
+    tags: ['[0-9]*.[0-9]*.[0-9]*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 构建 ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows-amd64, runner: windows-2022, target: x86_64-pc-windows-msvc, suffix: '.exe' }
+          - { platform: windows-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, suffix: '.exe' }
+          - { platform: linux-amd64, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, suffix: '' }
+          - { platform: macos-arm64, runner: macos-15, target: aarch64-apple-darwin, suffix: '' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 校验版本标签
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$') {
+            throw '请选择正式版本或候选版本标签'
+          }
+          $version = Select-String -LiteralPath cpui/Cargo.toml -Pattern '^version = "([^"]+)"$'
+          if ($version.Matches.Groups[1].Value -cne $env:GITHUB_REF_NAME) { throw '版本标签和 Cargo 版本不一致' }
+      - name: 安装 Linux 构建依赖
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libfontconfig1-dev
+      - name: 准备 Rust 工具链
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install stable --profile minimal --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 验证更新模块并构建客户端
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          cargo +stable test --locked --release --target $env:TARGET -p ica-native app::updater::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable build --locked --release --target $env:TARGET -p ica-native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $null = New-Item -ItemType Directory -Path dist
+          $source = "target/$env:TARGET/release/ica-native$env:SUFFIX"
+          Copy-Item -LiteralPath $source -Destination "dist/ica-native-$env:PLATFORM-$env:GITHUB_REF_NAME$env:SUFFIX"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: 校验附件并发布
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: 校验平台、版本和摘要
+        run: python3 scripts/release.py prepare "$GITHUB_REF_NAME"
+      - name: 上传到草稿并核验后公开
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$GITHUB_REF_NAME
+          title="ica-native $tag"
+          args=()
+          if [[ $tag == *-rc.* ]]; then
+            title="$title（预发布）"
+            args+=(--prerelease --latest=false)
+          fi
+          if gh release view "$tag" --json isDraft >/dev/null 2>&1; then
+            echo '同版本 Release 已存在，请先核对已有草稿或发布，流程不会覆盖附件。' >&2
+            exit 1
+          fi
+          gh release create "$tag" release-assets/* --verify-tag --draft --target "$GITHUB_SHA" --title "$title" --notes-file release-notes.md "${args[@]}"
+          gh release view "$tag" --json isDraft,isPrerelease,tagName,targetCommitish,assets > release-draft.json
+          python3 scripts/release.py verify "$tag" release-draft.json true
+          gh release edit "$tag" --draft=false "${args[@]}"
+          gh release view "$tag" --json isDraft,isPrerelease,tagName,targetCommitish,assets > release-public.json
+          python3 scripts/release.py verify "$tag" release-public.json false
