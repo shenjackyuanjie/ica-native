@@ -6,6 +6,63 @@ use chrono::{Local, TimeZone};
 use cpui::Shortcut;
 use cpui_test::{Harness, Role, Setup};
 
+#[test]
+fn offline_media_room_filters_real_demo_samples() {
+    let chat = Chat::new(None);
+    let room = chat
+        .rooms
+        .iter()
+        .find(|r| r.name == "离线媒体样片")
+        .unwrap();
+    let entries = collect_entries(room, &[]);
+    let first_month = entries.last().unwrap().month.clone();
+    let latest_month = entries.first().unwrap().month.clone();
+    let sticker = entries
+        .iter()
+        .find(|entry| entry.picture.as_ref().is_some_and(|pic| pic.sticker))
+        .unwrap();
+    let animation_month = sticker.month.clone();
+    assert_ne!(first_month, latest_month);
+    assert_ne!(animation_month, first_month);
+    assert_ne!(animation_month, latest_month);
+    assert!(
+        room.messages
+            .iter()
+            .flat_map(|m| &m.downloads)
+            .all(|file| file.url.is_empty())
+    );
+
+    let mut h = Harness::with(
+        Setup::new().size(1060, 760),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.click(Role::Button, "离线媒体样片");
+    h.shortcut(Shortcut::command('g').shift());
+    h.settle();
+    h.get(Role::Label, "共 9 项");
+    assert!(h.find(Role::Button, "拉取更多图片").is_none());
+    h.click(Role::RadioButton, "图片");
+    h.click(Role::Button, &first_month);
+    h.get(Role::Label, "共 1 项");
+    h.click(Role::Button, &latest_month);
+    h.get(Role::Label, "共 4 项");
+    h.get(Role::Label, "[图片] 图片 #3");
+
+    h.click(Role::Button, &animation_month);
+    h.click(Role::RadioButton, "动图");
+    h.get(Role::Label, "共 2 项");
+    h.get(Role::Label, "[动图] 图片 #1");
+    h.get(Role::Label, "[表情] 图片 #1");
+    h.click(Role::RadioButton, "表情");
+    h.get(Role::Label, "共 1 项");
+    h.click(Role::Button, "定位原文");
+    h.settle();
+    assert!(!h.app.chat.gallery.open);
+}
+
 fn ts(year: i32, month: u32, day: u32) -> i64 {
     Local
         .with_ymd_and_hms(year, month, day, 12, 0, 0)
