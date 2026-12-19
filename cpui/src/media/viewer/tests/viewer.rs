@@ -228,7 +228,7 @@ fn fitted_small_image_pans_off_canvas_and_fit_or_paging_recenters_it() {
 }
 
 #[test]
-fn opening_viewer_applies_restored_normal_size_maximized_and_main_monitor_work_area() {
+fn opening_viewer_uses_fixed_chrome_and_restores_geometry_on_the_main_monitor() {
     let mut h = gallery();
     h.app
         .0
@@ -249,6 +249,11 @@ fn opening_viewer_applies_restored_normal_size_maximized_and_main_monitor_work_a
         .iter()
         .find(|(window, _)| *window == super::window())
         .expect("点击图片应打开独立查看器");
+    assert_eq!(options.title, "图片查看");
+    let main_icon = crate::options_with(Default::default())
+        .icon
+        .expect("主窗口应有应用图标");
+    assert_eq!(options.icon.as_ref(), Some(&main_icon));
     assert_eq!(options.size, (1080.0, 700.0));
     assert_eq!(options.position, Some((360.0, 200.0)));
     assert_eq!(options.min_size, Some((400.0, 250.0)));
