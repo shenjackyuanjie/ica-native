@@ -42,7 +42,7 @@ fn offline_media_room_filters_real_demo_samples() {
     h.click(Role::Button, "离线媒体样片");
     h.shortcut(Shortcut::command('g').shift());
     h.settle();
-    h.get(Role::Label, "共 9 项");
+    h.get(Role::Label, "共 10 项");
     assert!(h.find(Role::Button, "拉取更多图片").is_none());
     h.click(Role::RadioButton, "图片");
     h.click(Role::Button, &first_month);
