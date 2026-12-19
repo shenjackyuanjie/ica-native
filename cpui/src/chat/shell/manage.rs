@@ -708,7 +708,7 @@ fn menu_content(
         crate::features::resources::open(chat);
     }
     if ui.menu_item("全群自动签到").icon(IconName::Timer).clicked() {
-        crate::features::auto_sign::open(chat);
+        crate::features::auto_sign::view::open(ui, chat);
     }
     if ui.menu_item("QQ 关系网").clicked() {
         crate::features::relation::open(ui, chat);

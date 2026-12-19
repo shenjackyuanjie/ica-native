@@ -5,6 +5,7 @@ use crate::bridge::Bridge;
 use crate::features::auto_sign::{AutoSignMode, select, start, tick};
 use crate::ica::{BridgeEvent, IcaCommand};
 use crate::model::{Chat, Room};
+use cpui::{Key, Window};
 use cpui_test::{Harness, Role, Setup};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -249,6 +250,133 @@ fn crowded_fixture() -> (Chat, Vec<UnboundedReceiver<IcaCommand>>) {
 /// Harness 只画帧；签到推进与状态同步在 App::update 里，按真实主循环调用一次。
 fn update(h: &mut Harness<App>) {
     cpui::doctest::update(|control| cpui::App::update(&mut h.app, control));
+}
+
+#[test]
+fn popped_out_sign_panel_keeps_the_original_account_and_progress() {
+    let (bridge, mut commands) = Bridge::simulated(2);
+    let mut chat = Chat::new(Some(bridge));
+    for account in [1, 2] {
+        inject(
+            &mut chat,
+            account,
+            "onlineData",
+            json!([{"uin": 100 + account, "online": true}]),
+        );
+        // 两个账号都有同一组远端群号；错用当前选中账号时，派发仍可能成功。
+        let rooms = [-7, -8, -9].map(|id| {
+            json!({
+                "roomId": id, "roomName": format!("群 {id}"), "priority": 3,
+                "index": 0, "utime": 1, "unreadCount": 0, "lastMessage": {}
+            })
+        });
+        inject(&mut chat, account, "setAllRooms", json!([rooms]));
+    }
+    chat.selected = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 1)
+        .unwrap();
+    chat.auto_sign.set_delay_range(10.0, 10.0);
+    let mut h = Harness::with(
+        Setup::new().size(1000, 720).motion(false),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    let open = |h: &mut Harness<App>| {
+        h.click(Role::Button, "选项");
+        h.frame();
+        h.click(Role::MenuItem, "全群自动签到")
+    };
+    open(&mut h);
+    h.frame();
+    h.frame();
+    h.click(Role::Button, "开始签到");
+    for receiver in &mut commands {
+        while receiver.try_recv().is_ok() {}
+    }
+    update(&mut h);
+    assert!(matches!(
+        commands[0].try_recv(),
+        Ok(IcaCommand::SendGroupSign { room_id: -7 })
+    ));
+    // 不让较慢的测试机器在两次界面操作之间碰到真实倒计时。
+    let scheduled = Some(Instant::now() + Duration::from_secs(60));
+    h.app.chat.auto_sign.next_tick_at = scheduled;
+    let request = h.click(Role::Button, "在独立窗口中打开");
+    let [(window, options)] = request.open_windows.as_slice() else {
+        panic!("应只申请创建一个签到窗口");
+    };
+    let window = *window;
+    assert_eq!(window, super::view::window());
+    assert!(options.resizable && options.icon.is_some());
+    assert!(
+        h.find(Role::Dialog, "全群自动签到").is_some(),
+        "建窗确认前保留模态"
+    );
+
+    let windows = [Window::MAIN, window];
+    h.ctx.set_windows(Window::MAIN, &windows);
+    h.frame();
+    h.frame();
+    h.app.chat.selected = h
+        .app
+        .chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 2)
+        .unwrap();
+    h.frame();
+    let raise = open(&mut h);
+    let [(raised, _)] = raise.open_windows.as_slice() else {
+        panic!("菜单重复打开时应只唤起已有窗口");
+    };
+    assert_eq!(*raised, window);
+    assert!(h.find(Role::Dialog, "全群自动签到").is_none());
+    update(&mut h);
+    assert_eq!(
+        h.app.chat.auto_sign.next_tick_at, scheduled,
+        "弹出和唤起不会重排期"
+    );
+
+    h.ctx.set_windows(window, &windows);
+    h.resize(420, 450);
+    h.frame();
+    assert!(h.find(Role::Label, "1 / 3").is_some());
+    assert!(h.find(Role::Label, "10.0 到 10.0 秒").is_some());
+    assert!(h.find(Role::Label, "→ 群 -8（-8）").is_some());
+    h.click(Role::Button, "立即签下一个");
+    update(&mut h);
+    let signs: Vec<Vec<i64>> = commands
+        .iter_mut()
+        .map(|receiver| {
+            std::iter::from_fn(|| receiver.try_recv().ok())
+                .filter_map(|command| match command {
+                    IcaCommand::SendGroupSign { room_id } => Some(room_id),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        signs,
+        [vec![-8], vec![]],
+        "手动推进只对原任务账号发下一群一次"
+    );
+
+    assert!(h.key(Key::Escape).close_window);
+    assert!(h.app.chat.auto_sign.running);
+    assert_eq!(h.app.chat.auto_sign.done(), 2);
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+    h.resize(1000, 720);
+    assert!(open(&mut h).open_windows.is_empty());
+    h.frame();
+    assert!(
+        h.find(Role::Dialog, "全群自动签到").is_some(),
+        "关窗后从原入口回到模态"
+    );
 }
 
 fn visible_queue_rows(h: &Harness<App>) -> Vec<String> {

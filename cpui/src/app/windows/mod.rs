@@ -31,6 +31,17 @@ pub fn options(title: impl Into<String>) -> Options {
     options
 }
 
+/// 让嵌入面板的弹出按钮共享图标和可访问名称。
+pub fn popout_button(ui: &mut Ui<'_>) -> bool {
+    let label = crate::app::i18n::text(ui).preferences_popout;
+    ui.button(label)
+        .ghost()
+        .icon(IconName::ExternalLink)
+        .icon_only()
+        .tooltip(label)
+        .clicked()
+}
+
 impl Windows {
     /// 指定会话是否有独立聊天窗占用输入区；平移草稿不能从独立窗手里抽走编辑内容。
     pub fn has_room(&self, room_id: i64) -> bool {

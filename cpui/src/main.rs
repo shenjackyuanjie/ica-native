@@ -201,6 +201,10 @@ impl cpui::App for App {
             self.chat.preferences.discard();
             return true;
         }
+        if window == features::auto_sign::view::window() {
+            features::auto_sign::view::dismiss_panel(&mut self.chat);
+            return true;
+        }
         // 主窗隐藏到托盘或独立聊天窗关闭都先落盘草稿；偏好窗只回滚自己的编辑。
         chat::composer::drafts::flush(&mut self.chat);
         let quit_on_close = self.chat.preferences.committed_reading().quit_on_close;
@@ -283,6 +287,10 @@ impl cpui::App for App {
         }
         if ui.window() == features::relation::window() {
             features::relation::show(ui, &mut self.chat);
+            return;
+        }
+        if ui.window() == features::auto_sign::view::window() {
+            features::auto_sign::view::show_window(ui, &mut self.chat);
             return;
         }
         if ui.window() != Window::MAIN {
