@@ -43,12 +43,17 @@ const MAX_RECONNECT_BACKOFF_SECS: u64 = 30;
 /// 从事件 callback 回流到 `run_bridge` 主循环的内部控制信号。
 ///
 /// 与 `BridgeEvent` 分开：这些信号不面向 GUI，只用于驱动主循环的状态机。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub enum ConnectionSignal {
     /// 主连接已断开，主循环应退出内层循环并安排重连。
     Disconnected,
     /// 本轮连接已经通过 Bridge 鉴权，重连计数可以清零。
     Authenticated,
+    /// Bridge 明确拒绝鉴权；先收尾，再按原来的事件形式告知界面。
+    AuthRejected {
+        event: &'static str,
+        payload: JsonValue,
+    },
 }
 
 /// 使用原始末行的时间、房间和 ID 定位，数字 ID 不转换成字符串。
