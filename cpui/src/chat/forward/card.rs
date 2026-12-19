@@ -57,6 +57,7 @@ fn field(value: Option<&str>) -> Option<String> {
 
 impl Resource {
     fn preview(&mut self, text: &str) {
+        let text = crate::chat::history::readable(text);
         let line: String = text.trim().chars().take(96).collect();
         if !line.is_empty() && self.preview.last() != Some(&line) {
             self.preview.push(line);

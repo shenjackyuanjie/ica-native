@@ -510,6 +510,7 @@ fn previews(ui: &mut Ui<'_>, room: &mut Room, favorites: &mut Favorites) -> bool
                 } else {
                     &reply.text
                 };
+                let body = crate::chat::history::readable(body);
                 let preview: String = body.chars().take(160).collect();
                 ui.text(format_args!(
                     "{}：{}",

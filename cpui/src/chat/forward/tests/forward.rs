@@ -4,6 +4,28 @@ use cpui_test::{Harness, Role, Setup};
 use serde_json::json;
 
 #[test]
+fn forward_card_decodes_mentions_in_bridge_preview_lines() {
+    let wire: crate::ica::types::message::Message = serde_json::from_value(json!({
+        "_id": "synthetic-forward",
+        "senderId": 23,
+        "username": "合成发言人",
+        "content": "[Forward: synthetic-resource]",
+        "code": {"meta": {"detail": {"news": [
+            {"text": "合成发言人：请看 <IcaAt qq=23>@演示成员</IcaAt>"}
+        ]}}}
+    }))
+    .unwrap();
+    let mut app = App::default();
+    app.chat.room_mut().messages = vec![Message {
+        id: 1,
+        forward: parse(&wire),
+        ..Default::default()
+    }];
+    let h = Harness::with(Setup::new().size(960, 760), app);
+    h.get(Role::Label, "合成发言人：请看 @演示成员");
+}
+
+#[test]
 fn nested_history_returns_to_original_and_closes_on_redaction() {
     let mut app = App::default();
     app.chat.select(1);

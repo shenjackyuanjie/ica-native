@@ -40,6 +40,34 @@ fn editor() -> Harness<Editor> {
 }
 
 #[test]
+fn reply_preview_decodes_mentions_without_changing_the_outgoing_quote() {
+    let mut h = editor();
+    let raw = "请看 <IcaAt qq=23>@小明&amp;</IcaAt>";
+    let original = Message {
+        id: 7,
+        remote_id: "synthetic-original".into(),
+        author: "合成发言人".into(),
+        text: raw.into(),
+        ..Default::default()
+    };
+    h.app.chat.room_mut().reply = Some(original.as_reference());
+    h.app.chat.room_mut().messages.push(original);
+    h.type_text("收到");
+    h.get(Role::Label, "合成发言人：请看 @小明&");
+
+    let room = h.app.chat.room();
+    assert_eq!(room.reply.as_ref().unwrap().text, raw);
+    let crate::ica::IcaCommand::SendMessage(outgoing) =
+        crate::bridge::messages::command(room, -100, &room.draft.message()).unwrap()
+    else {
+        panic!("回复应走普通文本发送");
+    };
+    let reply = outgoing.reply_to.unwrap();
+    assert_eq!(reply.msg_id, "synthetic-original");
+    assert_eq!(reply.content, raw);
+}
+
+#[test]
 fn ime_confirmation_and_unfocused_enter_never_send_or_insert_breaks() {
     let mut h = editor();
     h.type_text("已经");
