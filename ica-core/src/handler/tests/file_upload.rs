@@ -15,7 +15,10 @@ use tokio::{
     sync::{mpsc, oneshot},
     time::timeout,
 };
-use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
+use tokio_tungstenite::{
+    WebSocketStream, accept_async_with_config,
+    tungstenite::{Message, protocol::WebSocketConfig},
+};
 
 fn payload(value: JsonValue) -> Payload {
     Payload::Text(vec![value])
@@ -193,7 +196,11 @@ fn request_frame(frame: &str, prefix: &str) -> (u32, JsonValue) {
 
 async fn authorized_socket(listener: &TcpListener, signing_key: &SigningKey) -> Peer {
     let (stream, _) = listener.accept().await.unwrap();
-    let mut peer = accept_async(stream).await.unwrap();
+    // 夹具限额容纳固定 512 KiB 二进制分片，但容纳不了整数数组；不改任何生产限额。
+    let config = WebSocketConfig::default().max_message_size(Some(600 * 1024));
+    let mut peer = accept_async_with_config(stream, Some(config))
+        .await
+        .unwrap();
     send_text(
         &mut peer,
         r#"0{"sid":"engine-fixture","upgrades":[],"pingInterval":10000,"pingTimeout":5000}"#,
@@ -271,11 +278,14 @@ async fn submit_fixture(data: &[u8], change_during_upload: bool) {
         .await;
         if !change_during_upload {
             for (index, chunk) in data.chunks(CHUNK_SIZE).enumerate() {
-                let (id, part) = request_frame(&receive_text(&mut peer).await, "42");
+                let (id, part) = request_frame(&receive_text(&mut peer).await, "451-");
                 assert_eq!(
                     part,
-                    json!(["uploadFile", hash, index * CHUNK_SIZE, chunk, sha256(chunk)])
+                    json!(["uploadFile", hash, index * CHUNK_SIZE, {"_placeholder":true,"num":0}, sha256(chunk)])
                 );
+                let frame = peer.next().await.unwrap().unwrap();
+                assert!(frame.is_binary());
+                assert_eq!(frame.into_data().as_ref(), chunk);
                 if index == 0 {
                     // 不先 ACK：上传等待期间同一主连接仍须回答 Engine.IO 心跳。
                     send_text(&mut peer, "2").await;

@@ -120,7 +120,18 @@ async fn upload_file_streamed(
             if sha256(chunk) != expected {
                 return Err("文件已变化，请重新选择".into());
             }
-            upload_chunk_with(&file_hash, offset, chunk, &expected, &mut request).await?;
+            // 普通聊天附件按 Electron 的契约发送原生二进制，避免 JSON 字节数组膨胀。
+            retry_chunk(offset, || {
+                ack::request_binary_attachment(
+                    client,
+                    "uploadFile",
+                    vec![json!(file_hash), json!(offset)],
+                    chunk.to_vec(),
+                    vec![json!(expected)],
+                    UPLOAD_TIMEOUT,
+                )
+            })
+            .await?;
         }
     }
     Ok(file_hash)
@@ -268,11 +279,7 @@ fn parse_upload_status(payload: &Payload) -> Result<(bool, Vec<usize>), AckError
     Ok((all_success, uploaded))
 }
 
-/// 上传单个分片，失败最多重试 3 次。
-///
-/// 分片上传是幂等的（Bridge 按 hash + offset 去重），因此可以安全重试；
-/// 成功条件是回调第一个参数为布尔 `true`。最终消息提交不在此重试范围内，
-/// 避免同一条消息被重复投递。
+/// 群文件目录保留既有 JSON 字节数组传输。
 async fn upload_chunk_with<F, Fut>(
     file_hash: &str,
     offset: usize,
@@ -284,10 +291,8 @@ where
     F: FnMut(&'static str, Vec<JsonValue>, Duration) -> Fut,
     Fut: Future<Output = Result<Payload, AckError>>,
 {
-    let mut last_error = String::new();
-    // 保留既有的幂等分片重试次数；最终消息提交不在此重试循环中。
-    for _ in 0..3 {
-        let result = request(
+    retry_chunk(offset, || {
+        request(
             "uploadFile",
             vec![
                 json!(file_hash),
@@ -297,8 +302,18 @@ where
             ],
             UPLOAD_TIMEOUT,
         )
-        .await;
-        match result {
+    })
+    .await
+}
+
+/// 分片按 hash + offset 重写是幂等的，最多尝试三次；最终提交不在重试范围内。
+async fn retry_chunk<Fut: Future<Output = Result<Payload, AckError>>>(
+    offset: usize,
+    mut send: impl FnMut() -> Fut,
+) -> Result<(), String> {
+    let mut last_error = String::new();
+    for _ in 0..3 {
+        match send().await {
             Ok(payload) => match ack::payload_first(&payload).and_then(|v| v.as_bool()) {
                 Some(true) => return Ok(()),
                 Some(false) => last_error = "Bridge 拒绝分片".into(),
