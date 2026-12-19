@@ -2,13 +2,32 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use cpui::{Shortcut, Window};
-use cpui_test::Harness;
+use cpui_test::{Harness, Role, Setup};
 
 use crate::App;
 use crate::model::Room;
 
 mod apply;
 mod cursor;
+
+#[test]
+fn popping_out_preferences_uses_the_main_window_icon() {
+    let mut h = Harness::with(Setup::new().size(920, 680), App::default());
+    let icon = crate::startup_options(&h.app)
+        .icon
+        .expect("主窗应加载内嵌图标");
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    let frame = h.click(Role::Button, "在独立窗口中打开");
+    let [(window, options)] = frame.open_windows.as_slice() else {
+        panic!("应发出一条创建独立偏好窗的请求");
+    };
+    assert_eq!(*window, crate::preferences::window());
+    assert!(
+        options.icon.as_ref() == Some(&icon),
+        "独立偏好窗的建窗请求应携带主窗图标"
+    );
+}
 
 fn isolated_dir(case: &str) -> PathBuf {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

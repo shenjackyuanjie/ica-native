@@ -1,6 +1,6 @@
 //! 默认连接已有配置；显式离线不探测配置，手动选文件仍需确认。
 
-use std::{ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, path::PathBuf, sync::OnceLock};
 
 use cpui::{Bitmap, FileDialog, FileDialogOutcome, IconName, Shortcut, Ui};
 
@@ -98,7 +98,15 @@ fn demo() -> App {
 }
 
 pub fn icon() -> Option<Bitmap> {
-    image_bitmap(include_bytes!("../../assets/png/icon_512x512.png"))
+    static ICON: OnceLock<Option<Bitmap>> = OnceLock::new();
+    ICON.get_or_init(|| {
+        let icon = image_bitmap(include_bytes!("../../assets/png/icon_512x512.png"));
+        if icon.is_none() {
+            tracing::warn!("内嵌应用图标无法解码，使用系统默认图标");
+        }
+        icon
+    })
+    .clone()
 }
 
 fn image_bitmap(bytes: &[u8]) -> Option<Bitmap> {

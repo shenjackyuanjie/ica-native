@@ -24,6 +24,13 @@ struct Detached {
     focus: bool,
 }
 
+/// 原生窗口统一用这里构造选项，默认使用内嵌的 Icalingua++ 图标。
+pub fn options(title: impl Into<String>) -> Options {
+    let mut options = Options::new(title);
+    options.icon = crate::app::startup::icon();
+    options
+}
+
 impl Windows {
     /// 指定会话是否有独立聊天窗占用输入区；平移草稿不能从独立窗手里抽走编辑内容。
     pub fn has_room(&self, room_id: i64) -> bool {
@@ -81,7 +88,7 @@ pub fn open_at(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let room_id = room.id;
     let key = window(room_id);
     let name = groups::room_name(room, chat.preferences.reading().clean_group_names);
-    let options = Options::new(name.as_ref())
+    let options = options(name.as_ref())
         .size(760, 720)
         .min_size(380, 480)
         .locale(ui.locale());

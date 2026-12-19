@@ -66,12 +66,11 @@ pub fn place(window: ViewerWindow, work_area: Option<Rect>) -> (ViewerWindow, Op
 }
 
 pub fn options(ui: &Ui<'_>, window: ViewerWindow, position: Option<(f32, f32)>) -> Options {
-    let mut options = Options::new("图片查看")
+    let options = crate::app::windows::options("图片查看")
         .size(window.width, window.height)
         .min_size(MIN_WIDTH, MIN_HEIGHT)
         .locale(ui.locale());
-    options.icon = crate::app::startup::icon();
-    options = match position {
+    let options = match position {
         Some((x, y)) => options.position(x, y),
         None => options.centered(),
     };

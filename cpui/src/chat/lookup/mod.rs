@@ -12,7 +12,7 @@ use crate::app::windows;
 use crate::ica::{BridgeEvent, IcaCommand};
 use crate::model::{Chat, Message};
 pub use archive::{on_removed, on_revealed};
-use cpui::{IconName, Key, Options, Shortcut, Ui, Window};
+use cpui::{IconName, Key, Shortcut, Ui, Window};
 pub use view::show_window;
 
 use std::collections::HashSet;
@@ -244,7 +244,7 @@ pub fn open_tools(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, tab: Tab) {
     chat.windows.searches.insert(window, key);
     ui.open_window(
         window,
-        Options::new(format!("聊天记录 · {}", room.name))
+        windows::options(format!("聊天记录 · {}", room.name))
             .size(640, 740)
             .min_size(420, 440)
             .resizable(true)
