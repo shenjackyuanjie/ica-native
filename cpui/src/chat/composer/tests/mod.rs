@@ -121,6 +121,90 @@ fn paste(h: &mut Harness<Editor>, red: u8) -> ClipboardImage {
 }
 
 #[test]
+fn window_image_paste_respects_existing_input_and_focuses_once() {
+    struct PasteWindow {
+        app: crate::App,
+        image: ClipboardImage,
+        open_dialog: bool,
+    }
+
+    impl App for PasteWindow {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            ui.copy_image(self.image.clone());
+            if std::mem::take(&mut self.open_dialog) {
+                ui.open_dialog("synthetic-paste-dialog");
+            }
+            ui.dialog("synthetic-paste-dialog")
+                .title("合成对话框")
+                .children(|ui| {
+                    ui.text("弹窗不接收图片");
+                });
+            App::ui(&mut self.app, ui);
+        }
+    }
+
+    let mut app = crate::App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "合成会话".into(),
+        ..Default::default()
+    }];
+    let rgba = Bitmap::from_rgba(1, 1, vec![70, 1, 2, 255]).unwrap();
+    let image = ClipboardImage::from_bitmap(&rgba).unwrap();
+    let mut h = Harness::with(
+        Setup::new().size(960, 690),
+        PasteWindow {
+            app,
+            image,
+            open_dialog: false,
+        },
+    );
+    h.ctx.set_keymap(window_keymap());
+    let paste = Shortcut::command('v');
+    let count = |window: &PasteWindow| window.app.chat.room().draft.attachments.images.len();
+    let focused = |h: &Harness<PasteWindow>| {
+        h.focused()
+            .and_then(|field| field.name().map(str::to_owned))
+    };
+
+    // 已打开会话的搜索有焦点时，既不附图，也不抢走原本的文本粘贴。
+    h.shortcut(Shortcut::command('f'));
+    h.ctx.input.text.push_str("合成搜索文本");
+    h.shortcut(paste);
+    assert_eq!(focused(&h).as_deref(), Some("搜索已加载消息"));
+    h.shortcut(paste);
+    assert_eq!(count(&h.app), 0);
+    h.key(Key::Escape);
+
+    // 非文本模态也拥有键盘；随后普通窗口中的文本粘贴仍不能切换焦点。
+    h.app.open_dialog = true;
+    h.frame();
+    h.shortcut(paste);
+    assert_eq!(count(&h.app), 0);
+    h.key(Key::Escape);
+    h.click(Role::Button, "互动与卡片");
+    h.shortcut(paste);
+    assert_eq!(count(&h.app), 0, "组成区菜单开启时不接收回退粘贴");
+    h.key(Key::Escape);
+    h.ctx.input.text.push_str("普通文本");
+    h.shortcut(paste);
+    assert_eq!(count(&h.app), 0);
+    assert_ne!(focused(&h).as_deref(), Some("消息输入框"));
+
+    h.shortcut(paste);
+    assert_eq!(count(&h.app), 1);
+    assert_eq!(focused(&h).as_deref(), Some("消息输入框"));
+    assert!(h.app.app.chat.room().messages.is_empty());
+    // 再次粘贴时，已聚焦输入框只走原来的路径；回退不能再附一份。
+    h.shortcut(paste);
+    assert_eq!(count(&h.app), 2);
+    h.key(Key::Escape);
+    assert!(h.app.app.chat.main_room_index().is_none());
+    h.shortcut(paste);
+    assert_eq!(count(&h.app), 2);
+}
+
+#[test]
 fn member_picker_preserves_identity_across_ime_edits_and_group_switches() {
     let mut h = editor();
     for room in &mut h.app.chat.rooms {

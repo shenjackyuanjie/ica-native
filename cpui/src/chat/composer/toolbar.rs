@@ -14,7 +14,12 @@ pub fn icon(ui: &mut Ui<'_>, symbol: IconName, name: &str) -> Response {
         .response()
 }
 
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) -> (bool, bool) {
+pub fn show(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    index: usize,
+    editor: Response,
+) -> (bool, bool, bool) {
     let tr = crate::app::i18n::text(ui);
     let room = &mut chat.rooms[index];
     let id = room.id;
@@ -42,6 +47,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
     let is_retry = room.draft.retry;
     let mut game_action: Option<u8> = None;
     let mut open_voice = false;
+    let mut menu_open = false;
     ui.row()
         .w_fill()
         .h(34)
@@ -65,7 +71,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
                 pick = true;
             }
             let games = icon(ui, IconName::Sparkle, tr.composer_games);
-            ui.dropdown_menu(&games)
+            menu_open |= ui
+                .dropdown_menu(&games)
                 .side(Side::Top)
                 .align(Align::Start)
                 .children(|ui| {
@@ -94,7 +101,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
                     if ui.menu_item(tr.composer_shake).clicked() {
                         game_action = Some(30);
                     }
-                });
+                })
+                .is_some();
             if let Some(bridge) = &mut chat.bridge {
                 focus = bridge.outbox(ui, room);
             }
@@ -120,7 +128,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
                 .tooltip(hint)
                 .clicked();
             let trigger = icon(ui, IconName::ChevronDown, tr.send_shortcut);
-            ui.dropdown_menu(&trigger)
+            menu_open |= ui
+                .dropdown_menu(&trigger)
                 .side(Side::Top)
                 .align(Align::End)
                 .children(|ui| {
@@ -135,7 +144,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
                             ui.focus(&editor);
                         }
                     }
-                });
+                })
+                .is_some();
         });
 
     if open_voice && let Err(error) = crate::media::voice::open_recorder(chat, index) {
@@ -192,5 +202,5 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: Response) ->
         let _ = chat.dispatch_account(account, cmd);
     }
     chat.rooms[index].draft.picking = picking && !focus;
-    (send && !picking, focus)
+    (send && !picking, focus, menu_open)
 }

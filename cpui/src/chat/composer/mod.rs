@@ -23,6 +23,21 @@ pub use faces::Favorites;
 pub use ica_config::cpui::SendKey;
 pub use mentions::mention;
 
+cpui::actions! {
+    enum WindowAction {
+        PasteImage = "chat-paste-image",
+    }
+}
+
+pub fn window_keymap() -> cpui::Keymap {
+    let keymap = cpui::Keymap::new().bind("mod-v", WindowAction::PasteImage);
+    if cfg!(target_vendor = "apple") {
+        keymap
+    } else {
+        keymap.bind("shift-insert", WindowAction::PasteImage)
+    }
+}
+
 /// 发送快捷键与 CPUI 修饰键的匹配规则；纯枚举已迁入 `ica_config::cpui`。
 pub trait SendKeyExt {
     fn matches(self, mods: Mods) -> bool;
@@ -158,6 +173,17 @@ impl Draft {
         } else {
             self.retry = false;
         }
+    }
+
+    fn paste_image(&mut self, ui: &mut Ui<'_>) -> bool {
+        let Some(image) = ui.clipboard_image() else {
+            return false;
+        };
+        let result = self
+            .attachments
+            .append(std::iter::once(Ok(image.into_png().into())));
+        self.attached(ui, result);
+        true
     }
 
     /// 复制消息到编辑区：先在一个空附件表里装配，成功后才整体替换正文、附件与编辑态。
@@ -357,6 +383,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     };
     let id = chat.rooms[index].id;
     let offline = chat.bridge.is_none();
+    let can_paste_to_window = !chat.is_read_only() && !chat.rooms[index].lookup.is_open();
     if !offline && chat.rooms[index].account == 0 {
         ui.column().fill().p(16).children(|ui| {
             ui.text(tr.waiting_for_chat).muted();
@@ -418,13 +445,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     if editor.changed() {
                         draft.retry = false;
                     }
-                    if editor.pasted()
-                        && let Some(image) = ui.clipboard_image()
-                    {
-                        let result = draft
-                            .attachments
-                            .append(std::iter::once(Ok(image.into_png().into())));
-                        draft.attached(ui, result);
+                    if editor.pasted() && draft.paste_image(ui) {
                         send = false;
                     }
                     if !draft.composing
@@ -433,9 +454,32 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         mentions::insert(ui, &editor, draft, mention);
                         send = false;
                     }
-                    let (requested, restore_focus) = toolbar::show(ui, chat, index, editor);
+                    let (requested, restore_focus, menu_open) =
+                        toolbar::show(ui, chat, index, editor);
                     focus |= restore_focus;
                     send = (send || requested) && !restore_focus;
+                    // 已聚焦的输入框只走 CPUI 自带的 pasted()。窗口回退仅接收未被其他
+                    // 编辑控件或模态框处理的纯图片粘贴，普通文本始终留给框架。
+                    let draft = &mut chat.rooms[index].draft;
+                    if can_paste_to_window
+                        && !editor.focused()
+                        && !editor.pasted()
+                        && !menu_open
+                        && !draft.picking
+                        && !draft.editing.as_ref().is_some_and(|edit| edit.sending)
+                        && ui.window_focused()
+                        && ui.input().text.is_empty()
+                        && ui.input().preedit.is_empty()
+                        && ui.input().shortcuts.len() == 1
+                        && !ui.input().pressed
+                        && !ui.input().released
+                        && !ui.input().secondary
+                        && ui.action(WindowAction::PasteImage)
+                        && draft.paste_image(ui)
+                    {
+                        focus = true;
+                        send = false;
+                    }
                     if focus || send {
                         ui.focus(&editor);
                     }

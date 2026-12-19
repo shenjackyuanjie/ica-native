@@ -76,6 +76,10 @@ pub struct Lookup {
 }
 
 impl Lookup {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn dismiss(&mut self) -> bool {
         if !std::mem::take(&mut self.open) {
             return false;
