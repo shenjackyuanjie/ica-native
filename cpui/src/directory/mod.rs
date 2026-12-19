@@ -231,7 +231,10 @@ impl Roster {
                 continue;
             }
             let mut entry = json!({"user_id":m.sender_id,"nickname":m.author,"role":if m.mine {"owner"} else {"member"}});
-            if room.id == demo::WALK_ROOM && m.sender_id == 10002 {
+            if room.id == demo::WALK_ROOM
+                && room.remote_id == demo::WALK_ROOM
+                && m.sender_id == 10002
+            {
                 entry["role"] = json!("admin");
                 entry["card"] = json!("林栀 · 摄影");
                 entry["remark"] = json!("明信片搭档");
