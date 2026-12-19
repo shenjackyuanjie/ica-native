@@ -163,6 +163,71 @@ fn manual_zoom_can_leave_fit_in_both_directions_and_original_size_stays_explicit
 }
 
 #[test]
+fn fitted_small_image_pans_off_canvas_and_fit_or_paging_recenters_it() {
+    fn picture(rgb: [u8; 3]) -> Picture {
+        let image = image::RgbImage::from_pixel(60, 40, image::Rgb(rgb));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        Picture::local(png.into_inner())
+    }
+
+    let mut h = gallery();
+    h.app.0.room_mut().messages[0].images = vec![picture([255, 0, 0]), picture([0, 255, 0])];
+    h.frame();
+    h.click(Role::Image, "消息图片 1/2");
+    h.settle();
+    let centered = h.only(Role::Image).rect();
+    let pixel = |h: &Harness<Preview>, x: usize, y: usize| {
+        let frame = h.snapshot();
+        frame.pixels[y * frame.width as usize + x] & 0x00ff_ffff
+    };
+    let red = 0xff0000;
+    assert_eq!(pixel(&h, 210, 132), red, "小图初始居中");
+
+    let hover = h.move_to((210.0, 132.0));
+    let press = h.press_at((210.0, 132.0));
+    h.move_to((310.0, 92.0));
+    h.release();
+    h.settle();
+    assert_eq!(pixel(&h, 310, 92), red, "自动适应时也应把小图拖离中心");
+    assert_ne!(pixel(&h, 210, 132), red);
+    assert_eq!(hover.cursor, cpui::CursorIcon::Grab);
+    assert_eq!(press.cursor, cpui::CursorIcon::Grabbing);
+
+    // 从空白处继续拖，几何上整张图会落到工具条一带，但不允许画到工具条。
+    h.drag_at((180.0, 30.0), (180.0, 232.0));
+    h.settle();
+    assert!(
+        !h.snapshot().pixels.iter().any(|p| p & 0x00ff_ffff == red),
+        "图片已全部拖出画布，工具条也不应出现图片像素"
+    );
+    h.click(Role::Button, "适应窗口");
+    h.settle();
+    assert_eq!(h.only(Role::Image).rect(), centered);
+    assert_eq!(pixel(&h, 210, 132), red, "找回仍在自动适应状态的图片");
+
+    h.drag_at((210.0, 132.0), (310.0, 92.0));
+    h.scroll_at((310.0, 92.0), 0.0, -100.0);
+    h.settle();
+    let enlarged = h.only(Role::Image).rect();
+    assert!(enlarged.w > centered.w);
+    assert!((enlarged.x + enlarged.w * 0.5 - 310.0).abs() < 0.5);
+    assert!((enlarged.y + enlarged.h * 0.5 - 92.0).abs() < 0.5);
+    h.click(Role::Button, "下一张");
+    h.settle();
+    assert_eq!(h.only(Role::Image).rect(), centered, "切图重置倍率和偏移");
+    assert_eq!(pixel(&h, 210, 132), 0x00ff00);
+
+    h.drag_at((210.0, 132.0), (120.0, 190.0));
+    h.settle();
+    assert_eq!(pixel(&h, 120, 190), 0x00ff00);
+    h.key(cpui::Key::Left);
+    h.settle();
+    assert_eq!(h.only(Role::Image).rect(), centered, "切回不恢复旧偏移");
+    assert_eq!(pixel(&h, 210, 132), red);
+}
+
+#[test]
 fn opening_viewer_applies_restored_normal_size_maximized_and_main_monitor_work_area() {
     let mut h = gallery();
     h.app

@@ -249,9 +249,7 @@ impl Viewer {
         let fit = (w.max(1.0) / iw as f32).min(h / ih as f32).min(1.0);
         let scale = self.zoom.scale(fit);
         let (pw, ph) = (iw as f32 * scale, ih as f32 * scale);
-        let (dx, dy) = ((pw - w).max(0.0) * 0.5, (ph - h).max(0.0) * 0.5);
-        self.shift.0 = self.shift.0.clamp(-dx, dx);
-        self.shift.1 = self.shift.1.clamp(-dy, dy);
+        // 小图也可从居中位置自由移开；越界的部分由画布裁剪，不限制平移范围。
         let (x, y) = ((w - pw) * 0.5 + self.shift.0, (h - ph) * 0.5 + self.shift.1);
         let mut zoom: Option<ZoomRequest> = None;
         let mut cursor = (w * 0.5, h * 0.5);
@@ -271,14 +269,10 @@ impl Viewer {
                         });
                 });
             ui.grab(&stage);
-            if stage.hovered() {
-                ui.set_cursor(if stage.pressed() {
-                    CursorIcon::Grabbing
-                } else if dx + dy > 0.0 {
-                    CursorIcon::Grab
-                } else {
-                    CursorIcon::ZoomIn
-                });
+            if stage.pressed() {
+                ui.set_cursor(CursorIcon::Grabbing);
+            } else if stage.hovered() {
+                ui.set_cursor(CursorIcon::Grab);
             }
             if !reading.disable_gestures
                 && let Some(pinch) = ui.pinch_on(&stage)
@@ -349,10 +343,12 @@ impl Viewer {
                     if button(ui, "放大", IconName::ZoomIn) {
                         zoom = Some(ZoomRequest::Scale(scale * 1.25));
                     }
-                    if button(ui, "适应窗口", IconName::Expand) || stage.double_clicked() {
+                    if button(ui, "适应窗口", IconName::Expand) {
+                        zoom = Some(ZoomRequest::Fit);
+                    } else if stage.double_clicked() {
                         // 双击在自动适配与显式细节倍率间切换；已经显式选定 100% 或更小倍率时，
-                        // 双击回自动适应，而不是把当帧数值误判成自动。工具条按钮始终回自动。
-                        zoom = Some(if stage.double_clicked() && self.zoom.is_auto() {
+                        // 双击回自动适应，而不是把当帧数值误判成自动。
+                        zoom = Some(if self.zoom.is_auto() {
                             ZoomRequest::Scale(1.0_f32.max(fit * 2.0))
                         } else {
                             ZoomRequest::Fit
