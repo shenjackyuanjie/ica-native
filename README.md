@@ -10,12 +10,12 @@ Icalingua 桌面客户端的 Rust 原生实现。
 
 本仓库是 Rust 2024 workspace：
 
-- `cpui/`：默认成员 `ica-native`，CPUI 桌面客户端。界面由 crates.io 的 CPUI 0.4.0 以 CPU 软件绘制，不依赖 GPU 图形后端。
+- `cpui/`：默认成员 `ica-native`，CPUI 桌面客户端。界面由 CPUI 0.4.0 以 CPU 软件绘制，不依赖 GPU 图形后端；程序暂时固定到带滚轮倍率接口的同版本补丁。
 - `ica-core/`：Socket.IO 协议核心与共享 WAV 编解码。
 - `ica-config/`：`ica_native.toml` 配置模型（Bridge、Noticer、主窗几何与 CPUI 偏好）、统一数据路径与一次性数据迁移。
 - `skills/`、`docs/`：Noticer 上报技能与开发文档。
 
-功能对照见 [CPUI 与 ICA 桌面版对照](docs/cpui-parity.md)；CPUI fork 与光标闪烁补丁的历史留档见 [CPUI fork 与光标闪烁补丁留档](docs/cpui-fork.md)（上游 0.4.0 已包含修复，本地 vendor 已移除）。
+功能对照见 [CPUI 与 ICA 桌面版对照](docs/cpui-parity.md)。滚轮倍率补丁和已进入上游的光标闪烁修复见 [CPUI fork 补丁记录](docs/cpui-fork.md)。
 
 ## 安装与构建
 
@@ -290,7 +290,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --offline --locked -- -D warnings
 ```
 
-默认 `cargo test --offline --locked` 只运行 CPUI；`--workspace` 同时运行 CPUI、`ica-core`、`ica-config`。离线参数要求依赖已缓存，去掉 `--offline --locked` 可在联网环境获取依赖。历史 egui 专项测试与文档已随旧客户端移除，历史记录仅在 CHANGELOG 中保留。CPUI 上游 fork、光标闪烁补丁与撤销 vendor 的历史流程见 [docs/cpui-fork.md](docs/cpui-fork.md)；当前直接依赖 crates.io 的 CPUI 0.4.0。
+默认 `cargo test --offline --locked` 只运行 CPUI；`--workspace` 同时运行 CPUI、`ica-core`、`ica-config`。离线参数要求依赖已缓存，去掉 `--offline --locked` 可在联网环境获取依赖。历史 egui 专项测试与文档已随旧客户端移除，历史记录仅在 CHANGELOG 中保留。CPUI 当前依赖与历史补丁记录见 [CPUI fork 补丁记录](docs/cpui-fork.md)。
 
 ## 致谢
 

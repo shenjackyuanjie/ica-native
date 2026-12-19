@@ -4,3 +4,8 @@
 members = ["ica-core", "ica-config", "cpui"]
 default-members = ["cpui"]
 resolver = "3"
+
+# 0.4.0 仅补窗口级滚轮距离倍率；上游正式版本提供接口后撤除此补丁。
+[patch.crates-io]
+cpui = { git = "https://github.com/shenjackyuanjie/cpui.git", rev = "786fb184c54c1937c8de32bed27d12abf3b2b002" }
+cpui-render = { git = "https://github.com/shenjackyuanjie/cpui.git", rev = "786fb184c54c1937c8de32bed27d12abf3b2b002" }

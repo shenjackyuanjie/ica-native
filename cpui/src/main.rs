@@ -214,6 +214,8 @@ impl cpui::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        // 每个 CPUI 窗口统一提高整格鼠标滚轮的滚动距离，不改变像素手势或缩放。
+        ui.set_wheel_scroll_multiplier(1.25);
         if ui.window() == Window::MAIN {
             self.chat
                 .viewer

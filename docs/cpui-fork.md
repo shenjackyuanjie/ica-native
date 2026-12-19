@@ -1,9 +1,13 @@
-# CPUI fork 与光标闪烁补丁留档（已归档）
+# CPUI fork 补丁记录
 
-> 状态（2026-12-18）：**上游已发布，vendor 已移除**。ica-native 自 0.2.10-rc.1 起直接使用 crates.io 的 `cpui` / `cpui-test` 0.4.0，根 `Cargo.toml` 不再有 `[patch.crates-io]`，仓库不再包含 `vendor/cpui`。
+## 当前补丁：鼠标滚轮距离
+
+CPUI 0.4.0 未提供应用级滚轮倍率。应用暂时固定到同版本基线的 [滚轮补丁](https://github.com/shenjackyuanjie/cpui/commit/786fb184c54c1937c8de32bed27d12abf3b2b002)：通过 `Ui::set_wheel_scroll_multiplier(1.25)` 提高各窗口滚动区的整格滚轮距离，不修改系统设置、触控板或看图缩放。`cpui` 与 `cpui-render` 同时走该 revision，避免测试与应用解析到两套渲染类型；不恢复 vendor。上游正式版本提供等效接口后撤销补丁。
+
+> 光标补丁归档状态（2026-12-18）：**上游已发布，vendor 已移除**。ica-native 在 0.2.10-rc.1 切回 crates.io 的 `cpui` / `cpui-test` 0.4.0，当时移除了根 `Cargo.toml` 的旧补丁和 `vendor/cpui`。上节的滚轮补丁与此历史变更相互独立。
 > 本文件保留 2026-12-14 至 2026-12-18 期间 `vendor/cpui` 补丁的来龙去脉、上游协作结果与撤销记录，仅供回溯，不再描述当前依赖解析。
 
-## 当前依赖与上游落地结果
+## 光标闪烁补丁归档与上游落地结果
 
 - `cpui/Cargo.toml` 声明 `cpui = { version = "0.4", features = ["jpeg", "png", "webp"] }` 与开发依赖 `cpui-test = "0.4"`；`Cargo.lock` 将两者及传递依赖 `cpui-icons`、`cpui-render` 锁定到 crates.io registry 的 0.4.0。
 - 上游 `DEEIX-AI/cpui` 在 PR #483（`fix: blink the input caret and reset input state on window blur`，2026-12-15 合并到 `dev`，合并提交 `15797232621660a7df7f40ac8a2287119a607fb8`）实现了光标闪烁与窗口失焦时隐藏光标、清理按下/拖拽状态；PR #475 已关闭未合并（关闭于 2026-12-15），由 #483 覆盖并扩展。
