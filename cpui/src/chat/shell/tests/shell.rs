@@ -781,6 +781,25 @@ fn batch_cleanup_removes_rooms_instead_of_only_hiding() {
 }
 
 #[test]
+fn room_menu_puts_copy_actions_first_and_copies_the_visible_room_identity() {
+    let mut app = App::default();
+    app.chat.rooms[0].name = "离线复制演示".into();
+    app.chat.rooms[0].remote_id = -4567;
+    let mut h = Harness::with(Setup::new().size(920, 640), app);
+    h.click(Role::Button, "会话选项");
+    let id = h.get(Role::MenuItem, "复制 ID").rect().y;
+    let name = h.get(Role::MenuItem, "复制名称").rect().y;
+    let next = h.get(Role::MenuItem, "高级检索与漫游").rect().y;
+    assert!(id < name && name < next);
+    assert!(h.find(Role::MenuItem, "复制").is_none());
+    let copied = h.click(Role::MenuItem, "复制 ID");
+    assert_eq!(copied.clipboard.as_deref(), Some("4567"));
+    h.click(Role::Button, "会话选项");
+    let copied = h.click(Role::MenuItem, "复制名称");
+    assert_eq!(copied.clipboard.as_deref(), Some("离线复制演示"));
+}
+
+#[test]
 fn quick_shortcuts_restore_by_account_and_protocol_room_id_not_by_index() {
     // 从另一个会话起步：快捷键必须把选中切到存储里那对（账号, 协议房间号），
     // 只认列表下标或账号序号的实现都过不了。

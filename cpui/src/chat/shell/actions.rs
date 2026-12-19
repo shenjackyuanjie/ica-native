@@ -282,6 +282,11 @@ fn menu_inner(
             result = Some(action);
         }
     };
+    if room.remote_id != 0 {
+        item(ui, "复制 ID", IconName::Copy, Action::CopyId);
+    }
+    item(ui, "复制名称", IconName::Copy, Action::CopyName);
+    ui.menu_separator();
     if context {
         item(
             ui,
@@ -441,14 +446,6 @@ fn menu_inner(
             Action::Quick,
         );
     }
-    ui.submenu("复制").icon(IconName::Copy).children(|ui| {
-        if ui.menu_item("复制名称").clicked() {
-            result = Some(Action::CopyName);
-        }
-        if room.remote_id != 0 && ui.menu_item("复制 ID").clicked() {
-            result = Some(Action::CopyId);
-        }
-    });
     if ui.window() == Window::MAIN
         && ui
             .menu_item("移除会话")
