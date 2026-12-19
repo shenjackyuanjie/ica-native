@@ -8,7 +8,7 @@ mod general;
 mod tests;
 
 use crate::preferences::{Chat, DIALOG, Density, DisplayUi, Font, FontUi, Settings, SettingsExt};
-use cpui::{IconName, Key, Options, Shortcut, Ui, Window};
+use cpui::{Key, Options, Shortcut, Ui, Window};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -231,15 +231,7 @@ impl Editor {
                             .tooltip(tr.preferences_page_about_tip);
                     });
                 // 进入独立窗口后由窗口自身承担编辑，不再重复提供入口。
-                if !popped
-                    && ui
-                        .button(tr.preferences_popout)
-                        .ghost()
-                        .icon(IconName::ExternalLink)
-                        .icon_only()
-                        .tooltip(tr.preferences_popout)
-                        .clicked()
-                {
+                if !popped && crate::app::windows::popout_button(ui) {
                     // 先保留模态；窗口确认存在后由 show 收起，建窗失败仍可继续编辑。
                     self.popped = true;
                     let options = options(ui);

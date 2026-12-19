@@ -293,12 +293,6 @@ impl AutoSign {
     }
 }
 
-/// 打开设置/进度窗口；不连 Bridge、不主动发命令。
-pub fn open(chat: &mut Chat) {
-    chat.auto_sign.open = true;
-    chat.auto_sign.opening = true;
-}
-
 /// 按当前模式挑选当前账号的群；活跃模式按最后活跃倒序，让更活跃的群先签。
 pub fn select(
     chat: &Chat,

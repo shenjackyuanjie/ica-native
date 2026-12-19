@@ -1,13 +1,15 @@
 //! 全群自动签到的设置与进度窗口：模式、活跃窗口、间隔范围、进度与待签清单。
 
+use crate::app::windows;
 use crate::features::auto_sign::{
     AutoSignMode, DELAY_STEP, HOT_DEFAULT_HOURS, HOT_MAX_HOURS, HOT_WEEK_HOURS, MAX_DELAY_SECONDS,
     MIN_DELAY_SECONDS, start,
 };
 use crate::model::Chat;
-use cpui::Ui;
+use cpui::{Key, Ui, Window};
 
 const DIALOG: &str = "ica-auto-sign";
+const TITLE: &str = "全群自动签到";
 /// 留给标题、面板内边距与窗口边距的高度，其余交给内容区。
 const DIALOG_CHROME_HEIGHT: f32 = 120.0;
 const DIALOG_MIN_HEIGHT: f32 = 360.0;
@@ -17,7 +19,41 @@ const COMPACT_WINDOW_HEIGHT: f32 = 620.0;
 /// 待签群每一行的高度。
 const QUEUE_ROW_HEIGHT: f32 = 28.0;
 
+pub fn window() -> Window {
+    Window::named(DIALOG)
+}
+
+fn request_window(ui: &mut Ui<'_>) {
+    ui.open_window(
+        window(),
+        windows::options(TITLE)
+            .size(560, 700)
+            .min_size(420, 450)
+            .locale(ui.locale()),
+    );
+}
+
+/// 已弹出时只聚焦该窗口，否则打开主窗内的面板。
+pub fn open(ui: &mut Ui<'_>, chat: &mut Chat) {
+    if ui.is_window_open(window()) {
+        request_window(ui);
+    } else {
+        chat.auto_sign.open = true;
+        chat.auto_sign.opening = true;
+    }
+}
+
+/// 关闭视图不会停止、重置或重新开始任务。
+pub fn dismiss_panel(chat: &mut Chat) {
+    chat.auto_sign.open = false;
+    chat.auto_sign.opening = false;
+}
+
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+    // 确认建窗成功才收起模态；若原生窗口没建成，面板仍可继续操作。
+    if ui.is_window_open(window()) {
+        dismiss_panel(chat);
+    }
     let opening = std::mem::take(&mut chat.auto_sign.opening);
     if opening {
         ui.open_dialog(DIALOG);
@@ -31,20 +67,57 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let (_, window_height) = ui.window_size();
     let compact = window_height < COMPACT_WINDOW_HEIGHT;
     let height = (window_height - DIALOG_CHROME_HEIGHT).clamp(DIALOG_MIN_HEIGHT, DIALOG_MAX_HEIGHT);
-    let mut close = false;
     // 面板宽度沿用 CPUI 对话框的默认尺寸，在窗口边距内自适应。
-    ui.dialog(DIALOG).title("全群自动签到").children(|ui| {
+    let close = ui.dialog(DIALOG).title(TITLE).children(|ui| {
         ui.column().w_fill().h(height).gap(8).children(|ui| {
-            settings(ui, chat, compact);
-            progress(ui, chat);
-            buttons(ui, chat, &mut close);
-            queue(ui, chat);
-        });
+            ui.row().w_fill().children(|ui| {
+                ui.spacer();
+                if windows::popout_button(ui) {
+                    request_window(ui);
+                }
+            });
+            panel(ui, chat, compact)
+        })
     });
-    if close || !ui.is_dialog_open(DIALOG) {
-        chat.auto_sign.open = false;
+    if close == Some(true) || !ui.is_dialog_open(DIALOG) {
+        dismiss_panel(chat);
         ui.close_dialog(DIALOG);
     }
+}
+
+pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat) {
+    if ui.take_key(Key::Escape) {
+        dismiss_panel(chat);
+        ui.close_window();
+        return;
+    }
+    let height = ui.window_size().1;
+    let background = ui.theme().background;
+    let close = ui
+        .scroll()
+        .fill()
+        .bg(background)
+        .px(16)
+        .py(14)
+        .children(|ui| {
+            ui.column()
+                .w_fill()
+                .h((height - 28.0).max(DIALOG_MIN_HEIGHT))
+                .gap(8)
+                .children(|ui| panel(ui, chat, height < COMPACT_WINDOW_HEIGHT))
+        });
+    if close {
+        dismiss_panel(chat);
+        ui.close_window();
+    }
+}
+
+fn panel(ui: &mut Ui<'_>, chat: &mut Chat, compact: bool) -> bool {
+    settings(ui, chat, compact);
+    progress(ui, chat);
+    let close = buttons(ui, chat);
+    queue(ui, chat);
+    close
 }
 
 /// 模式选择、活跃窗口与随机间隔；运行中只允许改间隔范围。
@@ -177,7 +250,7 @@ fn progress(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 /// 开始、停止、立即签下一个与关闭。
-fn buttons(ui: &mut Ui<'_>, chat: &mut Chat, close: &mut bool) {
+fn buttons(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
     ui.row().w_fill().gap(8).items_center().children(|ui| {
         if chat.auto_sign.running {
             if ui.button("立即签下一个").outline().small().clicked() {
@@ -199,10 +272,8 @@ fn buttons(ui: &mut Ui<'_>, chat: &mut Chat, close: &mut bool) {
             chat.auto_sign.clear();
         }
         ui.spacer();
-        if ui.button("关闭").ghost().small().clicked() {
-            *close = true;
-        }
-    });
+        ui.button("关闭").ghost().small().clicked()
+    })
 }
 
 /// 本次任务的群清单；✔ 已处理，→ 下一个。虚拟列表只绘制可见行，
