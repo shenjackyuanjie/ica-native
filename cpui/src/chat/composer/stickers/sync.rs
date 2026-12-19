@@ -20,14 +20,12 @@ impl StickerHub {
                 updates.push(item);
             }
             for (url, res) in updates {
-                for list in [&mut self.roaming, &mut self.online_results] {
-                    for entry in list.iter_mut() {
-                        if entry.url == url || entry.thumb_url == url {
-                            entry.loading = false;
-                            if let Ok(bytes) = &res {
-                                entry.thumb = make_thumb(bytes);
-                                entry.bytes = Some(bytes.clone());
-                            }
+                for entry in &mut self.online_results {
+                    if entry.url == url || entry.thumb_url == url {
+                        entry.loading = false;
+                        if let Ok(bytes) = &res {
+                            entry.thumb = make_thumb(bytes);
+                            entry.bytes = Some(bytes.clone());
                         }
                     }
                 }
@@ -57,11 +55,9 @@ impl StickerHub {
         };
         let url_owned = url.to_owned();
         let waker = ui.waker();
-        for list in [&mut self.roaming, &mut self.online_results] {
-            for entry in list.iter_mut() {
-                if entry.url == url_owned || entry.thumb_url == url_owned {
-                    entry.loading = true;
-                }
+        for entry in &mut self.online_results {
+            if entry.url == url_owned || entry.thumb_url == url_owned {
+                entry.loading = true;
             }
         }
         let host = reqwest::Url::parse(&url_owned)
@@ -115,14 +111,13 @@ impl StickerHub {
     }
 }
 
-pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
+pub fn on_event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
     let payload = event.payload();
     let data = payload.get(0).unwrap_or(payload);
     if event.name() == "commandFailed" && data["kind"].as_str() == Some("socketApiCall") {
         match data["event"].as_str() {
             Some("getRoamingStamp") => {
-                chat.favorites.stickers.roaming_loading = false;
-                chat.favorites.stickers.notice = Some("获取漫游表情失败".into());
+                chat.favorites.stickers.roaming.list_failed(account);
             }
             Some("searchEmoticons") => {
                 chat.favorites.stickers.online_loading = false;
@@ -143,22 +138,7 @@ pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
     let ack = &data["ack"];
     match api {
         "getRoamingStamp" => {
-            chat.favorites.stickers.roaming_loading = false;
-            let mut list = Vec::new();
-            collect_urls(ack, &mut list);
-            chat.favorites.stickers.roaming = list
-                .into_iter()
-                .map(|url| RemoteSticker {
-                    thumb_url: url.clone(),
-                    url,
-                    bytes: None,
-                    thumb: None,
-                    loading: false,
-                })
-                .collect();
-            if chat.favorites.stickers.roaming.is_empty() {
-                chat.favorites.stickers.notice = Some("暂无漫游表情".into());
-            }
+            chat.favorites.stickers.roaming.list_received(account, ack);
         }
         "searchEmoticons" => {
             chat.favorites.stickers.online_loading = false;
@@ -242,22 +222,6 @@ pub fn on_event(chat: &mut Chat, _uin: i64, event: &BridgeEvent) {
             start_bidirectional_sync(chat, acc, &base_url, &token, res);
         }
         _ => {}
-    }
-}
-
-fn collect_urls(val: &Value, out: &mut Vec<String>) {
-    if let Some(s) = val.as_str() {
-        if s.starts_with("http://") || s.starts_with("https://") {
-            out.push(s.to_owned());
-        }
-    } else if let Some(arr) = val.as_array() {
-        for v in arr {
-            collect_urls(v, out);
-        }
-    } else if let Some(obj) = val.as_object() {
-        for v in obj.values() {
-            collect_urls(v, out);
-        }
     }
 }
 

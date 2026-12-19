@@ -22,7 +22,7 @@ use tokio::{
     task::AbortHandle,
 };
 
-pub use nt::{Remote, Stamp};
+pub use nt::{Remote, Stamp, download as download_image, roaming_preview_url};
 pub use thumbnails::Thumbnails;
 
 const MAX_PENDING: usize = 3;
