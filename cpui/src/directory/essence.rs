@@ -32,17 +32,22 @@ pub fn fetch_essence(chat: &mut Chat, key: Key, page: usize) {
         return;
     };
     if chat.is_demo() {
-        let st = chat.directory.extras.essence.entry(key).or_default();
-        st.loading = false;
-        st.is_end = true;
-        st.items = vec![EssenceItem {
-            msg_id: "demo-ess-1".into(),
-            msg_seq: None,
-            sender_nick: "群主".into(),
-            sender_uin: 10001,
-            content: "欢迎查阅本群精华汇总消息。".into(),
-            time_label: "示例时间".into(),
-        }];
+        chat.directory
+            .extras
+            .essence
+            .entry(key)
+            .or_insert_with(|| EssenceState {
+                is_end: true,
+                items: vec![EssenceItem {
+                    msg_id: "demo-ess-1".into(),
+                    msg_seq: None,
+                    sender_nick: "群主".into(),
+                    sender_uin: 10001,
+                    content: "欢迎查阅本群精华汇总消息。".into(),
+                    time_label: "示例时间".into(),
+                }],
+                ..Default::default()
+            });
         return;
     }
     let Some(gin) = group_gin(key.remote) else {
@@ -83,7 +88,8 @@ pub fn set_essence_with_seq(
     }
     let key = Key::of(room);
     if chat.is_demo() {
-        let st = chat.directory.extras.essence.entry(key).or_default();
+        fetch_essence(chat, key, 0);
+        let st = chat.directory.extras.essence.get_mut(&key).unwrap();
         if enable {
             if !st.items.iter().any(|i| i.msg_id == trimmed) {
                 st.items.insert(
@@ -220,6 +226,9 @@ pub fn parse_essence_item(val: &Value) -> EssenceItem {
 }
 
 pub fn show_essence_tab(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
+    if chat.is_demo() {
+        ui.text("精华修改只用于本次离线演示").text_sm().muted();
+    }
     let mut refresh = false;
     let mut next_page: Option<usize> = None;
     let mut add_essence = false;

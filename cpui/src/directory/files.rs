@@ -282,13 +282,33 @@ pub fn fetch_files(chat: &mut Chat, key: Key) {
     if chat.is_demo() {
         let st = chat.directory.extras.files.entry(key).or_default();
         st.loading = false;
+        if !st.folder_fid.is_empty() {
+            st.entries = if st.folder_fid == "demo-folder" {
+                vec![GroupFileEntry {
+                    fid: "demo-notes".into(),
+                    name: "路线备忘.txt".into(),
+                    size: 114,
+                    uploader: "林栀(10002)".into(),
+                    ..Default::default()
+                }]
+            } else {
+                Vec::new()
+            };
+            return;
+        }
         st.entries = vec![
             GroupFileEntry {
                 fid: "demo-folder".into(),
                 name: "共享资料".into(),
                 is_dir: true,
-                files: 2,
+                files: 1,
                 uploader: "我(10001)".into(),
+                ..Default::default()
+            },
+            GroupFileEntry {
+                fid: "demo-empty".into(),
+                name: "待归档".into(),
+                is_dir: true,
                 ..Default::default()
             },
             GroupFileEntry {
@@ -498,11 +518,18 @@ struct Frame {
 
 pub fn show_files_tab(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
     let mut frame = Frame::default();
+    let demo = chat.is_demo();
     {
         let theme = ui.theme();
         let st = chat.directory.extras.files.entry(key).or_default();
         breadcrumb(ui, st, &mut frame);
-        toolbar(ui, st, &mut frame);
+        if demo {
+            ui.text("仅浏览演示目录；下载、上传和文件管理需要在线连接")
+                .text_sm()
+                .muted();
+        } else {
+            toolbar(ui, st, &mut frame);
+        }
         if st.loading || st.uploading {
             ui.row().gap(6).items_center().children(|ui| {
                 ui.spinner();
@@ -519,7 +546,7 @@ pub fn show_files_tab(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
         if rows_visible(st) {
             editors(ui, st, &mut frame);
             confirm_row(ui, st, &mut frame);
-            entry_list(ui, &theme, st, &mut frame);
+            entry_list(ui, &theme, st, &mut frame, demo);
         }
     }
     apply(ui, chat, key, frame);
@@ -667,7 +694,13 @@ fn confirm_row(ui: &mut Ui<'_>, st: &mut GroupFilesState, frame: &mut Frame) {
     });
 }
 
-fn entry_list(ui: &mut Ui<'_>, theme: &Theme, st: &mut GroupFilesState, frame: &mut Frame) {
+fn entry_list(
+    ui: &mut Ui<'_>,
+    theme: &Theme,
+    st: &mut GroupFilesState,
+    frame: &mut Frame,
+    demo: bool,
+) {
     let entries = st.entries.clone();
     ui.scroll().fill().gap(6).children(|ui| {
         if entries.is_empty() {
@@ -703,9 +736,12 @@ fn entry_list(ui: &mut Ui<'_>, theme: &Theme, st: &mut GroupFilesState, frame: &
                             if ui.button("打开").outline().small().clicked() {
                                 frame.enter = Some((entry.fid.clone(), entry.name.clone()));
                             }
-                        } else if ui.button("下载").outline().small().clicked() {
+                        } else if ui.button("下载").outline().small().disabled(demo).clicked() {
                             frame.download =
                                 Some((entry.fid.clone(), entry.name.clone(), entry.size));
+                        }
+                        if demo {
+                            return;
                         }
                         let more = ui.button("更多").ghost().small().response();
                         ui.dropdown_menu(&more).children(|ui| {

@@ -3,7 +3,7 @@ use cpui::{Ui, Window};
 
 use serde_json::json;
 
-use crate::directory::{GroupMember, Key, Member, Roster, roster};
+use crate::directory::{GroupMember, Key, Member, Roster, demo, roster};
 use crate::ica::IcaCommand;
 use crate::model::Chat;
 
@@ -160,6 +160,8 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
     let now = chrono::Utc::now().timestamp();
     let blocked = if chat.bridge.is_some() {
         denied(r, m, uid)
+    } else if chat.is_demo() {
+        denied(r, m, uid).or(Some("禁言、移出等群管理操作需要在线连接"))
     } else {
         Some("离线演示不执行群管理操作")
     };
@@ -173,7 +175,7 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
             });
             ui.card().children(|ui| {
                 card_title(ui, "分享与复制");
-                copies(ui, m);
+                copies(ui, m, chat.is_demo());
             });
         });
         if let Some(note) = r.error.or(r.note) {
@@ -192,7 +194,12 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
         } else {
             m.nickname.clone()
         };
-        match chat.open_room(account, id, name) {
+        let remote = if chat.is_demo() {
+            demo::direct_room(id)
+        } else {
+            id
+        };
+        match chat.open_room(account, remote, name) {
             Ok(_) => return (true, None),
             Err(error) => {
                 ui.toast(error).warning();
@@ -272,7 +279,7 @@ fn social(ui: &mut Ui<'_>, m: &Member, uid: i64, online: bool, want: &mut Wanted
     });
 }
 
-fn copies(ui: &mut Ui<'_>, m: &Member) {
+fn copies(ui: &mut Ui<'_>, m: &Member, demo: bool) {
     ui.flow().gap(6).children(|ui| {
         if ui.button("复制号码").small().ghost().clicked() {
             ui.copy_text(m.id.to_string());
@@ -280,7 +287,7 @@ fn copies(ui: &mut Ui<'_>, m: &Member) {
         if ui.button("复制名称").small().ghost().clicked() {
             ui.copy_text(m.name());
         }
-        if ui.button("复制头像地址").small().ghost().clicked() {
+        if !demo && ui.button("复制头像地址").small().ghost().clicked() {
             ui.copy_text(crate::directory::avatar_url(m.id, false));
         }
     });

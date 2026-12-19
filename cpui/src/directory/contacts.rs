@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use crate::directory::demo;
 use crate::ica::IcaCommand;
 use crate::model::Chat;
 
@@ -116,18 +117,31 @@ pub fn fetch(chat: &mut Chat, account: usize, refresh: bool) -> Result<(), &'sta
     }
     if chat.is_demo() {
         let mut book = Book::default();
+        let (id, name, remark) = demo::CONTACT_ONLY;
         for room in chat.rooms.iter().filter(|r| r.account == account) {
-            let part = if room.group {
-                &mut book.groups
+            if room.group {
+                book.groups.rows.push(Contact::new(
+                    room.remote_id,
+                    room.name.clone(),
+                    room.name.clone(),
+                    String::new(),
+                ));
             } else {
-                &mut book.friends
-            };
-            part.rows.push(Contact::new(
-                room.remote_id,
-                room.name.clone(),
-                room.name.clone(),
-                String::new(),
-            ));
+                let member = demo::member_id(room.remote_id);
+                if member != id {
+                    book.friends.rows.push(Contact::new(
+                        member,
+                        room.name.clone(),
+                        room.name.clone(),
+                        String::new(),
+                    ));
+                }
+            }
+        }
+        if account == 0 {
+            book.friends
+                .rows
+                .push(Contact::new(id, name.into(), name.into(), remark.into()));
         }
         chat.directory.contacts.insert(account, book);
         return Ok(());
