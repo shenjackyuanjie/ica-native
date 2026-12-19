@@ -12,6 +12,7 @@ use crate::chat::composer::stickers::{EXTENSIONS, RemoteSticker, StickerHub, sti
 use crate::ica::IcaCommand;
 
 const RAIL_WIDTH: f32 = 32.0;
+const RAIL_DIVIDER: f32 = 1.0;
 
 pub fn trigger_import(ui: &mut Ui<'_>, hub: &mut StickerHub) {
     hub.importing = true;
@@ -196,6 +197,7 @@ pub fn show_local_stickers(
     hub: &mut StickerHub,
     draft: &mut Draft,
     bottom: bool,
+    panel_width: f32,
     sidebar_bg: Color,
 ) -> bool {
     hub.ensure_loaded();
@@ -218,6 +220,12 @@ pub fn show_local_stickers(
     let sort = hub.sticker_sort;
     let visible = hub.picker_items(sort);
     let root_dir = hub.dir.clone().or_else(stickers_dir);
+    let grid_width = if bottom {
+        panel_width
+    } else {
+        (panel_width - RAIL_WIDTH - RAIL_DIVIDER).max(0.)
+    };
+    let (cols, side) = grid_metrics(grid_width, bottom);
 
     let render_grid = |ui: &mut Ui<'_>,
                        picked: &mut Option<PathBuf>,
@@ -261,8 +269,6 @@ pub fn show_local_stickers(
             });
             return;
         }
-        let avail = ui.available_width();
-        let (cols, side) = grid_metrics(avail, bottom);
         ui.scroll().fill().children(|ui| {
             ui.column().w_fill().p(6).gap(4).children(|ui| {
                 for row in visible.chunks(cols) {
@@ -354,7 +360,7 @@ pub fn show_local_stickers(
         });
     } else {
         ui.row().fill().children(|ui| {
-            ui.column().fill().children(|ui| {
+            ui.column().w(grid_width).h_fill().children(|ui| {
                 render_grid(
                     ui,
                     &mut picked,
@@ -458,7 +464,7 @@ fn category_rail_vertical(
     let root_dir = hub.dir.clone().or_else(stickers_dir);
     let mut selected: Option<String> = None;
 
-    ui.column().w(1).h_fill().bg(t.border);
+    ui.column().w(RAIL_DIVIDER).h_fill().bg(t.border);
     ui.column()
         .w(RAIL_WIDTH)
         .h_fill()

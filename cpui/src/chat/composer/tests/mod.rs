@@ -294,6 +294,65 @@ fn qq_faces_insert_at_the_cursor_and_favorites_belong_to_one_login() {
 }
 
 #[test]
+fn local_sticker_tiles_keep_their_size_on_the_first_frame_back() {
+    let mut h = editor();
+    let hub = &mut h.app.chat.favorites.stickers;
+    let root = std::env::temp_dir().join("ica-native-synthetic-sticker-grid");
+    hub.dir = Some(root.clone());
+    hub.loaded = true;
+    let tile = Bitmap::from_rgba(32, 16, [225, 120, 19, 255].repeat(32 * 16)).unwrap();
+    hub.locals = (1..=24)
+        .map(|i| {
+            let file = format!("{i:02}.png");
+            stickers::LocalSticker {
+                rel_path: file.clone(),
+                category: String::new(),
+                name: format!("合成贴图 {i:02}"),
+                full_path: root.join(file),
+                sha256: String::new(),
+                modified: None,
+                thumb: Some(tile.clone()),
+            }
+        })
+        .collect();
+    h.click(Role::Button, "插入表情");
+    h.click(Role::Button, "贴图");
+    h.settle();
+    let first = |h: &Harness<Editor>| h.get(Role::Image, "合成贴图 01").rect();
+    let stable = first(&h);
+    let stable_rail = h.get(Role::Button, "默认").rect();
+    h.click(Role::Button, "表情");
+    h.settle();
+    h.get(Role::TextInput, "搜索 QQ 表情");
+    assert!(h.find(Role::Image, "合成贴图 01").is_none());
+
+    // click 返回松开鼠标后的首帧，在任何 settle 或下一个时钟刻度前取实际绘制布局。
+    h.click(Role::Button, "贴图");
+    let immediate = first(&h);
+    assert!(
+        (stable.w - immediate.w).abs() < 1.
+            && (stable.h - immediate.h).abs() < 1.
+            && (stable.x - immediate.x).abs() < 1.
+            && (stable.y - immediate.y).abs() < 1.,
+        "回切首帧不应出现放大或横移：首帧 {immediate:?}，稳定帧 {stable:?}"
+    );
+    let rail = h.get(Role::Button, "默认").rect();
+    assert!((rail.x - stable_rail.x).abs() < 1., "分类栏首帧应就位");
+    let fourth = h.get(Role::Image, "合成贴图 04").rect();
+    assert!((fourth.y - immediate.y).abs() < 1. && fourth.x + fourth.w < rail.x);
+
+    let (x, y) = h.get(Role::Button, "调整表情面板宽度").center();
+    h.press_at((x, y));
+    h.move_to((x - 60., y));
+    h.release_at((x - 60., y));
+    h.settle();
+    assert!(
+        first(&h).w > stable.w + 10.,
+        "用户实际拖宽面板后仍应重新排版"
+    );
+}
+
+#[test]
 fn invalid_batches_and_late_failures_cannot_replace_a_new_draft() {
     let mut h = editor();
     let first = paste(&mut h, 1);

@@ -570,6 +570,9 @@ pub fn show_panel(
     let header_bg = if t.is_dark() { t.surface } else { t.background };
 
     ui.column().fill().bg(sidebar_bg).children(|ui| {
+        // 每个标签都测量同一个面板。切回贴图时不向刚挂载的网格询问宽度，
+        // 否则 CPUI 首次会用整窗宽度，固定尺寸的格子又反过来影响下一轮测量。
+        let panel_width = ui.available_width();
         // 顶部标签栏：模仿 Electron 的 .head，单行紧凑，操作收进「⋯」菜单。
         ui.row()
             .w_fill()
@@ -716,7 +719,14 @@ pub fn show_panel(
         let mut picked_lottie = None;
         match picker.tab {
             StickerTab::Stickers => {
-                stickers::show_local_stickers(ui, &mut store.stickers, draft, bottom, sidebar_bg);
+                stickers::show_local_stickers(
+                    ui,
+                    &mut store.stickers,
+                    draft,
+                    bottom,
+                    panel_width,
+                    sidebar_bg,
+                );
             }
             StickerTab::Faces => {
                 (text, picked_lottie) =
