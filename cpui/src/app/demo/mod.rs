@@ -1,6 +1,7 @@
 //! 内存中的离线会话；不会申请账号、读写草稿或发起网络请求。
 
 mod avatars;
+mod chat;
 mod feed;
 mod forward;
 mod media;
@@ -75,8 +76,15 @@ pub fn load_older(room: &mut Room) {
         ARCHIVE => (remaining.saturating_sub(PAGE)..remaining)
             .map(album)
             .collect(),
+        chat::ROOM_ID if remaining == RESERVE => chat::older_messages(),
         _ if remaining == RESERVE => conversation(room),
         _ => Vec::new(),
+    };
+    // 演练场旧页跨日，便于对照当日与较早记录的时间格式。
+    let page_time = if room.id == chat::ROOM_ID {
+        first_at - TimeDelta::days(2)
+    } else {
+        first_at
     };
     let count = messages.len();
     for (index, message) in messages.iter_mut().enumerate() {
@@ -84,7 +92,7 @@ pub fn load_older(room: &mut Room) {
         stamp(
             message,
             first.id - back as u64,
-            first_at - STEP * back as i32,
+            page_time - STEP * back as i32,
         );
     }
     // 演示数据的总量已知；末页直接展示终点，不要求再点一次空页。
@@ -97,7 +105,11 @@ pub fn incoming(room: &Room) -> Message {
         .messages
         .last()
         .map_or(origin(room.id) + RESERVE, |m| m.id + 1);
-    let mut message = follow_up(room, id);
+    let mut message = if room.id == chat::ROOM_ID {
+        chat::incoming()
+    } else {
+        follow_up(room, id)
+    };
     stamp(&mut message, id, Local::now());
     message
 }

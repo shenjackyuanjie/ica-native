@@ -272,6 +272,7 @@ pub fn rooms() -> Vec<Room> {
                 say(SHAN, "太好了，我想对照一下旧码头的位置。"),
             ],
         ),
+        super::chat::room(),
     ]
 }
 

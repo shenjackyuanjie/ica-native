@@ -25,6 +25,8 @@ cargo test --offline --locked --workspace
 
 从[离线演示覆盖清单](offline-demo.md)按功能找样例和预期结果；它也列出需要合成回执或另行实机验证的边界。应用内可点「离线演示 → 演示导览」；未打开会话时可从顶栏「选项 → 演示导览」进入。
 
+- [普通聊天离线复查](offline-chat.md)：从「普通消息演练场」检查正文排版、图文引用以及消息状态和操作。
+
 多账号切换、同号会话隔离及服务器分组更新用模拟数据验证。`cargo test --offline --locked -p ica-native a_large_group_list` 用千群离屏列表检查首屏及滚动只申请视口附近的群和发言人头像。无参数启动会尝试连接日常配置；检查恢复页应使用 `--config` 指向临时空 TOML，检查错误、重试、重选与离线入口。离线聊天复查请给应用传 `--offline`（仅给 Cargo 传 `--offline` 并不会阻止客户端联网）。以下 PowerShell 示例在同一独立数据根和无账号配置下启动两次，供复查本地持久化：
 
 ```powershell
