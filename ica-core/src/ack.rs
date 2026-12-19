@@ -206,6 +206,36 @@ pub async fn request(
     start(client, event, args, timeout).await?.receive().await
 }
 
+/// 发出带原生二进制附件的请求，发送与接收仍共用一个截止时间。
+pub async fn request_binary_attachment(
+    client: &Client,
+    event: &str,
+    before: Vec<JsonValue>,
+    attachment: Vec<u8>,
+    after: Vec<JsonValue>,
+    timeout: Duration,
+) -> Result<Payload, AckError> {
+    start_with(event, timeout, |completion| async move {
+        client
+            .emit_with_binary_attachment_and_ack(
+                event,
+                before,
+                attachment,
+                after,
+                timeout,
+                move |payload, _| {
+                    completion.complete(payload);
+                    async {}.boxed()
+                },
+            )
+            .await
+            .map_err(|_| ())
+    })
+    .await?
+    .receive()
+    .await
+}
+
 /// 保留 Icalingua Bridge 单层 Socket.IO 参数包裹的兼容合同。
 ///
 /// Bridge 的 ACK 回调有时把参数再包一层数组（`[[a, b]]`），有时直接给 `[a, b]`；
