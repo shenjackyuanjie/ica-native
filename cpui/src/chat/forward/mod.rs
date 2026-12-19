@@ -18,7 +18,7 @@ use crate::{
     media::Loader,
     model::{Chat, Room},
 };
-pub use card::{Card, demo, parse, summary};
+pub use card::{Card, parse, summary};
 pub use view::show;
 
 #[derive(Default)]

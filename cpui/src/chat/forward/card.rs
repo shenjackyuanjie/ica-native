@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::ica::types::message::Message as Wire;
 
@@ -160,25 +160,4 @@ pub fn nested(wire: &Wire, parent: Option<&str>) -> Option<Card> {
         data.file = None;
     }
     Some(Card(Arc::new(data)))
-}
-
-/// 开发组里的离线卡片也走内联消息解析、引用跳转和嵌套导航。
-pub fn demo() -> Card {
-    Card(Arc::new(Resource {
-        id: "demo-input".into(),
-        title: Some("白描 · 输入体验验收".into()),
-        preview: vec!["许帆：中文和换行都通过了。".into()],
-        footer: Some("查看 3 条转发消息".into()),
-        inline: Some(vec![
-            json!({"_id":"a", "username":"许帆", "time":1_760_000_000, "content":"中文和换行都通过了。"}),
-            json!({"_id":"b", "username":"阿遥", "time":1_760_000_030, "content":"详细步骤在这里。",
-                "replyMessage":{"_id":"a", "username":"许帆", "content":"中文和换行都通过了。"}}),
-            json!({"_id":"c", "username":"陈安", "time":1_760_000_060, "content":"[NestedForward: steps]", "code":[
-                {"_id":"1", "username":"许帆", "time":1_759_999_900, "content":"选词确认后，草稿还在。"},
-                {"_id":"2", "username":"许帆", "time":1_759_999_940, "content":"Shift + Enter 可以换行。",
-                 "file":{"type":"text/plain", "name":"键盘验收.txt"}}
-            ]}),
-        ]),
-        ..Default::default()
-    }))
 }

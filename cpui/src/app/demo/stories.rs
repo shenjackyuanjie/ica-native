@@ -166,11 +166,11 @@ pub fn rooms() -> Vec<Room> {
                         "混排这条也试试：白描 v0.8 · Rust + CPUI，输入法候选框不能挡住光标。",
                     ),
                     say(FAN, "刚在小屏笔记本上跑了一遍，中文输入和换行都正常了 👍"),
-                    Message {
-                        forward: Some(crate::chat::forward::demo()),
-                        ..say(AN, "[合并转发]")
-                    },
-                ],
+                    say(AN, "转发 Demo：点下面的卡片看图文排版、嵌套引用和不可用对照。打开「输入体验验收」的内层后，可回这里右键「来源撤回对照」。"),
+                ]
+                .into_iter()
+                .chain(super::forward::messages())
+                .collect(),
             )
         },
         Room {

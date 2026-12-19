@@ -2,6 +2,7 @@
 
 mod avatars;
 mod feed;
+mod forward;
 mod stories;
 use crate::model::{Message, Room};
 use chrono::{DateTime, Local, TimeDelta};
