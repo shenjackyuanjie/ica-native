@@ -47,7 +47,7 @@ pub fn convert(source: &str) -> Result<Option<IcaCfg>, &'static str> {
     }
 
     // 用当前 schema 校验整份结果：未识别的严格字段或坏值不得被静默修复。
-    let egui = egui_preferences(&root);
+    let old_preferences = legacy_preferences(&root);
     let mut cfg = IcaCfg::deserialize(Value::Table(root))
         .map_err(|_| "检测到旧配置，但部分字段无法迁移；请检查配置格式")?;
     if old_noticer
@@ -60,7 +60,7 @@ pub fn convert(source: &str) -> Result<Option<IcaCfg>, &'static str> {
         cfg.noticer.enabled = false;
     }
     if cfg.cpui.bridge.is_none() {
-        cfg.cpui.bridge = egui;
+        cfg.cpui.bridge = old_preferences;
     }
     Ok(Some(cfg))
 }
@@ -146,7 +146,7 @@ fn upgrade_cpui(settings: &mut Table) -> bool {
 }
 
 /// 仅从 0.1 显式写出的偏好中搬运有明确对应的字段，不覆盖已存在的 CPUI 连接偏好。
-fn egui_preferences(root: &Table) -> Option<crate::cpui::Settings> {
+fn legacy_preferences(root: &Table) -> Option<crate::cpui::Settings> {
     let custom = section(root, "custom_chat");
     let ui = section(root, "ui_setting");
     let mut mapped = Table::new();

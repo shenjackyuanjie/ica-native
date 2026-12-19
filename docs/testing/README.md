@@ -126,7 +126,7 @@ mod tests;
 | 人工复查 | 在桌面上检查真实显示与操作手感，不计入自动化测试通过数，也不替代自动化断言。 |
 | 真实协议/系统功能 | 托盘、系统通知、IME、真实 Bridge/图片服务与系统图片/视频查看器需要另用获授权的测试配置人工验证，不写入自动化测试依赖。 |
 
-CPUI 测试夹具使用内存模拟 Bridge/事件与独立临时目录；需要锁定记录的用例通过 `Lock::bind` 注入目录，路径迁移用例通过 `MapEnv` 与临时旧/新根注入；旧 egui 客户端及其 Noticer/Agent 运行时测试已随旧客户端移除，CPUI 进程内 Noticer 的协议、提问匹配与网关旁路测试位于 `cpui/src/bridge/noticer/tests.rs` 与 `cpui/src/bridge/tests/mod.rs`。
+CPUI 测试夹具使用内存模拟 Bridge/事件与独立临时目录；需要锁定记录的用例通过 `Lock::bind` 注入目录，路径迁移用例通过 `MapEnv` 与临时旧/新根注入。进程内 Noticer 的协议、提问匹配与网关旁路测试位于 `cpui/src/bridge/noticer/tests.rs` 与 `cpui/src/bridge/tests/mod.rs`。
 
 ## 全量测试
 

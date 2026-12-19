@@ -1,7 +1,7 @@
 use crate::{cpui::SendKey, legacy::convert};
 
 #[test]
-fn legacy_egui_preferences_preserve_accounts_and_do_not_reassign_global_noticer() {
+fn legacy_preferences_preserve_accounts_and_do_not_reassign_global_noticer() {
     let source = r#"
 lang = "zh-CN"
 cache_path = "obsolete-cache"

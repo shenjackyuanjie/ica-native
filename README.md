@@ -4,7 +4,7 @@ Icalingua 桌面客户端的 Rust 原生实现。
 
 > 最初是 [shenbot](https://github.com/shenjackyuanjie/icalingua-bridge-bot) 的客户端版本，因此技术栈几乎是从那边复制过来的。
 
-自 0.2.2 起，原 egui 客户端已移除，仓库默认入口由 CPUI 桌面客户端接管：默认成员是 `cpui/`，包名与可执行文件均为 `ica-native`（当前版本 0.2.10-rc.6）。旧版本发布的 `ica-cpui.exe` 不会被自动覆盖，请使用新构建的 `ica-native.exe`（或 `target/release/ica-native`）。历史版本的更新记录仍保留在 [CHANGELOG](CHANGELOG.md)。
+默认分支为 `main`。默认构建 CPUI 桌面客户端，Cargo 包名与本地可执行文件名均为 `ica-native`（当前版本 0.2.10-rc.6）。发行产物和历史变更见 [GitHub Releases](https://github.com/shenjackyuanjie/ica-native/releases) 与[更新日志](CHANGELOG.md)。
 
 ## 项目结构
 
@@ -31,9 +31,11 @@ cargo build --release
 
 ### 应用内更新
 
-Windows x64 便携版打开「偏好设置 → 关于 → 软件更新」，依次点击「检查更新」「更新」「重启并更新」。检查和下载只会在点击后访问官方 GitHub；用发布资产登记的长度和 SHA-256 核对下载内容，不依赖 Bridge。正式版只接收新正式版，预发布可接收较新的预发布或正式版，不降级。其他平台及没有可校验附件的版本请打开发布页手动下载。
+Windows x64 / ARM64 和 Linux 便携版打开「偏好设置 → 关于 → 软件更新」，依次点击「检查更新」「更新」「重启并更新」。检查和下载只会在点击后访问官方 GitHub；用发布资产登记的长度和 SHA-256 核对下载内容，不依赖 Bridge。正式版只接收新正式版，预发布可接收较新的预发布或正式版，不降级。Linux 按本机架构选择独立 ELF；由包管理器安装、无原位写入权限或没有匹配附件时，继续用包管理器或发布页更新。macOS ARM64 支持检查并打开发布页，暂不原位更新。
 
-新程序写回原位置，旧程序保留在同目录，文件名形如 `ica-native.previous-0.2.10-rc.6.exe`。检查失败、校验不符或备份已存在时不会覆盖；需要手动回退时，退出客户端，保留新程序后将旧备份恢复为原文件名。重启保留实际选中的连接配置或离线模式；更新不改账号配置和历史库。
+新程序写回原位置，旧程序保留在同目录，文件名形如 `ica-native.previous-0.2.10-rc.6`（Windows 追加 `.exe`）。Linux 保留普通文件权限，替换前需要能在同目录创建备份。校验不符或备份已存在时不会覆盖；需要手动回退时，退出客户端，保留新程序后将旧备份恢复为原文件名。重启保留实际选中的连接配置或离线模式；更新不改账号配置和历史库。
+
+发布 CI 构建 Windows x64、Windows ARM64、Linux x64 和 macOS ARM64。附件名都包含平台、架构与版本，不再单独上传固定名 `ica-native.exe`。Linux 和 macOS 首次下载需要 `chmod +x`；macOS 提供未签名的终端启动产物，不提供签名安装包。参见[发布流程](docs/releasing.md)。
 
 ## 启动与运行
 
@@ -67,7 +69,7 @@ ica-native --offline <账号或.db 路径>              # 同上，兼容 offlin
 
 看到「检测到 0.1 旧版配置」时，点「迁移旧版配置」，核对两条路径后点「备份并迁移」。以 `ica_native.toml` 为例，新配置沿用原文件名，原文件（含注释）原样保留为同目录的 `ica_native.toml.bak`。已有同名备份时请先移走旧备份；文件如果在确认前被外部修改，请重新选择、核对后再试。迁移完成后再点「确认连接」。
 
-Bridge 条目、主窗几何及有明确对应的偏好会保留；已废弃的 egui 设置、旧全局 Noticer 令牌及房间不自动迁移，需要时按当前账号级格式重新配置。备份含原有私钥，请勿分享。要回退旧客户端，可先保留新配置，再把 `.bak` 恢复为原文件名。
+Bridge 条目、主窗几何及有明确对应的偏好会保留；已废弃的渲染器、缓存设置、全局 Noticer 令牌和房间只留在备份中。旧 `[custom_chat]` 以及 `[ui_setting]` 中可对应的偏好会迁入 `[cpui.bridge]`，不会覆盖已经有的新版偏好。旧 CPUI TOML 中已知的历史加载、贴图排序和缩放别名也可经此入口转换。备份含原有私钥，请勿分享。要回退旧客户端，可先保留新配置，再把 `.bak` 恢复为原文件名。
 
 Noticer 配置独立校验：Noticer 出错只阻止 Noticer 启动，并在状态行/日志提示，不影响 Bridge 连接与聊天。
 
@@ -148,28 +150,6 @@ max_labels = 350
 - 旧版 CPUI JSON 偏好文件（原 `%LOCALAPPDATA%\ica-cpui\preferences\demo.json` 或 `bridge.json`）不再读取、迁移或改写；磁盘上残留的文件会被忽略，偏好只来自当前 `[cpui.<mode>]` 段或默认值。
 
 界面语言默认跟随配置顶层 `lang`（`zh-CN`、`zh-TW`、`en-US`、`ja-JP`、`ko-KR`）；在偏好中手动选择语言优先于 `lang`，选回「跟随配置」即取消覆盖。
-
-### 不再读取的 0.1 / egui 旧配置
-
-本版本已移除 0.1 与旧 egui 的配置兼容，以下旧内容不属于当前 `IcaCfg`，也不再参与任何映射、继承或回写：
-
-- 旧顶层段 `[custom_chat]`、`[ui_setting]`（包括其下的 `relation_network`），以及顶层字段 `sticker_path`、`cache_path`、`image_cache_max_bytes`、`disk_image_cache_max_bytes`、`tokio_rt_work_thread`。
-- `[screen]` 中的旧 `renderer`、`wgpu_backend`、`vsync`；当前 `[screen]` 只保留 `width`、`height`、`centered`。
-- 旧 CPUI JSON 偏好迁移：不再读取 `demo.json` / `bridge.json`，也不会把旧值写回。
-- `[cpui.<mode>]` 内部的旧字段别名与回退：`compact` 与 `reading` 的布尔回退、`newest_stickers`、`preload_older`、`optimize_method = "infinite-loading"`、`display.zoom` 的 `Small`/`Normal`/`Large`。历史加载只识别 `scroll`/`none`，贴图排序只识别 `default`/`newest`/`oldest`，缩放只识别百分比字符串；未知键会使配置解析失败。
-
-上述旧顶层段、顶层字段与旧 `[screen]` 字段会被 serde 忽略，并在下一次 CPUI 保存偏好、重写整份配置时从文件移除；启动页配置编辑器仍按用户原文保存，不会主动删除旧段或注释。需要原来的行为时，请在升级后通过 `[cpui.<mode>]` 或偏好设置重新配置，例如：
-
-- 去掉群名旧表情代码：`[cpui.<mode>.reading] clean_group_names = true`；
-- 用系统图片查看器打开聊天图片：`[cpui.<mode>.reading] system_image_viewer = true`；
-- 隐藏分组栏：`[cpui.<mode>] hide_rail = true`；
-- 切换会话拉取历史：`[cpui.<mode>.reading] fetch_history_on_open = true`（默认已开启）。
-
-旧 CPUI JSON 文件不会被删除，但不再生效；手动配置时请直接编辑当前 `[cpui.<mode>]` 段。
-
-### 已废弃的 Agent 上下文
-
-旧 egui 的内建 Agent 聊天上下文 HTTP 服务与配套全局 `ica-chat-context` skill 已废弃，CPUI 不提供对应服务。`[agent_context]` 顶层配置段不再解析，也不参与 Token 联动校验；旧 TOML 中的该段会被 serde 忽略，并在下一次由 CPUI 重写整份配置（例如保存偏好）时移除，仅用启动页配置编辑器保存原文不会主动删除。若仍在使用外部 Agent 工具读取本机已加载消息，需要改用其他获授权方案。
 
 ## 进程内 Noticer（发送与提问上报）
 
@@ -261,10 +241,9 @@ HTTP 端点（错误体统一为 `{"status":"error","error":{"code","message"},"
 - 只复制、不移动、不删除、不改写旧源；目标已存在一律保留目标；不跟随符号链接；损坏内容（含 `lock.json`）原样复制，锁记录迁移后仍保持锁定或损坏恢复路径。
 - 每个类别完成后写入 `<data-root>/.migrations/<component>.done`；失败类别不写标记并在下次启动重试；完成后用户在新根删除或修改的文件不会复活。
 - SQLite 历史库连同 `-wal`/`-shm`/`-journal` 附属文件复制；目标已有同名主库时整个库让位给目标。
-- 贴图最终根为 `<data-root>/stickers`，未完成时按候选顺序去重导入：旧 `ica-cpui/stickers` > TOML `sticker_path` > Icalingua++ stickers 目录 > 旧 egui 回退目录（Windows `%APPDATA%\ica-native\stickers`；Linux 为 `$XDG_DATA_HOME` 或 `~/.local/share` 下的 `ica-native/stickers`；macOS 为 `~/Library/Application Support/ica-native/stickers`）。只复制合法文件名的一层根文件与一层分类文件，扩展名限 png/jpg/jpeg/gif/webp，单文件不超过 16 MiB；跳过隐藏项、临时文件、更深层级与符号链接。`sticker_path` 已不属于 `IcaCfg`、常规加载与偏好保存会忽略并移除它，但在这项一次性迁移尚未完成时，迁移器仍会从原始 TOML 局部读取该遗留字符串作为候选（配置文件取显式 `--config`/`--bridge`，否则默认配置路径）；迁移完成后再改它不会生效。
-- 旧 egui 图片磁盘缓存（Windows `%TEMP%\ica_native\image_cache`，Linux/macOS 在对应缓存目录的 `ica_native/image_cache`）不再使用、不迁移，可安全清理；旧 egui 没有持久化草稿、本机口令锁或本地历史库，迁移只针对旧 CPUI 数据与贴图候选。
+- 贴图最终根为 `<data-root>/stickers`，未完成时按候选顺序去重导入：旧 `ica-cpui/stickers` > TOML `sticker_path` > Icalingua++ stickers 目录 > 0.1.x 使用的数据目录（Windows `%APPDATA%\ica-native\stickers`；Linux 为 `$XDG_DATA_HOME` 或 `~/.local/share` 下的 `ica-native/stickers`；macOS 为 `~/Library/Application Support/ica-native/stickers`）。只复制合法文件名的一层根文件与一层分类文件，扩展名限 png/jpg/jpeg/gif/webp，单文件不超过 16 MiB；跳过隐藏项、临时文件、更深层级与符号链接。`sticker_path` 已不属于 `IcaCfg`、常规加载与偏好保存会忽略并移除它，但在这项一次性迁移尚未完成时，迁移器仍会从原始 TOML 局部读取该遗留字符串作为候选（配置文件取显式 `--config`/`--bridge`，否则默认配置路径）；迁移完成后再改它不会生效。
 
-**分组语义**：Bridge 下发的 `setAllChatGroups` 是基线；在 CPUI 编辑并保存后生成本地覆盖并优先显示，不回写 Bridge；「恢复默认分组」删除本地覆盖并回到最新服务器/演示分组。旧 egui 的分组修改已同步回 Bridge，不需要本地迁移；只迁移 `ica-cpui/groups` 中的 CPUI 本地覆盖。
+**分组语义**：Bridge 下发的 `setAllChatGroups` 是基线；在 CPUI 编辑并保存后生成本地覆盖并优先显示，不回写 Bridge；「恢复默认分组」删除本地覆盖并回到最新服务器/演示分组。只迁移 `ica-cpui/groups` 中的 CPUI 本地覆盖。
 
 ## 使用说明
 
@@ -296,7 +275,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --offline --locked -- -D warnings
 ```
 
-默认 `cargo test --offline --locked` 只运行 CPUI；`--workspace` 同时运行 CPUI、`ica-core`、`ica-config`。离线参数要求依赖已缓存，去掉 `--offline --locked` 可在联网环境获取依赖。历史 egui 专项测试与文档已随旧客户端移除，历史记录仅在 CHANGELOG 中保留。CPUI 当前依赖与历史补丁记录见 [CPUI fork 补丁记录](docs/cpui-fork.md)。
+默认 `cargo test --offline --locked` 只运行 CPUI；`--workspace` 同时运行 CPUI、`ica-core`、`ica-config`。离线参数要求依赖已缓存，去掉 `--offline --locked` 可在联网环境获取依赖。CPUI 当前依赖与历史补丁记录见 [CPUI fork 补丁记录](docs/cpui-fork.md)。
 
 ## 致谢
 
