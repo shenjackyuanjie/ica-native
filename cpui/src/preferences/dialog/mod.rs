@@ -47,15 +47,15 @@ pub struct Editor {
     pub draft: Settings,
     pub connected: bool,
     /// 已请求独立窗口；窗口出现后由它接管草稿。
-    pub popped: bool,
+    popped: bool,
 }
 
 /// 页面底部的提交方式，模态与独立窗口各自收尾。
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Choice {
+enum Choice {
     Keep,
     Apply,
-    Save,
+    Done,
     Cancel,
 }
 
@@ -70,14 +70,8 @@ fn apply(ui: &mut Ui<'_>, chat: &mut Chat, settings: Settings) {
     chat.preferences.store.save(ui, settings);
 }
 
-/// 保存草稿到当前模式，并结束编辑。
-pub fn commit(ui: &mut Ui<'_>, chat: &mut Chat, settings: Settings) {
-    apply(ui, chat, settings);
-    chat.preferences.editor = None;
-}
-
 /// 放弃草稿：恢复已保存的外观，不再保留任何编辑。
-pub fn rollback(ui: &mut Ui<'_>, chat: &mut Chat) {
+fn rollback(ui: &mut Ui<'_>, chat: &mut Chat) {
     Settings::current(chat).display.apply(ui);
     chat.preferences.editor = None;
 }
@@ -85,17 +79,15 @@ pub fn rollback(ui: &mut Ui<'_>, chat: &mut Chat) {
 /// 落定页面选择；返回是否已结束编辑。
 fn settle(ui: &mut Ui<'_>, chat: &mut Chat, choice: Choice) -> bool {
     match choice {
-        Choice::Apply => {
+        Choice::Apply | Choice::Done => {
             if let Some(settings) = chat.preferences.editor.as_ref().map(|e| e.draft.clone()) {
                 apply(ui, chat, settings);
             }
-            false
-        }
-        Choice::Save => {
-            if let Some(settings) = chat.preferences.editor.as_ref().map(|e| e.draft.clone()) {
-                commit(ui, chat, settings);
+            let done = choice == Choice::Done;
+            if done {
+                chat.preferences.editor = None;
             }
-            true
+            done
         }
         Choice::Cancel => {
             rollback(ui, chat);
@@ -305,7 +297,7 @@ impl Editor {
                     .tooltip(tr.preferences_done_tip)
                     .clicked()
                 {
-                    return Choice::Save;
+                    return Choice::Done;
                 }
                 Choice::Keep
             })
