@@ -17,6 +17,9 @@ pub fn capture(
     tx: &mpsc::Sender<Update>,
     cancel: &mut oneshot::Receiver<()>,
 ) -> Result<(), String> {
+    if !cancel.is_empty() {
+        return Err("录音在麦克风就绪前已停止，请重新录制".into());
+    }
     let device = cpal::default_host()
         .default_input_device()
         .ok_or_else(|| "没有可用的麦克风，请检查系统输入设备".to_string())?;
@@ -50,8 +53,10 @@ pub fn capture(
 
     let started = Instant::now();
     loop {
-        if cancel.try_recv().is_ok() {
-            break;
+        match cancel.try_recv() {
+            Ok(()) => break,
+            Err(oneshot::error::TryRecvError::Closed) => return Ok(()),
+            Err(oneshot::error::TryRecvError::Empty) => {}
         }
         let (len, err) = {
             let guard = buffer.lock().unwrap_or_else(|p| p.into_inner());
@@ -73,6 +78,8 @@ pub fn capture(
         std::thread::sleep(Duration::from_millis(50));
     }
 
+    // 在采集线程关闭设备，无需 UI 等待设备回调或重采样。
+    let _ = tx.send(Update::Encoding);
     drop(stream);
     let samples = {
         let mut guard = buffer.lock().unwrap_or_else(|p| p.into_inner());
@@ -81,8 +88,17 @@ pub fn capture(
         }
         std::mem::take(&mut guard.samples)
     };
-    let encoded = wav::encode(&samples, sample_rate)?;
-    let _ = tx.send(Update::Ready(Arc::from(encoded)));
+    complete(tx, &samples, sample_rate)
+}
+
+pub fn complete(
+    tx: &mpsc::Sender<Update>,
+    samples: &[f32],
+    sample_rate: u32,
+) -> Result<(), String> {
+    let encoded = wav::encode(samples, sample_rate)?;
+    let duration = Duration::from_secs_f64(samples.len() as f64 / f64::from(sample_rate));
+    let _ = tx.send(Update::Ready(Arc::from(encoded), duration));
     Ok(())
 }
 

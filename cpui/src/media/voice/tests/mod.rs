@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use cpui_test::{Harness, Role, Setup};
 use tokio::sync::mpsc;
 
 use super::sound::decode;
@@ -141,6 +142,39 @@ fn ready_wav() -> Arc<[u8]> {
     Arc::from(wav::encode(&vec![0.1; 4_800], 24_000).unwrap())
 }
 
+#[test]
+fn manual_stop_keeps_encoded_twelve_second_recording_for_preview() {
+    let (tx, events) = std::sync::mpsc::channel();
+    let (stop, mut stop_requested) = tokio::sync::oneshot::channel();
+    let mut voice = Voice::default();
+    voice.recorder.stage = RecordStage::Recording;
+    voice.rec_task = Some(sound::Task {
+        events,
+        stop: Some(stop),
+    });
+
+    voice.finish_recording();
+    assert!(stop_requested.try_recv().is_ok());
+    voice.poll_tasks();
+    assert_eq!(voice.recorder.stage, RecordStage::Stopping);
+    assert!(voice.recorder.wav.is_none());
+
+    // 合成采样走真实的重采样/编码和试听解码，不触碰音频设备。
+    tx.send(sound::Update::Encoding).unwrap();
+    record::complete(&tx, &tone(48_000, 440.0, 12_000), 48_000).unwrap();
+    drop(tx);
+    voice.poll_tasks();
+    assert_eq!(voice.recorder.stage, RecordStage::Ready);
+    assert!(voice.rec_task.is_none());
+    assert_eq!(voice.recorder.duration, Duration::from_secs(12));
+    let audio = decode(voice.recorder.wav.clone().unwrap()).unwrap();
+    assert_eq!(
+        rodio::Source::total_duration(&audio),
+        Some(Duration::from_secs(12))
+    );
+    assert!(voice.recorder.request_id.is_none());
+}
+
 fn bind_recording(chat: &mut Chat, room_index: usize, audio: Arc<[u8]>) {
     let room = &chat.rooms[room_index];
     chat.voice.recorder.account = room.account;
@@ -149,6 +183,47 @@ fn bind_recording(chat: &mut Chat, room_index: usize, audio: Arc<[u8]>) {
     chat.voice.recorder.duration = Duration::from_millis(200);
     chat.voice.recorder.stage = RecordStage::Ready;
     chat.voice.recorder.open = true;
+}
+
+#[test]
+fn inline_voice_keeps_chat_visible_and_does_not_follow_the_selected_room() {
+    struct Conversation(Chat);
+    impl cpui::App for Conversation {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            crate::app::windows::body(ui, &mut self.0);
+        }
+    }
+    let mut chat = Chat::connecting();
+    chat.rooms = vec![
+        Room {
+            id: 1,
+            messages: vec![Message {
+                id: 1,
+                text: "仍可阅读的聊天消息".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        Room {
+            id: 2,
+            ..Default::default()
+        },
+    ];
+    bind_recording(&mut chat, 0, ready_wav());
+    let mut h = Harness::with(Setup::new().size(440, 480), Conversation(chat));
+    h.settle();
+    assert!(h.find(Role::Label, "仍可阅读的聊天消息").is_some());
+    assert!(h.find(Role::Button, "试听").is_some());
+    h.app.0.select(1);
+    h.settle();
+    assert!(h.find(Role::Button, "发送语音").is_none());
+    h.app.0.select(0);
+    h.settle();
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(h.find(Role::Button, "发送语音").is_none());
+    assert_eq!(h.app.0.rooms[0].messages.len(), 1);
+    assert!(h.app.0.rooms[1].messages.is_empty());
 }
 
 #[test]

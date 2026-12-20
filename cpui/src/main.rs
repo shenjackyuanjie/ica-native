@@ -73,7 +73,8 @@ impl cpui::App for App {
         }
         chat.resources.update(app);
         chat.transfers.update(app);
-        chat.voice.update(app);
+        media::voice::maintain(chat);
+        chat.voice.poll_tasks();
         // 锁定先于托盘与通知处理：上锁即撤气泡与托盘摘要，锁定期间不投递新通知。
         chat.desktop.set_locked(self.lock.is_locked());
         if chat.desktop.update(app) {
@@ -324,7 +325,6 @@ impl cpui::App for App {
             directory::show(ui, &mut self.chat);
             media::gallery::show(ui, &mut self.chat);
             media::transfers::show(ui, &mut self.chat);
-            media::voice::show(ui, &mut self.chat);
             return;
         }
         if app::startup::waiting(ui, self) {
@@ -374,7 +374,6 @@ impl cpui::App for App {
         media::gallery::show(ui, &mut self.chat);
         features::resources::show(ui, &mut self.chat);
         media::transfers::show(ui, &mut self.chat);
-        media::voice::show(ui, &mut self.chat);
         chat::shell::escape(ui, &mut self.chat, composing);
         if main_window {
             ui.set_title(if self.lock.is_locked() {

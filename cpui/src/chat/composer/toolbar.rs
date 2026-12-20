@@ -180,8 +180,13 @@ pub fn show(
         focus = true;
         ui.request_repaint();
     }
-    if open_voice && let Err(error) = crate::media::voice::open_recorder(chat, index) {
-        ui.toast(error).warning();
+    if open_voice {
+        match crate::media::voice::open_recorder(chat, index) {
+            Ok(()) => ui.request_repaint(),
+            Err(error) => {
+                ui.toast(error).warning();
+            }
+        }
     }
     if let Some(act) = game_action {
         match act {

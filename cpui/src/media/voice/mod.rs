@@ -10,16 +10,15 @@ mod tests;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
+    mpsc::TryRecvError,
 };
 use std::time::Duration;
 
-use cpui::{AppControl, IconName, Shortcut, Ui};
+use cpui::{IconName, Shortcut, Ui};
 
-use crate::app::windows;
 use crate::ica::{BridgeEvent, IcaCommand, types::files::MessageFile};
 use crate::model::{Chat, Message};
 
-const DIALOG: &str = "ica-voice-recorder";
 static NEXT_REQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,13 +48,13 @@ pub struct Playback {
 pub enum RecordStage {
     Idle,
     Recording,
+    Stopping,
     Ready,
     Sending,
 }
 
 pub struct Recorder {
     pub open: bool,
-    pub opening: bool,
     pub account: usize,
     pub room_id: i64,
     pub stage: RecordStage,
@@ -77,7 +76,6 @@ impl Default for Recorder {
     fn default() -> Self {
         Self {
             open: false,
-            opening: false,
             account: 0,
             room_id: 0,
             stage: RecordStage::Idle,
@@ -110,34 +108,35 @@ impl Default for Voice {
 }
 
 impl Voice {
-    pub fn update(&mut self, _app: &mut AppControl<'_>) {
-        self.poll_tasks();
-    }
-
     pub fn poll_tasks(&mut self) {
         if let Some(task) = &self.rec_task {
-            let mut finished = false;
-            while let Ok(ev) = task.events.try_recv() {
-                match ev {
-                    sound::Update::Recording(dur) => {
-                        self.recorder.duration = dur;
-                    }
-                    sound::Update::Ready(bytes) => {
+            loop {
+                match task.events.try_recv() {
+                    Ok(sound::Update::Recording(dur)) => self.recorder.duration = dur,
+                    Ok(sound::Update::Encoding) => self.recorder.stage = RecordStage::Stopping,
+                    Ok(sound::Update::Ready(bytes, duration)) => {
                         self.recorder.wav = Some(bytes);
+                        self.recorder.duration = duration;
                         self.recorder.stage = RecordStage::Ready;
                         self.recorder.error = None;
-                        finished = true;
+                        self.rec_task = None;
+                        break;
                     }
-                    sound::Update::Failed(err) => {
-                        self.recorder.error = Some(err);
+                    Ok(sound::Update::Failed(error)) => {
+                        self.recorder.error = Some(error);
                         self.recorder.stage = RecordStage::Idle;
-                        finished = true;
+                        self.rec_task = None;
+                        break;
                     }
+                    Err(TryRecvError::Disconnected) => {
+                        self.recorder.error = Some("录音任务意外结束，请重新录制".into());
+                        self.recorder.stage = RecordStage::Idle;
+                        self.rec_task = None;
+                        break;
+                    }
+                    Err(TryRecvError::Empty) => break,
                     _ => {}
                 }
-            }
-            if finished {
-                self.rec_task = None;
             }
         }
         if let Some(task) = &self.task {
@@ -177,6 +176,7 @@ impl Voice {
 
     pub fn reset(&mut self, account: usize, _removed: bool) {
         if self.recorder.account == account {
+            self.stop_preview();
             self.stop_record_task();
             self.recorder = Recorder::default();
         }
@@ -189,18 +189,25 @@ impl Voice {
         }
     }
 
-    fn stop_record_task(&mut self) {
-        if let Some(mut t) = self.rec_task.take()
-            && let Some(stop) = t.stop.take()
+    fn finish_recording(&mut self) {
+        if self.recorder.stage == RecordStage::Recording
+            && let Some(task) = &mut self.rec_task
         {
-            let _ = stop.send(());
+            // 停止采集后仍保留接收端，等工作线程交回 WAV 或错误。
+            self.recorder.stage = RecordStage::Stopping;
+            task.signal_stop();
         }
+    }
+
+    fn stop_record_task(&mut self) {
+        // 丢弃任务会关闭停止通道；采集线程直接退出，不必为弃录编码。
+        self.rec_task = None;
     }
 
     /// 关闭录音面板。没送出的录音随之作废，不再留给别的会话；发送中的请求仍绑定原账号，
     /// 等 `voiceSendResult` 回来收尾。
     pub fn close_recorder(&mut self) {
-        self.stop_playback();
+        self.stop_preview();
         self.stop_record_task();
         self.recorder.open = false;
         if self.recorder.stage != RecordStage::Sending {
@@ -209,6 +216,16 @@ impl Voice {
             self.recorder.duration = Duration::ZERO;
             self.recorder.error = None;
             self.recorder.request_id = None;
+        }
+    }
+
+    fn stop_preview(&mut self) {
+        if self
+            .playback
+            .as_ref()
+            .is_some_and(|p| p.target == PlayTarget::Preview)
+        {
+            self.stop_playback();
         }
     }
 
@@ -236,7 +253,6 @@ pub fn open_recorder(chat: &mut Chat, index: usize) -> Result<(), &'static str> 
     recorder.account = bound.0;
     recorder.room_id = bound.1;
     recorder.open = true;
-    recorder.opening = true;
     recorder.error = None;
     Ok(())
 }
@@ -260,8 +276,8 @@ pub fn send_recording(chat: &mut Chat) -> Result<(), &'static str> {
         .wav
         .clone()
         .ok_or("还没有可发送的录音")?;
-    if chat.voice.recorder.stage == RecordStage::Sending {
-        return Err("语音正在发送中");
+    if chat.voice.recorder.stage != RecordStage::Ready {
+        return Err("当前录音不能发送");
     }
     let origin = recorded_room(chat)?;
     let account = chat.voice.recorder.account;
@@ -301,6 +317,8 @@ pub fn send_recording(chat: &mut Chat) -> Result<(), &'static str> {
     .map_err(|_| "发送语音失败，请检查该账号与 Bridge 的连接")?;
     chat.voice.recorder.request_id = Some(request_id);
     chat.voice.recorder.stage = RecordStage::Sending;
+    chat.voice.recorder.error = None;
+    chat.voice.stop_preview();
     Ok(())
 }
 
@@ -359,7 +377,7 @@ pub fn toggle_message_voice(
         ui.toast("语音地址格式无效").warning();
         return;
     };
-    match sound::Task::start(Some(sound::SourceData::Url(parsed)), chat.voice.volume) {
+    match sound::Task::start(sound::SourceData::Url(parsed), chat.voice.volume) {
         Ok(task) => {
             chat.voice.task = Some(task);
             chat.voice.playback = Some(Playback {
@@ -378,7 +396,7 @@ pub fn toggle_message_voice(
 
 fn start_preview_play(voice: &mut Voice, target: PlayTarget, bytes: Arc<[u8]>) {
     voice.stop_playback();
-    match sound::Task::start(Some(sound::SourceData::Preview(bytes)), voice.volume) {
+    match sound::Task::start(sound::SourceData::Preview(bytes), voice.volume) {
         Ok(task) => {
             voice.task = Some(task);
             voice.playback = Some(Playback {
@@ -421,87 +439,80 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     }
 }
 
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
-    chat.voice.poll_tasks();
-    let Some(index) = windows::index(chat, ui.window()) else {
-        return;
-    };
-    if ui.shortcut_pressed(Shortcut::command('r').shift())
+/// 窗口切换不会改变归属；只有会话从模型中移除时才丢弃未发录音。
+pub fn maintain(chat: &mut Chat) {
+    if chat.voice.recorder.open && recorded_room(chat).is_err() {
+        chat.voice.close_recorder();
+    }
+}
+
+pub fn show_composer(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
+    #[derive(Clone, Copy)]
+    enum Action {
+        Start,
+        Stop,
+        Preview,
+        Rerecord,
+        Send,
+        Demo,
+        Cancel,
+    }
+    if !chat.is_read_only()
+        && ui.shortcut_pressed(Shortcut::command('r').shift())
         && let Err(error) = open_recorder(chat, index)
     {
         ui.toast(error).warning();
     }
-    // 原会话关闭后录音作废，不能留给别的窗口或别的账号。
-    if chat.voice.recorder.open && recorded_room(chat).is_err() {
-        chat.voice.close_recorder();
-    }
-    // 录音面板只在录音所属的会话窗口里打开和操作；其它窗口不驱动这份录音。
-    let recorded_here = recorded_room(chat) == Ok(index);
-    if recorded_here && std::mem::take(&mut chat.voice.recorder.opening) {
-        ui.open_dialog(DIALOG);
-    }
-    if !chat.voice.recorder.open {
-        if ui.is_dialog_open(DIALOG) {
-            ui.close_dialog(DIALOG);
-        }
-        return;
-    }
-    // 别的窗口不绘制也不关闭这份录音的面板：切走只隐藏，回到原会话时再接着显示。
-    if !recorded_here {
-        return;
-    }
-
-    let stage = chat.voice.recorder.stage;
-    if stage == RecordStage::Recording
-        || chat
-            .voice
-            .playback
-            .as_ref()
-            .is_some_and(|p| matches!(p.stage, PlayStage::Loading | PlayStage::Playing))
+    let voice = &chat.voice;
+    if !voice.recorder.open
+        || !chat.rooms.get(index).is_some_and(|room| {
+            (room.account, room.id) == (voice.recorder.account, voice.recorder.room_id)
+        })
     {
-        ui.request_repaint_after(Duration::from_millis(80));
+        return;
     }
 
-    let mut action: Option<u8> = None;
-    let duration_secs = chat.voice.recorder.duration.as_secs_f32();
-    let error = chat.voice.recorder.error.clone();
-    let preview_playing = chat
-        .voice
+    let stage = voice.recorder.stage;
+    let duration = voice.recorder.duration.as_secs_f32();
+    let preview = voice
         .playback
         .as_ref()
-        .is_some_and(|p| p.target == PlayTarget::Preview && p.stage == PlayStage::Playing);
-
-    ui.dialog(DIALOG)
-        .title("语音消息录制与试听")
-        .children(|ui| {
-            ui.column().w(360).gap(12).children(|ui| {
-                match stage {
-                    RecordStage::Idle => {
-                        ui.text("点击下方按钮开始录制语音（最长 60 秒）").muted();
-                    }
-                    RecordStage::Recording => {
-                        ui.row().gap(8).items_center().children(|ui| {
-                            ui.spinner();
-                            ui.text(format!("正在录音… {duration_secs:.1} 秒"))
-                                .font_semibold();
-                        });
-                    }
-                    RecordStage::Ready => {
-                        ui.text(format!("已录制 {duration_secs:.1} 秒，可试听或重录"))
-                            .font_medium();
-                    }
-                    RecordStage::Sending => {
-                        ui.row().gap(8).items_center().children(|ui| {
-                            ui.spinner();
-                            ui.text("正在发送语音消息…");
-                        });
-                    }
-                }
-                if let Some(err) = &error {
+        .filter(|p| p.target == PlayTarget::Preview);
+    let preview_active =
+        preview.is_some_and(|p| matches!(p.stage, PlayStage::Loading | PlayStage::Playing));
+    if matches!(stage, RecordStage::Recording | RecordStage::Stopping) || preview_active {
+        ui.request_repaint_after(Duration::from_millis(80));
+    }
+    let error = voice
+        .recorder
+        .error
+        .as_deref()
+        .or_else(|| preview.and_then(|p| p.error.as_deref()));
+    let demo = chat.is_demo();
+    let mut action = None;
+    ui.key("voice-recorder", |ui| {
+        ui.column()
+            .w_fill()
+            .px(8)
+            .py(4)
+            .gap(4)
+            .bg_muted()
+            .rounded_md()
+            .children(|ui| {
+                let label = match stage {
+                    RecordStage::Idle => "语音录制 · 最长 60 秒".into(),
+                    RecordStage::Recording => format!("正在录音 · {duration:.1} 秒"),
+                    RecordStage::Stopping => "正在停止录音并处理音频…".into(),
+                    RecordStage::Ready if preview_active => format!("正在试听 · {duration:.1} 秒"),
+                    RecordStage::Ready => format!("录音已就绪 · {duration:.1} 秒"),
+                    RecordStage::Sending => "正在发送语音…".into(),
+                };
+                ui.text(label).text_sm().font_semibold();
+                if let Some(error) = error {
                     let danger = ui.theme().danger;
-                    ui.text(err).text_sm().text_color(danger);
+                    ui.text(error).text_sm().text_color(danger);
                 }
-                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.row().w_fill().gap(6).items_center().children(|ui| {
                     match stage {
                         RecordStage::Idle => {
                             if ui
@@ -510,11 +521,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                 .icon(IconName::Mic)
                                 .clicked()
                             {
-                                action = Some(1);
+                                action = Some(Action::Start);
                             }
-                            if chat.is_demo() && ui.button("生成演示语音").outline().clicked()
-                            {
-                                action = Some(6);
+                            if demo && ui.button("演示语音").outline().clicked() {
+                                action = Some(Action::Demo);
                             }
                         }
                         RecordStage::Recording => {
@@ -524,103 +534,82 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                 .icon(IconName::Stop)
                                 .clicked()
                             {
-                                action = Some(2);
+                                action = Some(Action::Stop);
                             }
                         }
                         RecordStage::Ready => {
                             if ui
-                                .button(if preview_playing {
+                                .button(if preview_active {
                                     "停止试听"
                                 } else {
                                     "试听"
                                 })
                                 .outline()
-                                .icon(if preview_playing {
-                                    IconName::Stop
-                                } else {
-                                    IconName::Play
-                                })
                                 .clicked()
                             {
-                                action = Some(3);
+                                action = Some(Action::Preview);
                             }
                             if ui.button("重录").ghost().clicked() {
-                                action = Some(4);
+                                action = Some(Action::Rerecord);
                             }
-                            if ui
-                                .button("发送语音")
-                                .primary()
-                                .icon(IconName::Send)
-                                .clicked()
-                            {
-                                action = Some(5);
+                            if ui.button("发送语音").primary().clicked() {
+                                action = Some(Action::Send);
                             }
                         }
-                        RecordStage::Sending => {}
+                        RecordStage::Stopping | RecordStage::Sending => {
+                            ui.spinner();
+                        }
                     }
-                    ui.spacer();
-                    if ui.button("关闭").ghost().clicked() {
-                        action = Some(9);
+                    if stage != RecordStage::Sending && ui.button("取消").ghost().clicked() {
+                        action = Some(Action::Cancel);
                     }
                 });
             });
-        });
+    });
 
     match action {
-        Some(1) => {
+        Some(Action::Start) => {
             chat.voice.stop_playback();
-            chat.voice.stop_record_task();
             chat.voice.recorder.error = None;
             chat.voice.recorder.duration = Duration::ZERO;
-            chat.voice.recorder.wav = None;
-            match sound::Task::start(None, chat.voice.volume) {
+            let waker = ui.waker();
+            match sound::Task::start_recording(move || waker.wake()) {
                 Ok(task) => {
                     chat.voice.rec_task = Some(task);
                     chat.voice.recorder.stage = RecordStage::Recording;
                 }
-                Err(err) => {
-                    chat.voice.recorder.error = Some(err);
-                }
+                Err(error) => chat.voice.recorder.error = Some(error),
             }
         }
-        Some(2) => {
-            chat.voice.stop_record_task();
-        }
-        Some(3) => {
-            if preview_playing {
-                chat.voice.stop_playback();
+        Some(Action::Stop) => chat.voice.finish_recording(),
+        Some(Action::Preview) => {
+            if preview_active {
+                chat.voice.stop_preview();
             } else if let Some(wav) = chat.voice.recorder.wav.clone() {
+                chat.voice.recorder.error = None;
                 start_preview_play(&mut chat.voice, PlayTarget::Preview, wav);
             }
         }
-        Some(4) => {
-            chat.voice.stop_playback();
-            chat.voice.stop_record_task();
+        Some(Action::Rerecord) => {
+            chat.voice.stop_preview();
             chat.voice.recorder.wav = None;
             chat.voice.recorder.duration = Duration::ZERO;
             chat.voice.recorder.stage = RecordStage::Idle;
             chat.voice.recorder.error = None;
         }
-        Some(5) => {
+        Some(Action::Send) => {
             if let Err(error) = send_recording(chat) {
-                chat.voice.recorder.error = Some(error.to_owned());
+                chat.voice.recorder.error = Some(error.into());
             }
         }
-        Some(6) => {
+        Some(Action::Demo) => {
             chat.voice.recorder.wav = Some(Arc::from(crate::app::demo::VOICE_SAMPLE));
             chat.voice.recorder.duration = Duration::from_secs(1);
             chat.voice.recorder.stage = RecordStage::Ready;
             chat.voice.recorder.error = None;
         }
-        Some(9) => {
-            chat.voice.close_recorder();
-            ui.close_dialog(DIALOG);
-        }
-        _ => {}
+        Some(Action::Cancel) => chat.voice.close_recorder(),
+        None => return,
     }
-
-    if !ui.is_dialog_open(DIALOG) {
-        chat.voice.close_recorder();
-        ui.close_dialog(DIALOG);
-    }
+    ui.request_repaint();
 }

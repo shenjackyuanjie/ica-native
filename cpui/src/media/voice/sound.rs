@@ -23,7 +23,8 @@ pub enum Update {
     Playing(Arc<rodio::Player>, Duration),
     Finished,
     Recording(Duration),
-    Ready(Arc<[u8]>),
+    Encoding,
+    Ready(Arc<[u8]>, Duration),
     Failed(String),
 }
 
@@ -33,20 +34,38 @@ pub struct Task {
 }
 
 impl Task {
-    pub fn start(source: Option<SourceData>, volume: u8) -> Result<Self, String> {
+    pub fn start(source: SourceData, volume: u8) -> Result<Self, String> {
+        Self::spawn(move |tx, cancel| play(source, volume, tx, cancel), || {})
+    }
+
+    pub fn start_recording(wake: impl FnOnce() + Send + 'static) -> Result<Self, String> {
+        Self::spawn(record::capture, wake)
+    }
+
+    pub fn signal_stop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+
+    fn spawn(
+        run: impl FnOnce(&mpsc::Sender<Update>, &mut oneshot::Receiver<()>) -> Result<(), String>
+        + Send
+        + 'static,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Result<Self, String> {
         let (tx, events) = mpsc::channel();
         let (stop, mut cancel) = oneshot::channel();
         std::thread::Builder::new()
             .name("ica-native-voice".into())
             .spawn(move || {
-                let result = match source {
-                    Some(source) => play(source, volume, &tx, &mut cancel),
-                    None => record::capture(&tx, &mut cancel),
-                };
-                if let Err(error) = result {
+                if let Err(error) = run(&tx, &mut cancel) {
                     tracing::warn!(error = %error, "语音任务失败");
                     let _ = tx.send(Update::Failed(error));
                 }
+                // 先发布结果/关闭通道，再唤醒宿主，避免更新时还看不到终态。
+                drop(tx);
+                wake();
             })
             .map_err(|error| {
                 tracing::error!(error = %error, "无法启动语音任务线程");

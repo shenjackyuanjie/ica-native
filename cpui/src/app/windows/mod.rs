@@ -192,6 +192,7 @@ fn conversation(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                 return;
             }
             let footer = chat.preferences.colors(ui.theme()).footer;
+            crate::media::voice::show_composer(ui, chat, index);
             ui.column()
                 .w_fill()
                 .h(composer::height(&chat.rooms[index]))
