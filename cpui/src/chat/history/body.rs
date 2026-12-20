@@ -5,6 +5,10 @@ use crate::chat::superface::{self, SuperFace};
 use crate::{chat::composer::faces, model::Message, preferences::Reading};
 use cpui::{Response, Ui};
 
+pub fn line_height(compact: bool) -> u32 {
+    if compact { 20 } else { 23 }
+}
+
 pub fn show(
     ui: &mut Ui<'_>,
     message: &Message,
@@ -30,7 +34,8 @@ pub fn show(
     };
     let compact = reading.density.compact();
     let pangu_spacing = reading.pangu_spacing;
-    let (size, height): (u32, u32) = if compact { (14, 20) } else { (15, 23) };
+    let size: u32 = if compact { 14 } else { 15 };
+    let height = line_height(compact);
     if message.markdown && !plain {
         return show_markdown(ui, message, range, size, height, pangu_spacing, &mut menu);
     }

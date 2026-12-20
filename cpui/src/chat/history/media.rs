@@ -69,9 +69,9 @@ impl Photo<'_> {
         source: &Message,
         slot: usize,
         image: &Bitmap,
-        width: f32,
+        bounds: (f32, f32),
     ) -> Response {
-        let (w, h) = fitted(image, width.min(70.0), 70.0);
+        let (w, h) = fitted(image, bounds.0, bounds.1);
         let ((), target) = ui
             .column()
             .size(w, h)

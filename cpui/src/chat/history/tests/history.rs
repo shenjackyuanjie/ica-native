@@ -703,10 +703,22 @@ fn quote_photo_reuses_one_original_slot_without_stealing_the_quote_jump() {
     // 模拟原消息成功加载图片；返回引用时直接用同一槽位已有的缓存。
     h.app.0.room_mut().messages[0].images[2..]
         .clone_from_slice(&[quote_picture([41, 113, 223]), quote_picture([31, 173, 83])]);
+    h.app.0.room_mut().messages.last_mut().unwrap().text =
+        "这是一条足够长的回复，用来确认引用图片随气泡宽度缩放，不随窗口固定到同一尺寸。".into();
     h.frame();
     let thumbnail = h.get(Role::Image, "引用图片").rect();
-    assert!(thumbnail.w > 0.0 && thumbnail.w <= 70.0);
+    assert!(thumbnail.w > 0.0 && thumbnail.h <= 69.0);
     assert!((thumbnail.w / thumbnail.h - 2.0).abs() < 0.05);
+    h.resize(720, 360);
+    h.settle();
+    let wide = h.get(Role::Image, "引用图片").rect();
+    assert!(
+        wide.w > thumbnail.w && wide.h <= 69.0,
+        "窄窗 {thumbnail:?}，宽窗 {wide:?}"
+    );
+    assert!((wide.w / wide.h - 2.0).abs() < 0.05);
+    h.resize(300, 360);
+    h.settle();
     assert!(solid_extent(h.snapshot(), 0x2971df, 10).is_some());
     assert!(solid_extent(h.snapshot(), 0x1fad53, 10).is_none());
     assert!(h.find(Role::Label, "[图片或附件]").is_none());

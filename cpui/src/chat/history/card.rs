@@ -398,7 +398,15 @@ fn bubble(
                 if let Some(quote) = &msg.quote {
                     // 气泡与引用卡片的左右内边距都算在气泡宽度上限内。
                     let available = (cap - 2.0 * (padding + 10.0)).max(0.0);
-                    reply(ui, actions, quote, available, photo.as_mut());
+                    let lines = (3 * body::line_height(compact)) as f32 * theme.text_scale;
+                    reply(
+                        ui,
+                        actions,
+                        quote,
+                        available,
+                        (padding, lines),
+                        photo.as_mut(),
+                    );
                 }
                 if actions.hide_images && !msg.images.is_empty() {
                     ui.text(format_args!(
@@ -504,6 +512,7 @@ fn reply(
     actions: &mut Actions<'_>,
     quote: &str,
     available: f32,
+    (bubble_padding, height): (f32, f32),
     mut photo: Option<&mut Photo<'_>>,
 ) {
     let msg = actions.message;
@@ -519,6 +528,13 @@ fn reply(
         photo.quote_image(source, slots)
     } else {
         None
+    };
+    // 只有真实有预览图才要求 CPUI 用本次排版测得的气泡宽度重新收口。
+    let width = if thumbnail.is_some() {
+        let content_width = ui.available_width().min(available + 20.0);
+        available.min(content_width * 0.5 + bubble_padding)
+    } else {
+        0.0
     };
     let body = if body.trim().is_empty() && source.is_some() {
         QUOTE_ATTACHMENT_PLACEHOLDER
@@ -557,7 +573,7 @@ fn reply(
             }
             let photo_target = match (photo, source, thumbnail) {
                 (Some(photo), Some(source), Some((slot, image))) => {
-                    Some(photo.show_quote(ui, source, slot, &image, available))
+                    Some(photo.show_quote(ui, source, slot, &image, (width, height)))
                 }
                 _ => None,
             };
