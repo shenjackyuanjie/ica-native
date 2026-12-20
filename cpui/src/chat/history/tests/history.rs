@@ -528,6 +528,35 @@ fn video_message(id: u64, url: &str) -> Message {
 }
 
 #[test]
+fn video_browser_button_requires_a_visible_video_with_a_web_link() {
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![video_message(
+            2,
+            "https://example.invalid/clip.mp4?token=a%2Bb",
+        )],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(520, 480), Timeline(chat));
+    h.frame();
+    h.get(Role::Button, "浏览器播放");
+    h.get(Role::Button, "详情/播放");
+    h.get(Role::Button, "下载");
+    assert!(h.app.0.transfers.jobs.is_empty());
+
+    h.app.0.room_mut().messages[0].downloads[0].url = "file:///clip.mp4".into();
+    h.frame();
+    assert!(h.find(Role::Button, "浏览器播放").is_none());
+    h.get(Role::Button, "详情/播放");
+
+    h.app.0.room_mut().messages[0].downloads[0].url = "https://example.invalid/clip.mp4".into();
+    h.app.0.preferences.reading.hide_videos = true;
+    h.frame();
+    assert!(h.find(Role::Button, "浏览器播放").is_none());
+}
+
+#[test]
 fn video_preview_is_default_and_system_player_failure_keeps_existing_cache() {
     let mut chat = Chat::connecting();
     chat.rooms.push(Room {

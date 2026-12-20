@@ -44,6 +44,7 @@ pub enum Action {
     DownloadFile(usize),
     SaveFileAs(usize),
     OpenVideo(usize),
+    PlayVideoLink(reqwest::Url),
     SetEssence(bool),
     RevealRecall,
 }
@@ -567,6 +568,7 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
                 transfers::play_video(ui, chat, index, msg.id, dl);
             }
         }
+        Action::PlayVideoLink(url) => transfers::play_video_link(ui, &url),
         Action::SetEssence(enable) => {
             if directory::set_essence(chat, index, &msg.remote_id, enable) {
                 ui.toast(if enable {

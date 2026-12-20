@@ -1,15 +1,31 @@
-//! 视频卡片预览与本地打开。
+//! 视频卡片预览、浏览器直链播放与本地打开。
 
 use std::path::Path;
 
 use cpui::{FileDialog, IconName, Ui};
 use serde_json::json;
 
+use crate::chat::history::{launch_browser, web_link_target};
 use crate::ica::{IcaCommand, types::files::MessageFile};
 use crate::media::transfers::{VIDEO_DIALOG, VideoPreview, queue::start_download};
 use crate::model::Chat;
 
-/// 点击聊天视频：默认先打开预览；保存的偏好要求直接用系统播放器时，走现有下载队列并
+/// 只接收明确的网页直链；不把 Bridge 文件 ID 或相对路径补成域名。
+pub fn video_link(raw: &str) -> Option<reqwest::Url> {
+    let (scheme, _) = raw.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    web_link_target(raw)
+}
+
+pub fn play_video_link(ui: &mut Ui<'_>, url: &reqwest::Url) {
+    if launch_browser(url).is_err() {
+        ui.toast("无法启动浏览器，请复制链接或下载后播放").warning();
+    }
+}
+
+/// 点击「详情/播放」：默认先打开预览；偏好要求使用系统播放器时，走现有下载队列并
 /// 在成功后交给系统默认程序打开。失败按下载队列原有提示，不写入或改动视频预览缓存。
 pub fn play_video(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, msg_id: u64, file: MessageFile) {
     if chat.preferences.committed_reading().system_video_player {
@@ -81,8 +97,18 @@ pub fn show_video_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
                         .line_clamp(3)
                         .selectable();
                 }
-                ui.row().w_fill().gap(6).items_center().children(|ui| {
-                    if ui.button("下载并打开").primary().small().clicked() {
+                ui.flow().w_fill().gap(6).children(|ui| {
+                    if let Some(url) = video_link(&video.file.url)
+                        && ui
+                            .button("浏览器播放")
+                            .icon(IconName::Play)
+                            .primary()
+                            .small()
+                            .clicked()
+                    {
+                        play_video_link(ui, &url);
+                    }
+                    if ui.button("下载并打开").outline().small().clicked() {
                         download_open = true;
                     }
                     if ui.button("另存为").outline().small().clicked() {
@@ -110,7 +136,6 @@ pub fn show_video_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
                     {
                         refresh_url = true;
                     }
-                    ui.spacer();
                     if ui.button("关闭").ghost().small().clicked() {
                         close = true;
                     }

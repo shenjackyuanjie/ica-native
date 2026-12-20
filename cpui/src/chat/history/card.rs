@@ -703,6 +703,17 @@ fn attachments_card(
                     }
                 });
                 ui.flow().gap(4).children(|ui| {
+                    if is_video
+                        && let Some(url) = crate::media::transfers::video_link(&dl.url)
+                        && ui
+                            .button("浏览器播放")
+                            .icon(IconName::Play)
+                            .primary()
+                            .small()
+                            .clicked()
+                    {
+                        actions.pending = Some(Action::PlayVideoLink(url));
+                    }
                     if is_video && ui.button("详情/播放").outline().small().clicked() {
                         actions.pending = Some(Action::OpenVideo(slot));
                     }
