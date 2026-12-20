@@ -1,7 +1,7 @@
 //! 统一数据目录解析。
 //!
 //! CPUI 的长期运行数据都落在平台本地数据根 \`ica-native\` 下；这里只做纯路径推导，
-//! 环境变量通过 [\`Environment\`] 注入，生产读进程环境，测试用临时映射。
+//! 环境变量通过 [`Environment`] 注入，生产读进程环境，测试用临时映射。
 //!
 //! 优先级：\`ICA_NATIVE_DATA_DIR\` 总根 > 模块旧变量（\`ICA_CPUI_*\`，保持旧语义）>
 //! 新默认根。显式总根或模块旧变量覆盖的模块不参与自动迁移且不写新根。
@@ -27,7 +27,7 @@ pub const LEGACY_LOCK_DIR_ENV: &str = "ICA_CPUI_LOCK_DIR";
 pub const LEGACY_DRAFTS_DIR_ENV: &str = "ICA_CPUI_DRAFTS_DIR";
 /// 旧 CPUI 偏好 JSON 目录；历史上也决定会话自动下载规则文件的位置。
 pub const LEGACY_PREFERENCES_DIR_ENV: &str = "ICA_CPUI_PREFERENCES_DIR";
-/// 旧 CPUI 历史库数据目录（其下 \`databases/<uin>.db\`）。
+/// 旧 CPUI 历史库数据目录（其下 `databases/<uin>.db`）。
 pub const LEGACY_DATA_DIR_ENV: &str = "ICA_CPUI_DATA_DIR";
 /// 旧 CPUI 贴图目录。
 pub const LEGACY_STICKERS_DIR_ENV: &str = "ICA_CPUI_STICKERS_DIR";
@@ -205,7 +205,7 @@ impl DataPaths {
         self.drafts_dir.as_deref()
     }
 
-    /// 本地历史库根目录（其下 \`databases/<uin>.db\`）。
+    /// 本地历史库根目录（其下 `databases/<uin>.db`）。
     pub fn data_dir(&self) -> Option<&Path> {
         self.data_dir.as_deref()
     }

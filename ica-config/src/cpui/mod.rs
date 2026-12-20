@@ -140,10 +140,12 @@ pub enum Density {
 }
 
 impl Density {
+    /// 是否为纯文字布局（`Plain`、`Qq2008`）；`Compact` 不在此列。
     pub fn text_only(self) -> bool {
         matches!(self, Self::Plain | Self::Qq2008)
     }
 
+    /// 是否为非宽松布局：除 `Comfortable` 外的三档都为真。
     pub fn compact(self) -> bool {
         self != Self::Comfortable
     }
@@ -162,6 +164,8 @@ pub enum ImageQuality {
 }
 
 impl ImageQuality {
+    /// 本地偏好原子快照使用的数字编码：原图 0、高清 1、标准 2；供无锁读取当前压图档位，
+    /// 不是 Bridge 协议字段，也不参与 TOML 序列化。
     pub fn code(self) -> u8 {
         match self {
             Self::Original => 0,
@@ -170,6 +174,7 @@ impl ImageQuality {
         }
     }
 
+    /// 把本地偏好快照的数字编码还原；未知值保守退回不压图、不改原件的 `Original`。
     pub fn from_code(code: u8) -> Self {
         match code {
             1 => Self::High,
@@ -310,6 +315,8 @@ pub struct Reading {
 }
 
 impl Reading {
+    /// 单张普通聊天图片下载上限的 MiB 档位（8–1024，含端点）；读回旧值或手填值统一钳制到该闭区间。
+    /// 此上限只用于普通聊天图片；外链图片、表情和 GIF 沿用各自原限制，内置预览另有限制。
     pub const CHAT_IMAGE_LIMIT_MIB: std::ops::RangeInclusive<i64> = 8..=1024;
     const DEFAULT_CHAT_IMAGE_LIMIT_MIB: i64 = 32;
 
@@ -325,6 +332,8 @@ impl Reading {
         self.normalized_chat_image_limit_mib().unsigned_abs() * 1024 * 1024
     }
 
+    /// 宽松布局（`Comfortable`）始终为头像留出显示位置；其它三档默认不显示，只有打开 `compact_avatars`
+    /// 才启用紧凑布局的小头像。
     pub fn show_avatar(self) -> bool {
         !self.density.compact() || self.compact_avatars
     }
