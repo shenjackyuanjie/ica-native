@@ -190,12 +190,14 @@ impl Requests {
             .map(|(account, inbox)| (*account, inbox))
     }
 
+    /// 标记该账号正在刷新验证消息并清除上次错误；保留现有列表与提交状态，直到新快照结算。
     pub fn begin(&mut self, account: usize) {
         let inbox = self.inboxes.entry(account).or_default();
         inbox.loading = true;
         inbox.error = None;
     }
 
+    /// 记录该账号收件箱的加载/操作错误：结束加载并保存可展示原因，不清空旧列表或已提交状态。
     pub fn fail(&mut self, account: usize, error: &'static str) {
         let inbox = self.inboxes.entry(account).or_default();
         inbox.loading = false;
@@ -218,7 +220,9 @@ impl Requests {
         Ok(request.request_type.clone())
     }
 
-    /// 记录提交结果：`sent` 为 false 时保持可重试。
+    /// 记录一次处理动作的派发结果：只有 `sent=true` 才锁为 [`State::Done`]（并记住同意与否），
+    /// 否则退回可重试的 [`State::Failed`]。同时清除列表错误并写入结果提示；
+    /// 账号或请求已消失则忽略。
     pub fn settle(&mut self, account: usize, flag: &str, accept: bool, sent: bool) {
         let Some(inbox) = self.inboxes.get_mut(&account) else {
             return;
@@ -239,11 +243,16 @@ impl Requests {
         });
     }
 
+    /// 丢弃该账号整个验证收件箱（列表、加载态、错误与已提交状态）；其它账号互不影响。
     pub fn reset(&mut self, account: usize) {
         self.inboxes.remove(&account);
     }
 
     /// 解析 `setSystemMessages` 快照：数组逐项解析，`{flag: 请求}` 对象用键兜底 flag。
+    ///
+    /// 有效快照整体替换列表但按 `flag` 继承已提交/失败状态，避免刷新后重复操作；格式错误只记录
+    /// 错误并保留旧列表。`handleRequest`/`sendAddRequest` 按同一键增补且保留状态；处理失败回执只把
+    /// 对应 `flag` 退回可重试，迟到或未知键不影响其它账号。
     pub fn receive(&mut self, account: usize, name: &str, data: &Value) {
         match name {
             "setSystemMessages" => {

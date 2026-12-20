@@ -1,4 +1,8 @@
 //! 每个会话保存自己的草稿和编辑器身份，发送只在 Chat 接受后清空。
+//!
+//! [`Draft`] 随 [`Room`] 长期存在，切换窗口或把房间平移进独立窗都不复制它；只有编辑器响应、
+//! 输入法组合等本帧句柄属于当前视图。键盘、工具栏和附件选择只修改原房间的草稿，
+//! 真正的普通消息提交由 [`Chat::send_at`] 接受或拒绝，失败时保留正文、附件与重试锁。
 mod attachment;
 pub mod drafts;
 pub mod faces;
@@ -56,6 +60,8 @@ impl SendKeyExt for SendKey {
     }
 }
 
+/// 编辑重发指向的原消息：`local_id` 用于在当前房间定位展示行，`remote_id` 是更新协议消息的键。
+/// `sending` 在提交在途时锁住再次发送与取消，结果返回后再由消息操作流程解除并决定清空或保留草稿。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Editing {
     pub local_id: u64,
@@ -63,6 +69,9 @@ pub struct Editing {
     pub sending: bool,
 }
 
+/// 一个会话的未发送输入。正文、附件、@ 标签和超级表情意图可随草稿恢复；
+/// `editor`、输入法组合、文件选择与编辑目标依赖当前窗口或原消息，不能直接搬到另一次编辑。
+/// `retry` 是防止一次失败提交在按键仍按住时反复重发的门闩，正文变化或手动重试后解除。
 #[derive(Default)]
 pub struct Draft {
     pub text: String,
@@ -89,6 +98,9 @@ impl Draft {
         self.picking = false;
     }
 
+    /// 判断是否没有可保留的输入：正文、附件、编辑目标、排队提及和输入中状态都计入。
+    ///
+    /// 仅作为空草稿门禁，不把房间的引用/答复或超级表情缓存单独算作内容；调用方如需检查引用须另查。
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
             && self.editing.is_none()
@@ -98,6 +110,7 @@ impl Draft {
             && self.queued_mention.is_none()
     }
 
+    /// 同时清空图片、普通文件、由正文派生的 @ 标签和显式超级表情意图，不修改正文或编辑目标。
     pub fn clear_attachments(&mut self) {
         self.tags = Default::default();
         self.attachments = Attachments::default();
@@ -159,6 +172,11 @@ impl Draft {
         self.restore_with_attachments(text, images, None, mentions)
     }
 
+    /// 尝试把失败发送或持久化的内容恢复进空草稿，成功才整体写入正文、附件与提及。
+    ///
+    /// 已有任何输入、同时带普通文件和图片、或任一图片校验/容量失败时不改动草稿。
+    /// 恢复来源不被当作面板选择：清掉旧超级表情意图并置 `retry`，需要调用方核实来源后显式标记
+    /// 或等待用户修改、手动重试，不能在按住回车时自动重发。
     pub fn restore_with_attachments(
         &mut self,
         text: String,
@@ -390,6 +408,11 @@ pub fn height(room: &Room) -> f32 {
         }
 }
 
+/// 绘制并驱动当前窗口对应房间的输入区：首次显示时读回草稿，处理输入法、粘贴、附件与工具栏。
+///
+/// 键盘和按钮只产生候选发送，绘制结束后须窗口聚焦且草稿可发送才提交；普通消息只有在
+/// [`Chat::send_at`] 接受后才清空正文、标签、附件与表情意图，拒绝则保持内容并要求手动重试。
+/// 编辑重发交给消息操作流程维护在途锁。末尾按最终草稿刷新落盘副本，已发送或手动清空即删除。
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let tr = crate::app::i18n::text(ui);
     let Some(index) = crate::app::windows::index(chat, ui.window()) else {

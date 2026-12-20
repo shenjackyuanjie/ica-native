@@ -1182,7 +1182,7 @@ impl RelationCanvasTransform {
     }
 }
 
-/// 由节点 ID 派生两个稳定的 [0,1] 随机量，分别用于角度与半径扰动。
+/// 由节点 ID 派生两个位于 `0..=1` 的稳定随机量，分别用于角度与半径扰动。
 ///
 /// 相同 ID 总是得到相同结果，保证重复打开同一关系网时布局不乱跳。
 fn stable_relation_unit_pair(value: &str) -> (f32, f32) {

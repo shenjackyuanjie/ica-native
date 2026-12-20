@@ -5,6 +5,11 @@ use crate::{app::windows, directory, model::Chat};
 use cpui::{CursorIcon, Key, Response, Ui};
 use std::ops::Range;
 
+/// 正文中已显式选中的成员提及及其 UTF-8 字节范围。
+///
+/// `spans` 里的身份来自头像、资料卡或成员候选的显式选择，或对该选择的持久化恢复；不会把后来
+/// 手打的同名字符串升级为提及。`source` 是上次同步的正文快照，用来在正文变化后平移或解绑范围。
+/// 只有范围仍恰好等于标签文本的项会随消息发出。
 #[derive(Default)]
 pub struct Tags {
     source: String,
@@ -12,6 +17,10 @@ pub struct Tags {
 }
 
 impl Tags {
+    /// 从草稿恢复已保存的提及：忽略无有效用户、未以 `@` 开头或文本恰为 `@` 的项，
+    /// 再按标签字面文本在正文中登记互不重叠的出现位置。
+    ///
+    /// 这是对本地已保存身份的恢复，不做成员目录核验，也不会为手打文本凭空创建提及。
     pub fn restored(text: &str, mentions: Vec<Mention>) -> Self {
         let mut tags = Self::default();
         for mention in mentions {
@@ -35,7 +44,10 @@ impl Tags {
         tags
     }
 
-    // 文本框的范围按 UTF-8 字节计。只平移编辑区外的标签；改到名字就解除绑定。
+    /// 根据新正文重定位显式提及；范围按 UTF-8 字节计，只有标签文本本身未被改动的项才能保留。
+    ///
+    /// 在标签之前或之后的纯编辑会平移其位置，编辑穿过标签内容就解除该身份绑定；
+    /// 最终还会逐项核对当前范围文本。全部失效时清空快照，等待后续重新选择。
     pub fn sync(&mut self, text: &str) {
         if self.spans.is_empty() || self.source == text {
             return;
@@ -69,6 +81,8 @@ impl Tags {
         }
     }
 
+    /// 生成发送投影：只收集当前正文范围内文本仍匹配的标签，并按提及身份去重。
+    /// 没有绑定身份的裸 `@名字` 不在 `spans` 中，因此不会进入结果。
     pub fn outgoing(&self, text: &str) -> Vec<Mention> {
         let mut result = Vec::new();
         for (r, m) in &self.spans {
@@ -79,6 +93,8 @@ impl Tags {
         result
     }
 
+    /// 光标折叠在显式标签边界时，让一次退格/删除连同紧邻的尾随空格吞掉整个标签，避免残留半截身份。
+    /// 不满足光标条件或当前选择非空时不消费按键，交还普通文本编辑器处理。
     pub fn erase(&self, ui: &mut Ui<'_>, editor: &Response) {
         let Some(cursor) = ui.text_selection(editor).filter(|s| s.range().is_empty()) else {
             return;
@@ -119,6 +135,9 @@ fn label(name: &str) -> String {
 }
 
 /// 从头像菜单或资料卡调用；始终以触发事件所在窗口定位，不能回退主窗。
+///
+/// 只有群聊且 `sender_id` 大于 1 才会排队插入，身份在这一刻固定；
+/// 昵称清理掉控制字符、双向控制符并压缩空白后成为显示标签，真正的文本替换等输入法结束后再做。
 pub fn mention(chat: &mut Chat, ui: &mut Ui<'_>, sender_id: i64, name: &str) {
     let Some(index) = windows::index(chat, ui.window()) else {
         return;
@@ -135,6 +154,11 @@ pub fn mention(chat: &mut Chat, ui: &mut Ui<'_>, sender_id: i64, name: &str) {
     ui.request_repaint();
 }
 
+/// 把选中的成员插入当前光标/选区；紧邻光标的 `@` 一并替换，标签后留一个空格。
+///
+/// 若正文已经用同一显示文本绑定了别的账号，就给新标签追加 `（用户 ID）` 以保持协议可区分；
+/// 先同步旧范围，再登记新标签的显示文本范围（不含尾随空格）并保持范围按起点排列。
+/// 编辑器没有可用文本选择时不做任何修改。
 pub fn insert(ui: &mut Ui<'_>, editor: &Response, draft: &mut Draft, mut member: Mention) {
     let Some(selection) = ui.text_selection(editor) else {
         return;

@@ -1,4 +1,8 @@
-//! 默认只检索已加载记录；服务端检索、历史漫游与上下文加载由用户分别发起。
+//! 聊天记录检索的会话内入口：即时查找、归档查询、漫游与精确定位共用每房间的 [`Lookup`]。
+//!
+//! 默认只检索已加载记录；服务端检索、历史漫游与上下文加载由用户分别发起。请求都带本地关联号，
+//! 回包必须同时匹配账号、房间/本地 ID、连接代际与请求号；断线、切房或换代后的旧帧只能作废，
+//! 不能把另一个账号的历史或未读位置套到当前会话。各标签的编辑表单与在途查询相互独立。
 
 mod archive;
 mod roam;
@@ -25,6 +29,9 @@ pub fn next_request_id() -> u64 {
     NEXT_SOCKET_REQUEST.fetch_add(1, Ordering::Relaxed).max(1)
 }
 
+/// 一次在途的权威首未读解析：保存发起时的账号、房间与连接代际，以及回包定位所需的未读计数和末尾键。
+/// `locate` 区分仅更新分隔线依据的后台校准与用户点击“定位未读”的等待请求；回包不符即丢弃，
+/// 用户发起且无法取得权威 ID 时按这里快照的本地计数回退。
 pub struct UnreadResolve {
     pub request_id: u64,
     pub account: usize,
@@ -37,15 +44,24 @@ pub struct UnreadResolve {
     pub locate: bool,
 }
 
+/// 记录检索窗口的四个范围；前三个各持有独立归档快照，`Roam` 走另一套游标状态机。
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Tab {
+    /// 仅在发起查询的当前会话内检索。
     #[default]
     Room,
+    /// 检索该账号的全部会话，结果必须自带可解析的来源房间号。
     Global,
+    /// 按发送者过滤；范围可限于当前会话，也可跨该账号全部会话。
     Sender,
+    /// 由服务端拉取当前会话更早的漫游历史，而非只查已有归档。
     Roam,
 }
 
+/// 一个会话的检索工作区；挂在房间上，不随检索窗口关闭而丢失查询结果。
+///
+/// 私有的即时查找缓存只索引已加载的非系统可见消息；归档、漫游、批量拉取与历史定位状态彼此分开，
+/// 关闭检索面板只收起即时条并清空其匹配，不会取消后台已发出的请求。
 #[derive(Default)]
 pub struct Lookup {
     open: bool,
@@ -226,6 +242,7 @@ impl Lookup {
     }
 }
 
+/// 打开指定会话当前的即时查找条并请求聚焦；下标无效时无操作，不触发服务端检索。
 pub fn open(chat: &mut Chat, index: usize) {
     if let Some(room) = chat.rooms.get_mut(index) {
         room.lookup.open = true;
@@ -233,6 +250,10 @@ pub fn open(chat: &mut Chat, index: usize) {
     }
 }
 
+/// 在指定标签打开（或恢复）该会话的独立记录检索窗口，并登记其账号与稳定本地房间 ID。
+///
+/// 原生窗口键由 `(账号, 本地房间 ID)` 得出，不随房间列表重排；重复打开只聚焦同一窗口。
+/// 这里只切换标签和焦点，不发起查询，也不创建会话副本。
 pub fn open_tools(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, tab: Tab) {
     let Some(room) = chat.rooms.get_mut(index) else {
         return;
@@ -252,6 +273,10 @@ pub fn open_tools(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, tab: Tab) {
     );
 }
 
+/// 以给定成员预填发送者过滤并打开 `Sender` 标签，随后按筛选条件提交一次新的归档检索。
+///
+/// 正的 `sender_id` 固定按 QQ 号过滤并允许回退到昵称；非正 ID 只按昵称查询。
+/// 条件校验或离线/在线派发由归档层处理；校验失败只记录错误，旧结果和旧快照保持原样。
 pub fn open_sender(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, sender_id: i64, name: &str) {
     if let Some(room) = chat.rooms.get_mut(index) {
         room.lookup.sender.form.keyword.clear();
@@ -270,6 +295,10 @@ pub fn open_sender(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, sender_id: i6
     archive::request(chat, index, Tab::Sender, false);
 }
 
+/// 定位指定会话的首条未读：在线优先向 Bridge 解析权威消息 ID，离线或发送失败则本地回退。
+///
+/// 未读数为 0 时无操作；在线路径把 `UnreadResolve.locate` 置真并等待回包，请求未能派发、回执失败
+/// 或连接代际变化后按点击时的未读数与末尾本地消息向前数。回退路径只建立该房间的定位状态，不直接发送消息。
 pub fn unread(chat: &mut Chat, index: usize) {
     let Some(room) = chat.rooms.get(index) else {
         return;
@@ -350,10 +379,12 @@ fn dispatch_unread_resolve(chat: &mut Chat, index: usize, locate: bool) -> bool 
     true
 }
 
+/// 按协议消息 ID（不是本地显示 ID）在当前房间定位；先查内存，缺失时在线定点拉取、否则逐页回退。
 pub fn jump_remote(chat: &mut Chat, index: usize, remote_id: String) {
     seek::start(chat, index, seek::Target::Remote(remote_id));
 }
 
+/// 把已按账号路由的原始事件扇出给自动补拉、归档、漫游与定位子状态；各子模块只认自己的请求。
 pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     crate::chat::history::auto_fetch::on_event(chat, uin, event);
     archive::on_event(chat, uin, event);
@@ -366,6 +397,9 @@ pub fn on_renewal(chat: &mut Chat, renewal: &crate::bridge::patch::Renewal) {
     archive::on_renewal(chat, renewal);
 }
 
+/// 账号断开或注销时作废其全部房间的检索在途态：清除定位与权威未读目标；当前会话归档若在途
+/// 则记失败，在途的全局或发送者检索停止翻页，正在拉取的漫游标记失败，批量拉取清空待办并停止。
+/// 已展示的结果可保留供查看，但不会再被旧回包追加；其它账号不受影响，恢复查询需用户重新发起。
 pub fn on_reset(chat: &mut Chat, account: usize, _removed: bool) {
     crate::chat::history::auto_fetch::on_reset(chat, account);
     for room in chat.rooms.iter_mut().filter(|r| r.account == account) {

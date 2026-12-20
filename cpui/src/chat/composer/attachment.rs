@@ -18,6 +18,8 @@ const DEMO_IMAGES: [&[u8]; 3] = [
 /// 待入队的一张图：编码数据，以及发送时是否按表情走 QQ 的 as_sticker 通道。
 pub type Queued = Result<(Arc<[u8]>, bool), &'static str>;
 
+/// 已通过解码校验、等待发送的一张内存图片；缩略图只用于输入区预览，发送层从原始编码字节准备副本。
+/// `as_sticker` 由入口来源决定，不根据格式或尺寸猜测，恢复时也不能丢失该语义。
 pub struct Pending {
     pub bytes: Arc<[u8]>,
     pub thumbnail: Bitmap,
@@ -28,6 +30,8 @@ pub struct Pending {
 }
 
 impl Pending {
+    /// 解码图片并生成适配 96×96 容器的等比预览和尺寸标签；解码失败时不产生附件。
+    /// 配额由批次追加路径统一检查，本函数默认创建普通图片，由调用方按来源设置表情标记。
     pub fn new(bytes: Arc<[u8]>) -> Result<Self, &'static str> {
         let image = decode(&bytes).ok_or("图片损坏、尺寸过大或格式不受支持")?;
         let label = format!(
@@ -48,6 +52,8 @@ impl Pending {
     }
 }
 
+/// 单个草稿的未发送附件：图片与普通文件互斥，普通文件最多一个，图片受数量、单张和总量上限约束。
+/// 图片保存在内存中供预览与重发；普通文件只记录路径、名称、大小和类型等元数据，实际读取与上传发生在发送阶段。
 #[derive(Default)]
 pub struct Attachments {
     pub images: Vec<Pending>,
@@ -59,6 +65,8 @@ impl Attachments {
         self.file.is_none() && self.images.is_empty()
     }
 
+    /// 原子追加一批普通图片：已有普通文件、超出 9 张、单张 16 MiB 或合计 32 MiB，或任一图片损坏时，
+    /// 整个批次不生效且原有附件保持不变；全部校验通过后才一起加入。
     pub fn append(
         &mut self,
         batch: impl ExactSizeIterator<Item = Result<Arc<[u8]>, &'static str>>,
@@ -132,6 +140,10 @@ impl Attachments {
         self.append_marked(batch.into_iter()).is_ok()
     }
 
+    /// 把已选择的路径装入附件表；`pictures` 为真时整批走图片追加，否则只接受单个普通文件。
+    ///
+    /// 普通文件要求当前没有图片或文件，经传输层校验来源后只保存元数据；`auto_detect_type` 决定按扩展名
+    /// 猜测常见 MIME 还是使用通用二进制类型。任一步失败都不留下半批图片或未校验的文件。
     pub fn load(
         &mut self,
         paths: &[PathBuf],
@@ -163,6 +175,10 @@ impl Attachments {
         Ok(())
     }
 
+    /// 收取当前会话的文件对话框结果或拖入路径，并交给 [`Attachments::load`] 校验。
+    ///
+    /// 对话框键带房间本地 ID，切房后不会把返回结果装进另一个会话。拖入项全部是受支持图片扩展名时
+    /// 按图片批次处理，否则按普通文件处理（多文件或混有图片会因单文件限制失败）。无输入返回 `None`。
     pub fn incoming(
         &mut self,
         ui: &Ui<'_>,
@@ -234,6 +250,8 @@ fn read_image(path: &Path) -> Result<Arc<[u8]>, &'static str> {
     Ok(bytes.into())
 }
 
+/// 为指定房间发起原生选择对话框；结果不在此处装载，由该房间下一帧的 `incoming` 取回。
+/// 图片模式允许多选并使用图片过滤，普通文件模式只选一个。
 pub fn choose(ui: &mut Ui<'_>, id: i64, picture: bool) {
     let dialog = if picture {
         FileDialog::open_files()

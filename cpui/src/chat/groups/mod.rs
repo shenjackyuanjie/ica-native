@@ -38,7 +38,7 @@ pub fn clean_group_name(name: &str) -> Cow<'_, str> {
     }
 }
 
-/// 与 Electron removeGroupNameEmotes 的 /<[$%&][\u0000-\u01ff]{1,4}>/g 等价。
+/// 与 Electron `removeGroupNameEmotes` 的 `/<[$%&][\u0000-\u01ff]{1,4}>/g` 等价。
 fn legacy_emote_end(name: &str, start: usize) -> Option<usize> {
     let mut chars = name[start + 1..].char_indices();
     match chars.next() {

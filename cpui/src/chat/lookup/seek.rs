@@ -10,6 +10,10 @@ use cpui::Ui;
 
 use super::{UnreadResolve, next_request_id};
 
+/// 一次定位要找回的可见消息；使用本地显示 ID、协议 ID 或“从某条末尾向前数”的快照描述。
+///
+/// `Unread` 的 `last` 在首次解析时锁定为当时末尾消息的本地 ID，之后只统计不晚于该行、
+/// 非系统/隐藏且非本人发送的消息；`Local` 与 `Remote` 都不命中系统占位或隐藏占位。
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Target {
     Unread { count: usize, last: Option<u64> },
@@ -42,6 +46,9 @@ impl Target {
     }
 }
 
+/// 已发出的 `fetchMessagesAround` 定点加载凭据；记录请求号、目标协议消息 ID 与发起时的账号/房间/代际。
+/// 回包只在连接代际未变且本地/协议房间均一致时尝试合并；代际或房间身份不符、解析或合并失败
+/// 就交回逐页定位，有效页里找不到目标则直接报告失败，不能把页塞进新账号的房间。
 pub struct AroundRequest {
     pub request_id: u64,
     pub account: usize,
@@ -51,6 +58,10 @@ pub struct AroundRequest {
     pub generation: u64,
 }
 
+/// 从指定房间开始定位：内存已有可见目标就立即跳转并清掉旧状态，否则登记 [`Seek`]。
+///
+/// 仅在线且目标是远端 ID 时先发一次 `fetchMessagesAround` 定点加载；离线、旧桥失败或其它目标
+/// 不等待网络，由 [`advance`] 驱动已有历史逐页加载。下标无效时无操作，重复定位替换先前状态。
 pub fn start(chat: &mut Chat, index: usize, target: Target) {
     if chat.rooms.get(index).is_none() {
         return;
@@ -123,6 +134,8 @@ enum Mode {
     Continuous,
 }
 
+/// 单次定位的续航状态：目标、已加载页数、当前是否暂停，以及最多一个定点加载请求。
+/// 它只借用已有房间，不拥有消息；找到目标、用户取消、到达最早记录或无法前进时由调用方清除。
 pub struct Seek {
     target: Target,
     before: Option<u64>,
@@ -143,6 +156,10 @@ impl Seek {
     }
 }
 
+/// 绘制定位进度并推进当前房间的 [`Seek`]；每帧先取走状态，使找到目标、到顶、取消或异常都能立即停止。
+///
+/// 定点请求在途时只显示进度；否则若目标已出现就跳转并消费状态，若没有更早记录或页首不再变化则告警结束。
+/// 批量模式每加载五页暂停，用户可选继续加载五页、改为持续定位或取消；需要加载时递增页数并请求前一页。
 pub fn advance(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let room = &mut chat.rooms[index];
     let Some(mut seek) = room.lookup.seek.take() else {
@@ -237,6 +254,10 @@ fn event_account(chat: &Chat, uin: i64, event: &BridgeEvent) -> Option<usize> {
         .map(|room| room.account)
 }
 
+/// 接收 `socketApiResponse` 与对应的 `socketApiCall` 失败回执，结算本模块发出的定点加载或未读解析。
+///
+/// 只处理存在匹配在途请求的账号；请求号在场时还要相等，并核对发起时的房间身份与 Bridge 代际。
+/// 有效附近页合并后定位目标，无权威未读 ID、请求失败或旧代际则回退相应定位状态；迟到和无关事件不动模型。
 pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     let name = event.name();
     let payload = event.payload();

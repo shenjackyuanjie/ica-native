@@ -77,6 +77,9 @@ pub struct FlashPending {
     pub prefix: String,
 }
 
+/// 资源中心的统一状态：当前标签、按账号分组的验证请求、收藏/闪传浏览结果，以及需要用户确认的短暂动作。
+/// 同一时刻只有一扇资源窗口，但数据仍按账号和发起时的登录身份归属；关闭窗口会丢弃未确认动作与
+/// 等待选目录的闪传请求，不取消已经进入媒体传输队列的文件。
 #[derive(Default)]
 pub struct Resources {
     pub tab: Tab,
@@ -91,6 +94,10 @@ pub struct Resources {
 impl Resources {
     pub fn update(&mut self, _app: &mut AppControl<'_>) {}
 
+    /// 账号断开或注销时撤销其验证请求、收藏/闪传结果与确认框，并取消归它所有的待选目录下载。
+    ///
+    /// 必须先按待处理项自己记录的账号判断，再重置浏览器状态（后者会清掉 owner）；若确有闪传待办被取消，
+    /// 在浏览器中留下提示。仅清理该账号，不移除其它账号的列表、查询或下载意图。
     pub fn reset(&mut self, account: usize, _removed: bool) {
         // 先按 pending 自己记的账号作废，再清 browse：browse.reset 会把 owner 抹掉，
         // 之后就没法判断这个 pending 属于谁，旧文件集会被带回新账号。

@@ -27,6 +27,9 @@ use std::{
     ops::Deref,
 };
 
+/// 挂在 [`Chat`] 上的目录缓存：联系人按账号分区，群成员、公告板、群文件状态按 [`Key`] 分区，
+/// 资料面板另按原生窗口保存打开时的账号与房间快照。缓存与列表下标无关，重排不会串群；
+/// 回包先按账号和协议房间找回同一个会话，再结算对应请求。
 #[derive(Default)]
 pub struct Directory {
     contacts: HashMap<usize, contacts::Book>,
@@ -39,6 +42,9 @@ pub struct Directory {
     panels: HashMap<cpui::Window, panel::Panel>,
 }
 impl Directory {
+    /// 在账号断开或注销时清理其联系人、群成员、公告板、群资料缓存、扩展资源及其资料面板，并推进修订号。
+    ///
+    /// 只清理本地缓存与窗口归属，不撤销远端数据或停止其它账号的任务；其它账号的列表项和窗口保持可用。
     pub fn reset(&mut self, account: usize) {
         self.contacts.remove(&account);
         self.groups.retain(|key, _| key.account != account);
@@ -83,6 +89,9 @@ pub struct RosterView<'a> {
     pub error: Option<&'static str>,
 }
 
+/// 按群缓存且由独立管理命令填充的附加资料：群文件、精华、荣誉、成员资料卡，以及等待交互结果的槽位。
+/// 这些内容不属于消息模型，查询、上传、保存等由各自流程发起。账号重置只清掉该账号的文件/精华/荣誉、
+/// 资料卡缓存及归属它的精华刷新槽位；其它待办槽位不在这里一并撤销。
 #[derive(Default)]
 pub struct GroupExtras {
     pub files: HashMap<Key, files::GroupFilesState>,
@@ -111,6 +120,8 @@ impl GroupExtras {
     }
 }
 
+/// 群级缓存或窗口的完整归属键：账号下标、协议房间号和 CPUI 稳定本地房间 ID 三者缺一不可。
+/// 单独的群号不足以区分重新登录后的新本地会话，因此跨事件结算和面板关闭都先核对整个键。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Key {
     pub account: usize,
@@ -118,6 +129,7 @@ pub struct Key {
     pub local: i64,
 }
 impl Key {
+    /// 从当前房间模型拍下归属快照；之后用它查缓存，不随所选下标或列表重排变化。
     pub fn of(room: &Room) -> Self {
         Self {
             account: room.account,
@@ -125,6 +137,7 @@ impl Key {
             local: room.id,
         }
     }
+    /// 在当前房间列表中重新定位完整归属键；房间已关闭或列表中已无三项全部匹配的会话时返回 `None`。
     pub fn index(self, chat: &Chat) -> Option<usize> {
         chat.rooms.iter().position(|room| Self::of(room) == self)
     }
@@ -253,6 +266,8 @@ fn roster(chat: &Chat, index: usize) -> Option<&Roster> {
     let room = chat.rooms.get(index)?;
     chat.directory.groups.get(&Key::of(room))
 }
+/// 只读返回该下标当前群已缓存的成员，不触发加载；未请求或无对应群会话时为空，刷新失败时仍可能保留旧行。
+/// 空切片无法区分未请求、失败无缓存与有效空名单，需要状态时使用 [`roster_view`]。
 pub fn members(chat: &Chat, index: usize) -> &[Member] {
     roster(chat, index).map_or(&[], |r| r.rows.as_slice())
 }
@@ -349,6 +364,11 @@ pub fn retry_members(chat: &mut Chat, index: usize, retry_failed: bool) -> Resul
     }
 }
 
+/// 结算已认证账号的目录与管理回包；事件只在这里分发到缓存，不发送新命令。
+///
+/// 联系人分页、群资料、文件管理分别按请求号或归属键更新；其余群事件要求负协议房间号能对到该账号
+/// 的现有群。成员名单只接受在途请求，禁言成功只认匹配的目标与时长；无法定位账号群的载荷忽略，
+/// 不能用当前选中项代替来源房间。失败回执只写对应群的提示，不在无匹配群时凭空创建目录缓存。
 pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
     let name = event.name();
     let payload = event.payload();
