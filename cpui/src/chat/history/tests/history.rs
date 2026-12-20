@@ -436,6 +436,17 @@ fn oversized_chat_image_only_offers_reload_after_the_limit_increases() {
         .is_some()
     );
     assert!(h.find(Role::Button, "Load with new limit").is_none());
+    let pic = &mut h.app.0.room_mut().messages[0].images[0];
+    pic.external = Some("https://example.invalid/image.png".into());
+    h.frame();
+    assert!(h.find(Role::Button, "Save original as…").is_none());
+    h.app.0.room_mut().messages[0].images[0].external = None;
+    h.frame();
+    assert!(
+        h.click(Role::Button, "Save original as…")
+            .file_dialog
+            .is_some()
+    );
 
     h.app.0.room_mut().messages[0].images[0].image_limit =
         Some(crate::media::ChatImageLimit::Configured(8 << 20));

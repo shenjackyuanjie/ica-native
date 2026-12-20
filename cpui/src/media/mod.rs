@@ -6,6 +6,7 @@ mod cache;
 pub mod gallery;
 pub mod motion;
 mod nt;
+pub mod original_save;
 #[cfg(test)]
 mod tests;
 mod thumbnails;
@@ -64,7 +65,26 @@ impl ChatImageLimit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadError {
     Legacy(&'static str),
+    DownloadFailed,
+    Unavailable,
+    RefreshFailed,
+    RefreshTimeout,
+    RefreshedUnavailable,
     Limit(ChatImageLimit),
+}
+
+impl LoadError {
+    pub fn message(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Legacy(message) => message,
+            Self::DownloadFailed => "图片下载失败",
+            Self::Unavailable => "图片不可用",
+            Self::RefreshFailed => "图片地址刷新失败",
+            Self::RefreshTimeout => "图片地址刷新超时",
+            Self::RefreshedUnavailable => "图片仍不可用",
+            Self::Limit(_) => return None,
+        })
+    }
 }
 
 impl From<&'static str> for LoadError {
@@ -321,8 +341,8 @@ impl Loader {
                         }
                     }
                 }
-                Err(LoadError::Legacy(error)) => pic.error = Some(error),
                 Err(LoadError::Limit(limit)) => pic.image_limit = Some(limit),
+                Err(error) => pic.error = error.message(),
             }
             changed = true;
             false

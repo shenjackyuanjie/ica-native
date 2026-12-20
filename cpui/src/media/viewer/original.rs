@@ -12,6 +12,7 @@ pub struct Preview {
     loading: bool,
     error: Option<&'static str>,
     image_limit: Option<crate::media::ChatImageLimit>,
+    stream_save_allowed: bool,
 }
 
 impl Preview {
@@ -22,6 +23,7 @@ impl Preview {
             loading: pic.loading,
             error: pic.error,
             image_limit: pic.image_limit,
+            stream_save_allowed: crate::media::original_save::eligible(pic),
         })
     }
 
@@ -29,6 +31,11 @@ impl Preview {
         pic.remote
             .as_ref()
             .is_some_and(|remote| self.stamp.matches(remote))
+    }
+
+    pub fn can_save_original(&self) -> bool {
+        self.stream_save_allowed
+            && self.image_limit == Some(crate::media::ChatImageLimit::PreviewMemory)
     }
 
     pub fn controls(&self, ui: &mut Ui<'_>, download_limit: u64) -> bool {
@@ -137,6 +144,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             ui.toast(error).warning();
         }
         ui.request_repaint();
+    }
+    if std::mem::take(&mut chat.viewer.request_save_original)
+        && matches!(chat.viewer.source, Source::Chat)
+        && let Some(opened) = &chat.viewer.opened
+        && let Some(index) = chat
+            .rooms
+            .iter()
+            .position(|room| room.account == opened.origin.account && room.id == opened.origin.room)
+    {
+        crate::media::original_save::choose(ui, chat, index, opened.origin.message, opened.slot);
     }
     if std::mem::take(&mut chat.viewer.locate) {
         locate(ui, chat);

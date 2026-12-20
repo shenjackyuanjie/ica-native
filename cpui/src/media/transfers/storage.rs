@@ -40,7 +40,7 @@ pub fn safe_name(name: &str) -> bool {
         })
 }
 
-fn local(path: &Path) -> Result<()> {
+pub fn local(path: &Path) -> Result<()> {
     #[cfg(windows)]
     if !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)|std::path::Prefix::VerbatimDisk(_)))
     {

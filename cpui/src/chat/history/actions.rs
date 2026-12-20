@@ -23,6 +23,7 @@ pub enum Action {
     Profile(i64),
     Favorite(usize),
     SaveImage(usize),
+    SaveChatOriginal(usize),
     LoadExternal(usize),
     CopyDraft,
     EditResend,
@@ -194,6 +195,18 @@ impl Actions<'_> {
             if ui.menu_item("收藏表情").clicked() {
                 self.pending = Some(Action::Favorite(slot));
             }
+        }
+        if !msg.system
+            && !self.hide_images
+            && let Some(slot) = slot.or_else(|| (msg.images.len() == 1).then_some(0))
+            && let Some(picture) = msg.images.get(slot).filter(|pic| pic.bytes.is_none())
+            && crate::media::original_save::eligible(picture)
+            && ui
+                .menu_item(crate::app::i18n::text(ui).chat_original_save_as)
+                .icon(IconName::Save)
+                .clicked()
+        {
+            self.pending = Some(Action::SaveChatOriginal(slot));
         }
         if !msg.system
             && !self.hide_images
@@ -371,6 +384,10 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
                 let result = chat.favorites.add(account, bytes);
                 ui.toast(result.err().unwrap_or("已收藏表情"));
             }
+        }
+        Action::SaveChatOriginal(slot) => {
+            let message = chat.rooms[index].messages[row].id;
+            crate::media::original_save::choose(ui, chat, index, message, slot);
         }
         Action::SaveImage(slot) => {
             if let Some(bytes) = msg.images.get(slot).and_then(|pic| pic.bytes.as_deref()) {

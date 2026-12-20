@@ -539,19 +539,23 @@ impl Remote {
         })?
     }
 
+    pub fn stream_save_allowed(&self) -> bool {
+        !self.0.external
+    }
+
     fn host(&self) -> &str {
         self.0.url.host_str().unwrap_or("unknown")
     }
 
-    async fn recover<F, Fut>(
+    pub async fn recover<T, F, Fut>(
         &self,
         handle: &BridgeHandle,
         quality: Quality,
         mut fetch: F,
-    ) -> Result<(Vec<u8>, Quality), LoadError>
+    ) -> Result<(T, Quality), LoadError>
     where
         F: FnMut(Url) -> Fut,
-        Fut: Future<Output = Result<Option<Vec<u8>>, LoadError>>,
+        Fut: Future<Output = Result<Option<T>, LoadError>>,
     {
         // 只在服务明确没有预览时回落；超限、重定向或传输失败直接返回。
         // QQ 商城表情是固定的原始地址，不套用预览/原图规格，也不能刷新成其他资源。
@@ -561,7 +565,7 @@ impl Remote {
                 .map(|bytes| (bytes, Quality::Original))
                 .ok_or_else(|| {
                     tracing::warn!(host = %self.host(), "固定图源没有可用文件");
-                    LoadError::Legacy("图片不可用")
+                    LoadError::Unavailable
                 });
         }
         if quality == Quality::Preview
@@ -575,10 +579,10 @@ impl Remote {
         }
         let identity = self.0.nt.as_ref().ok_or_else(|| {
             tracing::warn!(host = %self.host(), external = self.0.external, "图片缺少可刷新身份");
-            "图片不可用"
+            LoadError::Unavailable
         })?;
         let (result_tx, rx) = oneshot::channel();
-        let failed = "图片地址刷新失败";
+        let failed = LoadError::RefreshFailed;
         handle
             .send(IcaCommand::RefreshImageUrl {
                 file_id: identity.file.clone(),
@@ -593,7 +597,7 @@ impl Remote {
             .await
             .map_err(|_| {
                 tracing::warn!(host = %self.host(), "图片地址刷新超时");
-                "图片地址刷新超时"
+                LoadError::RefreshTimeout
             })?
             .ok()
             .and_then(Result::ok)
@@ -607,14 +611,14 @@ impl Remote {
         })?;
         if next.0.nt != self.0.nt || next.url(Quality::Original) == original {
             tracing::warn!(host = %self.host(), "图片地址刷新未获得新地址");
-            return Err(failed.into());
+            return Err(failed);
         }
         fetch(next.url(Quality::Original))
             .await?
             .map(|bytes| (bytes, Quality::Original))
             .ok_or_else(|| {
                 tracing::warn!(host = %self.host(), "刷新后的图片地址仍不可用");
-                LoadError::Legacy("图片仍不可用")
+                LoadError::RefreshedUnavailable
             })
     }
 }
@@ -628,10 +632,7 @@ fn validate(bytes: Vec<u8>) -> Result<Arc<[u8]>, &'static str> {
 pub async fn download(client: &Client, url: Url) -> Result<Option<Vec<u8>>, &'static str> {
     download_limited(client, url, DownloadLimit::LEGACY)
         .await
-        .map_err(|error| match error {
-            LoadError::Legacy(message) => message,
-            LoadError::Limit(_) => unreachable!("旧限额只返回原有错误"),
-        })
+        .map_err(|error| error.message().unwrap_or("图片过大"))
 }
 
 async fn download_limited(
@@ -639,34 +640,10 @@ async fn download_limited(
     url: Url,
     limit: DownloadLimit,
 ) -> Result<Option<Vec<u8>>, LoadError> {
-    let host = url.host_str().unwrap_or("unknown").to_owned();
-    let failed = "图片下载失败";
-    let mut response = match client.get(url).send().await {
-        Ok(response) => response,
-        Err(error) => {
-            tracing::warn!(
-                host = %host,
-                error = %crate::app::logging::request_error(error),
-                "图片下载请求失败"
-            );
-            return Err(failed.into());
-        }
+    let Some(mut response) = image_response(client, url).await? else {
+        return Ok(None);
     };
-    let status = response.status();
-    match status {
-        StatusCode::OK => {}
-        StatusCode::FORBIDDEN
-        | StatusCode::NOT_FOUND
-        | StatusCode::UNAUTHORIZED
-        | StatusCode::GONE => {
-            tracing::debug!(host = %host, status = status.as_u16(), "图片源暂无该规格");
-            return Ok(None);
-        }
-        _ => {
-            tracing::warn!(host = %host, status = status.as_u16(), "图片下载返回异常状态");
-            return Err(failed.into());
-        }
-    }
+    let host = response.url().host_str().unwrap_or("unknown").to_owned();
     if response
         .content_length()
         .is_some_and(|n| n > limit.bytes as u64)
@@ -702,7 +679,7 @@ async fn download_limited(
                     error = %crate::app::logging::request_error(error),
                     "图片下载中断"
                 );
-                return Err(failed.into());
+                return Err(LoadError::DownloadFailed);
             }
         }
     }
@@ -713,4 +690,39 @@ async fn download_limited(
         tracing::debug!(host = %host, bytes = body.len(), "图片响应不是有效图像");
         Ok(None)
     }
+}
+
+/// 预览和原图另存使用同样的 HTTP 状态规则，不接受重定向。
+pub async fn image_response(
+    client: &Client,
+    url: Url,
+) -> Result<Option<reqwest::Response>, LoadError> {
+    let host = url.host_str().unwrap_or("unknown").to_owned();
+    let response = match client.get(url).send().await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(
+                host = %host,
+                error = %crate::app::logging::request_error(error),
+                "图片下载请求失败"
+            );
+            return Err(LoadError::DownloadFailed);
+        }
+    };
+    let status = response.status();
+    match status {
+        StatusCode::OK => {}
+        StatusCode::FORBIDDEN
+        | StatusCode::NOT_FOUND
+        | StatusCode::UNAUTHORIZED
+        | StatusCode::GONE => {
+            tracing::debug!(host = %host, status = status.as_u16(), "图片源暂无该规格");
+            return Ok(None);
+        }
+        _ => {
+            tracing::warn!(host = %host, status = status.as_u16(), "图片下载返回异常状态");
+            return Err(LoadError::DownloadFailed);
+        }
+    }
+    Ok(Some(response))
 }

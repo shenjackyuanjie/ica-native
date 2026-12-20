@@ -623,6 +623,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if let Some((message_id, slot)) = requests.clicked {
         chat.load_picture(room_index, message_id, slot);
     }
+    if let Some((message_id, slot)) = requests.save_original {
+        crate::media::original_save::choose(ui, chat, room_index, message_id, slot);
+    }
     if !requests.auto.is_empty() {
         // 同一行在一次布局里可能被测量多次，先归并再提交。
         requests.auto.sort_unstable();

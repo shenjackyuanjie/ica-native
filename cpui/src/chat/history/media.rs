@@ -15,6 +15,7 @@ use crate::model::{Chat, Message, Picture};
 #[derive(Default)]
 pub struct Requests {
     pub clicked: Option<(u64, usize)>,
+    pub save_original: Option<(u64, usize)>,
     pub auto: Vec<(u64, usize)>,
 }
 
@@ -205,13 +206,20 @@ impl Photo<'_> {
                                     menu(ui, &photo, slot);
                                 });
                             } else {
-                                let (clicked, target) = tile(ui, w, h, |ui| {
+                                let (action, target) = tile(ui, w, h, |ui| {
                                     placeholder(ui, pic, w, slot, count, limit_reason)
                                 });
-                                if clicked {
-                                    self.requests.clicked = Some((message.id, slot));
-                                } else if self.auto && auto_ready(pic) {
-                                    self.requests.auto.push((message.id, slot));
+                                match action {
+                                    Some(PlaceholderAction::Load) => {
+                                        self.requests.clicked = Some((message.id, slot));
+                                    }
+                                    Some(PlaceholderAction::Save) => {
+                                        self.requests.save_original = Some((message.id, slot));
+                                    }
+                                    None if self.auto && auto_ready(pic) => {
+                                        self.requests.auto.push((message.id, slot));
+                                    }
+                                    None => {}
                                 }
                                 menu(ui, &target, slot);
                             }
@@ -313,6 +321,11 @@ fn tile<R>(
         .children_with_response(content)
 }
 
+enum PlaceholderAction {
+    Load,
+    Save,
+}
+
 fn placeholder(
     ui: &mut Ui<'_>,
     pic: &Picture,
@@ -320,11 +333,11 @@ fn placeholder(
     slot: usize,
     count: usize,
     limit_reason: Option<crate::media::ChatImageLimit>,
-) -> bool {
+) -> Option<PlaceholderAction> {
     if pic.loading {
         ui.spinner();
         ui.text("加载中").text_sm().muted();
-        return false;
+        return None;
     }
     if pic.remote.is_none() {
         ui.icon(IconName::FileImage);
@@ -332,7 +345,7 @@ fn placeholder(
             .text_sm()
             .muted()
             .line_clamp(2);
-        return false;
+        return None;
     }
     if let Some(failure) = limit_reason {
         let reason = failure.message(ui);
@@ -340,7 +353,17 @@ fn placeholder(
             .aria_label(reason)
             .tooltip(reason);
         ui.text(reason).text_sm().muted().line_clamp(3);
-        return false;
+        if failure == crate::media::ChatImageLimit::PreviewMemory
+            && crate::media::original_save::eligible(pic)
+            && ui
+                .button(crate::app::i18n::text(ui).chat_original_save_as)
+                .small()
+                .outline()
+                .clicked()
+        {
+            return Some(PlaceholderAction::Save);
+        }
+        return None;
     }
     let (name, icon) = if pic.image_limit.is_some() {
         (
@@ -363,7 +386,7 @@ fn placeholder(
     } else {
         button
     };
-    button.clicked()
+    button.clicked().then_some(PlaceholderAction::Load)
 }
 
 fn fitted(image: &Bitmap, width: f32, height: f32) -> (f32, f32) {

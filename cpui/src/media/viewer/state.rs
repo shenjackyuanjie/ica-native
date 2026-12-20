@@ -36,6 +36,7 @@ pub struct Viewer {
     drag: Option<(f32, f32)>,
     pending_save: bool,
     pub request_original: bool,
+    pub request_save_original: bool,
     // 定位要改动会话与历史锚点，只在这里记意图，交给持有 Chat 的调用方执行。
     pub locate: bool,
     // 系统查看器待打开的原图来源键；远程图只有预览时不立即打开，等原图字节到位。
@@ -358,6 +359,15 @@ impl Viewer {
                     if let Some(preview) = &opened.preview {
                         if preview.controls(ui, reading.chat_image_limit_bytes()) {
                             self.request_original = true;
+                        }
+                        if matches!(self.source, Source::Chat)
+                            && preview.can_save_original()
+                            && ui
+                                .button(crate::app::i18n::text(ui).chat_original_save_as)
+                                .small()
+                                .clicked()
+                        {
+                            self.request_save_original = true;
                         }
                     } else {
                         if (button(ui, "复制图片", IconName::Copy)

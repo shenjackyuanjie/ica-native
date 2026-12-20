@@ -167,6 +167,7 @@ impl cpui::App for App {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        media::original_save::update(chat, app.windows());
         chat::message_ops::poll_repeats(chat);
         chat::forward::update(chat, app);
         let changed = chat
@@ -293,6 +294,7 @@ impl cpui::App for App {
             return;
         }
         preferences::sync(ui, &mut self.chat);
+        media::original_save::show(ui, &mut self.chat);
         app::desktop::show(ui, &mut self.chat);
         // 推进在 `update` 里做；这里只保证运行中的任务有帧可跑。
         if self.chat.auto_sign.running {

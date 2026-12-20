@@ -185,14 +185,15 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
     let (tx, _) = mpsc::unbounded_channel();
     let handle = BridgeHandle::new("1".into(), tx);
     let mut calls = 0;
-    let result = remote
+    let result: Result<((), Quality), _> = remote
         .recover(&handle, Quality::Preview, |url| {
             calls += 1;
             assert_eq!(url.as_str(), format!("{URL}&spec=720&x=a%20b"));
-            ready(Err("无法下载".into()))
+            ready(Err(LoadError::DownloadFailed))
         })
         .await;
-    assert!(result.is_err() && calls == 1);
+    assert_eq!(result, Err(LoadError::DownloadFailed));
+    assert_eq!(calls, 1);
 
     // 过期地址：只按原图身份刷新一次，刷新后的地址仍须属于同一文件且不同于旧地址。
     let remote = Remote::parse(URL).unwrap();
@@ -222,7 +223,7 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
         .await
         .unwrap();
     assert_eq!(result, (vec![1, 2, 3], Quality::Original));
-    let rejected = remote
+    let rejected: Result<((), Quality), _> = remote
         .recover(&handle, Quality::Original, |url| {
             assert!(
                 url.as_str() == format!("{URL}&spec=0"),
@@ -231,6 +232,6 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
             ready(Ok(None))
         })
         .await;
-    assert!(rejected.is_err());
+    assert_eq!(rejected, Err(LoadError::RefreshFailed));
     bridge.await.unwrap();
 }

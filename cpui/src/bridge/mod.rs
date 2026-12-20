@@ -684,6 +684,27 @@ impl Bridge {
         )
     }
 
+    pub fn save_chat_original(
+        &mut self,
+        room: &mut Room,
+        source: crate::media::Remote,
+        directory: std::path::PathBuf,
+        limit: u64,
+    ) -> Result<crate::media::original_save::Job, &'static str> {
+        let (handle, remote, _) = target(&mut self.sessions, room)?;
+        if room.remote_id != remote || handle.bridge_key() != room.account.to_string() {
+            return Err("会话已失效");
+        }
+        Ok(crate::media::original_save::spawn(
+            &self.runtime,
+            handle.clone(),
+            source,
+            directory,
+            limit,
+            self.wake.clone(),
+        ))
+    }
+
     pub fn fetch(&mut self, room: &mut Room, older: bool) -> Outcome {
         let (handle, remote, state) = target(&mut self.sessions, room)?;
         if room.loading || (!older && state.snapshot) || (older && !room.has_older) {
