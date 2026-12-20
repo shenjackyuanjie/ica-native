@@ -356,7 +356,7 @@ impl Viewer {
                     }
                     ui.spacer();
                     if let Some(preview) = &opened.preview {
-                        if preview.controls(ui) {
+                        if preview.controls(ui, reading.chat_image_limit_bytes()) {
                             self.request_original = true;
                         }
                     } else {

@@ -217,7 +217,7 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
     );
     assert!(loader.poll(&mut rooms));
     click(&mut loader, &rt, &mut rooms[0], 0).unwrap();
-    deliver(&mut loader.pending[0], Err("网络中断"));
+    deliver(&mut loader.pending[0], Err("网络中断".into()));
     assert!(loader.poll(&mut rooms));
     let pic = &rooms[0].messages[0].images[0];
     assert!(pic.error.is_some() && pic.bytes.is_none());

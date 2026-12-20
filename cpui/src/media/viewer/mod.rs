@@ -16,8 +16,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use cpui::{IconName, Ui, Window};
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
+use crate::media::CHAT_IMAGE_BUFFER_BYTES;
 use crate::media::Remote;
-use crate::model::{Chat, MAX_IMAGE_BYTES, Message, Picture, Room};
+use crate::model::{Chat, Message, Picture, Room};
 
 pub use original::show;
 pub use state::Viewer;
@@ -51,7 +52,7 @@ pub fn window() -> Window {
 
 /// 缩略图、待发送预览与大图共用同一套限制，在分配像素前同时检查边长和总量。
 pub fn decode(bytes: &[u8]) -> Option<DynamicImage> {
-    if bytes.len() > MAX_IMAGE_BYTES {
+    if bytes.len() > CHAT_IMAGE_BUFFER_BYTES {
         return None;
     }
     bounded_decode(bytes, 16384, 16 * 1024 * 1024)
@@ -143,7 +144,7 @@ pub fn stage_image_file_in(bytes: &[u8], dir: &Path) -> Result<PathBuf, &'static
     if bytes.is_empty() {
         return Err("图片为空，无法创建临时副本");
     }
-    if bytes.len() > MAX_IMAGE_BYTES {
+    if bytes.len() > CHAT_IMAGE_BUFFER_BYTES {
         return Err("图片超过大小上限，无法创建临时副本");
     }
     let format = image::guess_format(bytes).map_err(|_| "无法识别图片格式")?;
@@ -267,7 +268,11 @@ pub fn service_system_open(ui: &mut Ui<'_>, chat: &mut Chat) {
         ui.toast("原会话已关闭，已取消用系统查看器打开").warning();
         return;
     };
-    let (original, loading, error, local) = {
+    let download_limit = chat
+        .preferences
+        .committed_reading()
+        .chat_image_limit_bytes();
+    let (original, loading, error, limit, local) = {
         let picture = chat.rooms[room_index]
             .messages
             .iter()
@@ -282,6 +287,7 @@ pub fn service_system_open(ui: &mut Ui<'_>, chat: &mut Chat) {
             pic.bytes.clone(),
             pic.loading,
             pic.error,
+            pic.image_limit,
             pic.remote.is_none(),
         )
     };
@@ -299,19 +305,25 @@ pub fn service_system_open(ui: &mut Ui<'_>, chat: &mut Chat) {
         ui.request_repaint_after(std::time::Duration::from_millis(120));
         return;
     }
+    if let Some(failure) = limit.filter(|failure| failure.blocks(download_limit)) {
+        chat.viewer.system_open = None;
+        ui.toast(failure.message(ui)).warning();
+        return;
+    }
     if let Some(error) = error {
         chat.viewer.system_open = None;
         ui.toast(format!("原图加载失败：{error}")).warning();
         return;
     }
     let outcome = match chat.bridge.as_mut() {
-        Some(bridge) => bridge.load_picture(
+        Some(bridge) => bridge.load_picture_with_limit(
             &mut chat.rooms[room_index],
             crate::media::Request {
                 message: target.message,
                 index: target.slot,
                 quality: crate::media::Quality::Original,
             },
+            Some(download_limit),
         ),
         None => Err("当前不在线，无法加载原图"),
     };

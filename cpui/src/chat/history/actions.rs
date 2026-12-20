@@ -612,6 +612,7 @@ pub fn load_external(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id:
     };
     picture.remote = Some(remote);
     picture.error = None;
+    picture.image_limit = None;
     picture.loading = false;
     chat.load_picture(index, message_id, slot);
 }

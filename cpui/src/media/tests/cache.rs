@@ -17,6 +17,11 @@ fn disk_cache_keeps_recent_images_across_reopen_and_evicts_to_budget() {
     cache.put([3; 32], &[3; 4]).unwrap();
     drop(cache);
     let cache = Cache::open(&file, 8, 8).unwrap();
-    assert_eq!(cache.get([1; 32]).unwrap(), None);
-    assert_eq!(cache.get([3; 32]).unwrap().as_deref(), Some(&[3; 4][..]));
+    assert_eq!(cache.get([1; 32], 8).unwrap(), None);
+    assert_eq!(
+        cache.get([3; 32], 3).unwrap(),
+        None,
+        "不能用磁盘命中绕过单图上限"
+    );
+    assert_eq!(cache.get([3; 32], 4).unwrap().as_deref(), Some(&[3; 4][..]));
 }

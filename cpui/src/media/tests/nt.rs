@@ -84,6 +84,57 @@ fn small_encoded_file_cannot_bypass_decoder_dimension_limits() {
     assert!(validate(bytes.into_inner()).is_err());
 }
 
+#[test]
+fn chat_image_above_the_old_download_limit_still_decodes_within_pixel_budget() {
+    use image::{
+        ImageEncoder as _,
+        codecs::png::{CompressionType, FilterType, PngEncoder},
+    };
+    let mut body = Vec::new();
+    PngEncoder::new_with_quality(
+        &mut body,
+        CompressionType::Uncompressed,
+        FilterType::NoFilter,
+    )
+    .write_image(
+        &vec![24; 3072 * 2048 * 3],
+        3072,
+        2048,
+        image::ExtendedColorType::Rgb8,
+    )
+    .unwrap();
+    assert!(body.len() > MAX_IMAGE_BYTES && body.len() < CHAT_IMAGE_BUFFER_BYTES);
+    assert!(validate(body).is_ok());
+}
+
+#[tokio::test]
+async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Url::parse(&format!("http://{}/image", listener.local_addr().unwrap())).unwrap();
+    let serve = tokio::spawn(async move {
+        for response in [
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 20\r\n\r\n12345678901234567890".as_slice(),
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n12345\r\n5\r\n67890\r\n0\r\n\r\n".as_slice(),
+        ] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            assert_ne!(socket.read(&mut request).await.unwrap(), 0);
+            socket.write_all(response).await.unwrap();
+        }
+    });
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    for _ in 0..2 {
+        let result = download_limited(&client, endpoint.clone(), DownloadLimit::chat(8)).await;
+        assert_eq!(result, Err(LoadError::Limit(ChatImageLimit::Configured(8))));
+    }
+    serve.await.unwrap();
+}
+
 const CLASSIC: &str =
     "https://gchat.qpic.cn/gchatpic_new/11/22-33-0123456789abcdef0123456789abcdef/0";
 
@@ -138,7 +189,7 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
         .recover(&handle, Quality::Preview, |url| {
             calls += 1;
             assert_eq!(url.as_str(), format!("{URL}&spec=720&x=a%20b"));
-            ready(Err("无法下载"))
+            ready(Err("无法下载".into()))
         })
         .await;
     assert!(result.is_err() && calls == 1);

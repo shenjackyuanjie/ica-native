@@ -663,12 +663,21 @@ impl Bridge {
     }
 
     pub fn load_picture(&mut self, room: &mut Room, request: Request) -> Outcome {
+        self.load_picture_with_limit(room, request, None)
+    }
+
+    pub fn load_picture_with_limit(
+        &mut self,
+        room: &mut Room,
+        request: Request,
+        chat_limit: Option<u64>,
+    ) -> Outcome {
         let owner = self.account_uid(room.account);
         let (handle, _, _) = target(&mut self.sessions, room)?;
-        self.loader.request(
+        self.loader.request_with_scope(
             &self.runtime,
             handle.clone(),
-            owner,
+            crate::media::LoadScope { owner, chat_limit },
             self.wake.clone(),
             room,
             request,

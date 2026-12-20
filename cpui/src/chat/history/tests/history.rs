@@ -399,6 +399,53 @@ fn visible_pictures_load_without_a_click_and_stop_auto_retrying_after_a_failure(
 }
 
 #[test]
+fn oversized_chat_image_only_offers_reload_after_the_limit_increases() {
+    let mut chat = connected_chat();
+    let remote = crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo").unwrap();
+    chat.preferences.config_lang = Some("en".into());
+    chat.preferences.reading.chat_image_limit_mib = 8;
+    chat.rooms[chat.selected].messages = vec![Message {
+        images: vec![Picture {
+            remote: Some(remote),
+            image_limit: Some(crate::media::ChatImageLimit::Configured(8 << 20)),
+            ..Default::default()
+        }],
+        ..message(1)
+    }];
+    let mut h = Harness::with(Setup::new().size(420, 460), Timeline(chat));
+    h.settle();
+    assert!(
+        h.find(
+            Role::Label,
+            "Image exceeds the download limit. Adjust it in Preferences → Messages."
+        )
+        .is_some()
+    );
+    assert!(h.find(Role::Button, "重试加载").is_none());
+    assert!(h.find(Role::Button, "Load with new limit").is_none());
+
+    h.app.0.room_mut().messages[0].images[0].image_limit =
+        Some(crate::media::ChatImageLimit::PreviewMemory);
+    h.app.0.preferences.reading.chat_image_limit_mib = 1024;
+    h.settle();
+    assert!(
+        h.find(
+            Role::Label,
+            "Image exceeds the built-in preview download limit."
+        )
+        .is_some()
+    );
+    assert!(h.find(Role::Button, "Load with new limit").is_none());
+
+    h.app.0.room_mut().messages[0].images[0].image_limit =
+        Some(crate::media::ChatImageLimit::Configured(8 << 20));
+    h.settle();
+    assert!(!h.app.0.room().messages[0].images[0].loading);
+    h.click(Role::Button, "Load with new limit");
+    assert!(h.app.0.room().messages[0].images[0].loading);
+}
+
+#[test]
 fn preloading_older_loads_automatically_on_scroll_and_respects_disable() {
     let mut h = Harness::with(Setup::new().size(460, 520), Timeline(archive_chat()));
     h.settle();

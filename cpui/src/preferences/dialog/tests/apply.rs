@@ -4,6 +4,45 @@ use cpui_test::{Harness, Role, Setup};
 use super::{app_with_config, cleanup, close_popped, isolated_dir, open_popped, saved};
 
 #[test]
+fn changing_chat_image_limit_only_takes_effect_after_apply() {
+    let dir = isolated_dir("image-limit");
+    let mut h = Harness::with(Setup::new().size(1000, 1500), app_with_config(&dir));
+    let pop = open_popped(&mut h);
+    h.click(Role::RadioButton, "消息");
+    h.settle();
+    let label = "单张聊天图片下载上限";
+    assert_eq!(h.get(Role::SpinButton, label).node.value(), Some("32"));
+    h.click(Role::SpinButton, label);
+    h.key(Key::Up);
+    assert_eq!(h.get(Role::SpinButton, label).node.value(), Some("33"));
+    assert_eq!(
+        h.app
+            .chat
+            .preferences
+            .committed_reading()
+            .chat_image_limit_bytes(),
+        32 << 20
+    );
+    assert!(saved(&dir).cpui.demo.is_none());
+
+    h.click(Role::Button, "应用");
+    assert_eq!(
+        h.app
+            .chat
+            .preferences
+            .committed_reading()
+            .chat_image_limit_bytes(),
+        33 << 20
+    );
+    assert_eq!(
+        saved(&dir).cpui.demo.unwrap().reading.chat_image_limit_mib,
+        33
+    );
+    close_popped(&mut h, pop);
+    cleanup(&dir);
+}
+
+#[test]
 fn apply_persists_and_keeps_editing_while_cancel_only_drops_unapplied_changes() {
     let dir = isolated_dir("apply-modal");
     let mut h = Harness::with(Setup::new().size(920, 680), app_with_config(&dir));

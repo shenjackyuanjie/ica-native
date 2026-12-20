@@ -350,6 +350,47 @@ fn sync(chat: &mut Chat) {
 }
 
 #[test]
+fn opening_an_already_limited_preview_keeps_the_reason_without_starting_a_load() {
+    struct Limited {
+        preview: Preview,
+    }
+    impl App for Limited {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let Preview(chat) = &mut self.preview;
+            crate::preferences::sync(ui, chat);
+            if chat.viewer.opened.is_some() {
+                super::original::show(ui, chat);
+            } else {
+                self.preview.ui(ui);
+            }
+        }
+    }
+    let mut seeded = gallery();
+    seeded.app.0.preferences.config_lang = Some("zh-CN".into());
+    let pic = &mut seeded.app.0.room_mut().messages[0].images[0];
+    pic.preview = pic.bytes.take();
+    pic.remote = crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo");
+    pic.image_limit = Some(crate::media::ChatImageLimit::PreviewMemory);
+    let mut h = Harness::with(
+        Setup::new().size(600, 430),
+        Limited {
+            preview: seeded.app,
+        },
+    );
+    h.click(Role::Image, "消息图片");
+    h.settle();
+    let Preview(chat) = &h.app.preview;
+    assert!(!chat.viewer.request_original);
+    assert!(h.find(Role::Label, "当前不在线").is_none());
+    assert!(
+        h.find(Role::Label, "图片超过内置预览的下载上限。")
+            .is_some()
+    );
+    assert!(h.find(Role::Label, "正在加载原图").is_none());
+    assert!(h.find(Role::Button, "重试原图").is_none());
+}
+
+#[test]
 fn preview_waits_for_its_original_before_enabling_copy_and_save() {
     let mut h = gallery();
     let pic = &mut h.app.0.room_mut().messages[0].images[0];

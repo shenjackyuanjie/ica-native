@@ -70,3 +70,25 @@ fn cpui_sections_are_independent_and_keep_current_values() {
     settings.normalize();
     assert_eq!(settings.reading.notify_level, 1);
 }
+
+#[test]
+fn legacy_chat_image_limit_defaults_to_32_mib_and_hand_edits_are_bounded() {
+    let mut cfg: IcaCfg = toml::from_str(
+        "[cpui.demo.reading]\noriginal_images = true\n[cpui.bridge.reading]\nchat_image_limit_mib = -1",
+    )
+    .unwrap();
+    assert_eq!(
+        cfg.cpui
+            .get(false)
+            .unwrap()
+            .reading
+            .chat_image_limit_bytes(),
+        32 << 20
+    );
+    let mut bridge = cfg.cpui.bridge.take().unwrap();
+    assert_eq!(bridge.reading.chat_image_limit_bytes(), 8 << 20);
+    bridge.reading.chat_image_limit_mib = i64::MAX;
+    bridge.normalize();
+    assert_eq!(bridge.reading.chat_image_limit_mib, 1024);
+    assert_eq!(bridge.reading.chat_image_limit_bytes(), 1 << 30);
+}

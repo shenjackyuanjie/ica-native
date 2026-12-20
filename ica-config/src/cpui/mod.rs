@@ -101,12 +101,12 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// 把通知级别归一化到 1–5；旧文件与手工编辑都可能越界。
+    /// 手工编辑的数值收口到生效范围。
     pub fn normalize(&mut self) {
-        self.reading.notify_level = normalize_notify_level(self.reading.notify_level);
+        self.reading = self.reading.normalized();
     }
 
-    /// 返回归一化通知级别后的副本。
+    /// 返回归一化后的副本。
     pub fn normalized(mut self) -> Self {
         self.normalize();
         self
@@ -263,6 +263,9 @@ pub struct Reading {
     pub hide_speaker_avatar: bool,
     pub manual_images: bool,
     pub original_images: bool,
+    /// 普通聊天单张图片的编码文件下载上限，不改变解码内存预算。
+    #[serde(skip_serializing_if = "is_default_chat_image_limit")]
+    pub chat_image_limit_mib: i64,
     pub single_image: bool,
     /// 到达首尾后是否继续从另一端翻页，默认关闭。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -307,14 +310,30 @@ pub struct Reading {
 }
 
 impl Reading {
+    pub const CHAT_IMAGE_LIMIT_MIB: std::ops::RangeInclusive<i64> = 8..=1024;
+    const DEFAULT_CHAT_IMAGE_LIMIT_MIB: i64 = 32;
+
+    fn normalized_chat_image_limit_mib(self) -> i64 {
+        self.chat_image_limit_mib.clamp(
+            *Self::CHAT_IMAGE_LIMIT_MIB.start(),
+            *Self::CHAT_IMAGE_LIMIT_MIB.end(),
+        )
+    }
+
+    /// 始终钳制手填配置，包括未经过偏好界面的调用点。
+    pub fn chat_image_limit_bytes(self) -> u64 {
+        self.normalized_chat_image_limit_mib().unsigned_abs() * 1024 * 1024
+    }
+
     pub fn show_avatar(self) -> bool {
         !self.density.compact() || self.compact_avatars
     }
 
-    /// 返回归一化通知级别后的副本，供界面与持久化前收口。
+    /// 返回数值归一化后的副本，供界面与持久化前收口。
     pub fn normalized(self) -> Self {
         Self {
             notify_level: normalize_notify_level(self.notify_level),
+            chat_image_limit_mib: self.normalized_chat_image_limit_mib(),
             ..self
         }
     }
@@ -336,6 +355,7 @@ impl Default for Reading {
             hide_speaker_avatar: false,
             manual_images: false,
             original_images: false,
+            chat_image_limit_mib: Self::DEFAULT_CHAT_IMAGE_LIMIT_MIB,
             single_image: false,
             loop_images: false,
             disable_gestures: false,
@@ -360,6 +380,11 @@ impl Default for Reading {
             system_video_player: false,
         }
     }
+}
+
+// 默认值不写入文件，便于未更改该设置的用户继续用旧版。
+fn is_default_chat_image_limit(value: &i64) -> bool {
+    *value == Reading::DEFAULT_CHAT_IMAGE_LIMIT_MIB
 }
 
 /// 通知级别只有 1–5；旧文件或手工编辑越界时按最近的有效档位读回。

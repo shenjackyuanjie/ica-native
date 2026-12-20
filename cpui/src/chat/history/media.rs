@@ -29,6 +29,7 @@ pub struct Photo<'a> {
     pub auto: bool,
     /// 点击图片交给系统默认查看器，不开内置大图窗口。
     pub system_viewer: bool,
+    pub download_limit: u64,
 }
 
 impl Photo<'_> {
@@ -149,6 +150,9 @@ impl Photo<'_> {
                                 self.viewer.frame(ui, b).or_else(|| self.images.get(b))
                             });
                             let has_image = image.is_some();
+                            let limit_reason = pic
+                                .image_limit
+                                .filter(|failure| failure.blocks(self.download_limit));
                             // 占位阶段保持固定槽位，避免加载抖动；单图一旦有可显示的 bitmap，
                             // 无论本地、远程预览还是原图，都按真实宽高比收进宽度与 240 高上限。
                             let (w, h) = if images.len() == 1
@@ -163,11 +167,31 @@ impl Photo<'_> {
                                 // 外层只负责列与行；背景和交互区域跟随实际图像。
                                 ui.column().size(w, h).center().children(|ui| {
                                     let ((), photo) = tile(ui, iw, ih, |ui| {
-                                        ui.image(&image).size(iw, ih).alt(label(
-                                            "消息图片",
-                                            slot,
-                                            count,
-                                        ));
+                                        ui.stack().size(iw, ih).children(|ui| {
+                                            ui.image(&image).size(iw, ih).alt(label(
+                                                "消息图片",
+                                                slot,
+                                                count,
+                                            ));
+                                            if let Some(failure) = limit_reason {
+                                                let reason = failure.message(ui);
+                                                let theme = ui.theme();
+                                                ui.row()
+                                                    .absolute()
+                                                    .right(4)
+                                                    .bottom(4)
+                                                    .p(3)
+                                                    .rounded_md()
+                                                    .bg(theme.background)
+                                                    .children(|ui| {
+                                                        ui.icon(IconName::Warning)
+                                                            .size(14)
+                                                            .text_color(theme.danger)
+                                                            .aria_label(reason)
+                                                            .tooltip(reason);
+                                                    });
+                                            }
+                                        });
                                     });
                                     self.viewer.note_tile(&photo);
                                     #[cfg(any(windows, target_os = "macos"))]
@@ -181,8 +205,9 @@ impl Photo<'_> {
                                     menu(ui, &photo, slot);
                                 });
                             } else {
-                                let (clicked, target) =
-                                    tile(ui, w, h, |ui| placeholder(ui, pic, w, slot, count));
+                                let (clicked, target) = tile(ui, w, h, |ui| {
+                                    placeholder(ui, pic, w, slot, count, limit_reason)
+                                });
                                 if clicked {
                                     self.requests.clicked = Some((message.id, slot));
                                 } else if self.auto && auto_ready(pic) {
@@ -233,6 +258,7 @@ pub fn auto_ready(pic: &Picture) -> bool {
     pic.remote.is_some()
         && !pic.loading
         && pic.error.is_none()
+        && pic.image_limit.is_none()
         && pic.bytes.is_none()
         && (pic.preview.is_none() || pic.gif)
 }
@@ -241,7 +267,8 @@ pub fn auto_ready(pic: &Picture) -> bool {
 /// 否则取 720 预览；表情和 GIF 由加载器统一改成原图。名额已满、来源失效或账号
 /// 不匹配时静默跳过，等这些槽位下次绘制再试，不占用提示条。
 pub fn auto_load(chat: &mut Chat, room_index: usize, slots: &[(u64, usize)]) {
-    let quality = if chat.preferences.committed_reading().original_images {
+    let reading = chat.preferences.committed_reading();
+    let quality = if reading.original_images {
         Quality::Original
     } else {
         Quality::Preview
@@ -250,13 +277,14 @@ pub fn auto_load(chat: &mut Chat, room_index: usize, slots: &[(u64, usize)]) {
         return;
     };
     for &(message, index) in slots {
-        let _ = bridge.load_picture(
+        let _ = bridge.load_picture_with_limit(
             room,
             Request {
                 message,
                 index,
                 quality,
             },
+            Some(reading.chat_image_limit_bytes()),
         );
     }
 }
@@ -285,7 +313,14 @@ fn tile<R>(
         .children_with_response(content)
 }
 
-fn placeholder(ui: &mut Ui<'_>, pic: &Picture, width: f32, slot: usize, count: usize) -> bool {
+fn placeholder(
+    ui: &mut Ui<'_>,
+    pic: &Picture,
+    width: f32,
+    slot: usize,
+    count: usize,
+    limit_reason: Option<crate::media::ChatImageLimit>,
+) -> bool {
     if pic.loading {
         ui.spinner();
         ui.text("加载中").text_sm().muted();
@@ -299,7 +334,20 @@ fn placeholder(ui: &mut Ui<'_>, pic: &Picture, width: f32, slot: usize, count: u
             .line_clamp(2);
         return false;
     }
-    let (name, icon) = if let Some(reason) = pic.error {
+    if let Some(failure) = limit_reason {
+        let reason = failure.message(ui);
+        ui.icon(IconName::Warning)
+            .aria_label(reason)
+            .tooltip(reason);
+        ui.text(reason).text_sm().muted().line_clamp(3);
+        return false;
+    }
+    let (name, icon) = if pic.image_limit.is_some() {
+        (
+            crate::app::i18n::text(ui).chat_image_load_after_increase,
+            IconName::Download,
+        )
+    } else if let Some(reason) = pic.error {
         ui.text(reason).text_sm().muted().line_clamp(2);
         ("重试加载", IconName::Refresh)
     } else {

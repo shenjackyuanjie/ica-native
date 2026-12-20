@@ -11,6 +11,7 @@ pub struct Preview {
     stamp: Stamp,
     loading: bool,
     error: Option<&'static str>,
+    image_limit: Option<crate::media::ChatImageLimit>,
 }
 
 impl Preview {
@@ -20,6 +21,7 @@ impl Preview {
             stamp: pic.remote.as_ref()?.stamp(),
             loading: pic.loading,
             error: pic.error,
+            image_limit: pic.image_limit,
         })
     }
 
@@ -29,11 +31,20 @@ impl Preview {
             .is_some_and(|remote| self.stamp.matches(remote))
     }
 
-    pub fn controls(&self, ui: &mut Ui<'_>) -> bool {
+    pub fn controls(&self, ui: &mut Ui<'_>, download_limit: u64) -> bool {
         if self.loading {
             ui.spinner();
             ui.text("正在加载原图").text_sm();
             false
+        } else if let Some(failure) = self.image_limit {
+            if failure.blocks(download_limit) {
+                ui.text(failure.message(ui)).text_sm().muted();
+                false
+            } else {
+                ui.button(crate::app::i18n::text(ui).chat_image_load_after_increase)
+                    .small()
+                    .clicked()
+            }
         } else if let Some(reason) = self.error {
             ui.button("重试原图").small().tooltip(reason).clicked()
         } else {
@@ -44,6 +55,10 @@ impl Preview {
 
 /// 即使用户切换账号、会话排序变化，也只使用打开时的消息和图片代际。
 fn request(chat: &mut Chat) -> Result<(), &'static str> {
+    let download_limit = chat
+        .preferences
+        .committed_reading()
+        .chat_image_limit_bytes();
     let Some(Opened {
         origin,
         slot,
@@ -70,14 +85,19 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
     }
     .filter(|(room, _)| room.account == origin.account && room.id == origin.room)
     .ok_or("原会话已关闭")?;
-    let pic = room
-        .messages
-        .iter()
-        .find(|m| m.id == origin.message && !m.hidden && !m.system)
-        .and_then(|m| m.images.get(*slot))
-        .filter(|p| preview.matches(p) && p.preview.is_some())
-        .ok_or("图片已失效")?;
-    if !pic.loading {
+    let picture = |room: &crate::model::Room| {
+        room.messages
+            .iter()
+            .find(|m| m.id == origin.message && !m.hidden && !m.system)
+            .and_then(|m| m.images.get(*slot))
+            .filter(|p| preview.matches(p) && p.preview.is_some())
+            .map(|p| (p.loading, p.image_limit))
+    };
+    let (loading, limit) = picture(room).ok_or("图片已失效")?;
+    if limit.is_some_and(|failure| failure.blocks(download_limit)) {
+        return Ok(());
+    }
+    if !loading {
         let bridge = chat.bridge.as_mut().ok_or("当前不在线")?;
         let request = Request {
             message: origin.message,
@@ -87,10 +107,10 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
         if let Some(loader) = loader {
             bridge.load_detached_picture(loader, room, request)?;
         } else {
-            bridge.load_picture(room, request)?;
+            bridge.load_picture_with_limit(room, request, Some(download_limit))?;
         }
     }
-    preview.loading = true;
+    preview.loading = picture(room).is_some_and(|(loading, _)| loading);
     Ok(())
 }
 
@@ -108,7 +128,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             std::slice::from_ref(room)
         }
     };
-    chat.viewer.show(ui, rooms, chat.preferences.reading());
+    let mut reading = chat.preferences.reading();
+    reading.chat_image_limit_mib = chat.preferences.committed_reading().chat_image_limit_mib;
+    chat.viewer.show(ui, rooms, reading);
     chat.viewer.save_window_if_requested(&mut chat.preferences);
     if std::mem::take(&mut chat.viewer.request_original) {
         if let Err(error) = request(chat) {

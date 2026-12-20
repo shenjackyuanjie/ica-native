@@ -35,6 +35,49 @@ const TIMEOUT: Duration = Duration::from_secs(35);
 // 命中缓存上限而释放的图片。留着这条标记，自动加载就不会立即把它再下回来。
 const EVICTED: &str = "图片已移出缓存";
 pub const BUSY: &str = "图片加载繁忙，请稍后重试";
+/// 自动和手工预览都不把超过此预算的原始响应读入内存。
+pub const CHAT_IMAGE_BUFFER_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatImageLimit {
+    Configured(u64),
+    PreviewMemory,
+}
+
+impl ChatImageLimit {
+    pub fn blocks(self, current: u64) -> bool {
+        match self {
+            Self::Configured(previous) => current <= previous,
+            Self::PreviewMemory => true,
+        }
+    }
+
+    pub fn message(self, ui: &cpui::Ui<'_>) -> &'static str {
+        let tr = crate::app::i18n::text(ui);
+        match self {
+            Self::Configured(_) => tr.chat_image_download_limit,
+            Self::PreviewMemory => tr.chat_image_preview_limit,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadError {
+    Legacy(&'static str),
+    Limit(ChatImageLimit),
+}
+
+impl From<&'static str> for LoadError {
+    fn from(error: &'static str) -> Self {
+        Self::Legacy(error)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct LoadScope {
+    pub owner: Option<i64>,
+    pub chat_limit: Option<u64>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Quality {
@@ -48,7 +91,7 @@ pub struct Request {
     pub quality: Quality,
 }
 
-type Loaded = Result<(Arc<[u8]>, Quality), &'static str>;
+type Loaded = Result<(Arc<[u8]>, Quality), LoadError>;
 
 #[derive(Clone)]
 struct Target {
@@ -143,6 +186,28 @@ impl Loader {
         room: &mut Room,
         request: Request,
     ) -> Result<(), &'static str> {
+        self.request_with_scope(
+            runtime,
+            handle,
+            LoadScope {
+                owner,
+                chat_limit: None,
+            },
+            wake,
+            room,
+            request,
+        )
+    }
+
+    pub fn request_with_scope(
+        &mut self,
+        runtime: &Runtime,
+        handle: BridgeHandle,
+        scope: LoadScope,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        room: &mut Room,
+        request: Request,
+    ) -> Result<(), &'static str> {
         let Request {
             message: message_id,
             index,
@@ -153,12 +218,25 @@ impl Loader {
             return Err("图片来源账号不匹配");
         }
         let pic = picture(room, message_id, index).ok_or("消息图片已失效")?;
+        let scope = if pic.sticker || pic.gif {
+            LoadScope {
+                chat_limit: None,
+                ..scope
+            }
+        } else {
+            scope
+        };
         // GIF/表情必须取原图，覆盖在“已有预览就跳过”之前；单帧 GIF 预览被识别升级后仍要能继续拉原图。
         let quality = if pic.sticker || pic.gif {
             Quality::Original
         } else {
             quality
         };
+        if let Some(limit) = scope.chat_limit
+            && pic.image_limit.is_some_and(|failure| failure.blocks(limit))
+        {
+            return Ok(());
+        }
         if pic.loading
             || pic.bytes.is_some()
             || (quality == Quality::Preview && pic.preview.is_some())
@@ -173,6 +251,7 @@ impl Loader {
         let slot = self.slots.clone().try_acquire_owned().map_err(|_| BUSY)?;
         pic.loading = true;
         pic.error = None;
+        pic.image_limit = None;
         let target = Target {
             account,
             room: id,
@@ -185,7 +264,7 @@ impl Loader {
         #[cfg(test)]
         let stalled = self.stalled_timeout;
         let job = runtime.spawn(async move {
-            let transfer = remote.load(handle, slot, quality, owner.map(|uid| (uid, remote_room)));
+            let transfer = remote.load(handle, slot, quality, scope, remote_room);
             let deadline = TIMEOUT;
             #[cfg(test)]
             let (deadline, transfer) = (stalled.unwrap_or(deadline), async move {
@@ -196,7 +275,7 @@ impl Loader {
             });
             let outcome = tokio::time::timeout(deadline, transfer)
                 .await
-                .unwrap_or(Err("图片加载超时"));
+                .unwrap_or(Err("图片加载超时".into()));
             if tx.send(outcome).is_ok() {
                 wake();
             }
@@ -218,7 +297,7 @@ impl Loader {
             let outcome = match job.result.try_recv() {
                 Ok(result) => result,
                 Err(oneshot::error::TryRecvError::Empty) => return true,
-                Err(oneshot::error::TryRecvError::Closed) => Err("图片任务中断"),
+                Err(oneshot::error::TryRecvError::Closed) => Err("图片任务中断".into()),
             };
             pic.loading = false;
             match outcome {
@@ -242,7 +321,8 @@ impl Loader {
                         }
                     }
                 }
-                Err(error) => pic.error = Some(error),
+                Err(LoadError::Legacy(error)) => pic.error = Some(error),
+                Err(LoadError::Limit(limit)) => pic.image_limit = Some(limit),
             }
             changed = true;
             false
@@ -267,6 +347,7 @@ impl Loader {
                 // 命中上限时必须释放，哪怕是正在看的图片。标记后自动加载不再重试，
                 // 由用户点按重新加载，避免"淘汰 → 立即再请求"的循环。
                 pic.error = Some(EVICTED);
+                pic.image_limit = None;
             }
         }
     }
@@ -282,6 +363,7 @@ impl Loader {
                         pic.bytes = None;
                         pic.preview = None;
                         pic.error = None;
+                        pic.image_limit = None;
                     }
                 }
             }

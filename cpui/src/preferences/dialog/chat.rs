@@ -162,6 +162,22 @@ impl Editor {
             Some(tr.preferences_thumbnails_hint),
         );
         s.reading.original_images = !thumbnails;
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.text(tr.preferences_chat_image_limit)
+                .font_medium()
+                .w_fill();
+            ui.number_input(
+                &mut s.reading.chat_image_limit_mib,
+                ica_config::cpui::Reading::CHAT_IMAGE_LIMIT_MIB,
+            )
+            .w(112)
+            .aria_label(tr.preferences_chat_image_limit)
+            .aria_description(tr.preferences_chat_image_limit_hint);
+            ui.text("MiB").muted().text_sm();
+        });
+        ui.text(tr.preferences_chat_image_limit_hint)
+            .muted()
+            .text_sm();
         let mut paging = !s.reading.single_image;
         Self::toggle_tip(
             ui,

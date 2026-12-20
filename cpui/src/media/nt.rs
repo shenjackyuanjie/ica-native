@@ -5,7 +5,9 @@
 mod tests;
 
 use crate::ica::{BridgeHandle, IcaCommand};
-use crate::media::{Loaded, Quality, cache};
+use crate::media::{
+    CHAT_IMAGE_BUFFER_BYTES, ChatImageLimit, LoadError, LoadScope, Loaded, Quality, cache,
+};
 use crate::model::MAX_IMAGE_BYTES;
 use reqwest::{Client, StatusCode, Url, redirect};
 use sha2::{Digest, Sha256};
@@ -17,6 +19,33 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 // 网络仍可并行；跨聊天和各转发窗口串行验证，避免三个大图同时展开完整像素。
 static VALIDATION: Semaphore = Semaphore::const_new(1);
+
+#[derive(Clone, Copy)]
+struct DownloadLimit {
+    bytes: usize,
+    exceeded: LoadError,
+}
+
+impl DownloadLimit {
+    const LEGACY: Self = Self {
+        bytes: MAX_IMAGE_BYTES,
+        exceeded: LoadError::Legacy("图片过大"),
+    };
+
+    fn chat(bytes: u64) -> Self {
+        if bytes < CHAT_IMAGE_BUFFER_BYTES as u64 {
+            Self {
+                bytes: usize::try_from(bytes).unwrap(),
+                exceeded: LoadError::Limit(ChatImageLimit::Configured(bytes)),
+            }
+        } else {
+            Self {
+                bytes: CHAT_IMAGE_BUFFER_BYTES,
+                exceeded: LoadError::Limit(ChatImageLimit::PreviewMemory),
+            }
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Remote(Arc<Source>);
@@ -394,12 +423,15 @@ impl Remote {
         handle: BridgeHandle,
         slot: OwnedSemaphorePermit,
         quality: Quality,
-        owner: Option<(i64, i64)>,
+        scope: LoadScope,
+        room: i64,
     ) -> Loaded {
         if cfg!(test) {
-            return Err("离线测试不访问图片服务");
+            return Err("离线测试不访问图片服务".into());
         }
-        let keys = owner.filter(|_| !self.0.external).map(|(account, room)| {
+        let chat_limit = scope.chat_limit.filter(|_| !self.0.external);
+        let limit = chat_limit.map_or(DownloadLimit::LEGACY, DownloadLimit::chat);
+        let keys = scope.owner.filter(|_| !self.0.external).map(|account| {
             let key = |quality| {
                 let mut digest = Sha256::new();
                 digest.update(account.to_le_bytes());
@@ -414,11 +446,15 @@ impl Remote {
             let permit = VALIDATION.acquire().await.map_err(|_| "图片解码不可用")?;
             let hit = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                for (key, actual) in [(original, Quality::Original), (preview, Quality::Preview)] {
-                    if quality == Quality::Original && actual == Quality::Preview {
-                        break;
+                let mut candidates = [(original, Quality::Original), (preview, Quality::Preview)];
+                if chat_limit.is_some() && quality == Quality::Preview {
+                    candidates.swap(0, 1);
+                }
+                for (key, actual) in candidates {
+                    if quality == Quality::Original && actual != quality {
+                        continue;
                     }
-                    if let Some(bytes) = cache::get(key) {
+                    if let Some(bytes) = cache::get(key, limit.bytes) {
                         if let Ok(bytes) = validate(bytes) {
                             return Some((bytes, actual));
                         }
@@ -452,7 +488,9 @@ impl Remote {
                 "图片服务不可用"
             })?;
         let (bytes, actual) = self
-            .recover(&handle, quality, |url| download(&client, url))
+            .recover(&handle, quality, |url| {
+                download_limited(&client, url, limit)
+            })
             .await
             .inspect_err(|error| {
                 tracing::warn!(
@@ -460,7 +498,7 @@ impl Remote {
                     quality = ?quality,
                     external = self.0.external,
                     pinned = self.0.pinned,
-                    error = %error,
+                    error = ?error,
                     "图片加载失败"
                 );
             })?;
@@ -490,7 +528,7 @@ impl Remote {
                         error = %error,
                         "图片校验失败"
                     );
-                    Err(error)
+                    Err(error.into())
                 }
             }
         })
@@ -510,10 +548,10 @@ impl Remote {
         handle: &BridgeHandle,
         quality: Quality,
         mut fetch: F,
-    ) -> Result<(Vec<u8>, Quality), &'static str>
+    ) -> Result<(Vec<u8>, Quality), LoadError>
     where
         F: FnMut(Url) -> Fut,
-        Fut: Future<Output = Result<Option<Vec<u8>>, &'static str>>,
+        Fut: Future<Output = Result<Option<Vec<u8>>, LoadError>>,
     {
         // 只在服务明确没有预览时回落；超限、重定向或传输失败直接返回。
         // QQ 商城表情是固定的原始地址，不套用预览/原图规格，也不能刷新成其他资源。
@@ -523,7 +561,7 @@ impl Remote {
                 .map(|bytes| (bytes, Quality::Original))
                 .ok_or_else(|| {
                     tracing::warn!(host = %self.host(), "固定图源没有可用文件");
-                    "图片不可用"
+                    LoadError::Legacy("图片不可用")
                 });
         }
         if quality == Quality::Preview
@@ -569,14 +607,14 @@ impl Remote {
         })?;
         if next.0.nt != self.0.nt || next.url(Quality::Original) == original {
             tracing::warn!(host = %self.host(), "图片地址刷新未获得新地址");
-            return Err(failed);
+            return Err(failed.into());
         }
         fetch(next.url(Quality::Original))
             .await?
             .map(|bytes| (bytes, Quality::Original))
             .ok_or_else(|| {
                 tracing::warn!(host = %self.host(), "刷新后的图片地址仍不可用");
-                "图片仍不可用"
+                LoadError::Legacy("图片仍不可用")
             })
     }
 }
@@ -588,6 +626,19 @@ fn validate(bytes: Vec<u8>) -> Result<Arc<[u8]>, &'static str> {
 
 // 仅可能的过期响应允许刷新一次；重定向、超限、网络错误均不自动重试。
 pub async fn download(client: &Client, url: Url) -> Result<Option<Vec<u8>>, &'static str> {
+    download_limited(client, url, DownloadLimit::LEGACY)
+        .await
+        .map_err(|error| match error {
+            LoadError::Legacy(message) => message,
+            LoadError::Limit(_) => unreachable!("旧限额只返回原有错误"),
+        })
+}
+
+async fn download_limited(
+    client: &Client,
+    url: Url,
+    limit: DownloadLimit,
+) -> Result<Option<Vec<u8>>, LoadError> {
     let host = url.host_str().unwrap_or("unknown").to_owned();
     let failed = "图片下载失败";
     let mut response = match client.get(url).send().await {
@@ -598,7 +649,7 @@ pub async fn download(client: &Client, url: Url) -> Result<Option<Vec<u8>>, &'st
                 error = %crate::app::logging::request_error(error),
                 "图片下载请求失败"
             );
-            return Err(failed);
+            return Err(failed.into());
         }
     };
     let status = response.status();
@@ -613,33 +664,33 @@ pub async fn download(client: &Client, url: Url) -> Result<Option<Vec<u8>>, &'st
         }
         _ => {
             tracing::warn!(host = %host, status = status.as_u16(), "图片下载返回异常状态");
-            return Err(failed);
+            return Err(failed.into());
         }
     }
     if response
         .content_length()
-        .is_some_and(|n| n > MAX_IMAGE_BYTES as u64)
+        .is_some_and(|n| n > limit.bytes as u64)
     {
         tracing::warn!(
             host = %host,
             bytes = response.content_length().unwrap_or_default(),
-            limit = MAX_IMAGE_BYTES,
+            limit = limit.bytes,
             "图片响应超过大小限制"
         );
-        return Err("图片过大");
+        return Err(limit.exceeded);
     }
     let mut body = Vec::new();
     loop {
         match response.chunk().await {
             Ok(Some(chunk)) => {
-                if chunk.len() > MAX_IMAGE_BYTES - body.len() {
+                if chunk.len() > limit.bytes - body.len() {
                     tracing::warn!(
                         host = %host,
                         bytes = body.len(),
-                        limit = MAX_IMAGE_BYTES,
+                        limit = limit.bytes,
                         "图片下载数据超过大小限制"
                     );
-                    return Err("图片过大");
+                    return Err(limit.exceeded);
                 }
                 body.extend_from_slice(&chunk);
             }
@@ -651,7 +702,7 @@ pub async fn download(client: &Client, url: Url) -> Result<Option<Vec<u8>>, &'st
                     error = %crate::app::logging::request_error(error),
                     "图片下载中断"
                 );
-                return Err(failed);
+                return Err(failed.into());
             }
         }
     }

@@ -40,12 +40,15 @@ impl Cache {
         })
     }
 
-    fn get(&self, key: Key) -> rusqlite::Result<Option<Vec<u8>>> {
+    fn get(&self, key: Key, limit: usize) -> rusqlite::Result<Option<Vec<u8>>> {
         let bytes = self
             .db
             .query_row(
                 "SELECT bytes FROM image WHERE key = ?1 AND length(bytes) BETWEEN 1 AND ?2",
-                params![key.as_slice(), i64::try_from(MAX_IMAGE_BYTES).unwrap()],
+                params![
+                    key.as_slice(),
+                    i64::try_from(limit.min(MAX_IMAGE_BYTES)).unwrap()
+                ],
                 |row| row.get(0),
             )
             .optional()?;
@@ -125,8 +128,8 @@ fn with<T>(f: impl FnOnce(&mut Cache) -> T) -> Option<T> {
     cache.lock().ok().map(|mut cache| f(&mut cache))
 }
 
-pub fn get(key: Key) -> Option<Vec<u8>> {
-    with(|cache| cache.get(key).ok().flatten()).flatten()
+pub fn get(key: Key, limit: usize) -> Option<Vec<u8>> {
+    with(|cache| cache.get(key, limit).ok().flatten()).flatten()
 }
 
 pub fn remove(key: Key) {

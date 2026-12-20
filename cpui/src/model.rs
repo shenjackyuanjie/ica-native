@@ -39,6 +39,8 @@ pub struct Picture {
     pub external: Option<String>,
     pub loading: bool,
     pub error: Option<&'static str>,
+    /// 上次命中用户配置的下载上限；只有提高后才给同一张图新的下载机会。
+    pub image_limit: Option<crate::media::ChatImageLimit>,
 }
 
 impl Picture {
@@ -732,19 +734,21 @@ impl Chat {
     }
 
     pub fn load_picture(&mut self, room_index: usize, message_id: u64, index: usize) {
+        let reading = self.preferences.committed_reading();
         if let Some(bridge) = &mut self.bridge
             && let Some(room) = self.rooms.get_mut(room_index)
-            && let Err(error) = bridge.load_picture(
+            && let Err(error) = bridge.load_picture_with_limit(
                 room,
                 crate::media::Request {
                     message: message_id,
                     index,
-                    quality: if self.preferences.committed_reading().original_images {
+                    quality: if reading.original_images {
                         crate::media::Quality::Original
                     } else {
                         crate::media::Quality::Preview
                     },
                 },
+                Some(reading.chat_image_limit_bytes()),
             )
         {
             self.status = error.into();

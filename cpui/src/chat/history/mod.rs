@@ -404,7 +404,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let room = &mut chat.rooms[room_index];
     let reading = chat.preferences.reading();
     // 历史加载策略只认已保存的偏好，避免独立窗口里未保存的勾选就改变加载行为。
-    let loading_mode = chat.preferences.committed_reading().optimize_method;
+    let committed = chat.preferences.committed_reading();
+    let loading_mode = committed.optimize_method;
     let colors = chat.preferences.colors(ui.theme());
     let mut load = false;
     let mut mark_read = false;
@@ -414,7 +415,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let quoted_sources = OnceCell::new();
     // 默认自动补图；偏好要求手动时只保留占位按钮，等用户点按。
     // 自动补图会发出不可撤销的远程请求：只看已保存的偏好，草稿不生效。
-    let auto_images = !chat.preferences.committed_reading().manual_images;
+    let auto_images = !committed.manual_images;
     ui.key(("messages", room.id), |ui| {
         ui.column().fill().children(|ui| {
             if room.messages.is_empty() {
@@ -567,10 +568,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     auto: auto_images,
                                     images: &mut chat.thumbnails,
                                     viewer: &mut chat.viewer,
-                                    system_viewer: chat
-                                        .preferences
-                                        .committed_reading()
-                                        .system_image_viewer,
+                                    system_viewer: committed.system_image_viewer,
+                                    download_limit: committed.chat_image_limit_bytes(),
                                 }),
                                 actions::Actions {
                                     preview: false,
