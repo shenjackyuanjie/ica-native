@@ -20,8 +20,19 @@ pub fn video_link(raw: &str) -> Option<reqwest::Url> {
 }
 
 pub fn play_video_link(ui: &mut Ui<'_>, url: &reqwest::Url) {
-    if launch_browser(url).is_err() {
-        ui.toast("无法启动浏览器，请复制链接或下载后播放").warning();
+    let scheme = url.scheme();
+    tracing::info!(scheme, "请求在浏览器播放视频");
+    match launch_browser(url) {
+        Ok(()) => tracing::info!(scheme, "已向系统提交视频链接，不代表播放成功"),
+        Err(error) => {
+            tracing::warn!(
+                scheme,
+                error_kind = ?error.kind(),
+                os_code = ?error.raw_os_error(),
+                "向系统提交视频链接失败"
+            );
+            ui.toast("无法启动浏览器，请复制链接或下载后播放").warning();
+        }
     }
 }
 
@@ -185,8 +196,10 @@ pub fn show_video_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
         if sent {
             video.refresh_request = Some(request_id);
             video.refresh_generation = generation;
+            tracing::info!(request_id, "已请求 Bridge 刷新视频地址");
             ui.toast("已请求刷新视频地址");
         } else {
+            tracing::warn!(request_id, target_matches, "视频地址刷新请求未发送");
             ui.toast("刷新视频地址请求发送失败").warning();
         }
     }
@@ -206,5 +219,18 @@ pub fn open_path_externally(path: &Path) {
     } else {
         "xdg-open"
     };
-    let _ = std::process::Command::new(app).arg(path).spawn();
+    match std::process::Command::new(app).arg(path).spawn() {
+        Ok(mut child) => {
+            tracing::info!(launcher = app, "已请求系统打开本地文件或目录");
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(error) => tracing::warn!(
+            launcher = app,
+            error_kind = ?error.kind(),
+            os_code = ?error.raw_os_error(),
+            "请求系统打开本地文件或目录失败"
+        ),
+    }
 }

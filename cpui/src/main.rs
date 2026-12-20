@@ -412,10 +412,41 @@ fn startup_options(app: &App) -> Options {
     options_with(geometry).themes(light, dark)
 }
 
+/// 读取可执行文件的短文件名、字节数和修改时间 Unix 秒，用于区分同名同版本的本地构建产物。
+/// 只读取元数据，不记录所在目录、完整路径或元数据错误文本。
+fn executable_identity() -> (String, Option<u64>, Option<u64>) {
+    let Ok(path) = std::env::current_exe() else {
+        return ("unknown".into(), None, None);
+    };
+    let name = path.file_name().map_or_else(
+        || "unknown".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let metadata = std::fs::metadata(&path).ok();
+    let bytes = metadata.as_ref().map(|data| data.len());
+    let modified = metadata
+        .and_then(|data| data.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs());
+    (name, bytes, modified)
+}
+
 fn main() -> anyhow::Result<()> {
     let log_guard = app::logging::init();
+    let (exe, exe_bytes, exe_mtime_unix) = executable_identity();
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
+        exe = %exe,
+        exe_bytes = ?exe_bytes,
+        exe_mtime_unix = ?exe_mtime_unix,
+        profile,
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
         log_dir = %app::logging::log_dir().display(),
         "ica-native 启动"
     );

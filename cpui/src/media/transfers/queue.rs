@@ -485,10 +485,30 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                             video_refresh_matches(chat, data, Some(account), video)
                         });
                         if matched {
+                            let request_id = chat
+                                .transfers
+                                .video
+                                .as_ref()
+                                .and_then(|video| video.refresh_request)
+                                .unwrap_or_default();
                             if let Some(video) = chat.transfers.video.as_mut() {
                                 video.refresh_request = None;
                             }
+                            // Bridge 返回的原始错误文本只给状态行，日志不带响应原文。
+                            tracing::warn!(
+                                account,
+                                request_id,
+                                reply = "commandFailed",
+                                "刷新视频地址失败：Bridge 返回命令失败"
+                            );
                             chat.status = format!("刷新视频地址失败：{reason}");
+                        } else {
+                            tracing::debug!(
+                                account,
+                                reply = "commandFailed",
+                                response_request_id = ?data["requestId"].as_u64(),
+                                "视频地址刷新失败回执未匹配当前预览，已忽略"
+                            );
                         }
                     }
                     _ => {}
@@ -502,12 +522,19 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                 .as_ref()
                 .is_some_and(|video| video_refresh_matches(chat, data, account, video));
             if !matched {
+                tracing::debug!(
+                    account = ?account,
+                    reply = "socketApiResponse",
+                    response_request_id = ?data["requestId"].as_u64(),
+                    "视频地址刷新回包未匹配当前预览，已忽略"
+                );
                 return;
             }
             let Some(target) = chat.transfers.video.as_ref() else {
                 return;
             };
             let account = target.account;
+            let request_id = target.refresh_request.unwrap_or_default();
             let room_id = target.room_id;
             let remote_room = target.remote_room;
             let remote_msg_id = target.remote_msg_id.clone();
@@ -533,8 +560,20 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                         }
                     }
                 }
+                tracing::info!(
+                    account,
+                    request_id,
+                    reply = "socketApiResponse",
+                    "视频地址刷新成功"
+                );
                 chat.status = "已刷新视频地址".into();
             } else {
+                tracing::warn!(
+                    account,
+                    request_id,
+                    reply = "socketApiResponse",
+                    "视频地址刷新未返回有效地址"
+                );
                 chat.status = "刷新视频地址失败：未获取到有效地址".into();
             }
         }

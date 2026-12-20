@@ -284,16 +284,48 @@ fn link_dialog(ui: &mut Ui<'_>, id: u64, label: &str, url: &reqwest::Url) {
     });
 }
 
-// 只将已正规化的 HTTP(S) 地址作为单独参数，不拼接命令行。
+// 只把已正规化的 HTTP(S) 地址交给系统关联，不交给资源管理器解释命令行。
 pub fn launch(url: &reqwest::Url) -> std::io::Result<()> {
-    let app = if cfg!(windows) {
-        "explorer.exe"
-    } else if cfg!(target_os = "macos") {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    open_web_link(url.as_str())
+}
+
+#[cfg(windows)]
+fn open_web_link(url: &str) -> std::io::Result<()> {
+    use windows_sys::Win32::UI::{
+        Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW},
+        WindowsAndMessaging::SW_SHOWNORMAL,
+    };
+
+    let wide_url = url
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let mut request = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI,
+        lpVerb: windows_sys::core::w!("open"),
+        lpFile: wide_url.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // 安全：结构尺寸正确；动词和 URL 均以 NUL 结尾，缓冲区在系统调用返回前有效。
+    if unsafe { ShellExecuteExW(&raw mut request) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn open_web_link(url: &str) -> std::io::Result<()> {
+    let app = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
-    let mut child = std::process::Command::new(app).arg(url.as_str()).spawn()?;
+    let mut child = std::process::Command::new(app).arg(url).spawn()?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });
