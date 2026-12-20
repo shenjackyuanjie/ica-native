@@ -7,7 +7,6 @@ pub mod config_editor;
 mod dialog;
 mod storage;
 #[cfg(test)]
-#[path = "tests/preferences.rs"]
 mod tests;
 
 use chrono::{Local, Timelike};
