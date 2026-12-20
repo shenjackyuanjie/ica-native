@@ -3,7 +3,7 @@
 use std::sync::{Arc, Weak};
 
 use crate::{
-    bridge::Bridge,
+    app::demo::images,
     media::{self, Quality, Request, Stamp},
     model::{Chat, Message, Picture, Room},
 };
@@ -68,14 +68,14 @@ pub fn start(chat: &mut Chat, index: usize, msg: &Message) -> Result<bool, &'sta
         remote_id: msg.remote_id.clone(),
         slots,
     };
-    advance(chat.bridge.as_mut().ok_or("账号未连接")?, room, pending)
+    advance_at(chat, index, pending)
 }
 
 fn advance(
-    bridge: &mut Bridge,
     room: &mut Room,
     mut pending: Pending,
-) -> Result<bool, &'static str> {
+    mut load: impl FnMut(&mut Room, Request) -> Result<(), &'static str>,
+) -> Result<Option<Message>, &'static str> {
     let msg = room
         .messages
         .iter()
@@ -120,18 +120,13 @@ fn advance(
         }
     }
     if images.len() == pending.slots.len() {
-        bridge.submit(
-            room,
-            &Message {
-                images,
-                ..Default::default()
-            },
-            true,
-        )?;
-        return Ok(true);
+        return Ok(Some(Message {
+            images,
+            ..Default::default()
+        }));
     }
     for index in missing {
-        match bridge.load_picture(
+        match load(
             room,
             Request {
                 message: pending.message,
@@ -145,19 +140,52 @@ fn advance(
         }
     }
     room.selection.repeat_picture = Some(pending);
+    Ok(None)
+}
+
+fn advance_at(chat: &mut Chat, index: usize, pending: Pending) -> Result<bool, &'static str> {
+    let demo = chat.is_demo();
+    let room = &mut chat.rooms[index];
+    if let Some(bridge) = &mut chat.bridge {
+        let msg = advance(room, pending, |room, request| {
+            bridge.load_picture(room, request)
+        })?;
+        if let Some(msg) = msg {
+            bridge.submit(room, &msg, true)?;
+            return Ok(true);
+        }
+    } else if demo {
+        let limit = chat
+            .preferences
+            .committed_reading()
+            .chat_image_limit_bytes();
+        let msg = advance(room, pending, |room, request| {
+            images::load(room, request, limit).ok_or("演示原图不可用")?;
+            Ok(())
+        })?;
+        if let Some(msg) = msg {
+            let reply = chat.rooms[index].reply.take();
+            let sent = chat.send_at(index, msg);
+            chat.rooms[index].reply = reply;
+            return sent.then_some(true).ok_or("演示消息未发送");
+        }
+    } else {
+        return Err("账号未连接");
+    }
     Ok(false)
 }
 
 pub fn poll(chat: &mut Chat) {
-    let Some(bridge) = &mut chat.bridge else {
+    if chat.bridge.is_none() && !chat.is_demo() {
         return;
-    };
-    for room in &mut chat.rooms {
-        let Some(pending) = room.selection.repeat_picture.take() else {
+    }
+    for index in 0..chat.rooms.len() {
+        let Some(pending) = chat.rooms[index].selection.repeat_picture.take() else {
             continue;
         };
-        match advance(bridge, room, pending) {
+        match advance_at(chat, index, pending) {
             Ok(false) => {}
+            Ok(true) if chat.is_demo() => chat.status = "演示：原图已齐，已在本地 +1".into(),
             Ok(true) => chat.status = "已提交图片 +1".into(),
             Err(error) => chat.status = format!("图片 +1 未发送：{error}"),
         }

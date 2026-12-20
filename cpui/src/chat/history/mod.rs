@@ -622,6 +622,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     external_dialog(ui, chat, room_index);
     if let Some((message_id, slot)) = requests.clicked {
         chat.load_picture(room_index, message_id, slot);
+        if chat.is_demo() {
+            ui.request_repaint();
+        }
     }
     if let Some((message_id, slot)) = requests.save_original {
         crate::media::original_save::choose(ui, chat, room_index, message_id, slot);
@@ -630,7 +633,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         // 同一行在一次布局里可能被测量多次，先归并再提交。
         requests.auto.sort_unstable();
         requests.auto.dedup();
-        media::auto_load(chat, room_index, &requests.auto);
+        if media::auto_load(chat, room_index, &requests.auto) {
+            ui.request_repaint();
+        }
     }
     // 系统查看器待打开项：等真实原图（不是预览）到位后再交系统程序打开。
     crate::media::viewer::service_system_open(ui, chat);

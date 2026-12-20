@@ -4,6 +4,7 @@
 #[path = "tests/chat.rs"]
 mod tests;
 
+use super::images::Sample;
 use crate::{
     ica::types::{files::MessageFile, message::Mention},
     model::{ACCENT_OTHER, ACCENT_SELF, Message, Picture, Reaction, Room, Visibility},
@@ -173,6 +174,15 @@ pub fn room() -> Room {
             second_reply,
             photo_reply,
             say("link", ME, format!("链接对照（只看确认，点取消）：{URL}")),
+            say(
+                "repeat-hint",
+                AN,
+                "纯图加一对照：右键下一条只有两张缩略图的消息，选择「+1」。演示会先补两个原图，再向当前会话追加一条本地消息。",
+            ),
+            Message {
+                images: vec![Sample::RepeatBridge.picture(), Sample::RepeatLake.picture()],
+                ..say("repeat-pictures", AN, "")
+            },
         ],
         ..Default::default()
     }

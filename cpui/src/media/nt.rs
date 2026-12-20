@@ -259,6 +259,19 @@ fn classic_query(query: &str) -> bool {
 }
 
 impl Remote {
+    pub fn demo(id: &str) -> Self {
+        Self(Arc::new(Source {
+            url: Url::parse(&format!("ica-demo-image:{id}")).expect("固定的演示图源"),
+            nt: None,
+            pinned: true,
+            external: false,
+        }))
+    }
+
+    pub fn demo_id(&self) -> Option<&str> {
+        (self.0.url.scheme() == "ica-demo-image").then(|| self.0.url.path())
+    }
+
     /// 只读源地址：查看器与相册据此提供「复制图片链接」，不暴露签名与刷新细节。
     pub fn source_url(&self) -> &str {
         self.0.url.as_str()
@@ -540,7 +553,7 @@ impl Remote {
     }
 
     pub fn stream_save_allowed(&self) -> bool {
-        !self.0.external
+        !self.0.external && self.demo_id().is_none()
     }
 
     fn host(&self) -> &str {
@@ -557,6 +570,9 @@ impl Remote {
         F: FnMut(Url) -> Fut,
         Fut: Future<Output = Result<Option<T>, LoadError>>,
     {
+        if self.demo_id().is_some() {
+            return Err(LoadError::Unavailable);
+        }
         // 只在服务明确没有预览时回落；超限、重定向或传输失败直接返回。
         // QQ 商城表情是固定的原始地址，不套用预览/原图规格，也不能刷新成其他资源。
         if self.0.pinned {

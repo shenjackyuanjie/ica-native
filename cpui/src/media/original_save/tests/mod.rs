@@ -2,8 +2,10 @@ use std::{fs, io::Cursor};
 
 use super::stream::stage;
 use super::*;
+use crate::app::demo::images::Sample;
 use crate::media::nt::image_response;
 use crate::model::Message;
+use cpui_test::{Harness, Role, Setup};
 use image::ImageFormat;
 use reqwest::{Client, Url};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -47,6 +49,34 @@ fn declared(body: &[u8]) -> Vec<u8> {
     .into_bytes();
     wire.extend_from_slice(body);
     wire
+}
+
+#[test]
+fn offline_large_image_saves_bundled_original_only_after_directory_selection() {
+    let mut h = Harness::with(Setup::new().size(1060, 840), crate::App::default());
+    h.click(Role::Button, "离线媒体样片");
+    let room = h.app.chat.room();
+    let message = room
+        .messages
+        .iter()
+        .find(|m| m.images.first().and_then(Sample::of) == Some(Sample::LargeBlank))
+        .unwrap()
+        .id;
+    let room_id = room.id;
+    h.app.chat.history.jump_to_message(room_id, message);
+    h.settle();
+    let target = tempfile::tempdir().unwrap();
+    let (dialog, _) = h
+        .click(Role::Button, "另存原图")
+        .file_dialog
+        .expect("超限占位应打开文件夹选择器");
+    assert!(fs::read_dir(target.path()).unwrap().next().is_none());
+    h.ctx.input.file_dialog = Some((dialog, vec![target.path().to_owned()]));
+    h.settle();
+    assert_eq!(
+        fs::read(target.path().join("image.png")).unwrap(),
+        Sample::LargeBlank.original()
+    );
 }
 
 #[tokio::test]

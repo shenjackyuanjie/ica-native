@@ -1,5 +1,6 @@
 //! 随包媒体样片：本地图片、合成附件卡片与一份可另存的随包文档，不提供任何远端地址。
 
+use super::images::Sample;
 use super::{RESERVE, origin, stamp, stories::LAKE};
 use crate::ica::types::files::MessageFile;
 use crate::model::{Message, Mode, Picture, Room};
@@ -46,6 +47,34 @@ pub fn room(now: DateTime<Local>) -> Room {
         (
             month(1),
             pictures("动图表情：相同的灯船，作为表情。", vec![sticker]),
+        ),
+        (
+            now,
+            pictures(
+                "大图对照 A：有缩略图，原图超过内置预览限制。点小图看提示。",
+                vec![Sample::LargePreview.picture()],
+            ),
+        ),
+        (
+            now,
+            pictures(
+                "大图对照 B：原图超过内置预览限制，且没有缩略图。",
+                vec![Sample::LargeBlank.picture()],
+            ),
+        ),
+        (
+            now,
+            pictures(
+                "下载上限对照：模拟 12 MiB。先把单张上限调到 8 MiB 并关闭自动加载，再来点图；提高至 16 MiB 后可手动加载。",
+                vec![Sample::Adjustable.picture()],
+            ),
+        ),
+        (
+            now,
+            pictures(
+                "磁盘缓存对照：点图后切去别的会话再回来，观察状态栏是否从演示磁盘缓存恢复。",
+                vec![Sample::Cached.picture()],
+            ),
         ),
         (
             now,
@@ -114,7 +143,7 @@ pub fn room(now: DateTime<Local>) -> Room {
         name: "离线媒体样片".into(),
         avatar: "媒".into(),
         color: 0x476882,
-        subtitle: "3 个月 · 本地图片与附件对照".into(),
+        subtitle: "3 个月 · 本地媒体、大图与缓存对照".into(),
         group: true,
         priority: 3,
         activity_ms: now.timestamp_millis(),

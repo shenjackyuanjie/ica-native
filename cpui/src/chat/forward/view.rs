@@ -191,19 +191,21 @@ fn show_details(ui: &mut Ui<'_>, chat: &mut Chat, mut view: View) {
 }
 
 fn load_pictures(ui: &mut Ui<'_>, chat: &mut Chat, view: &mut View, mut pictures: ImageRequests) {
-    let Some(bridge) = &mut chat.bridge else {
-        return;
-    };
+    let demo = chat.is_demo();
     let mut load = |message, index, quality| {
-        bridge.load_detached_picture(
-            &mut view.loader,
-            &mut view.page.room,
-            Request {
-                message,
-                index,
-                quality,
-            },
-        )
+        let request = Request {
+            message,
+            index,
+            quality,
+        };
+        if let Some(bridge) = &mut chat.bridge {
+            return bridge.load_detached_picture(&mut view.loader, &mut view.page.room, request);
+        }
+        if demo && crate::app::demo::images::load(&mut view.page.room, request, u64::MAX).is_some()
+        {
+            return Ok(());
+        }
+        Err("图片不可用")
     };
     if let Some((message, index)) = pictures.clicked {
         match load(message, index, Quality::Original) {
@@ -477,7 +479,12 @@ fn content(
         }
     };
     let hide_images = chat.preferences.hide_images || reading.density.text_only();
-    let online = chat.bridge.is_some();
+    let online = chat.bridge.is_some()
+        || (chat.is_demo()
+            && msg
+                .images
+                .iter()
+                .any(|p| crate::app::demo::images::Sample::of(p).is_some()));
     let auto = online && !chat.preferences.committed_reading().manual_images;
     let mut show_picture = |ui: &mut Ui<'_>, slot: usize| {
         let pic = &msg.images[slot];

@@ -565,6 +565,9 @@ impl Chat {
         self.selected = index;
         if entering {
             crate::media::reopen(&mut self.rooms[index]);
+            if self.is_demo() {
+                demo::images::reopen(&mut self.rooms[index]);
+            }
             crate::chat::composer::drafts::open(self, index);
             // 只在进入会话时记录未读边界；不读取或修改未读计数。
             // 先记录再清手动未读，避免把“标为未读”误当成真实未读边界。
@@ -737,24 +740,51 @@ impl Chat {
 
     pub fn load_picture(&mut self, room_index: usize, message_id: u64, index: usize) {
         let reading = self.preferences.committed_reading();
+        let request = crate::media::Request {
+            message: message_id,
+            index,
+            quality: if reading.original_images {
+                crate::media::Quality::Original
+            } else {
+                crate::media::Quality::Preview
+            },
+        };
+        if self.is_demo() {
+            self.load_demo_picture(room_index, request);
+            return;
+        }
         if let Some(bridge) = &mut self.bridge
             && let Some(room) = self.rooms.get_mut(room_index)
             && let Err(error) = bridge.load_picture_with_limit(
                 room,
-                crate::media::Request {
-                    message: message_id,
-                    index,
-                    quality: if reading.original_images {
-                        crate::media::Quality::Original
-                    } else {
-                        crate::media::Quality::Preview
-                    },
-                },
+                request,
                 Some(reading.chat_image_limit_bytes()),
             )
         {
             self.status = error.into();
         }
+    }
+
+    pub fn load_demo_picture(&mut self, index: usize, request: crate::media::Request) -> bool {
+        if !self.is_demo() {
+            return false;
+        }
+        let Some(room) = self.rooms.get_mut(index) else {
+            return false;
+        };
+        let limit = self
+            .preferences
+            .committed_reading()
+            .chat_image_limit_bytes();
+        match demo::images::load(room, request, limit) {
+            Some(demo::images::Loaded::CacheHit) => self.status = "离线样片：磁盘缓存命中".into(),
+            Some(demo::images::Loaded::CacheMiss) => {
+                self.status = "离线样片：从内置素材加载（未命中磁盘缓存）".into();
+            }
+            Some(demo::images::Loaded::BuiltIn) => {}
+            None => return false,
+        }
+        true
     }
 
     pub fn simulate(&mut self) {

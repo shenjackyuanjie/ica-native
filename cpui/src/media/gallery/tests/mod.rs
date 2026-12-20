@@ -42,13 +42,13 @@ fn offline_media_room_filters_real_demo_samples() {
     h.click(Role::Button, "离线媒体样片");
     h.shortcut(Shortcut::command('g').shift());
     h.settle();
-    h.get(Role::Label, "共 10 项");
+    h.get(Role::Label, "共 14 项");
     assert!(h.find(Role::Button, "拉取更多图片").is_none());
     h.click(Role::RadioButton, "图片");
     h.click(Role::Button, &first_month);
     h.get(Role::Label, "共 1 项");
     h.click(Role::Button, &latest_month);
-    h.get(Role::Label, "共 4 项");
+    h.get(Role::Label, "共 8 项");
     h.get(Role::Label, "[图片] 图片 #3");
 
     h.click(Role::Button, &animation_month);

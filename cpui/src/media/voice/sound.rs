@@ -42,6 +42,10 @@ impl Task {
         Self::spawn(record::capture, wake)
     }
 
+    pub fn start_demo_recording(wake: impl FnOnce() + Send + 'static) -> Result<Self, String> {
+        Self::spawn(record::capture_demo, wake)
+    }
+
     pub fn signal_stop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());

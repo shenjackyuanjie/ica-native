@@ -6,10 +6,11 @@ mod tests;
 
 use std::{
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
+use sha2::{Digest, Sha256};
 
 use crate::model::MAX_IMAGE_BYTES;
 
@@ -140,4 +141,40 @@ pub fn put(key: Key, bytes: &[u8]) {
     with(|cache| {
         let _ = cache.put(key, bytes);
     });
+}
+
+fn get_demo(root: &Path, room: i64, sample: &[u8]) -> Option<Vec<u8>> {
+    std::fs::create_dir_all(root).ok()?;
+    let mut cache = Cache::open(
+        &root.join("offline-chat-images.sqlite3"),
+        DISK_BYTES,
+        DISK_ENTRIES,
+    )
+    .ok()?;
+    let mut digest = Sha256::new();
+    digest.update(room.to_le_bytes());
+    digest.update(sample);
+    let key = Key::from(digest.finalize());
+    if let Some(bytes) = cache.get(key, MAX_IMAGE_BYTES).ok().flatten()
+        && bytes == sample
+    {
+        return Some(bytes);
+    }
+    let _ = cache.put(key, sample);
+    None
+}
+
+/// 同一个 SQLite 缓存实现，演示模式另开库，不接触连接模式的缓存。
+pub fn demo(room: i64, sample: &'static [u8]) -> (Arc<[u8]>, bool) {
+    if cfg!(test) {
+        return (sample.into(), false);
+    }
+    let paths = ica_config::paths::DataPaths::current();
+    match paths
+        .root()
+        .and_then(|root| get_demo(&root.join("cache"), room, sample))
+    {
+        Some(bytes) => (bytes.into(), true),
+        None => (sample.into(), false),
+    }
 }

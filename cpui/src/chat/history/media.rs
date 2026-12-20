@@ -274,15 +274,29 @@ pub fn auto_ready(pic: &Picture) -> bool {
 /// 自动补图与点按共用同一个加载器和 QQ 规格：用户关掉"优先加载缩略图"时取原图，
 /// 否则取 720 预览；表情和 GIF 由加载器统一改成原图。名额已满、来源失效或账号
 /// 不匹配时静默跳过，等这些槽位下次绘制再试，不占用提示条。
-pub fn auto_load(chat: &mut Chat, room_index: usize, slots: &[(u64, usize)]) {
+pub fn auto_load(chat: &mut Chat, room_index: usize, slots: &[(u64, usize)]) -> bool {
     let reading = chat.preferences.committed_reading();
     let quality = if reading.original_images {
         Quality::Original
     } else {
         Quality::Preview
     };
+    if chat.is_demo() {
+        let mut changed = false;
+        for &(message, index) in slots {
+            changed |= chat.load_demo_picture(
+                room_index,
+                Request {
+                    message,
+                    index,
+                    quality,
+                },
+            );
+        }
+        return changed;
+    }
     let (Some(bridge), Some(room)) = (&mut chat.bridge, chat.rooms.get_mut(room_index)) else {
-        return;
+        return false;
     };
     for &(message, index) in slots {
         let _ = bridge.load_picture_with_limit(
@@ -295,6 +309,7 @@ pub fn auto_load(chat: &mut Chat, room_index: usize, slots: &[(u64, usize)]) {
             Some(reading.chat_image_limit_bytes()),
         );
     }
+    false
 }
 
 fn label(action: &str, slot: usize, count: usize) -> String {

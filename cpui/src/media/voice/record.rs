@@ -102,6 +102,41 @@ pub fn complete(
     Ok(())
 }
 
+/// 演示只模拟采集端，停止信号、编码与结果接收和真实录音共用。
+pub fn capture_demo(
+    tx: &mpsc::Sender<Update>,
+    cancel: &mut oneshot::Receiver<()>,
+) -> Result<(), String> {
+    const RATE: u32 = 24_000;
+    let started = Instant::now();
+    loop {
+        match cancel.try_recv() {
+            Ok(()) => break,
+            Err(oneshot::error::TryRecvError::Closed) => return Ok(()),
+            Err(oneshot::error::TryRecvError::Empty) => {}
+        }
+        let elapsed = started.elapsed();
+        if elapsed >= Duration::from_secs(MAX_RECORD_SECONDS) {
+            break;
+        }
+        let _ = tx.send(Update::Recording(elapsed));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = tx.send(Update::Encoding);
+    let length = (started
+        .elapsed()
+        .as_secs_f32()
+        .clamp(0.25, MAX_RECORD_SECONDS as f32)
+        * RATE as f32) as usize;
+    let samples = (0..length)
+        .map(|index| {
+            let seconds = index as f32 / RATE as f32;
+            (seconds * 440.0 * std::f32::consts::TAU).sin() * 0.15
+        })
+        .collect::<Vec<_>>();
+    complete(tx, &samples, RATE)
+}
+
 fn input_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,

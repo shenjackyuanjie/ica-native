@@ -603,10 +603,15 @@ pub fn show_composer(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
             }
         }
         Some(Action::Demo) => {
-            chat.voice.recorder.wav = Some(Arc::from(crate::app::demo::VOICE_SAMPLE));
-            chat.voice.recorder.duration = Duration::from_secs(1);
-            chat.voice.recorder.stage = RecordStage::Ready;
             chat.voice.recorder.error = None;
+            let waker = ui.waker();
+            match sound::Task::start_demo_recording(move || waker.wake()) {
+                Ok(task) => {
+                    chat.voice.rec_task = Some(task);
+                    chat.voice.recorder.stage = RecordStage::Recording;
+                }
+                Err(error) => chat.voice.recorder.error = Some(error),
+            }
         }
         Some(Action::Cancel) => chat.voice.close_recorder(),
         None => return,

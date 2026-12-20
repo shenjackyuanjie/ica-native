@@ -17,7 +17,6 @@ use cpui::{IconName, Ui, Window};
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
 use crate::media::CHAT_IMAGE_BUFFER_BYTES;
-use crate::media::Remote;
 use crate::model::{Chat, Message, Picture, Room};
 
 pub use original::show;
@@ -114,7 +113,8 @@ pub fn room_pictures(messages: &[Message]) -> impl Iterator<Item = (u64, usize, 
 
 /// 可复制的图片链接：只有远程图有源地址，内嵌或本地图片没有。
 pub fn source_url(picture: &Picture) -> Option<&str> {
-    picture.remote.as_ref().map(Remote::source_url)
+    let remote = picture.remote.as_ref()?;
+    remote.demo_id().is_none().then(|| remote.source_url())
 }
 
 /// 定位目标：原会话仍在、消息还在本地列表里，才允许跳回聊天。

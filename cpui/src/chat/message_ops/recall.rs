@@ -41,13 +41,19 @@ pub fn plus_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64)
             }
         }
     }
-    if chat.bridge.is_some() && super::repeat::is_pure_picture(&msg) {
+    let demo_repeat = chat.is_demo()
+        && msg
+            .images
+            .iter()
+            .all(crate::app::demo::images::Sample::repeat);
+    if (chat.bridge.is_some() || demo_repeat) && super::repeat::is_pure_picture(&msg) {
         match super::repeat::start(chat, index, &msg) {
             Ok(true) => {
                 ui.toast("已提交图片 +1");
             }
             Ok(false) => {
                 ui.toast("原图加载完成后将 +1");
+                ui.request_repaint();
             }
             Err(error) => {
                 ui.toast(error).warning();

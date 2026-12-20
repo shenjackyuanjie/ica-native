@@ -2,10 +2,26 @@
 
 use std::sync::Arc;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
-use crate::{chat::forward, ica::types::message::Message as Wire, model::Message};
+use super::images::Sample;
+use crate::{
+    chat::forward,
+    ica::types::message::Message as Wire,
+    model::{Message, Room},
+};
+
+pub fn install_picture(room: &mut Room, resource: &str) {
+    if resource == "demo-forward-layout"
+        && let Some(row) = room
+            .messages
+            .iter_mut()
+            .find(|m| m.remote_id == "bridge-photo")
+        && let Some(pic) = row.images.first_mut()
+    {
+        *pic = Sample::Forward.picture();
+    }
+}
 
 pub fn messages() -> [Message; 4] {
     [
@@ -19,8 +35,7 @@ pub fn messages() -> [Message; 4] {
                     "content":"# 排版检查\n\n- 确认选词\n- 检查换行\n\n```text\nShift + Enter\n```", "markdown":true}),
                 // 「桥图前」3 个 UTF-16 码元，😀 占 2 个；图片应出现在 emoji 之后。
                 json!({"_id":"bridge-photo", "senderId":10007, "username":"许帆", "time":1_760_000_030,
-                    "content":"桥图前😀桥图后", "files":[{"type":"image/png", "order":5,
-                        "url":format!("data:image/png;base64,{}", STANDARD.encode(include_bytes!("city.png"))) }]}),
+                    "content":"桥图前😀桥图后", "files":[{"type":"image/png", "order":5}]}),
             ],
         ),
         input_review(),

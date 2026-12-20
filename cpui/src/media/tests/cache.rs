@@ -25,3 +25,14 @@ fn disk_cache_keeps_recent_images_across_reopen_and_evicts_to_budget() {
     );
     assert_eq!(cache.get([3; 32], 4).unwrap().as_deref(), Some(&[3; 4][..]));
 }
+
+#[test]
+fn offline_samples_reopen_only_their_own_disk_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let sample = include_bytes!("../../app/demo/city.png");
+    let get = |room| super::get_demo(dir.path(), room, sample);
+    assert_eq!(get(17), None);
+    assert_eq!(get(17).as_deref(), Some(sample.as_slice()));
+    assert_eq!(get(18), None);
+    assert!(!dir.path().join("chat-images.sqlite3").exists());
+}

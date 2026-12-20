@@ -42,10 +42,10 @@ pub fn eligible(picture: &Picture) -> bool {
     !picture.sticker
         && !picture.gif
         && picture.external.is_none()
-        && picture
-            .remote
-            .as_ref()
-            .is_some_and(Remote::stream_save_allowed)
+        && picture.remote.as_ref().is_some_and(|remote| {
+            Remote::stream_save_allowed(remote)
+                || crate::app::demo::images::Sample::for_save(remote).is_some()
+        })
 }
 
 struct Origin {
@@ -183,8 +183,9 @@ pub fn choose(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message: u64, slot
     );
 }
 
-fn start(chat: &mut Chat, origin: &Origin, directory: PathBuf) -> Result<Job, Error> {
+fn start(chat: &mut Chat, origin: &Origin, directory: PathBuf) -> Result<Option<Job>, Error> {
     let index = origin.room_index(chat).ok_or(Error::Unavailable)?;
+    let demo = chat.is_demo();
     let room = &mut chat.rooms[index];
     let limit = chat
         .preferences
@@ -199,9 +200,16 @@ fn start(chat: &mut Chat, origin: &Origin, directory: PathBuf) -> Result<Job, Er
         return Err(Error::Limit);
     }
     let remote = origin.remote(room).ok_or(Error::Unavailable)?.clone();
+    if demo {
+        let sample =
+            crate::app::demo::images::Sample::for_save(&remote).ok_or(Error::Unavailable)?;
+        stream::stage_demo(sample, &directory)?.publish()?;
+        return Ok(None);
+    }
     let bridge = chat.bridge.as_mut().ok_or(Error::Unavailable)?;
     bridge
         .save_chat_original(room, remote, directory, limit)
+        .map(Some)
         .map_err(|_| Error::Unavailable)
 }
 
@@ -236,9 +244,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             };
             if let Some(folder) = paths.first() {
                 match start(chat, &origin, folder.clone()) {
-                    Ok(job) => {
+                    Ok(Some(job)) => {
                         chat.original_save.state = Some(State::Saving(origin, job));
                         ui.toast(tr.chat_original_saving);
+                    }
+                    Ok(None) => {
+                        ui.toast(tr.chat_original_saved).success();
                     }
                     Err(error) => {
                         ui.toast(error.text(ui)).warning();

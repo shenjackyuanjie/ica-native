@@ -161,11 +161,19 @@ fn forwarded_body_renders_markdown_and_keeps_images_at_their_text_offset() {
     let windows = [Window::MAIN, window];
     h.ctx.set_windows(window, &windows);
     h.settle();
-    // 模拟加载器把合成图作为缩略图返回；它也应在原文字位置显示。
-    let view = h.app.chat.forward.views.get_mut(&window).unwrap();
-    let picture = &mut view.page.room.messages[1].images[0];
-    picture.preview = picture.bytes.take();
-    h.frame();
+    // 此处用演示转发卡真实装入的缩略图，不直接修改图片状态。
+    let picture = &h
+        .app
+        .chat
+        .forward
+        .views
+        .get(&window)
+        .unwrap()
+        .page
+        .room
+        .messages[1]
+        .images[0];
+    assert!(picture.preview.is_some() && picture.bytes.is_none());
     h.get(Role::Label, "排版检查");
     h.get(Role::Label, "• 检查换行");
     h.get(Role::Label, "Shift + Enter");

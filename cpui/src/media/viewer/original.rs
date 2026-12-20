@@ -62,6 +62,7 @@ impl Preview {
 
 /// 即使用户切换账号、会话排序变化，也只使用打开时的消息和图片代际。
 fn request(chat: &mut Chat) -> Result<(), &'static str> {
+    let demo = chat.is_demo();
     let download_limit = chat
         .preferences
         .committed_reading()
@@ -105,12 +106,20 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
         return Ok(());
     }
     if !loading {
-        let bridge = chat.bridge.as_mut().ok_or("当前不在线")?;
         let request = Request {
             message: origin.message,
             index: *slot,
             quality: Quality::Original,
         };
+        if demo {
+            crate::app::demo::images::load(room, request, download_limit)
+                .ok_or("演示原图不可用")?;
+            if let Some(opened) = &mut chat.viewer.opened {
+                opened.refresh(std::slice::from_ref(room));
+            }
+            return Ok(());
+        }
+        let bridge = chat.bridge.as_mut().ok_or("当前不在线")?;
         if let Some(loader) = loader {
             bridge.load_detached_picture(loader, room, request)?;
         } else {

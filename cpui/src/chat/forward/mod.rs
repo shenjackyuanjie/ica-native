@@ -295,6 +295,9 @@ impl Page {
         let resource = &page.card.0;
         if !retry && let Some(rows) = &resource.inline {
             page.state = details::populate(&mut page.room, rows, &resource.id);
+            if chat.is_demo() {
+                crate::app::demo::install_forward_picture(&mut page.room, &resource.id);
+            }
         } else if let Err(error) = chat.dispatch(index, |_| IcaCommand::FetchForwardMessages {
             request_id: token,
             res_id: resource.id.clone(),

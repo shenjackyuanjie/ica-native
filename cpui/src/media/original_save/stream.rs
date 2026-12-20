@@ -1,7 +1,7 @@
 //! 写入临时文件并在验证后发布；整个响应始终只按块处理。
 
 use std::{
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -55,6 +55,24 @@ fn extension(bytes: &[u8]) -> Option<&'static str> {
         ImageFormat::Gif => Some("gif"),
         _ => None,
     }
+}
+
+/// 演示状态模拟超限，用户实际另存的仍是体积很小的合成原图。
+pub fn stage_demo(bytes: &[u8], directory: &Path) -> Result<Staged, Error> {
+    crate::media::transfers::storage::local(directory).map_err(|_| Error::Disk)?;
+    let directory = directory.canonicalize().map_err(|_| Error::Disk)?;
+    crate::media::transfers::storage::local(&directory).map_err(|_| Error::Disk)?;
+    let extension = extension(bytes).ok_or(Error::Unavailable)?;
+    let mut file = tempfile::Builder::new()
+        .prefix(".ica-original-")
+        .tempfile_in(directory)
+        .map_err(|_| Error::Disk)?;
+    file.write_all(bytes).map_err(|_| Error::Disk)?;
+    Ok(Staged {
+        file,
+        extension,
+        bytes: bytes.len() as u64,
+    })
 }
 
 // None 表示 QQ 没有该规格或 HTTP 200 返回了过期 JSON；只有这样的响应能走原身份刷新。
