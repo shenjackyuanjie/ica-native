@@ -9,6 +9,7 @@ use crate::model::Room;
 
 mod apply;
 mod cursor;
+mod tooltips;
 
 #[test]
 fn popping_out_preferences_uses_the_main_window_icon() {

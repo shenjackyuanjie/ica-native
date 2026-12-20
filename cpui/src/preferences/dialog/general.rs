@@ -39,10 +39,20 @@ impl Editor {
                 }
             });
         let mut rail = !s.hide_rail;
-        Self::toggle(ui, &mut rail, tr.preferences_show_rail, None);
+        Self::toggle_tip(
+            ui,
+            &mut rail,
+            tr.preferences_show_rail,
+            tr.preferences_show_rail_tip,
+        );
         s.hide_rail = !rail;
         let mut badges = !s.hide_badges;
-        Self::toggle(ui, &mut badges, tr.preferences_show_badges, None);
+        Self::toggle_tip(
+            ui,
+            &mut badges,
+            tr.preferences_show_badges,
+            tr.preferences_show_badges_tip,
+        );
         s.hide_badges = !badges;
         if badges {
             ui.segmented(&mut s.count_messages)
@@ -63,7 +73,12 @@ impl Editor {
             tr.preferences_hide_previews,
             Some(tr.preferences_hide_previews_hint),
         );
-        Self::toggle(ui, &mut s.hide_images, tr.preferences_hide_images, None);
+        Self::toggle_tip(
+            ui,
+            &mut s.hide_images,
+            tr.preferences_hide_images,
+            tr.preferences_hide_images_tip,
+        );
         let mut avatars = !s.hide_avatars;
         Self::toggle_with(
             ui,
@@ -85,7 +100,12 @@ impl Editor {
         );
         s.hide_avatars = !avatars;
         let mut speaker = !s.reading.hide_speaker_avatar;
-        Self::toggle(ui, &mut speaker, tr.preferences_speaker, None);
+        Self::toggle_tip(
+            ui,
+            &mut speaker,
+            tr.preferences_speaker,
+            tr.preferences_speaker_tip,
+        );
         s.reading.hide_speaker_avatar = !speaker;
         if connected && cfg!(windows) {
             let mut tray = !s.reading.quit_on_close;
@@ -93,11 +113,11 @@ impl Editor {
             s.reading.quit_on_close = !tray;
         }
         // 会话列表与托盘的新选项放在页面末尾，既有控件的位置保持不变。
-        Self::toggle(
+        Self::toggle_tip(
             ui,
             &mut s.reading.show_unread_badge,
             tr.preferences_show_unread_badge,
-            None,
+            tr.preferences_show_unread_badge_tip,
         );
         Self::toggle_tip(
             ui,
@@ -111,11 +131,11 @@ impl Editor {
             tr.preferences_sort_priority,
             tr.preferences_sort_priority_tip,
         );
-        Self::toggle(
+        Self::toggle_tip(
             ui,
             &mut s.reading.clean_group_names,
             tr.preferences_clean_group_names,
-            None,
+            tr.preferences_clean_group_names_tip,
         );
     }
 }

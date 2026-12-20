@@ -35,9 +35,7 @@ impl Editor {
         // 下载目录放在消息页顶部：后面新增的媒体与历史选项不会把它挤出默认视口。
         let border = ui.theme().border;
         ui.row().w_fill().h(1).bg(border);
-        ui.text(tr.preferences_download_dir)
-            .font_semibold()
-            .tooltip(tr.preferences_download_dir_hint);
+        ui.text(tr.preferences_download_dir).font_semibold();
         // 只展示生效目录，不给手填入口：路径由窗口选择器写入，点应用或完成才落盘。
         let resolved_download_dir = crate::media::transfers::resolve_download_dir(&s.download_dir)
             .display()
@@ -74,9 +72,19 @@ impl Editor {
             );
         }
         let mut links = !s.reading.disable_links;
-        Self::toggle(ui, &mut links, tr.preferences_links, None);
+        Self::toggle_tip(
+            ui,
+            &mut links,
+            tr.preferences_links,
+            tr.preferences_links_tip,
+        );
         s.reading.disable_links = !links;
-        Self::toggle(ui, &mut s.reading.pangu_spacing, tr.preferences_pangu, None);
+        Self::toggle_tip(
+            ui,
+            &mut s.reading.pangu_spacing,
+            tr.preferences_pangu,
+            tr.preferences_pangu_tip,
+        );
         Self::toggle(
             ui,
             &mut s.reading.pangu_send,
@@ -90,7 +98,12 @@ impl Editor {
             Some(tr.preferences_carry_draft_hint),
         );
         let mut detect = !s.reading.disable_type_detection;
-        Self::toggle(ui, &mut detect, tr.preferences_type_detection, None);
+        Self::toggle_tip(
+            ui,
+            &mut detect,
+            tr.preferences_type_detection,
+            tr.preferences_type_detection_tip,
+        );
         s.reading.disable_type_detection = !detect;
         ui.text(tr.preferences_alerts).font_medium();
         ui.segmented(&mut s.alerts)
@@ -122,7 +135,7 @@ impl Editor {
             )
             .w(72)
             .aria_label(tr.preferences_notify_level)
-            .tooltip(tr.preferences_notify_level_hint);
+            .aria_description(tr.preferences_notify_level_hint);
         });
         ui.text(tr.preferences_notify_level_hint).muted().text_sm();
         let mut count_all = !s.reading.mute_all;
@@ -134,7 +147,12 @@ impl Editor {
         );
         s.reading.mute_all = !count_all;
         let mut automatic = !s.reading.manual_images;
-        Self::toggle(ui, &mut automatic, tr.preferences_auto_images, None);
+        Self::toggle_tip(
+            ui,
+            &mut automatic,
+            tr.preferences_auto_images,
+            tr.preferences_auto_images_tip,
+        );
         s.reading.manual_images = !automatic;
         let mut thumbnails = !s.reading.original_images;
         Self::toggle(
@@ -145,16 +163,26 @@ impl Editor {
         );
         s.reading.original_images = !thumbnails;
         let mut paging = !s.reading.single_image;
-        Self::toggle(ui, &mut paging, tr.preferences_paging, None);
+        Self::toggle_tip(
+            ui,
+            &mut paging,
+            tr.preferences_paging,
+            tr.preferences_paging_tip,
+        );
         s.reading.single_image = !paging;
-        Self::toggle(
+        Self::toggle_tip(
             ui,
             &mut s.reading.loop_images,
             tr.preferences_loop_images,
-            None,
+            tr.preferences_loop_images_tip,
         );
         let mut gestures = !s.reading.disable_gestures;
-        Self::toggle(ui, &mut gestures, tr.preferences_gestures, None);
+        Self::toggle_tip(
+            ui,
+            &mut gestures,
+            tr.preferences_gestures,
+            tr.preferences_gestures_tip,
+        );
         s.reading.disable_gestures = !gestures;
         Self::toggle(
             ui,
@@ -168,11 +196,11 @@ impl Editor {
             .aria_label(tr.preferences_sticker_sort)
             .children(|g| {
                 g.item(StickerSort::Default, tr.preferences_sticker_sort_default)
-                    .tooltip(tr.preferences_sticker_sort_hint);
+                    .aria_description(tr.preferences_sticker_sort_hint);
                 g.item(StickerSort::Newest, tr.preferences_sticker_sort_newest)
-                    .tooltip(tr.preferences_sticker_sort_hint);
+                    .aria_description(tr.preferences_sticker_sort_hint);
                 g.item(StickerSort::Oldest, tr.preferences_sticker_sort_oldest)
-                    .tooltip(tr.preferences_sticker_sort_hint);
+                    .aria_description(tr.preferences_sticker_sort_hint);
             });
         ui.text(tr.preferences_sticker_sort_hint).muted().text_sm();
         ui.text(tr.preferences_sticker_panel).font_medium();
@@ -184,19 +212,19 @@ impl Editor {
                     StickerPanelLayout::Dialog,
                     tr.preferences_sticker_panel_dialog,
                 )
-                .tooltip(tr.preferences_sticker_panel_hint);
+                .aria_description(tr.preferences_sticker_panel_hint);
                 g.item(
                     StickerPanelLayout::Bottom,
                     tr.preferences_sticker_panel_bottom,
                 )
-                .tooltip(tr.preferences_sticker_panel_hint);
+                .aria_description(tr.preferences_sticker_panel_hint);
             });
         ui.text(tr.preferences_sticker_panel_hint).muted().text_sm();
-        Self::toggle(
+        Self::toggle_tip(
             ui,
             &mut s.reading.hide_videos,
             tr.preferences_hide_videos,
-            None,
+            tr.preferences_hide_videos_tip,
         );
         Self::toggle(
             ui,
@@ -246,11 +274,11 @@ impl Editor {
             .aria_label(tr.preferences_image_quality)
             .children(|g| {
                 g.item(ImageQuality::Original, tr.preferences_image_original)
-                    .tooltip(tr.preferences_image_quality_hint);
+                    .aria_description(tr.preferences_image_quality_hint);
                 g.item(ImageQuality::High, tr.preferences_image_high)
-                    .tooltip(tr.preferences_image_quality_hint);
+                    .aria_description(tr.preferences_image_quality_hint);
                 g.item(ImageQuality::Standard, tr.preferences_image_standard)
-                    .tooltip(tr.preferences_image_quality_hint);
+                    .aria_description(tr.preferences_image_quality_hint);
             });
         ui.text(tr.preferences_image_quality_hint).muted().text_sm();
         Self::toggle(

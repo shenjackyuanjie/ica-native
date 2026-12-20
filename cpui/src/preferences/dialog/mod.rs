@@ -350,7 +350,7 @@ impl Editor {
     }
 
     fn toggle(ui: &mut Ui<'_>, on: &mut bool, label: &str, hint: Option<&str>) {
-        Self::toggle_row(ui, on, label, hint, hint, |_| {});
+        Self::toggle_row(ui, on, label, hint, None, |_| {});
     }
 
     /// 不显示常驻说明、只用 hover tooltip 补充信息的开关。
@@ -366,7 +366,7 @@ impl Editor {
         hint: Option<&str>,
         controls: impl FnOnce(&mut Ui<'_>),
     ) {
-        Self::toggle_row(ui, on, label, hint, hint, controls);
+        Self::toggle_row(ui, on, label, hint, None, controls);
     }
 
     fn toggle_with_tip(
@@ -388,8 +388,7 @@ impl Editor {
         tip: Option<&str>,
         controls: impl FnOnce(&mut Ui<'_>),
     ) {
-        // 开关与标签都挂上同一个提示；有常驻说明时直接复用，避免两套文案漂移。
-        let tip = tip.or(hint).unwrap_or(label);
+        // 只有显式传入的补充提示才挂 tooltip；标签和已经可见的常驻说明都不再复制成气泡。
         let ((), row) = ui
             .row()
             .w_fill()
@@ -397,13 +396,23 @@ impl Editor {
             .items_center()
             .children_with_response(|ui| {
                 ui.column().w_fill().gap(2).children(|ui| {
-                    ui.text(label).tooltip(tip);
+                    if let Some(tip) = tip {
+                        ui.text(label).tooltip(tip);
+                    } else {
+                        ui.text(label);
+                    }
                     if let Some(hint) = hint {
                         ui.text(hint).text_sm().muted();
                     }
                 });
                 controls(ui);
-                ui.switch(on, "").aria_label(label).tooltip(tip);
+                let switch = ui.switch(on, "").aria_label(label);
+                if let Some(tip) = tip {
+                    switch.tooltip(tip);
+                } else if let Some(hint) = hint {
+                    // 常驻说明已经显示在标签下方；关联给辅助技术，但不再重复弹出同样的文字。
+                    switch.aria_description(hint);
+                }
             });
         if row.hovered() {
             ui.set_cursor(cpui::CursorIcon::Pointer);

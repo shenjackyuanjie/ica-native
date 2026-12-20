@@ -50,7 +50,6 @@ impl Editor {
                 .small()
                 .ghost()
                 .icon(IconName::Copy)
-                .tooltip(tr.about_copy_version)
                 .clicked()
             {
                 ui.copy_text(env!("CARGO_PKG_VERSION"));
@@ -86,7 +85,7 @@ impl Editor {
                 .small()
                 .outline()
                 .icon(IconName::ExternalLink)
-                .tooltip(tr.about_homepage)
+                .tooltip(tr.about_homepage_tip)
                 .clicked()
                 && let Err(error) = open(HOMEPAGE)
             {
@@ -97,7 +96,7 @@ impl Editor {
                 .small()
                 .outline()
                 .icon(IconName::ExternalLink)
-                .tooltip(tr.about_full_changelog)
+                .tooltip(tr.about_full_changelog_tip)
                 .clicked()
                 && let Err(error) = open(CHANGELOG_URL)
             {
