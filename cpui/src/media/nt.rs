@@ -214,7 +214,7 @@ fn classic_query(query: &str) -> bool {
         }
         match key {
             "term" => value.len() <= 3 && value.bytes().all(|b| b.is_ascii_digit()),
-            "is_origin" => matches!(value, "0" | "1"),
+            "vuin" | "is_origin" => value.len() <= 20 && value.bytes().all(|b| b.is_ascii_digit()),
             "rkey" => {
                 value.len() <= 4096
                     && urlencoding::decode(value).is_ok_and(|token| {
