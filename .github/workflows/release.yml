@@ -25,7 +25,7 @@ jobs:
           - { platform: linux-amd64, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, suffix: '' }
           - { platform: macos-arm64, runner: macos-15, target: aarch64-apple-darwin, suffix: '' }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: 校验版本标签
@@ -62,7 +62,7 @@ jobs:
           $null = New-Item -ItemType Directory -Path dist
           $source = "target/$env:TARGET/release/ica-native$env:SUFFIX"
           Copy-Item -LiteralPath $source -Destination "dist/ica-native-$env:PLATFORM-$env:GITHUB_REF_NAME$env:SUFFIX"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.platform }}
           path: dist/*
@@ -75,10 +75,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
