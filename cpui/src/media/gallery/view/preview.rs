@@ -82,7 +82,9 @@ pub fn open_viewer(
             .filter(|e| e.from_loaded == entry.from_loaded)
             .filter_map(|e| Some((e.message, e.slot?, e.picture.as_ref()?))),
     );
-    chat.viewer.gallery = !entry.from_loaded;
+    if !entry.from_loaded {
+        chat.viewer.source = crate::media::viewer::Source::Gallery;
+    }
 }
 
 fn load(chat: &mut Chat, index: usize, local: bool, request: Request) -> Result<(), &'static str> {

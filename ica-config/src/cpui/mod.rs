@@ -264,6 +264,9 @@ pub struct Reading {
     pub manual_images: bool,
     pub original_images: bool,
     pub single_image: bool,
+    /// 到达首尾后是否继续从另一端翻页，默认关闭。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub loop_images: bool,
     pub disable_gestures: bool,
     /// 通知优先级 1–5，越大越先提示与排序。
     pub notify_level: u8,
@@ -334,6 +337,7 @@ impl Default for Reading {
             manual_images: false,
             original_images: false,
             single_image: false,
+            loop_images: false,
             disable_gestures: false,
             notify_level: 3,
             mute_all: false,

@@ -11,7 +11,7 @@ use cpui::{
 use crate::media::motion::Motion;
 use crate::media::viewer::opened::{Opened, Swipe};
 use crate::media::viewer::{
-    BAR, Origin, button,
+    BAR, Origin, Source, button,
     placement::{self, MIN_HEIGHT, MIN_WIDTH},
     source_url, window,
     zoom::{Request as ZoomRequest, Zoom},
@@ -24,7 +24,7 @@ use ica_config::cpui::ViewerWindow;
 pub struct Viewer {
     swipe: Swipe,
     pub opened: Option<Opened>,
-    pub gallery: bool,
+    pub source: Source,
     motion: Motion,
     tile_delay: Option<Duration>,
     animated_tiles: Vec<(cpui::Rect, Duration)>,
@@ -406,7 +406,9 @@ impl Viewer {
                             }
                         }
                     }
-                    if button(ui, "在聊天中定位", IconName::Search) {
+                    if !matches!(self.source, Source::Forward(_))
+                        && button(ui, "在聊天中定位", IconName::Search)
+                    {
                         self.locate = true;
                     }
                     if button(ui, "关闭", IconName::Close) {
@@ -415,7 +417,7 @@ impl Viewer {
                     }
                 });
             if !reading.single_image {
-                switch = opened.navigation(ui, swipe);
+                switch = opened.navigation(ui, swipe, reading.loop_images);
             }
         });
         if let Some(cursor) = switch {
@@ -435,7 +437,7 @@ impl Viewer {
                 next.cursor = cursor;
                 *self = Self {
                     opened: Some(next),
-                    gallery: self.gallery,
+                    source: self.source,
                     swipe: std::mem::take(&mut self.swipe),
                     motion: std::mem::take(&mut self.motion),
                     window_state: self.window_state,

@@ -147,6 +147,12 @@ impl Editor {
         let mut paging = !s.reading.single_image;
         Self::toggle(ui, &mut paging, tr.preferences_paging, None);
         s.reading.single_image = !paging;
+        Self::toggle(
+            ui,
+            &mut s.reading.loop_images,
+            tr.preferences_loop_images,
+            None,
+        );
         let mut gestures = !s.reading.disable_gestures;
         Self::toggle(ui, &mut gestures, tr.preferences_gestures, None);
         s.reading.disable_gestures = !gestures;

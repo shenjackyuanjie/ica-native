@@ -52,6 +52,7 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     preferences_thumbnails: ["聊天图片优先加载缩略图", "聊天圖片優先載入縮圖", "Load chat thumbnails first", "チャット画像はサムネイルを優先", "채팅 이미지 미리 보기 우선"],
     preferences_thumbnails_hint: ["点开大图再加载原图，表情和 GIF 除外。", "點開大圖再載入原圖，表情和 GIF 除外。", "Open the viewer to load originals. Excludes stickers and GIFs.", "拡大表示で原画を読み込みます。スタンプと GIF は対象外です。", "크게 볼 때 원본을 불러옵니다. 스티커 및 GIF 제외."],
     preferences_paging: ["同会话多图切换", "同一聊天多圖切換", "Browse images in the same chat", "同じチャット内で画像を切り替え", "같은 채팅의 이미지 넘기기"],
+    preferences_loop_images: ["看图时循环翻页", "看圖時循環翻頁", "Loop through images", "画像をループして表示", "이미지 순환해서 보기"],
     preferences_gestures: ["触摸板捏合缩放与横滑切图", "觸控板捏合縮放與橫滑切圖", "Pinch to zoom and swipe to browse", "ピンチで拡大・横スワイプで切り替え", "터치패드 확대 및 가로 넘기기"],
     preferences_hide_images: ["隐藏聊天图片", "隱藏聊天圖片", "Hide chat images", "チャット画像を隠す", "채팅 이미지 숨기기"],
     preferences_hide_videos: ["隐藏视频", "隱藏影片", "Hide videos", "動画を隠す", "동영상 숨기기"],

@@ -247,7 +247,8 @@ fn remote_page_loads_only_trusted_slots_without_chat_history_and_uses_negotiated
     cpui::doctest::update(|ctrl| cpui::App::update(&mut h.app, ctrl));
     h.frame();
     h.click(Role::Button, "查看大图");
-    assert!(h.app.chat.viewer.gallery && h.app.chat.viewer.opened.is_some());
+    assert!(h.app.chat.viewer.source == crate::media::viewer::Source::Gallery);
+    assert!(h.app.chat.viewer.opened.is_some());
     assert!(h.app.chat.room().messages.is_empty());
     h.app.chat.gallery.clear_remote();
     h.app

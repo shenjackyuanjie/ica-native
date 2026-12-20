@@ -22,6 +22,14 @@ use crate::model::{Chat, MAX_IMAGE_BYTES, Message, Picture, Room};
 pub use original::show;
 pub use state::Viewer;
 
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+pub enum Source {
+    #[default]
+    Chat,
+    Gallery,
+    Forward(crate::chat::forward::ImageSource),
+}
+
 /// 系统查看器待打开的原图来源键：账号、会话、消息与槽位。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SystemOriginal {

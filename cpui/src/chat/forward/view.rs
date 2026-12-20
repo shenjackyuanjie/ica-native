@@ -1,14 +1,16 @@
 //! 独立、只读的合并转发窗口，以及聊天中的整张转发卡片。
 
-use std::{slice, time::Duration};
+use std::time::Duration;
 
 use cpui::{CursorIcon, IconName, Key, Options, Shortcut, Ui};
 
-use super::{Card, Page, Prompt, State, View, details, manual_card, open_details, open_manual};
+use super::{
+    Card, ImageSource, Page, Prompt, State, View, details, manual_card, open_details, open_manual,
+};
 use crate::{
     app::windows,
     chat::history::{self, ImageRequests, show_body},
-    media::{Quality, Request, Thumbnails, avatars},
+    media::{Quality, Request, Thumbnails, avatars, viewer},
     model::{Chat, Message, Room},
 };
 
@@ -62,6 +64,7 @@ enum Action {
     #[default]
     None,
     Enter(Card),
+    OpenPicture(u64, usize),
     Back,
     Retry,
 }
@@ -100,7 +103,6 @@ fn show_details(ui: &mut Ui<'_>, chat: &mut Chat, mut view: View) {
     let parent = view
         .parent
         .filter(|parent| ui.is_window_open(*parent) && chat.forward.views.contains_key(parent));
-    view.loader.poll(slice::from_mut(&mut view.page.room));
     let theme = ui.theme();
     let mut pictures = ImageRequests::default();
     let mut action = ui.column().fill().bg(theme.background).children(|ui| {
@@ -142,6 +144,30 @@ fn show_details(ui: &mut Ui<'_>, chat: &mut Chat, mut view: View) {
             return;
         }
         Action::None => load_pictures(ui, chat, &mut view, pictures),
+        Action::OpenPicture(message_id, slot) => {
+            let room = &view.page.room;
+            if let Some(message) = room
+                .messages
+                .iter()
+                .find(|message| message.id == message_id)
+            {
+                chat.viewer.open(
+                    ui,
+                    viewer::Origin {
+                        account: room.account,
+                        room: room.id,
+                        message: message_id,
+                    },
+                    message,
+                    slot,
+                    viewer::room_pictures(&room.messages),
+                );
+                chat.viewer.source = viewer::Source::Forward(ImageSource {
+                    window,
+                    token: view.page.token,
+                });
+            }
+        }
         Action::Enter(card) => {
             if view.depth >= MAX_DEPTH {
                 ui.toast("嵌套层数过多");
@@ -352,7 +378,7 @@ impl Page {
                                 if let Some(id) = &msg.quote_id {
                                     jump = quote(ui, messages, id).or(jump);
                                 }
-                                content(ui, chat, msg, cap - 24., pictures);
+                                content(ui, chat, msg, cap - 24., pictures, action);
                                 if let Some(file) = &msg.file {
                                     ui.row().gap(8).py(4).items_center().children(|ui| {
                                         ui.icon(IconName::File).size(18).text_color(theme.accent);
@@ -442,6 +468,7 @@ fn content(
     msg: &Message,
     width: f32,
     requests: &mut ImageRequests,
+    action: &mut Action,
 ) {
     let reading = chat.preferences.reading();
     let body = |ui: &mut Ui<'_>, range: std::ops::Range<usize>| {
@@ -455,7 +482,11 @@ fn content(
     let mut show_picture = |ui: &mut Ui<'_>, slot: usize| {
         let pic = &msg.images[slot];
         if picture(ui, &mut chat.thumbnails, msg, slot, width, online) {
-            requests.clicked = Some((msg.id, slot));
+            if pic.display_bytes().is_some() {
+                *action = Action::OpenPicture(msg.id, slot);
+            } else {
+                requests.clicked = Some((msg.id, slot));
+            }
         } else if auto && pic.display_bytes().is_none() && history::auto_ready(pic) {
             requests.auto.push((msg.id, slot));
         }
@@ -502,12 +533,26 @@ fn picture(
         if let Some(bitmap) = images.get(bytes) {
             let (w, h) = bitmap.size();
             let scale = (width / w as f32).min(320. / h as f32).min(1.);
-            ui.image(&bitmap)
-                .size(w as f32 * scale, h as f32 * scale)
-                .alt("转发图片");
-        } else {
-            ui.text("图片无法显示").text_sm().muted();
+            let (w, h) = (w as f32 * scale, h as f32 * scale);
+            let (activated, tile) = ui.column().size(w, h).children_with_response(|ui| {
+                ui.image(&bitmap).size(w, h).alt("转发图片");
+                ui.button("")
+                    .link()
+                    .absolute()
+                    .inset(0)
+                    .aria_label(format_args!(
+                        "查看转发图片 {}/{}",
+                        slot + 1,
+                        msg.images.len()
+                    ))
+                    .clicked()
+            });
+            if tile.hovered() {
+                ui.set_cursor(CursorIcon::ZoomIn);
+            }
+            return activated || tile.clicked();
         }
+        ui.text("图片无法显示").text_sm().muted();
     } else if picture.loading {
         ui.spinner();
     } else if picture.remote.is_some() && online {

@@ -1,6 +1,6 @@
 //! 打开预览才升级原图；左右翻页只浏览缓存，避免扫过相册触发整批下载。
 
-use crate::media::viewer::opened::Opened;
+use crate::media::viewer::{Source, opened::Opened};
 use crate::{
     media::{Quality, Request, Stamp},
     model::{Chat, Picture},
@@ -56,15 +56,20 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
     if preview.loading {
         return Ok(());
     }
-    let rooms = if chat.viewer.gallery {
-        std::slice::from_mut(&mut chat.gallery.remote)
-    } else {
-        chat.rooms.as_mut_slice()
-    };
-    let room = rooms
-        .iter_mut()
-        .find(|r| r.account == origin.account && r.id == origin.room)
-        .ok_or("原会话已关闭")?;
+    let (room, loader) = match chat.viewer.source {
+        Source::Chat => chat
+            .rooms
+            .iter_mut()
+            .find(|room| room.account == origin.account && room.id == origin.room)
+            .map(|room| (room, None)),
+        Source::Gallery => Some((&mut chat.gallery.remote, Some(&mut chat.gallery.loader))),
+        Source::Forward(source) => chat
+            .forward
+            .image_room_mut(source)
+            .map(|(room, loader)| (room, Some(loader))),
+    }
+    .filter(|(room, _)| room.account == origin.account && room.id == origin.room)
+    .ok_or("原会话已关闭")?;
     let pic = room
         .messages
         .iter()
@@ -79,8 +84,8 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
             index: *slot,
             quality: Quality::Original,
         };
-        if chat.viewer.gallery {
-            bridge.load_detached_picture(&mut chat.gallery.loader, room, request)?;
+        if let Some(loader) = loader {
+            bridge.load_detached_picture(loader, room, request)?;
         } else {
             bridge.load_picture(room, request)?;
         }
@@ -90,10 +95,18 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
-    let rooms = if chat.viewer.gallery {
-        std::slice::from_ref(&chat.gallery.remote)
-    } else {
-        &chat.rooms
+    let rooms = match chat.viewer.source {
+        Source::Chat => chat.rooms.as_slice(),
+        Source::Gallery => std::slice::from_ref(&chat.gallery.remote),
+        Source::Forward(source) => {
+            let Some(room) = chat.forward.image_room(source) else {
+                chat.viewer.opened = None;
+                chat.viewer.persist_observed_window(&mut chat.preferences);
+                ui.close_window();
+                return;
+            };
+            std::slice::from_ref(room)
+        }
     };
     chat.viewer.show(ui, rooms, chat.preferences.reading());
     chat.viewer.save_window_if_requested(&mut chat.preferences);
@@ -113,7 +126,10 @@ pub fn locate(ui: &mut Ui<'_>, chat: &mut Chat) {
     let Some(origin) = chat.viewer.opened.as_ref().map(|opened| opened.origin) else {
         return;
     };
-    if chat.viewer.gallery {
+    if matches!(chat.viewer.source, Source::Forward(_)) {
+        return;
+    }
+    if chat.viewer.source == Source::Gallery {
         if let Some(msg) = origin.find(std::slice::from_ref(&chat.gallery.remote))
             && let Some(index) = chat
                 .rooms

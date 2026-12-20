@@ -171,7 +171,7 @@ impl cpui::App for App {
             .bridge
             .as_mut()
             .is_some_and(bridge::Bridge::take_media_change);
-        if (media_changed || changed) && !chat.viewer.gallery {
+        if (media_changed || changed) && chat.viewer.source == media::viewer::Source::Chat {
             chat.viewer.sync(app, &chat.rooms);
         }
         crate::media::gallery::update(chat, app);

@@ -10,7 +10,7 @@ use cpui::{Bitmap, IconName, Key, Ui};
 use sha2::{Digest, Sha256};
 
 use crate::media::viewer::original::Preview;
-use crate::media::viewer::{BAR, Origin, button, decode, room_pictures};
+use crate::media::viewer::{BAR, Origin, decode, room_pictures};
 use crate::model::{Message, Picture, Room};
 
 pub struct Opened {
@@ -105,12 +105,33 @@ impl Opened {
         self.locate()
     }
 
-    pub fn navigation(&self, ui: &mut Ui<'_>, swipe: f32) -> Option<usize> {
+    pub fn navigation(&self, ui: &mut Ui<'_>, swipe: f32, loop_images: bool) -> Option<usize> {
         if self.loaded.len() < 2 {
             return None;
         }
         let index = self.cursor;
         let count = self.loaded.len();
+        let previous = index.checked_sub(1).or(loop_images.then_some(count - 1));
+        let following = if index + 1 < count {
+            Some(index + 1)
+        } else {
+            loop_images.then_some(0)
+        };
+        let arrow = |ui: &mut Ui<'_>, target: Option<usize>, name, icon, key, swiped| {
+            let clicked = ui
+                .button(name)
+                .ghost()
+                .icon(icon)
+                .icon_only()
+                .tooltip(name)
+                .disabled(target.is_none())
+                .clicked();
+            if clicked || swiped || ui.key_pressed(key) {
+                target
+            } else {
+                None
+            }
+        };
         let mut next = None;
         ui.row()
             .absolute()
@@ -127,12 +148,14 @@ impl Opened {
                     .px(6)
                     .py(2)
                     .children(|ui| {
-                        if button(ui, "上一张", IconName::ChevronLeft)
-                            || swipe < 0.0
-                            || ui.key_pressed(Key::Left)
-                        {
-                            next = Some((index + count - 1) % count);
-                        }
+                        next = arrow(
+                            ui,
+                            previous,
+                            "上一张",
+                            IconName::ChevronLeft,
+                            Key::Left,
+                            swipe < 0.0,
+                        );
                         ui.text(format_args!("{} / {}", index + 1, count))
                             .tabular_nums(true)
                             .tooltip(if self.sticker {
@@ -140,12 +163,15 @@ impl Opened {
                             } else {
                                 "仅浏览已加载的普通图片"
                             });
-                        if button(ui, "下一张", IconName::ChevronRight)
-                            || swipe > 0.0
-                            || ui.key_pressed(Key::Right)
-                        {
-                            next = Some((index + 1) % count);
-                        }
+                        next = arrow(
+                            ui,
+                            following,
+                            "下一张",
+                            IconName::ChevronRight,
+                            Key::Right,
+                            swipe > 0.0,
+                        )
+                        .or(next);
                     });
             });
         next

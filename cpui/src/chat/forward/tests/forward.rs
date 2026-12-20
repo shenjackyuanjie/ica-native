@@ -187,6 +187,35 @@ fn forwarded_body_renders_markdown_and_keeps_images_at_their_text_offset() {
 }
 
 #[test]
+fn clicking_forwarded_picture_opens_shared_viewer_until_source_closes() {
+    let mut h = demo();
+    let detail = h
+        .click(Role::Button, "查看聊天记录：白描 · 图文与 Markdown")
+        .open_windows[0]
+        .0;
+    h.ctx.set_windows(detail, &[Window::MAIN, detail]);
+    h.settle();
+    let viewer = crate::media::viewer::window();
+    let frame = h.click(Role::Image, "转发图片");
+    assert_eq!(
+        frame.open_windows.first().map(|(window, _)| *window),
+        Some(viewer)
+    );
+    h.ctx.set_windows(viewer, &[Window::MAIN, detail, viewer]);
+    h.settle();
+    h.get(Role::Image, "消息图片");
+    h.get(Role::Button, "放大");
+    assert!(h.find(Role::Button, "在聊天中定位").is_none());
+
+    // 离屏帧只绘制 UI；随后驱动宿主的更新，模拟转发详情被系统关闭。
+    h.ctx.set_windows(viewer, &[Window::MAIN, viewer]);
+    cpui::doctest::update(|app| update(&mut h.app.chat, app));
+    h.frame();
+    assert!(h.app.chat.viewer.opened.is_none());
+    assert!(h.find(Role::Image, "消息图片").is_none());
+}
+
+#[test]
 fn forwarded_images_load_on_view_and_respect_reading_preferences() {
     let (bridge, _commands) = Bridge::simulated(1);
     bridge.inject(BridgeEvent::from_protocol(
@@ -228,6 +257,20 @@ fn forwarded_images_load_on_view_and_respect_reading_preferences() {
         let picture = &if last { rows.last().unwrap() } else { &rows[0] }.images[0];
         (picture.loading, picture.error)
     };
+    let wait_for_failure = |h: &mut Harness<App>, last| {
+        for _ in 0..200 {
+            cpui::doctest::update(|app| {
+                let chat = &mut h.app.chat;
+                chat.forward.poll_images(&mut chat.viewer, app);
+            });
+            h.frame();
+            if let (false, Some(error)) = forwarded(h, last) {
+                return error;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("模拟图片请求没有完成");
+    };
     h.settle();
     h.get(Role::Label, "已隐藏 2 张图片");
     assert_eq!(forwarded(&h, false), (false, None));
@@ -242,22 +285,31 @@ fn forwarded_images_load_on_view_and_respect_reading_preferences() {
     h.frame();
     assert_eq!(forwarded(&h, false), (true, None), "可见图片不需点按");
     assert_eq!(forwarded(&h, true), (false, None), "不预载远处行");
-    for _ in 0..200 {
-        h.frame();
-        if forwarded(&h, false).1.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    assert_eq!(wait_for_failure(&mut h, false), "离线测试不访问图片服务");
     h.frame();
     h.get(Role::Button, "重试加载图片 1/2");
-    assert_eq!(
-        forwarded(&h, false),
-        (false, Some("离线测试不访问图片服务"))
-    );
+    assert!(!forwarded(&h, false).0);
     h.get(Role::Label, "不支持的图片来源");
+
+    // 模拟首行收到缩略图，打开它只能由这份详情的加载器请求原图。
+    let view = h.app.chat.forward.views.get_mut(&window).unwrap();
+    let picture = &mut view.page.room.messages[0].images[0];
+    picture.error = None;
+    picture.preview = Some(Arc::from(&include_bytes!("../../../app/demo/city.png")[..]));
+    h.frame();
+    let viewer = h.click(Role::Image, "转发图片").open_windows[0].0;
+    h.ctx.set_windows(viewer, &[Window::MAIN, window, viewer]);
+    h.frame();
+    assert_eq!(forwarded(&h, false), (true, None));
+    wait_for_failure(&mut h, false);
+    h.get(Role::Button, "重试原图");
+    h.get(Role::Image, "消息图片");
+    assert!(h.key(Key::Escape).close_window);
+
+    h.ctx.set_windows(window, &[Window::MAIN, window]);
+    h.frame();
     h.click(Role::Button, "定位引用");
-    h.settle();
+    h.frame();
     assert_ne!(forwarded(&h, true), (false, None), "滚到该行后才加载");
 }
 

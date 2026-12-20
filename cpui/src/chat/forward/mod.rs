@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::{
     app::windows,
     ica::{BridgeEvent, BridgeEventKind as Event, IcaCommand},
-    media::Loader,
+    media::{Loader, viewer},
     model::{Chat, Room},
 };
 pub use card::{Card, body_ranges, parse};
@@ -46,6 +46,49 @@ impl Forward {
             true
         });
     }
+
+    pub fn image_room(&self, source: ImageSource) -> Option<&Room> {
+        let view = self.views.get(&source.window)?;
+        source.matches(view).then_some(&view.page.room)
+    }
+
+    pub fn image_room_mut(&mut self, source: ImageSource) -> Option<(&mut Room, &mut Loader)> {
+        let view = self.views.get_mut(&source.window)?;
+        source
+            .matches(view)
+            .then_some((&mut view.page.room, &mut view.loader))
+    }
+
+    fn poll_images(&mut self, viewer: &mut viewer::Viewer, app: &mut AppControl<'_>) {
+        // 看大图时详情窗可能不再重绘，仍需轮询同一页的原图请求。
+        for (window, view) in &mut self.views {
+            if view.loader.poll(std::slice::from_mut(&mut view.page.room))
+                && let viewer::Source::Forward(source) = viewer.source
+                && source.window == *window
+                && source.matches(view)
+            {
+                viewer.sync(app, std::slice::from_ref(&view.page.room));
+            }
+        }
+        if let viewer::Source::Forward(source) = viewer.source
+            && self.image_room(source).is_none()
+        {
+            viewer.sync(app, &[]);
+        }
+    }
+}
+
+/// 详情消息编号只在当前页有效，不能当作普通会话或另一份转发里的消息编号。
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct ImageSource {
+    window: Window,
+    token: u64,
+}
+
+impl ImageSource {
+    fn matches(self, view: &View) -> bool {
+        view.page.token == self.token && matches!(view.page.state, State::Ready)
+    }
 }
 
 pub fn update(chat: &mut Chat, app: &mut AppControl<'_>) {
@@ -70,6 +113,7 @@ pub fn update(chat: &mut Chat, app: &mut AppControl<'_>) {
     for window in forward.closing.drain(..) {
         app.close_window(window);
     }
+    forward.poll_images(&mut chat.viewer, app);
     chat.forward = forward;
 }
 

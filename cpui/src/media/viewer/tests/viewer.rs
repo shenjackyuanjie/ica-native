@@ -287,6 +287,19 @@ fn gallery_paging_follows_clicked_slots_skips_missing_or_sticker_images_and_prun
         h.key(cpui::Key::Right);
         h.settle();
         assert_eq!(h.only(Role::Image).rect(), portrait);
+        assert!(h.get(Role::Button, "下一张").node.is_disabled());
+        h.key(cpui::Key::Right);
+        h.get(Role::Label, "2 / 2");
+
+        h.app.0.preferences.reading.loop_images = true;
+        h.frame();
+        h.click(Role::Button, "下一张");
+        h.settle();
+        h.get(Role::Label, "1 / 2");
+        h.key(cpui::Key::Left);
+        h.settle();
+        h.get(Role::Label, "2 / 2");
+
         let chat = &mut h.app.0;
         chat.room_mut().messages[0].images.pop();
         sync(chat);
@@ -319,6 +332,9 @@ fn gallery_paging_follows_clicked_slots_skips_missing_or_sticker_images_and_prun
         h.scroll_at((200.0, 300.0), 55.0, 0.0);
         h.settle();
         assert_eq!(h.app.0.viewer.opened.as_ref().unwrap().origin.message, 3);
+        h.advance(Duration::from_millis(250));
+        h.scroll_at((200.0, 300.0), 80.0, 0.0);
+        h.get(Role::Label, "2 / 2");
         // 隐藏的消息被移出已完成页面，但当前查看的图片仍在时不关闭查看器，只是无法再翻页。
         h.app.0.room_mut().messages[0].hidden = true;
         sync(&mut h.app.0);
