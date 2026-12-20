@@ -1,5 +1,6 @@
 //! 文件收发、下载队列、URL 刷新、视频卡片与按会话自动下载（C13, D16, D18, D19）。
 
+mod browser_player;
 mod queue;
 mod rules;
 pub mod storage;

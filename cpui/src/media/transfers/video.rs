@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::chat::history::{launch_browser, web_link_target};
 use crate::ica::{IcaCommand, types::files::MessageFile};
-use crate::media::transfers::{VIDEO_DIALOG, VideoPreview, queue::start_download};
+use crate::media::transfers::{VIDEO_DIALOG, VideoPreview, browser_player, queue::start_download};
 use crate::model::Chat;
 
 /// 只接收明确的网页直链；不把 Bridge 文件 ID 或相对路径补成域名。
@@ -22,14 +22,22 @@ pub fn video_link(raw: &str) -> Option<reqwest::Url> {
 pub fn play_video_link(ui: &mut Ui<'_>, url: &reqwest::Url) {
     let scheme = url.scheme();
     tracing::info!(scheme, "请求在浏览器播放视频");
-    match launch_browser(url) {
-        Ok(()) => tracing::info!(scheme, "已向系统提交视频链接，不代表播放成功"),
+    let page = match browser_player::start(url) {
+        Ok(page) => page,
+        Err(error) => {
+            tracing::warn!(scheme, error_kind = ?error.kind(), os_code = ?error.raw_os_error(), "无法启动本机视频播放页");
+            ui.toast("无法启动本机视频播放页，请稍后重试").warning();
+            return;
+        }
+    };
+    match launch_browser(&page) {
+        Ok(()) => tracing::info!(scheme, "已向系统提交视频播放页，不代表播放成功"),
         Err(error) => {
             tracing::warn!(
                 scheme,
                 error_kind = ?error.kind(),
                 os_code = ?error.raw_os_error(),
-                "向系统提交视频链接失败"
+                "向系统提交视频播放页失败"
             );
             ui.toast("无法启动浏览器，请复制链接或下载后播放").warning();
         }

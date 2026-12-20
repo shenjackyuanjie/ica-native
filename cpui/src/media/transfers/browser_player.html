@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ica-native 视频播放</title>
+<style>
+html { color-scheme: dark; }
+body { margin: 0; padding: 24px; background: #171717; color: #ededed; font: 16px system-ui; }
+main { max-width: 1050px; margin: auto; }
+video { display: block; width: 100%; max-height: 78vh; min-height: 200px; background: #000; }
+p { color: #c1c1c1; }
+</style>
+<main>
+  <h1>视频播放</h1>
+  <video src="__VIDEO_SOURCE__" controls autoplay playsinline preload="metadata" aria-label="聊天视频">
+    此浏览器不支持视频播放。
+  </video>
+  <p>若未自动播放，请点播放器的播放键。若链接失效或浏览器不支持此格式，请回客户端刷新地址，或下载后用本地播放器打开。</p>
+</main>
+</html>
