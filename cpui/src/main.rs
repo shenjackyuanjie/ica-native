@@ -227,8 +227,9 @@ impl cpui::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        // 每个 CPUI 窗口统一提高整格鼠标滚轮的滚动距离，不改变像素手势或缩放。
-        ui.set_wheel_scroll_multiplier(1.25);
+        // Windows 的 CPUI 行高换算比 Chromium 的滚轮格距短，放大到更接近 Electron。
+        // 这个倍率只应用到普通滚动区的整格滚轮，不作用于触控板或看图缩放。
+        ui.set_wheel_scroll_multiplier(if cfg!(windows) { 1.6 } else { 1.25 });
         if ui.window() == Window::MAIN {
             self.chat
                 .viewer

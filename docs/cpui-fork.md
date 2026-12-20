@@ -2,7 +2,7 @@
 
 ## 当前补丁：鼠标滚轮距离
 
-CPUI 0.4.0 未提供应用级滚轮倍率。应用暂时固定到同版本基线的 [滚轮补丁](https://github.com/shenjackyuanjie/cpui/commit/786fb184c54c1937c8de32bed27d12abf3b2b002)：通过 `Ui::set_wheel_scroll_multiplier(1.25)` 提高各窗口滚动区的整格滚轮距离，不修改系统设置、触控板或看图缩放。`cpui` 与 `cpui-render` 同时走该 revision，避免测试与应用解析到两套渲染类型；不恢复 vendor。上游正式版本提供等效接口后撤销补丁。
+CPUI 0.4.0 未提供应用级滚轮倍率。应用暂时固定到同版本基线的 [滚轮补丁](https://github.com/shenjackyuanjie/cpui/commit/786fb184c54c1937c8de32bed27d12abf3b2b002)：通过 `Ui::set_wheel_scroll_multiplier` 提高各窗口滚动区的整格滚轮距离。Windows 使用 1.6 倍，更接近 Electron 的格距；其他平台仍用 1.25 倍。不修改系统设置、触控板或看图缩放。`cpui` 与 `cpui-render` 同时走该 revision，避免测试与应用解析到两套渲染类型；不恢复 vendor。上游正式版本提供等效接口后撤销补丁。
 
 > 光标补丁归档状态（2026-12-18）：**上游已发布，vendor 已移除**。ica-native 在 0.2.10-rc.1 切回 crates.io 的 `cpui` / `cpui-test` 0.4.0，当时移除了根 `Cargo.toml` 的旧补丁和 `vendor/cpui`。上节的滚轮补丁与此历史变更相互独立。
 > 本文件保留 2026-12-14 至 2026-12-18 期间 `vendor/cpui` 补丁的来龙去脉、上游协作结果与撤销记录，仅供回溯，不再描述当前依赖解析。
