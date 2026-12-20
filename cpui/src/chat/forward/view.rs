@@ -2,7 +2,7 @@
 
 use std::{slice, time::Duration};
 
-use cpui::{IconName, Key, Options, Shortcut, Ui};
+use cpui::{CursorIcon, IconName, Key, Options, Shortcut, Ui};
 
 use super::{Card, Page, Prompt, State, View, details, manual_card, open_details, open_manual};
 use crate::{
@@ -20,12 +20,13 @@ impl Card {
         let theme = ui.theme();
         let title = self.0.title.as_deref().unwrap_or("聊天记录");
         let footer = self.0.footer.as_deref().unwrap_or("聊天记录");
-        ui.column()
+        let (activated, card) = ui
+            .column()
             .w_fill()
             .max_w(360)
             .rounded(9)
             .bg(theme.muted)
-            .children(|ui| {
+            .children_with_response(|ui| {
                 ui.column().w_fill().px(14).py(9).gap(3).children(|ui| {
                     ui.text(title)
                         .text_size(17)
@@ -40,7 +41,7 @@ impl Card {
                 ui.column().w_fill().px(14).py(6).children(|ui| {
                     ui.text(footer).text_size(12).muted().truncate().w_fill();
                 });
-                // 用覆盖整卡的原生按钮保留键盘与辅助技术的点击入口。
+                // 原生按钮保留键盘和辅助技术入口；指针其余热区由整卡容器响应。
                 ui.button("")
                     .link()
                     .absolute()
@@ -48,7 +49,11 @@ impl Card {
                     .aria_label(format_args!("查看聊天记录：{title}"))
                     .response()
                     .clicked()
-            })
+            });
+        if card.hovered() {
+            ui.set_cursor(CursorIcon::Pointer);
+        }
+        activated || card.clicked()
     }
 }
 

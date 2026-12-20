@@ -316,6 +316,55 @@ fn short_group_preview_keeps_speaker_and_summary_separate() {
 }
 
 #[test]
+fn own_room_preview_keeps_the_same_label_when_summary_becomes_history() {
+    let mut app = App::default();
+    let utime = 1_760_000_000_000;
+    let make_summary = |sender: i64, text: &str| {
+        let data = serde_json::json!({"username":"You", "userId":sender, "content":text});
+        crate::bridge::messages::summary(&serde_json::from_value(data).unwrap(), utime, Some(7))
+    };
+    app.chat.rooms = vec![
+        Room {
+            id: -11,
+            remote_id: -11,
+            name: "本人群聊".into(),
+            group: true,
+            priority: 3,
+            snapshot: make_summary(7, "自己的消息"),
+            ..Default::default()
+        },
+        Room {
+            id: -12,
+            remote_id: -12,
+            name: "另一群聊".into(),
+            group: true,
+            priority: 3,
+            snapshot: make_summary(8, "别人的消息"),
+            ..Default::default()
+        },
+    ];
+    let mut h = Harness::with(Setup::new().size(960, 680), app);
+    h.get(Role::Label, "我：自己的消息");
+    h.get(Role::Label, "You：别人的消息");
+
+    h.click(Role::Button, "本人群聊");
+    let wire = serde_json::json!({"_id":"mine-demo", "senderId":7, "username":"You",
+        "content":"自己的消息", "time":1_760_000_000});
+    crate::bridge::messages::push(
+        &mut h.app.chat.rooms[0],
+        serde_json::from_value(wire).unwrap(),
+        Some(7),
+        &mut 100,
+        -11,
+        &Default::default(),
+    );
+    h.settle();
+    assert!(h.app.chat.rooms[0].snapshot.is_none());
+    h.get(Role::Label, "我：自己的消息");
+    h.get(Role::Label, "You：别人的消息");
+}
+
+#[test]
 fn room_preview_paints_inline_qq_faces_without_covering_the_chinese_text() {
     let mut app = App::default();
     app.chat.rooms = vec![

@@ -12,11 +12,20 @@ fn demo() -> Harness<App> {
 }
 
 #[test]
-fn forward_card_decodes_mentions_in_bridge_preview_lines() {
-    let h = demo();
+fn forward_card_opens_from_title_preview_footer_and_padding() {
+    let mut h = demo();
     h.get(Role::Button, "查看聊天记录：白描 · 图文与 Markdown");
-    h.get(Role::Label, "陈安：请 @许帆 看桥图和排版");
-    h.get(Role::Label, "查看 2 条转发消息");
+    let title = h.get(Role::Label, "白描 · 图文与 Markdown").rect();
+    let preview = h.get(Role::Label, "陈安：请 @许帆 看桥图和排版").rect();
+    let footer = h.get(Role::Label, "查看 2 条转发消息").rect();
+    for (name, at) in [
+        ("标题", (title.x + 8.0, title.y + title.h / 2.0)),
+        ("摘要", (preview.x + 8.0, preview.y + preview.h / 2.0)),
+        ("底栏", (footer.x + 8.0, footer.y + footer.h / 2.0)),
+        ("左侧留白", (title.x - 7.0, preview.y + preview.h / 2.0)),
+    ] {
+        assert_eq!(h.click_at(at).open_windows.len(), 1, "点击{name}应打开详情");
+    }
 }
 
 #[test]

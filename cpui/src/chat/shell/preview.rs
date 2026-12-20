@@ -185,12 +185,17 @@ pub fn excerpt(text: &str) -> Summary {
     result
 }
 
-/// 群聊预览的发言人前缀。私聊、系统消息、隐藏消息和空名不显示。
-pub fn speaker(message: Option<&Message>, group: bool) -> Option<String> {
+/// 群聊预览用同一套本人称呼；私聊、系统消息、隐藏消息和他人的空名不显示。
+pub fn speaker(message: Option<&Message>, group: bool, tr: &Text) -> Option<String> {
     let message = message?;
-    (group && !message.system && !message.hidden && !message.author.is_empty()).then(|| {
-        let mut name: String = message.author.chars().take(SPEAKER_CHARS).collect();
-        if message.author.chars().count() > SPEAKER_CHARS {
+    let author = if message.mine {
+        tr.rail_me
+    } else {
+        &message.author
+    };
+    (group && !message.system && !message.hidden && !author.is_empty()).then(|| {
+        let mut name: String = author.chars().take(SPEAKER_CHARS).collect();
+        if author.chars().count() > SPEAKER_CHARS {
             name.push('…');
         }
         format!("{name}：")

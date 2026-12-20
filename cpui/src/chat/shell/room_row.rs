@@ -116,7 +116,7 @@ pub fn room_row(
                                 (None, preview::excerpt(&room.draft.text))
                             } else {
                                 (
-                                    preview::speaker(latest, room.group),
+                                    preview::speaker(latest, room.group, tr),
                                     preview::summary(latest, &room.subtitle, tr),
                                 )
                             };
