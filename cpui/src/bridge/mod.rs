@@ -250,7 +250,7 @@ impl Bridge {
             next_request: 0,
             startup_selection: None,
             media_changed: false,
-            loader: Loader::default(),
+            loader: Loader::chat(),
             refresh_windows: false,
             event_log: RefCell::new(VecDeque::new()),
             gateway: Gateway::new(),
@@ -647,6 +647,7 @@ impl Bridge {
         room: &mut Room,
         request: Request,
     ) -> Outcome {
+        let owner = self.account_uid(room.account);
         let (handle, remote, _) = target(&mut self.sessions, room)?;
         if room.remote_id != remote {
             return Err("会话已失效");
@@ -654,6 +655,7 @@ impl Bridge {
         loader.request(
             &self.runtime,
             handle.clone(),
+            owner,
             self.wake.clone(),
             room,
             request,
@@ -661,10 +663,12 @@ impl Bridge {
     }
 
     pub fn load_picture(&mut self, room: &mut Room, request: Request) -> Outcome {
+        let owner = self.account_uid(room.account);
         let (handle, _, _) = target(&mut self.sessions, room)?;
         self.loader.request(
             &self.runtime,
             handle.clone(),
+            owner,
             self.wake.clone(),
             room,
             request,

@@ -560,6 +560,7 @@ impl Chat {
         }
         self.selected = index;
         if entering {
+            crate::media::reopen(&mut self.rooms[index]);
             crate::chat::composer::drafts::open(self, index);
             // 只在进入会话时记录未读边界；不读取或修改未读计数。
             // 先记录再清手动未读，避免把“标为未读”误当成真实未读边界。

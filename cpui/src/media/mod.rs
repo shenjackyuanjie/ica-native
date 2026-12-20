@@ -2,6 +2,7 @@
 //! 一个图片槽，不依赖当前窗口。
 
 pub mod avatars;
+mod cache;
 pub mod gallery;
 pub mod motion;
 mod nt;
@@ -27,10 +28,13 @@ pub use thumbnails::Thumbnails;
 
 const MAX_PENDING: usize = 3;
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
-const CACHE_IMAGES: usize = 32;
+const CACHE_IMAGES: usize = 256;
+const CHAT_CACHE_BYTES: usize = 200 * 1024 * 1024;
+const THUMBNAIL_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(35);
 // 命中缓存上限而释放的图片。留着这条标记，自动加载就不会立即把它再下回来。
 const EVICTED: &str = "图片已移出缓存";
+pub const BUSY: &str = "图片加载繁忙，请稍后重试";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Quality {
@@ -103,6 +107,8 @@ pub struct Loader {
     slots: Arc<Semaphore>,
     // 编码数据只放在消息中；记录淘汰顺序与计费长度，不为已撤回图片续命。
     cached: VecDeque<(Target, usize)>,
+    max_bytes: usize,
+    max_images: usize,
 }
 
 impl Default for Loader {
@@ -113,15 +119,26 @@ impl Default for Loader {
             pending: Vec::new(),
             slots: Arc::new(Semaphore::new(MAX_PENDING)),
             cached: VecDeque::new(),
+            max_bytes: CACHE_BYTES,
+            max_images: CACHE_IMAGES,
         }
     }
 }
 
 impl Loader {
+    pub fn chat() -> Self {
+        Self {
+            max_bytes: CHAT_CACHE_BYTES - THUMBNAIL_CACHE_BYTES,
+            max_images: 512,
+            ..Self::default()
+        }
+    }
+
     pub fn request(
         &mut self,
         runtime: &Runtime,
         handle: BridgeHandle,
+        owner: Option<i64>,
         wake: Arc<dyn Fn() + Send + Sync>,
         room: &mut Room,
         request: Request,
@@ -150,11 +167,10 @@ impl Loader {
         }
         let remote = pic.remote.clone().ok_or("不支持此图片来源")?;
         // 完成但尚未轮询的字节同样占用名额；取消后仍在解码的工作持有许可。
-        let busy = "图片加载繁忙，请稍后重试";
         if self.pending.len() >= MAX_PENDING {
-            return Err(busy);
+            return Err(BUSY);
         }
-        let slot = self.slots.clone().try_acquire_owned().map_err(|_| busy)?;
+        let slot = self.slots.clone().try_acquire_owned().map_err(|_| BUSY)?;
         pic.loading = true;
         pic.error = None;
         let target = Target {
@@ -169,7 +185,7 @@ impl Loader {
         #[cfg(test)]
         let stalled = self.stalled_timeout;
         let job = runtime.spawn(async move {
-            let transfer = remote.load(handle, slot, quality);
+            let transfer = remote.load(handle, slot, quality, owner.map(|uid| (uid, remote_room)));
             let deadline = TIMEOUT;
             #[cfg(test)]
             let (deadline, transfer) = (stalled.unwrap_or(deadline), async move {
@@ -240,7 +256,7 @@ impl Loader {
     fn evict(&mut self, rooms: &mut [Room]) {
         self.cached.retain(|(target, _)| !target.stamp.expired());
         let mut total: usize = self.cached.iter().map(|(_, size)| size).sum();
-        while self.cached.len() > CACHE_IMAGES || total > CACHE_BYTES {
+        while self.cached.len() > self.max_images || total > self.max_bytes {
             let Some((target, size)) = self.cached.pop_front() else {
                 break;
             };
@@ -269,6 +285,19 @@ impl Loader {
                     }
                 }
             }
+        }
+    }
+}
+
+/// 重进会话时允许可见图片从二级缓存恢复；不在同一帧反复补刚淘汰的图片。
+pub fn reopen(room: &mut Room) {
+    for picture in room
+        .messages
+        .iter_mut()
+        .flat_map(|message| &mut message.images)
+    {
+        if picture.error == Some(EVICTED) && picture.external.is_none() {
+            picture.error = None;
         }
     }
 }

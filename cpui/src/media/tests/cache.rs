@@ -1,0 +1,22 @@
+use super::Cache;
+
+#[test]
+fn disk_cache_keeps_recent_images_across_reopen_and_evicts_to_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cache.sqlite3");
+    let mut cache = Cache::open(&file, 8, 8).unwrap();
+    cache.put([1; 32], &[1; 4]).unwrap();
+    cache.put([2; 32], &[2; 4]).unwrap();
+    cache
+        .db
+        .execute(
+            "UPDATE image SET touched = 0 WHERE key = ?1",
+            [&[1u8; 32][..]],
+        )
+        .unwrap();
+    cache.put([3; 32], &[3; 4]).unwrap();
+    drop(cache);
+    let cache = Cache::open(&file, 8, 8).unwrap();
+    assert_eq!(cache.get([1; 32]).unwrap(), None);
+    assert_eq!(cache.get([3; 32]).unwrap().as_deref(), Some(&[3; 4][..]));
+}

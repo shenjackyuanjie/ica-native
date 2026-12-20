@@ -34,6 +34,7 @@ fn click(
     loader.request(
         runtime,
         handle,
+        None,
         Arc::new(|| {}),
         room,
         Request {
@@ -66,6 +67,7 @@ fn failed_picture_retries_only_its_own_slot_and_cancel_drops_queued_results() {
         .request(
             &rt,
             handle,
+            None,
             Arc::new(move || wake.send(()).unwrap()),
             &mut rooms[0],
             Request {
@@ -147,6 +149,7 @@ fn timeout_releases_permits_and_source_without_restarting_the_runtime() {
             .request(
                 &rt,
                 handle.clone(),
+                None,
                 notify.clone(),
                 &mut rooms[0],
                 Request {
@@ -198,6 +201,7 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
         .request(
             &rt,
             BridgeHandle::new("1".into(), tx),
+            None,
             Arc::new(|| {}),
             &mut rooms[0],
             Request {
@@ -239,6 +243,7 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
         .request(
             &rt,
             handle.clone(),
+            None,
             Arc::new(|| {}),
             &mut rooms[0],
             Request {
@@ -260,6 +265,7 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
         .request(
             &rt,
             handle,
+            None,
             Arc::new(|| {}),
             &mut rooms[0],
             Request {
@@ -281,13 +287,16 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
 }
 
 #[test]
-fn cache_eviction_keeps_the_cap_and_waits_for_a_click() {
+fn cache_eviction_keeps_the_cap_until_click_or_room_reentry() {
     // 上限是硬约束，超出就淘汰。被淘汰的图片留一条标记，自动加载不会立刻把它下回来，
     // 否则可见图片多到装不下时会形成"淘汰 → 再请求"的循环。
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let mut loader = Loader::default();
+    let mut loader = Loader {
+        max_images: 32,
+        ..Default::default()
+    };
     let mut rooms = [room(1)];
     let remote = rooms[0].messages[0].images[0].remote.clone().unwrap();
     rooms[0].messages[0].images = (0..41)
@@ -306,7 +315,7 @@ fn cache_eviction_keeps_the_cap_and_waits_for_a_click() {
         // 取消的任务要等运行时回收后才归还并发名额。
         rt.block_on(tokio::task::yield_now());
     }
-    assert_eq!(loader.cached.len(), CACHE_IMAGES);
+    assert_eq!(loader.cached.len(), loader.max_images);
     {
         let pics = &rooms[0].messages[0].images;
         assert!(pics[0].bytes.is_none());
@@ -317,6 +326,10 @@ fn cache_eviction_keeps_the_cap_and_waits_for_a_click() {
     click(&mut loader, &rt, &mut rooms[0], 0).unwrap();
     let pic = &rooms[0].messages[0].images[0];
     assert!(pic.loading && pic.error.is_none());
+    reopen(&mut rooms[0]);
+    assert!(crate::chat::history::auto_ready(
+        &rooms[0].messages[0].images[1]
+    ));
     loader.cancel(1, &mut rooms);
 }
 

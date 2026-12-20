@@ -5,9 +5,10 @@
 mod tests;
 
 use crate::ica::{BridgeHandle, IcaCommand};
-use crate::media::{Loaded, Quality};
+use crate::media::{Loaded, Quality, cache};
 use crate::model::MAX_IMAGE_BYTES;
 use reqwest::{Client, StatusCode, Url, redirect};
+use sha2::{Digest, Sha256};
 use std::{
     sync::{Arc, Weak},
     time::Duration,
@@ -393,9 +394,45 @@ impl Remote {
         handle: BridgeHandle,
         slot: OwnedSemaphorePermit,
         quality: Quality,
+        owner: Option<(i64, i64)>,
     ) -> Loaded {
         if cfg!(test) {
             return Err("离线测试不访问图片服务");
+        }
+        let keys = owner.filter(|_| !self.0.external).map(|(account, room)| {
+            let key = |quality| {
+                let mut digest = Sha256::new();
+                digest.update(account.to_le_bytes());
+                digest.update(room.to_le_bytes());
+                digest.update([u8::from(quality == Quality::Original)]);
+                digest.update(self.url(quality).as_str());
+                <cache::Key>::from(digest.finalize())
+            };
+            (key(Quality::Original), key(Quality::Preview))
+        });
+        if let Some((original, preview)) = keys {
+            let permit = VALIDATION.acquire().await.map_err(|_| "图片解码不可用")?;
+            let hit = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                for (key, actual) in [(original, Quality::Original), (preview, Quality::Preview)] {
+                    if quality == Quality::Original && actual == Quality::Preview {
+                        break;
+                    }
+                    if let Some(bytes) = cache::get(key) {
+                        if let Ok(bytes) = validate(bytes) {
+                            return Some((bytes, actual));
+                        }
+                        cache::remove(key);
+                    }
+                }
+                None
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(hit) = hit {
+                return Ok(hit);
+            }
         }
         let host = self.host().to_owned();
         let client = Client::builder()
@@ -433,7 +470,19 @@ impl Remote {
             let _permit = permit;
             let _slot = slot;
             match validate(bytes) {
-                Ok(data) => Ok((data, actual)),
+                Ok(data) => {
+                    if let Some((original, preview)) = keys {
+                        cache::put(
+                            if actual == Quality::Original {
+                                original
+                            } else {
+                                preview
+                            },
+                            &data,
+                        );
+                    }
+                    Ok((data, actual))
+                }
                 Err(error) => {
                     tracing::warn!(
                         host = %host,

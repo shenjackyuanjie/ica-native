@@ -1,0 +1,140 @@
+//! 聊天图片的二级缓存。只保存通过图片校验的编码字节，不保存 URL 或账号明文。
+
+#[cfg(test)]
+#[path = "tests/cache.rs"]
+mod tests;
+
+use std::{
+    path::Path,
+    sync::{Mutex, OnceLock},
+};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::model::MAX_IMAGE_BYTES;
+
+pub type Key = [u8; 32];
+const DISK_BYTES: i64 = 1024 * 1024 * 1024;
+const DISK_ENTRIES: i64 = 4096;
+static CACHE: OnceLock<Option<Mutex<Cache>>> = OnceLock::new();
+
+struct Cache {
+    db: Connection,
+    max_bytes: i64,
+    max_entries: i64,
+}
+
+impl Cache {
+    fn open(path: &Path, max_bytes: i64, max_entries: i64) -> rusqlite::Result<Self> {
+        let db = Connection::open(path)?;
+        db.busy_timeout(std::time::Duration::from_millis(250))?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS image (
+            key BLOB PRIMARY KEY, bytes BLOB NOT NULL, touched INTEGER NOT NULL
+        ) WITHOUT ROWID;",
+        )?;
+        Ok(Self {
+            db,
+            max_bytes,
+            max_entries,
+        })
+    }
+
+    fn get(&self, key: Key) -> rusqlite::Result<Option<Vec<u8>>> {
+        let bytes = self
+            .db
+            .query_row(
+                "SELECT bytes FROM image WHERE key = ?1 AND length(bytes) BETWEEN 1 AND ?2",
+                params![key.as_slice(), i64::try_from(MAX_IMAGE_BYTES).unwrap()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if bytes.is_some() {
+            let _ = self.db.execute(
+                "UPDATE image SET touched = ?2 WHERE key = ?1",
+                params![key.as_slice(), now()],
+            );
+        }
+        Ok(bytes)
+    }
+
+    fn remove(&self, key: Key) {
+        let _ = self
+            .db
+            .execute("DELETE FROM image WHERE key = ?1", [key.as_slice()]);
+    }
+
+    fn put(&mut self, key: Key, bytes: &[u8]) -> rusqlite::Result<()> {
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+            return Ok(());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // 按实际编码字节和条数同时记账；回收的 SQLite 页供后续缓存复用。
+        tx.execute(
+            "INSERT OR REPLACE INTO image VALUES (?1, ?2, ?3)",
+            params![key.as_slice(), bytes, now()],
+        )?;
+        let (mut total, mut count): (i64, i64) = tx.query_row(
+            "SELECT coalesce(sum(length(bytes)), 0), count(*) FROM image",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if total > self.max_bytes || count > self.max_entries {
+            let mut stmt =
+                tx.prepare("SELECT key, length(bytes) FROM image ORDER BY touched, key")?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?)))?;
+            let mut victims = Vec::new();
+            for row in rows {
+                if total <= self.max_bytes && count <= self.max_entries {
+                    break;
+                }
+                let (key, len) = row?;
+                victims.push(key);
+                total -= len;
+                count -= 1;
+            }
+            for key in victims {
+                tx.execute("DELETE FROM image WHERE key = ?1", [key])?;
+            }
+        }
+        tx.commit()
+    }
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp_micros()
+}
+
+fn with<T>(f: impl FnOnce(&mut Cache) -> T) -> Option<T> {
+    if cfg!(test) {
+        return None;
+    }
+    let cache = CACHE
+        .get_or_init(|| {
+            let data = ica_config::paths::DataPaths::current();
+            let dir = data.root()?.join("cache");
+            std::fs::create_dir_all(&dir).ok()?;
+            Cache::open(&dir.join("chat-images.sqlite3"), DISK_BYTES, DISK_ENTRIES)
+                .ok()
+                .map(Mutex::new)
+        })
+        .as_ref()?;
+    cache.lock().ok().map(|mut cache| f(&mut cache))
+}
+
+pub fn get(key: Key) -> Option<Vec<u8>> {
+    with(|cache| cache.get(key).ok().flatten()).flatten()
+}
+
+pub fn remove(key: Key) {
+    with(|cache| cache.remove(key));
+}
+
+pub fn put(key: Key, bytes: &[u8]) {
+    with(|cache| {
+        let _ = cache.put(key, bytes);
+    });
+}
