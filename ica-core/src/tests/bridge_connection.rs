@@ -80,6 +80,20 @@ async fn pre_auth_disconnect_uses_existing_retry_budget() {
         confirm_namespace(&mut peer).await;
         assert_eq!(incoming.recv().await.unwrap().name(), "socketConnecting");
         assert_eq!(incoming.recv().await.unwrap().name(), "socketConnected");
+
+        // 普通同名事件不能触发重连，也不能阻止紧随其后的普通推送。
+        send_text(&mut peer, r#"42["disconnect"]"#).await;
+        send_text(&mut peer, r#"42["setOnline",{"marker":"fixture"}]"#).await;
+        let pushed = incoming.recv().await.unwrap();
+        assert_eq!(pushed.name(), "setOnline");
+        assert_eq!(pushed.bridge_key, "fixture");
+        assert_eq!(pushed.payload(), &json!([{"marker": "fixture"}]));
+        assert!(
+            timeout(Duration::from_millis(100), incoming.recv())
+                .await
+                .is_err()
+        );
+
         send_text(&mut peer, "1").await;
         assert_eq!(incoming.recv().await.unwrap().name(), "socketConnectFailed");
         assert_eq!(

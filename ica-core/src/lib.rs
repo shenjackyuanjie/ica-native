@@ -139,14 +139,16 @@ pub struct BridgeConfig {
     pub allow_protocol_mismatch: bool,
 }
 
-/// 主 socket 连接已注册专用回调的事件名；`on_any` 兜底里命中这些名字的事件视为已处理，
-/// 不再打日志。新增 `.on(...)` 注册时记得同步维护这份清单。
-const KNOWN_SOCKET_EVENTS: &[&str] = &[
-    "requireAuth",
-    "disconnect",
-    "message",
-    "authSucceed",
-    "authFailed",
+const REQUIRE_AUTH: &str = "requireAuth";
+const AUTH_SUCCEED: &str = "authSucceed";
+const AUTH_FAILED: &str = "authFailed";
+const MESSAGE: &str = "message";
+
+/// 有专用回调且也会进入 `on_any` 的事件；`Event::Close` 只触发生命周期回调。
+const SPECIAL_SOCKET_EVENTS: &[&str] = &[REQUIRE_AUTH, AUTH_SUCCEED, AUTH_FAILED, MESSAGE];
+
+/// 原样转发给 GUI 的主连接事件；回调注册与 `on_any` 共用这份表。
+const FORWARDED_SOCKET_EVENTS: &[&str] = &[
     "onlineData",
     "addMessage",
     "deleteMessage",
@@ -185,11 +187,12 @@ const KNOWN_SOCKET_EVENTS: &[&str] = &[
 ///
 /// 这些事件参考 `ica-bot` 的 `any_event` 忽略列表维护：它们不是兼容性未知事件，
 /// 因此不应触发兜底日志。`notify` 是 Bridge 为远端 Electron 客户端准备的桌面通知
-/// 请求；原生端尚未实现系统通知，普通消息仍会由 `addMessage`、`updateRoom` 等事件更新。
+/// 请求；原生端根据 `addMessage`、`updateRoom` 等事件自行决定是否生成桌面通知。
 const IGNORED_SOCKET_EVENTS: &[&str] = &[
+    "disconnect",   // 同名自定义事件保持静默，不代表 Socket.IO 连接已断开
     "authRequired", // 旧版 Bridge 的认证请求
     "login",        // Milky adapter 的额外登录成功通知
-    "notify",       // 远端客户端桌面通知请求；原生端暂不支持系统通知
+    "notify",       // 远端 Electron 客户端的桌面通知请求
 ];
 
 /// 启动 socketio client，并把服务端事件用 unbounded channel 发回 GUI 主线程。
@@ -274,33 +277,18 @@ pub async fn run_bridge(
             let bridge_id = bridge_key.clone();
             let tx = event_tx.clone();
             builder = builder.on(
-                "requireAuth",
+                REQUIRE_AUTH,
                 move |payload: Payload, client: Client| -> BoxFuture<'static, ()> {
                     let bridge_id = bridge_id.clone();
                     let tx = tx.clone();
                     let sign_future = sign_callback(payload, client);
                     Box::pin(async move {
-                        emit_ui_event(&tx, &bridge_id, "requireAuth", JsonValue::Null);
+                        emit_ui_event(&tx, &bridge_id, REQUIRE_AUTH, JsonValue::Null);
                         sign_future.await;
                     })
                 },
             );
         }
-
-        // 普通事件统一转成 GUI 侧能消费的 JSON 包。
-        let make_event_cb = |event_name: &'static str| {
-            let bridge_id = bridge_key.clone();
-            let tx = event_tx.clone();
-            move |payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
-                let bridge_id = bridge_id.clone();
-                let tx = tx.clone();
-                Box::pin(async move {
-                    let payload_json = payload_to_json(&payload);
-                    emit_ui_event(&tx, &bridge_id, event_name, payload_json);
-                })
-            }
-        };
-
         {
             // 断开回调只负责通知主循环“这条连接已经断了”，
             // 真正的 UI 状态更新和重连调度由主循环统一处理。
@@ -327,9 +315,10 @@ pub async fn run_bridge(
                 move |event: Event, _payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
                     let bridge_id = bridge_id.clone();
                     Box::pin(async move {
-                        let event_name = event.as_str().to_string();
-                        if KNOWN_SOCKET_EVENTS.contains(&event_name.as_str())
-                            || IGNORED_SOCKET_EVENTS.contains(&event_name.as_str())
+                        let event_name = event.as_str();
+                        if FORWARDED_SOCKET_EVENTS.contains(&event_name)
+                            || SPECIAL_SOCKET_EVENTS.contains(&event_name)
+                            || IGNORED_SOCKET_EVENTS.contains(&event_name)
                         {
                             return;
                         }
@@ -344,7 +333,7 @@ pub async fn run_bridge(
             );
         }
 
-        builder = builder.on("authSucceed", {
+        builder = builder.on(AUTH_SUCCEED, {
             let signal_tx = connection_signal_tx.clone();
             let tx = event_tx.clone();
             let bridge_id = bridge_key.clone();
@@ -354,74 +343,59 @@ pub async fn run_bridge(
                 let bridge_id = bridge_id.clone();
                 Box::pin(async move {
                     let _ = signal_tx.send(ConnectionSignal::Authenticated);
-                    emit_ui_event(&tx, &bridge_id, "authSucceed", payload_to_json(&payload));
+                    emit_ui_event(&tx, &bridge_id, AUTH_SUCCEED, payload_to_json(&payload));
                 })
             }
         });
-        builder = builder.on("authFailed", {
+        builder = builder.on(AUTH_FAILED, {
             let signal_tx = connection_signal_tx.clone();
             move |payload, _| {
                 let _ = signal_tx.send(ConnectionSignal::AuthRejected {
-                    event: "authFailed",
+                    event: AUTH_FAILED,
                     payload: payload_to_json(&payload),
                 });
                 Box::pin(async {})
             }
         });
-        builder = builder.on("message", {
+        builder = builder.on(MESSAGE, {
             let signal_tx = connection_signal_tx;
             let tx = event_tx.clone();
             let bridge_id = bridge_key.clone();
             move |payload, _| {
                 let payload = payload_to_json(&payload);
                 match payload.get(0).and_then(JsonValue::as_str) {
-                    Some("authFailed") => {
+                    Some(AUTH_FAILED) => {
                         let _ = signal_tx.send(ConnectionSignal::AuthRejected {
-                            event: "message",
+                            event: MESSAGE,
                             payload,
                         });
                     }
-                    Some("authSucceed") => {
+                    Some(AUTH_SUCCEED) => {
                         let _ = signal_tx.send(ConnectionSignal::Authenticated);
-                        emit_ui_event(&tx, &bridge_id, "message", payload);
+                        emit_ui_event(&tx, &bridge_id, MESSAGE, payload);
                     }
-                    _ => emit_ui_event(&tx, &bridge_id, "message", payload),
+                    _ => emit_ui_event(&tx, &bridge_id, MESSAGE, payload),
                 }
                 Box::pin(async {})
             }
         });
-        builder = builder.on("onlineData", make_event_cb("onlineData"));
-        builder = builder.on("addMessage", make_event_cb("addMessage"));
-        builder = builder.on("deleteMessage", make_event_cb("deleteMessage"));
-        builder = builder.on("removeMessages", make_event_cb("removeMessages"));
-        builder = builder.on("hideMessage", make_event_cb("hideMessage"));
-        builder = builder.on("revealMessage", make_event_cb("revealMessage"));
-        builder = builder.on("setAllRooms", make_event_cb("setAllRooms"));
-        builder = builder.on("setAllChatGroups", make_event_cb("setAllChatGroups"));
-        builder = builder.on("setMessages", make_event_cb("setMessages"));
-        builder = builder.on("handleRequest", make_event_cb("handleRequest"));
-        builder = builder.on("sendAddRequest", make_event_cb("sendAddRequest"));
-        builder = builder.on("updateRoom", make_event_cb("updateRoom"));
-        builder = builder.on("syncRead", make_event_cb("syncRead"));
-        builder = builder.on("renewMessage", make_event_cb("renewMessage"));
-        builder = builder.on("renewMessageURL", make_event_cb("renewMessageURL"));
-        builder = builder.on("setOnline", make_event_cb("setOnline"));
-        builder = builder.on("setOffline", make_event_cb("setOffline"));
-        builder = builder.on("setShutUp", make_event_cb("setShutUp"));
-        builder = builder.on("messageSuccess", make_event_cb("messageSuccess"));
-        builder = builder.on("messageError", make_event_cb("messageError"));
-        builder = builder.on("addMessageText", make_event_cb("addMessageText"));
-        builder = builder.on("notifyMessage", make_event_cb("notifyMessage"));
-        builder = builder.on("closeLoading", make_event_cb("closeLoading"));
-        builder = builder.on("notifyError", make_event_cb("notifyError"));
-        builder = builder.on("dbUpgradeProgress", make_event_cb("dbUpgradeProgress"));
-        builder = builder.on("requestSetup", make_event_cb("requestSetup"));
-        builder = builder.on("fatal", make_event_cb("fatal"));
-        builder = builder.on("login-verify", make_event_cb("login-verify"));
-        builder = builder.on("login-qrcodeLogin", make_event_cb("login-qrcodeLogin"));
-        builder = builder.on("login-smsCodeVerify", make_event_cb("login-smsCodeVerify"));
-        builder = builder.on("login-error", make_event_cb("login-error"));
-        builder = builder.on("login-slider", make_event_cb("login-slider"));
+
+        // 普通事件统一转成 GUI 侧能消费的 JSON 包。
+        for &event_name in FORWARDED_SOCKET_EVENTS {
+            let bridge_id = bridge_key.clone();
+            let tx = event_tx.clone();
+            builder = builder.on(
+                event_name,
+                move |payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
+                    let bridge_id = bridge_id.clone();
+                    let tx = tx.clone();
+                    Box::pin(async move {
+                        let payload_json = payload_to_json(&payload);
+                        emit_ui_event(&tx, &bridge_id, event_name, payload_json);
+                    })
+                },
+            );
+        }
 
         let connecting = builder
             .reconnect(false)
