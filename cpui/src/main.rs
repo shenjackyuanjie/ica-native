@@ -238,6 +238,11 @@ impl cpui::App for App {
             // 在应用任何新外观之前，用与当前 renderer 一致的界面倍率采样。
             self.chat.viewer.observe_window(ui);
         }
+        // Ctrl+W / Cmd+W 与标题栏关闭走同一回调，保留主窗驻留托盘和各独立窗的收尾。
+        if ui.window_focused() && ui.shortcut_pressed(cpui::Shortcut::command('w')) {
+            ui.request_close();
+            return;
+        }
         // Ctrl+Q / Cmd+Q 是显式完全退出，不受主窗关闭后驻留托盘影响。
         if ui.shortcut_pressed(cpui::Shortcut::command('q')) {
             self.chat

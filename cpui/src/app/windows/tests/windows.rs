@@ -1,7 +1,29 @@
-use cpui::{Key, Window};
+use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
 
 use crate::{App, model::Room};
+
+#[test]
+fn close_shortcut_requests_the_titlebar_close_for_the_focused_window() {
+    let mut h = Harness::with(Setup::new().size(960, 660), App::default());
+    let shortcut = Shortcut::command('w');
+    let child = h.click(Role::Button, "独立窗口打开").open_windows[0].0;
+    h.ctx.set_windows(child, &[Window::MAIN, child]);
+    h.settle();
+    h.click(Role::MultilineTextInput, "消息输入框");
+    h.type_text("独立窗口草稿");
+    let requested = h.shortcut(shortcut);
+    assert!(requested.request_close && !requested.close_window);
+    assert_eq!(h.app.chat.rooms[0].draft.text, "独立窗口草稿");
+
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN, child]);
+    h.settle();
+    h.ctx.set_window_focused(false);
+    assert!(!h.shortcut(shortcut).request_close);
+    h.ctx.set_window_focused(true);
+    let requested = h.shortcut(shortcut);
+    assert!(requested.request_close && !requested.close_window);
+}
 
 #[test]
 fn detached_editor_survives_reordering_and_returns_its_draft_without_cross_sending() {
