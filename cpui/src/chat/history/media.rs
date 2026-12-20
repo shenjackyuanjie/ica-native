@@ -1,5 +1,9 @@
 //! 列表只为进入视口的图片请求和解码；限制解码尺寸和常驻缩略图的数量。
 
+#[cfg(test)]
+#[path = "tests/drag.rs"]
+mod tests;
+
 use crate::media::{Quality, Request, Thumbnails};
 use cpui::{Bitmap, ClipboardImage, CursorIcon, IconName, Response, Ui};
 use image::DynamicImage;
@@ -166,6 +170,13 @@ impl Photo<'_> {
                                         ));
                                     });
                                     self.viewer.note_tile(&photo);
+                                    #[cfg(any(windows, target_os = "macos"))]
+                                    drag_tile(
+                                        ui,
+                                        &photo,
+                                        pic,
+                                        crate::media::viewer::stage_image_file,
+                                    );
                                     self.open_tile(ui, &photo, message, slot);
                                     menu(ui, &photo, slot);
                                 });
@@ -188,6 +199,31 @@ impl Photo<'_> {
                 });
             }
         });
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+fn drag_tile(
+    ui: &mut Ui<'_>,
+    target: &Response,
+    pic: &Picture,
+    stage: impl FnOnce(&[u8]) -> Result<std::path::PathBuf, &'static str>,
+) {
+    let Some(bytes) = pic.display_bytes() else {
+        return;
+    };
+    let mut error = None;
+    // 框架只在超过拖拽阈值后调用闭包，并吞掉本次点击；不会为普通点按写文件。
+    ui.drag_out(target, || match stage(bytes) {
+        Ok(path) => cpui::DragOut::files([path]),
+        Err(reason) => {
+            error = Some(reason);
+            cpui::DragOut::default()
+        }
+    });
+    if let Some(error) = error {
+        tracing::warn!(%error, "聊天图片未能准备拖出副本");
+        ui.toast(error).warning();
     }
 }
 

@@ -519,9 +519,11 @@ fn system_viewer_requests_the_original_instead_of_opening_the_preview() {
 #[test]
 fn system_viewer_stages_content_addressed_copies_and_repairs_damaged_ones_atomically() {
     // 同一内容复用同一副本，不同内容按哈希分开，且不改动已有副本。
+    let temp = tempfile::tempdir().unwrap();
+    let stage = |bytes: &[u8]| super::stage_image_file_in(bytes, temp.path());
     let city = include_bytes!("../../../app/demo/city.png");
-    let first = super::stage_for_system_viewer(city).expect("能写出临时副本");
-    let second = super::stage_for_system_viewer(city).expect("同一内容复用同一副本");
+    let first = stage(city).expect("能写出临时副本");
+    let second = stage(city).expect("同一内容复用同一副本");
     assert_eq!(first, second);
     assert_eq!(first.extension().and_then(|e| e.to_str()), Some("png"));
     assert_eq!(std::fs::read(&first).unwrap(), city.as_slice());
@@ -530,15 +532,15 @@ fn system_viewer_stages_content_addressed_copies_and_repairs_damaged_ones_atomic
     other
         .write_to(&mut encoded, image::ImageFormat::Png)
         .unwrap();
-    let third = super::stage_for_system_viewer(encoded.get_ref()).expect("第二张也能写出");
+    let third = stage(encoded.get_ref()).expect("第二张也能写出");
     assert_ne!(first, third);
     assert_eq!(std::fs::read(&first).unwrap(), city.as_slice());
 
     // 模拟上次写到一半的残缺副本：同路径只剩前半截。
     let bytes = &include_bytes!("../../../app/demo/summit.png")[..];
-    let path = super::stage_for_system_viewer(bytes).expect("先写出完好副本");
+    let path = stage(bytes).expect("先写出完好副本");
     std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
-    let again = super::stage_for_system_viewer(bytes).expect("能修复残缺副本");
+    let again = stage(bytes).expect("能修复残缺副本");
     assert_eq!(again, path);
     assert_eq!(
         std::fs::read(&path).unwrap(),

@@ -31,7 +31,7 @@ pub const QUOTE_ATTACHMENT_PLACEHOLDER: &str = "[图片或附件]";
 pub struct Picture {
     pub sticker: bool,
     pub bytes: Option<Arc<[u8]>>,
-    /// 预览只用于显示，不作为保存、转发或收藏的原始数据。
+    /// 显示用预览，可按显示规格拖出，不作为保存原图、转发或收藏的原始数据。
     pub preview: Option<Arc<[u8]>>,
     pub gif: bool,
     pub remote: Option<crate::media::Remote>,

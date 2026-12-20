@@ -10,6 +10,7 @@ mod tests;
 mod zoom;
 
 use std::io::{Cursor, Write as _};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cpui::{IconName, Ui, Window};
@@ -33,7 +34,7 @@ pub struct SystemOriginal {
 /// 底部工具条高度；舞台按此行高扣减可视区。
 pub const BAR: f32 = 56.0;
 
-/// 系统查看器临时副本的唯一序号，避免同进程并发写同名临时文件。
+/// 图片临时副本的唯一序号，避免同进程并发写同名临时文件。
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub fn window() -> Window {
@@ -120,15 +121,22 @@ pub fn locate_target(rooms: &[Room], origin: Origin) -> Option<(usize, u64)> {
     message.then_some((index, origin.message))
 }
 
-/// 系统默认查看器：把图片副本按内容哈希写到临时目录再交给系统打开。
+/// 系统查看器与图片拖出共享：把图片副本按内容哈希写到临时目录。
 ///
 /// 只读取传入字节，不触碰查看器缓存或已接收图片的状态；失败由调用方提示。
-pub fn stage_for_system_viewer(bytes: &[u8]) -> Result<std::path::PathBuf, &'static str> {
+pub fn stage_image_file(bytes: &[u8]) -> Result<PathBuf, &'static str> {
+    stage_image_file_in(
+        bytes,
+        ica_config::paths::DataPaths::current().images_temp_dir(),
+    )
+}
+
+pub fn stage_image_file_in(bytes: &[u8], dir: &Path) -> Result<PathBuf, &'static str> {
     if bytes.is_empty() {
-        return Err("原图为空，无法交给系统查看器");
+        return Err("图片为空，无法创建临时副本");
     }
     if bytes.len() > MAX_IMAGE_BYTES {
-        return Err("原图超过大小上限，无法交给系统查看器");
+        return Err("图片超过大小上限，无法创建临时副本");
     }
     let format = image::guess_format(bytes).map_err(|_| "无法识别图片格式")?;
     let ext = match format {
@@ -142,10 +150,7 @@ pub fn stage_for_system_viewer(bytes: &[u8]) -> Result<std::path::PathBuf, &'sta
         use sha2::Digest as _;
         hex::encode(sha2::Sha256::digest(bytes))
     };
-    let dir = ica_config::paths::DataPaths::current()
-        .images_temp_dir()
-        .to_path_buf();
-    std::fs::create_dir_all(&dir).map_err(|_| "无法创建临时图片目录")?;
+    std::fs::create_dir_all(dir).map_err(|_| "无法创建临时图片目录")?;
     let path = dir.join(format!("{digest}.{ext}"));
     // 内容寻址：已有副本与本次字节逐字节一致才复用，残缺或被改动的旧文件不当作命中。
     if std::fs::read(&path).is_ok_and(|existing| existing == bytes) {
@@ -186,7 +191,7 @@ pub fn stage_for_system_viewer(bytes: &[u8]) -> Result<std::path::PathBuf, &'sta
 
 /// 用系统默认程序打开图片副本。
 pub fn open_in_system_viewer(bytes: &[u8]) -> Result<(), &'static str> {
-    let path = stage_for_system_viewer(bytes)?;
+    let path = stage_image_file(bytes)?;
     let app = if cfg!(windows) {
         "explorer.exe"
     } else if cfg!(target_os = "macos") {
