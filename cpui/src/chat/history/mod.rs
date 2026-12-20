@@ -16,7 +16,7 @@ pub use body::show as show_body;
 pub use card::image_positions;
 pub use content::target as web_link_target;
 pub use content::{Part, face_safe_prefix, pangu_skipping, parse_with, readable};
-pub use media::auto_ready;
+pub use media::{Requests as ImageRequests, auto_ready};
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};

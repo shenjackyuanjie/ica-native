@@ -7,8 +7,8 @@ use cpui::{CursorIcon, IconName, Key, Options, Shortcut, Ui};
 use super::{Card, Page, Prompt, State, View, details, manual_card, open_details, open_manual};
 use crate::{
     app::windows,
-    chat::history::{self, show_body},
-    media::{Thumbnails, avatars},
+    chat::history::{self, ImageRequests, show_body},
+    media::{Quality, Request, Thumbnails, avatars},
     model::{Chat, Message, Room},
 };
 
@@ -64,7 +64,6 @@ enum Action {
     Enter(Card),
     Back,
     Retry,
-    Image(u64, usize),
 }
 
 pub fn options(ui: &Ui<'_>) -> Options {
@@ -103,6 +102,7 @@ fn show_details(ui: &mut Ui<'_>, chat: &mut Chat, mut view: View) {
         .filter(|parent| ui.is_window_open(*parent) && chat.forward.views.contains_key(parent));
     view.loader.poll(slice::from_mut(&mut view.page.room));
     let theme = ui.theme();
+    let mut pictures = ImageRequests::default();
     let mut action = ui.column().fill().bg(theme.background).children(|ui| {
         let back = ui
             .row()
@@ -127,7 +127,7 @@ fn show_details(ui: &mut Ui<'_>, chat: &mut Chat, mut view: View) {
         if back {
             return Action::Back;
         }
-        view.page.contents(ui, chat, index)
+        view.page.contents(ui, chat, index, &mut pictures)
     });
     if matches!(action, Action::None) && ui.take_key(Key::Escape) {
         action = Action::Back;
@@ -141,19 +141,7 @@ fn show_details(ui: &mut Ui<'_>, chat: &mut Chat, mut view: View) {
             ui.close_window();
             return;
         }
-        Action::None => {}
-        Action::Image(message, slot) => {
-            if let Some(bridge) = &mut chat.bridge
-                && let Err(error) = bridge.load_forward_picture(
-                    &mut view.loader,
-                    &mut view.page.room,
-                    message,
-                    slot,
-                )
-            {
-                ui.toast(error);
-            }
-        }
+        Action::None => load_pictures(ui, chat, &mut view, pictures),
         Action::Enter(card) => {
             if view.depth >= MAX_DEPTH {
                 ui.toast("嵌套层数过多");
@@ -174,6 +162,44 @@ fn show_details(ui: &mut Ui<'_>, chat: &mut Chat, mut view: View) {
         }
     }
     chat.forward.views.insert(window, view);
+}
+
+fn load_pictures(ui: &mut Ui<'_>, chat: &mut Chat, view: &mut View, mut pictures: ImageRequests) {
+    let Some(bridge) = &mut chat.bridge else {
+        return;
+    };
+    let mut load = |message, index, quality| {
+        bridge.load_detached_picture(
+            &mut view.loader,
+            &mut view.page.room,
+            Request {
+                message,
+                index,
+                quality,
+            },
+        )
+    };
+    if let Some((message, index)) = pictures.clicked {
+        match load(message, index, Quality::Original) {
+            Ok(()) => ui.request_repaint(),
+            Err(error) => {
+                ui.toast(error);
+            }
+        }
+    }
+    let quality = if chat.preferences.committed_reading().original_images {
+        Quality::Original
+    } else {
+        Quality::Preview
+    };
+    // 虚拟列表可能重复测量同一行；加载器忙时，下一次绘制仅重试仍在渲染范围内的槽位。
+    pictures.auto.sort_unstable();
+    pictures.auto.dedup();
+    for (message, index) in pictures.auto {
+        if load(message, index, quality).is_ok() {
+            ui.request_repaint();
+        }
+    }
 }
 
 fn show_prompt(ui: &mut Ui<'_>, chat: &mut Chat, mut prompt: Prompt) {
@@ -229,7 +255,13 @@ fn show_prompt(ui: &mut Ui<'_>, chat: &mut Chat, mut prompt: Prompt) {
 }
 
 impl Page {
-    fn contents(&mut self, ui: &mut Ui<'_>, chat: &mut Chat, index: usize) -> Action {
+    fn contents(
+        &mut self,
+        ui: &mut Ui<'_>,
+        chat: &mut Chat,
+        index: usize,
+        pictures: &mut ImageRequests,
+    ) -> Action {
         let mut action = Action::None;
         // 协议本身有超时通知；即使命令通道未收到通知也允许恢复。
         if let State::Loading(start) = self.state {
@@ -259,13 +291,20 @@ impl Page {
                 });
             }
             State::Ready => ui.key(self.token, |ui| {
-                self.list(ui, chat, index, &mut action);
+                self.list(ui, chat, index, &mut action, pictures);
             }),
         }
         action
     }
 
-    fn list(&mut self, ui: &mut Ui<'_>, chat: &mut Chat, index: usize, action: &mut Action) {
+    fn list(
+        &mut self,
+        ui: &mut Ui<'_>,
+        chat: &mut Chat,
+        index: usize,
+        action: &mut Action,
+        pictures: &mut ImageRequests,
+    ) {
         let messages = &self.room.messages;
         let mut jump = None;
         let theme = ui.theme();
@@ -313,7 +352,7 @@ impl Page {
                                 if let Some(id) = &msg.quote_id {
                                     jump = quote(ui, messages, id).or(jump);
                                 }
-                                content(ui, chat, msg, cap - 24., action);
+                                content(ui, chat, msg, cap - 24., pictures);
                                 if let Some(file) = &msg.file {
                                     ui.row().gap(8).py(4).items_center().children(|ui| {
                                         ui.icon(IconName::File).size(18).text_color(theme.accent);
@@ -397,7 +436,13 @@ fn quote(ui: &mut Ui<'_>, messages: &[Message], id: &str) -> Option<usize> {
         })
 }
 
-fn content(ui: &mut Ui<'_>, chat: &mut Chat, msg: &Message, width: f32, action: &mut Action) {
+fn content(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    msg: &Message,
+    width: f32,
+    requests: &mut ImageRequests,
+) {
     let reading = chat.preferences.reading();
     let body = |ui: &mut Ui<'_>, range: std::ops::Range<usize>| {
         if !range.is_empty() {
@@ -406,6 +451,15 @@ fn content(ui: &mut Ui<'_>, chat: &mut Chat, msg: &Message, width: f32, action: 
     };
     let hide_images = chat.preferences.hide_images || reading.density.text_only();
     let online = chat.bridge.is_some();
+    let auto = online && !chat.preferences.committed_reading().manual_images;
+    let mut show_picture = |ui: &mut Ui<'_>, slot: usize| {
+        let pic = &msg.images[slot];
+        if picture(ui, &mut chat.thumbnails, msg, slot, width, online) {
+            requests.clicked = Some((msg.id, slot));
+        } else if auto && pic.display_bytes().is_none() && history::auto_ready(pic) {
+            requests.auto.push((msg.id, slot));
+        }
+    };
     let slots = (!hide_images && !msg.markdown)
         .then(|| history::image_positions(msg))
         .flatten();
@@ -413,7 +467,7 @@ fn content(ui: &mut Ui<'_>, chat: &mut Chat, msg: &Message, width: f32, action: 
         let mut cursor = 0;
         for (offset, slot) in slots {
             body(ui, cursor..offset);
-            picture(ui, &mut chat.thumbnails, msg, slot, width, action, online);
+            show_picture(ui, slot);
             cursor = offset;
         }
         body(ui, cursor..msg.text.len());
@@ -430,7 +484,7 @@ fn content(ui: &mut Ui<'_>, chat: &mut Chat, msg: &Message, width: f32, action: 
         }
     } else {
         for slot in 0..msg.images.len() {
-            picture(ui, &mut chat.thumbnails, msg, slot, width, action, online);
+            show_picture(ui, slot);
         }
     }
 }
@@ -441,11 +495,10 @@ fn picture(
     msg: &Message,
     slot: usize,
     width: f32,
-    action: &mut Action,
     online: bool,
-) {
+) -> bool {
     let picture = &msg.images[slot];
-    if let Some(bytes) = &picture.bytes {
+    if let Some(bytes) = picture.display_bytes() {
         if let Some(bitmap) = images.get(bytes) {
             let (w, h) = bitmap.size();
             let scale = (width / w as f32).min(320. / h as f32).min(1.);
@@ -464,17 +517,15 @@ fn picture(
         } else {
             "加载图片"
         };
-        if ui
+        return ui
             .button(format!("{label} {}/{}", slot + 1, msg.images.len()))
             .small()
             .outline()
-            .clicked()
-        {
-            *action = Action::Image(msg.id, slot);
-        }
+            .clicked();
     } else {
         ui.text(picture.error.unwrap_or("图片不可用"))
             .text_sm()
             .muted();
     }
+    false
 }

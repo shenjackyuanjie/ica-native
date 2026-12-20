@@ -161,6 +161,11 @@ fn forwarded_body_renders_markdown_and_keeps_images_at_their_text_offset() {
     let windows = [Window::MAIN, window];
     h.ctx.set_windows(window, &windows);
     h.settle();
+    // 模拟加载器把合成图作为缩略图返回；它也应在原文字位置显示。
+    let view = h.app.chat.forward.views.get_mut(&window).unwrap();
+    let picture = &mut view.page.room.messages[1].images[0];
+    picture.preview = picture.bytes.take();
+    h.frame();
     h.get(Role::Label, "排版检查");
     h.get(Role::Label, "• 检查换行");
     h.get(Role::Label, "Shift + Enter");
@@ -179,6 +184,81 @@ fn forwarded_body_renders_markdown_and_keeps_images_at_their_text_offset() {
     assert!(h.find(Role::Image, "转发图片").is_none());
     h.get(Role::Label, "桥图前😀桥图后");
     h.get(Role::Label, "已隐藏 1 张图片");
+}
+
+#[test]
+fn forwarded_images_load_on_view_and_respect_reading_preferences() {
+    let (bridge, _commands) = Bridge::simulated(1);
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        json!([{"uin":1,"online":true}]),
+    ));
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "setAllRooms",
+        json!([[{"roomId":-7,"roomName":"演示","index":0,"unreadCount":0,"priority":3,"utime":1,"lastMessage":{}}]]),
+    ));
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut app, ctrl));
+    let photo = json!({"type":"image/jpeg",
+        "url":"https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=demo"});
+    let mut rows = vec![json!({"_id":"first","username":"甲","content":"第一张",
+        "files":[photo.clone(),{"type":"image/png","url":"https://example.invalid/forward.png"}],
+        "replyMessage":{"_id":"end","username":"乙","content":"最后一张"}})];
+    rows.extend((0..120).map(|i| json!({"_id":i,"username":"甲","content":"间隔消息"})));
+    rows.push(json!({"_id":"end","username":"乙","content":"最后一张","files":[photo]}));
+    app.chat.room_mut().messages.push(Message {
+        id: 3,
+        forward: Some(Card(Arc::new(card::Resource {
+            inline: Some(rows),
+            ..Default::default()
+        }))),
+        ..Default::default()
+    });
+    app.chat.preferences.hide_images = true;
+    let mut h = Harness::with(Setup::new().size(800, 720), app);
+    let window = h.click(Role::Button, "查看聊天记录：聊天记录").open_windows[0].0;
+    h.ctx.set_windows(window, &[Window::MAIN, window]);
+    let forwarded = |h: &Harness<App>, last: bool| {
+        let rows = &h.app.chat.forward.views[&window].page.room.messages;
+        let picture = &if last { rows.last().unwrap() } else { &rows[0] }.images[0];
+        (picture.loading, picture.error)
+    };
+    h.settle();
+    h.get(Role::Label, "已隐藏 2 张图片");
+    assert_eq!(forwarded(&h, false), (false, None));
+
+    h.app.chat.preferences.hide_images = false;
+    h.app.chat.preferences.reading.manual_images = true;
+    h.settle();
+    h.get(Role::Button, "加载图片 1/2");
+    assert_eq!(forwarded(&h, false), (false, None));
+
+    h.app.chat.preferences.reading.manual_images = false;
+    h.frame();
+    assert_eq!(forwarded(&h, false), (true, None), "可见图片不需点按");
+    assert_eq!(forwarded(&h, true), (false, None), "不预载远处行");
+    for _ in 0..200 {
+        h.frame();
+        if forwarded(&h, false).1.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.frame();
+    h.get(Role::Button, "重试加载图片 1/2");
+    assert_eq!(
+        forwarded(&h, false),
+        (false, Some("离线测试不访问图片服务"))
+    );
+    h.get(Role::Label, "不支持的图片来源");
+    h.click(Role::Button, "定位引用");
+    h.settle();
+    assert_ne!(forwarded(&h, true), (false, None), "滚到该行后才加载");
 }
 
 #[test]

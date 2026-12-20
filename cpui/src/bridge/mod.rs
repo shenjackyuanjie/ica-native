@@ -14,7 +14,7 @@ mod transport;
 use self::gateway::Gateway;
 use crate::chat::groups::Groups;
 use crate::ica::{BridgeEvent, BridgeHandle, IcaCommand};
-use crate::media::{Loader, Quality, Request};
+use crate::media::{Loader, Request};
 #[cfg(test)]
 use crate::model::Picture;
 use crate::model::{Message, Room};
@@ -639,24 +639,6 @@ impl Bridge {
     pub fn redacted(&self, account: usize, room: i64, id: &str) -> bool {
         self.session(account)
             .is_none_or(|s| s.redactions.reason(room, id).is_some())
-    }
-
-    pub fn load_forward_picture(
-        &mut self,
-        loader: &mut Loader,
-        room: &mut Room,
-        message_id: u64,
-        index: usize,
-    ) -> Outcome {
-        self.load_detached_picture(
-            loader,
-            room,
-            Request {
-                message: message_id,
-                index,
-                quality: Quality::Original,
-            },
-        )
     }
 
     pub fn load_detached_picture(
