@@ -2,7 +2,7 @@
 //! 这里给你解答一下: 是的，是 copy 过来的
 //! 从我的 shenbot 里 copy 过来的
 //!
-//! https://github.com/shenjackyuanjie/icalingua-bridge-bot
+//! <https://github.com/shenjackyuanjie/icalingua-bridge-bot>
 //!
 //! 本模块汇总 ica-native 与 Bridge 通信时用到的协议数据类型与 ID 别名，
 //! 并按职责拆分为公告、联系人、文件、消息、在线数据与房间六个子模块。

@@ -5,6 +5,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// 一条消息附件（图片、语音或普通文件）的统一描述。`file_type` 是协议必填类型，其余元数据容错：
+/// 历史缺 URL、字符串形式的大小、数字文本 ID 或异常可选尺寸只降级对应字段，不丢弃整条消息。
+/// `asface` 与 `sub_type` 是从旧字段/别名提取的只读判定辅助，不会再序列化回协议。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MessageFile {
     /// 文件类型，对应线上的 `type` 字段。
@@ -102,6 +105,8 @@ fn sticker<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
 }
 
 impl MessageFile {
+    /// 仅按协议 `type` 判断是否图片：等于 `image` 或以 `image/` 开头（忽略 ASCII 大小写）。
+    /// 不看 URL、文件扩展名或 `sub_type`，因此表情子类型和普通图片都属于图片附件。
     pub fn is_image(&self) -> bool {
         self.file_type.eq_ignore_ascii_case("image")
             || self

@@ -17,7 +17,8 @@ mod tests;
 
 use serde_json::Value as JsonValue;
 
-/// 主连接 authSucceed 声明的可选能力。旧桥未声明或字段非布尔值时按不支持处理。
+/// 主连接 `authSucceed` 声明的可选能力集合；每个字段都是与旧 Bridge 协商的结果，不是客户端单方面开关。
+/// 旧桥未声明或字段不是布尔值时按不支持处理，调用方据此选择游标分页、通知设置同步等新协议或退回旧格式。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Capabilities {
     pub history_cursor: bool,
@@ -28,6 +29,7 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
+    /// 只把认证载荷中显式为布尔 `true` 的字段记为支持；缺失、旧桥数字标志或其它类型均按不支持处理。
     pub fn from_auth(data: &JsonValue) -> Self {
         Self {
             history_cursor: data["historyCursor"] == true,

@@ -2,8 +2,11 @@
 //! 麦克风常用 44.1/48 kHz 等更高采样率，降采样前先过加窗 sinc 低通，
 //! 避免高于输出奈奎斯特的声音折回可听频段；24 kHz 直采逐样本不变。
 
+/// Bridge 与 CPUI 约定的输出采样率；最终 WAV 固定为单声道 16 位 PCM。
 pub const SAMPLE_RATE: u32 = 24_000;
+/// 输入音频按原始采样率计的最短时长；不足时 [`encode`] 拒绝，避免发送极短误触录音。
 pub const MIN_RECORD_MILLIS: u64 = 200;
+/// 输入音频按原始采样率计的最长时长；超过时 [`encode`] 拒绝，而不是截断后悄悄发送。
 pub const MAX_RECORD_SECONDS: u64 = 60;
 
 /// 低通核单侧跨度（输入采样数）。Blackman 窗的旁瓣衰减约 74 dB，跨度 32 时 48 kHz 下的

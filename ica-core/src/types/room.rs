@@ -52,8 +52,8 @@ pub struct Room {
 
 impl Room {
     /// 获取头像 URL
-    /// 群聊: https://p.qlogo.cn/gh/{abs(room_id)}/{abs(room_id)}/0
-    /// 私聊: https://q1.qlogo.cn/g?b=qq&nk={room_id}&s=140
+    /// 群聊：`https://p.qlogo.cn/gh/{abs(room_id)}/{abs(room_id)}/0`。
+    /// 私聊：`https://q1.qlogo.cn/g?b=qq&nk={room_id}&s=140`。
     pub fn avatar_url(&self) -> String {
         if self.room_id < 0 {
             // 群聊

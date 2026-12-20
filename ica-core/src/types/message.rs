@@ -26,6 +26,10 @@ pub fn protocol_bool(value: &JsonValue) -> Option<bool> {
     })
 }
 
+/// 归一 Bridge 可能以字符串或数字给出的消息 ID；空字符串、空值和非标量不算有效 ID。
+///
+/// 数字按 `serde_json` 已解析的值转成文本，不再强制转换成整数。
+/// 引用解析与事件定位共用这一规则，不能把空 ID 当成可操作的墓碑键。
 pub fn message_id(value: &JsonValue) -> Option<String> {
     match value {
         JsonValue::String(s) if !s.is_empty() => Some(s.clone()),
@@ -181,6 +185,7 @@ pub struct Mention {
 }
 
 impl Mention {
+    /// 转成发送协议里的提及对象：全体成员 ID 1 必须编码为字符串 `all`，其余成员使用数字 ID。
     pub fn as_value(&self) -> JsonValue {
         json!({
             "id": if self.user_id == 1 {
@@ -230,6 +235,10 @@ pub struct RecallInfo {
     pub operator: String,
 }
 
+/// 解析撤回附加信息，兼容 JSON 字符串与已展开对象、下划线式与驼峰式操作者字段。
+///
+/// 时间接受整数或十进制字符串；操作者 ID 接受非空文本或数字并转成文本。
+/// 空白、缺失或类型不符的字段不会伪造数据；时间和操作者都取不到时返回 `None`。
 pub fn parse_recall_info(value: Option<&JsonValue>) -> Option<RecallInfo> {
     let value = value?;
     let parsed;
@@ -618,7 +627,8 @@ impl SendMessage {
         serde_json::to_value(self).unwrap()
     }
 
-    /// 是否带有 base64 内嵌图片（决定能否走 HTTP 直发）。
+    /// 是否至少有一张图片带非空 base64 数据；仅 URL 的图片和普通文件附件不计入。
+    /// 发送路由据此选择需要显式接收确认的 HTTP 通道，而不是按消息文本或扩展名猜测。
     pub fn has_base64_media(&self) -> bool {
         self.media.iter().any(|attachment| {
             attachment
@@ -633,11 +643,10 @@ impl SendMessage {
         self.at = JsonValue::Array(mentions.iter().map(Mention::as_value).collect());
     }
 
-    /// 设置消息的图片
+    /// 用一张新图整体替换待发送图片列表，并把表情发送标志设为 `as_sticker`。
     ///
-    /// as_sticker: 是否当作表情发送
-    /// file: 图片数据
-    /// file_type: 图片类型(MIME) (image/png; image/jpeg)
+    /// `file` 编码为带 `data:<MIME>;base64,` 前缀的单个内嵌附件；`file_type` 原样写入 MIME。
+    /// 普通文件附件和正文不在修改范围内；追加而不清空请用 [`SendMessage::add_img`]。
     pub fn set_img(&mut self, file: &[u8], file_type: &str, as_sticker: bool) {
         self.sticker = as_sticker;
         use base64::{Engine as _, engine::general_purpose};
