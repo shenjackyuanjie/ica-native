@@ -4,7 +4,7 @@ Icalingua 桌面客户端的 Rust 原生实现。
 
 > 最初是 [shenbot](https://github.com/shenjackyuanjie/icalingua-bridge-bot) 的客户端版本，因此技术栈几乎是从那边复制过来的。
 
-默认分支为 `main`。默认构建 CPUI 桌面客户端，Cargo 包名与本地可执行文件名均为 `ica-native`（当前版本 0.2.10-rc.8）。发行产物和历史变更见 [GitHub Releases](https://github.com/shenjackyuanjie/ica-native/releases) 与[更新日志](CHANGELOG.md)。
+默认分支为 `main`。默认构建 CPUI 桌面客户端，Cargo 包名与本地可执行文件名均为 `ica-native`（当前版本 0.2.10-rc.9）。发行产物和历史变更见 [GitHub Releases](https://github.com/shenjackyuanjie/ica-native/releases) 与[更新日志](CHANGELOG.md)。
 
 ## 项目结构
 
