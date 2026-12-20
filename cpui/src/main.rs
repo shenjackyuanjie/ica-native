@@ -167,6 +167,7 @@ impl cpui::App for App {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        chat::message_ops::poll_repeats(chat);
         chat::forward::update(chat, app);
         let changed = chat
             .bridge

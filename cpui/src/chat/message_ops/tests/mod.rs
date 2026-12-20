@@ -63,6 +63,74 @@ fn copy_rechecks_visible_messages_in_room_order_and_cancel_preserves_drafts() {
 }
 
 #[test]
+fn pure_picture_plus_one_waits_for_its_original_and_only_sends_once() {
+    let (bridge, mut cmds) = Bridge::simulated(1);
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        json!([{"uin":10001,"online":true}]),
+    ));
+    bridge.inject(BridgeEvent::from_protocol("1", "setAllRooms", json!([[{"roomId":-99,"roomName":"图片验收","index":0,"unreadCount":0,"priority":3,"utime":1,"lastMessage":{}}]])));
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut app, ctrl));
+    app.chat.room_mut().messages.push(Message {
+        id: 7,
+        remote_id: "合成图".into(),
+        author: "甲".into(),
+        images: vec![crate::model::Picture {
+            preview: Some(std::sync::Arc::from(
+                &include_bytes!("../../../app/demo/lake.png")[..],
+            )),
+            remote: crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo"),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(960, 760), app);
+    h.secondary_click(Role::Image, "消息图片");
+    h.click(Role::MenuItem, "+1");
+    assert!(h.app.chat.room().messages[0].images[0].loading);
+    let take_sends = |cmds: &mut tokio::sync::mpsc::UnboundedReceiver<IcaCommand>| {
+        std::iter::from_fn(|| cmds.try_recv().ok())
+            .filter(|command| {
+                matches!(
+                    command,
+                    IcaCommand::SendImageMessage { .. }
+                        | IcaCommand::SendMultiImageMessage { .. }
+                        | IcaCommand::SendRawMessage { .. }
+                        | IcaCommand::SendMessage(_)
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        take_sends(&mut cmds[0]).is_empty(),
+        "缩略图不能作为原图发送"
+    );
+    let original = &include_bytes!("../../../app/demo/summit.png")[..];
+    let photo = &mut h.app.chat.room_mut().messages[0].images[0];
+    photo.bytes = Some(std::sync::Arc::from(original));
+    photo.loading = false;
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut h.app, ctrl));
+    match take_sends(&mut cmds[0]).as_slice() {
+        [
+            IcaCommand::SendImageMessage {
+                room_id: -99,
+                content,
+                reply_to: None,
+                ..
+            },
+        ] => assert!(content.is_empty()),
+        _ => panic!("应只在来源会话提交一条纯图片"),
+    }
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut h.app, ctrl));
+    assert!(take_sends(&mut cmds[0]).is_empty());
+}
+
+#[test]
 fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
     let (bridge, mut cmds) = Bridge::simulated(1);
     let mut chat = Chat::new(Some(bridge));

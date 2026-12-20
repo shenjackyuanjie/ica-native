@@ -7,6 +7,7 @@ mod edit;
 mod interact;
 mod menu;
 mod recall;
+mod repeat;
 mod save;
 mod share;
 #[cfg(test)]
@@ -19,6 +20,7 @@ pub use recall::{
     execute_delete_ids, mark_unread, plus_one, recall_one, request_delete_one, request_recall_one,
     reveal_recalled, schedule_recall, set_hidden,
 };
+pub use repeat::poll as poll_repeats;
 pub use share::{open_forward, open_raw_card, open_source};
 
 use std::collections::HashSet;
@@ -57,6 +59,7 @@ pub struct Selection {
     pub reaction: Option<dialogs::ReactionDialog>,
     pub save_image: Option<(u64, usize)>,
     pub save_batch_pending: bool,
+    pub repeat_picture: Option<repeat::Pending>,
 }
 
 impl Selection {
@@ -187,5 +190,8 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
 }
 
 pub fn on_reset(chat: &mut Chat, account: usize, _removed: bool) {
+    for room in chat.rooms.iter_mut().filter(|room| room.account == account) {
+        room.selection.repeat_picture = None;
+    }
     events::disconnect(chat, account);
 }
