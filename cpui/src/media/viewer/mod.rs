@@ -268,10 +268,8 @@ pub fn service_system_open(ui: &mut Ui<'_>, chat: &mut Chat) {
         ui.toast("原会话已关闭，已取消用系统查看器打开").warning();
         return;
     };
-    let download_limit = chat
-        .preferences
-        .committed_reading()
-        .chat_image_limit_bytes();
+    let reading = chat.preferences.committed_reading();
+    let download_limit = reading.chat_image_limit_bytes();
     let (original, loading, error, limit, local) = {
         let picture = chat.rooms[room_index]
             .messages
@@ -323,7 +321,7 @@ pub fn service_system_open(ui: &mut Ui<'_>, chat: &mut Chat) {
                 index: target.slot,
                 quality: crate::media::Quality::Original,
             },
-            Some(download_limit),
+            Some(reading),
         ),
         None => Err("当前不在线，无法加载原图"),
     };

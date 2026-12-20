@@ -9,7 +9,7 @@ use std::{
 use image::ImageFormat;
 use reqwest::{Client, Url};
 use tempfile::NamedTempFile;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::Error;
 use crate::{
@@ -26,6 +26,33 @@ pub struct Staged {
 }
 
 impl Staged {
+    #[cfg(test)]
+    pub fn fixture(directory: &Path, data: &[u8]) -> Self {
+        use std::io::Write as _;
+        let mut file = NamedTempFile::new_in(directory).unwrap();
+        file.write_all(data).unwrap();
+        Self {
+            file,
+            extension: "jpg",
+            bytes: data.len() as u64,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        self.file.path()
+    }
+
+    pub fn extension(&self) -> &'static str {
+        self.extension
+    }
+
+    pub fn persist(self, destination: PathBuf) -> Result<(), Error> {
+        self.file
+            .persist(destination)
+            .map(|_| ())
+            .map_err(|_| Error::Disk)
+    }
+
     pub fn publish(mut self) -> Result<(), Error> {
         let directory = self.file.path().parent().ok_or(Error::Disk)?.to_owned();
         for ordinal in 0..1_000 {
@@ -146,6 +173,7 @@ pub async fn fetch(
     handle: BridgeHandle,
     directory: PathBuf,
     limit: u64,
+    cached_key: String,
 ) -> Result<Staged, Error> {
     if cfg!(test) {
         return Err(Error::Network);
@@ -155,6 +183,11 @@ pub async fn fetch(
         .await
         .map_err(|_| Error::Disk)?;
     crate::media::transfers::storage::local(&directory).map_err(|_| Error::Disk)?;
+    if let Some(cache) = crate::media::archive::folder()
+        && let Some(path) = crate::media::archive::find(&cache, &cached_key, limit)
+    {
+        return copy_local(&path, &directory, limit).await;
+    }
     let client = Client::builder()
         .https_only(true)
         .no_proxy()
@@ -166,7 +199,7 @@ pub async fn fetch(
         .map_err(|_| Error::Network)?;
     // 仅无文件交回 None 让 recover 尝试刷新；已超限、写入失败等不重发。
     let (staged, _) = remote
-        .recover(&handle, Quality::Original, |url: Url| {
+        .recover(&handle, Quality::Original, |url: Url, _| {
             let client = &client;
             let directory = directory.as_path();
             async move {
@@ -183,4 +216,41 @@ pub async fn fetch(
         .await
         .map_err(|_: LoadError| Error::Network)?;
     staged
+}
+
+/// 已缓存原图仍按当前上限流式复制，避免把整个文件读入内存。
+async fn copy_local(path: &Path, directory: &Path, limit: u64) -> Result<Staged, Error> {
+    let mut source = tokio::fs::File::open(path).await.map_err(|_| Error::Disk)?;
+    let mut signature = [0; SIGNATURE_BYTES];
+    source
+        .read_exact(&mut signature)
+        .await
+        .map_err(|_| Error::Disk)?;
+    let extension = extension(&signature).ok_or(Error::Unavailable)?;
+    let file = tempfile::Builder::new()
+        .prefix(".ica-original-")
+        .tempfile_in(directory)
+        .map_err(|_| Error::Disk)?;
+    let mut writer = tokio::fs::File::from_std(file.reopen().map_err(|_| Error::Disk)?);
+    writer
+        .write_all(&signature)
+        .await
+        .map_err(|_| Error::Disk)?;
+    let copied = tokio::io::copy(
+        &mut source.take(limit.saturating_sub(SIGNATURE_BYTES as u64) + 1),
+        &mut writer,
+    )
+    .await
+    .map_err(|_| Error::Disk)?;
+    let bytes = copied + SIGNATURE_BYTES as u64;
+    if bytes > limit {
+        return Err(Error::Limit);
+    }
+    writer.sync_all().await.map_err(|_| Error::Disk)?;
+    drop(writer);
+    Ok(Staged {
+        file,
+        extension,
+        bytes,
+    })
 }

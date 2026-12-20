@@ -271,6 +271,9 @@ pub struct Reading {
     /// 普通聊天单张图片的编码文件下载上限，不改变解码内存预算。
     #[serde(skip_serializing_if = "is_default_chat_image_limit")]
     pub chat_image_limit_mib: i64,
+    /// 普通聊天原图进入独立的大图磁盘缓存；默认不自动落盘。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub archive_large_chat_images: bool,
     pub single_image: bool,
     /// 到达首尾后是否继续从另一端翻页，默认关闭。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -365,6 +368,7 @@ impl Default for Reading {
             manual_images: false,
             original_images: false,
             chat_image_limit_mib: Self::DEFAULT_CHAT_IMAGE_LIMIT_MIB,
+            archive_large_chat_images: false,
             single_image: false,
             loop_images: false,
             disable_gestures: false,

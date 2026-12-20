@@ -152,8 +152,16 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
     assert!(Remote::parse(&classic.replace("/0?", "/720?")).is_some());
     let (tx, mut rx) = mpsc::unbounded_channel();
     let handle = BridgeHandle::new("1".into(), tx);
+    let preview = remote
+        .recover(&handle, Quality::Preview, |_, actual| {
+            assert_eq!(actual, Quality::Preview, "已有 CDN 预览时不能请求原图落盘");
+            ready(Ok(Some(vec![9])))
+        })
+        .await
+        .unwrap();
+    assert_eq!(preview, (vec![9], Quality::Preview));
     let result = remote
-        .recover(&handle, Quality::Preview, |actual| {
+        .recover(&handle, Quality::Preview, |actual, _| {
             if actual.as_str() == classic.replace("/0?", "/720?") {
                 return ready(Ok(None));
             }
@@ -170,7 +178,7 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
     assert_eq!(face.url(Quality::Preview), face.url(Quality::Original));
     let mut face_calls = 0;
     let result = face
-        .recover(&handle, Quality::Preview, |url| {
+        .recover(&handle, Quality::Preview, |url, _| {
             face_calls += 1;
             assert_eq!(url.as_str(), FACE);
             ready(Ok(Some(vec![1])))
@@ -186,7 +194,7 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
     let handle = BridgeHandle::new("1".into(), tx);
     let mut calls = 0;
     let result: Result<((), Quality), _> = remote
-        .recover(&handle, Quality::Preview, |url| {
+        .recover(&handle, Quality::Preview, |url, _| {
             calls += 1;
             assert_eq!(url.as_str(), format!("{URL}&spec=720&x=a%20b"));
             ready(Err(LoadError::DownloadFailed))
@@ -215,7 +223,7 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
         }
     });
     let result = remote
-        .recover(&handle, Quality::Original, |url| {
+        .recover(&handle, Quality::Original, |url, _| {
             ready(Ok(
                 (url.as_str() == format!("{new}&spec=0")).then_some(vec![1, 2, 3])
             ))
@@ -224,7 +232,7 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
         .unwrap();
     assert_eq!(result, (vec![1, 2, 3], Quality::Original));
     let rejected: Result<((), Quality), _> = remote
-        .recover(&handle, Quality::Original, |url| {
+        .recover(&handle, Quality::Original, |url, _| {
             assert!(
                 url.as_str() == format!("{URL}&spec=0"),
                 "禁止请求刷新后身份不匹配的地址"

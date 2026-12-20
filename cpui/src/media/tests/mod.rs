@@ -49,7 +49,7 @@ fn click(
 fn deliver(job: &mut Pending, outcome: Loaded) {
     let (tx, rx) = oneshot::channel();
     job.result = rx;
-    tx.send(outcome).unwrap();
+    assert!(tx.send(outcome).is_ok());
 }
 
 #[test]
@@ -90,7 +90,10 @@ fn failed_picture_retries_only_its_own_slot_and_cancel_drops_queued_results() {
     let original = Arc::<[u8]>::from([7]);
     let bytes = Arc::downgrade(&original);
     for job in &mut loader.pending {
-        deliver(job, Ok((original.clone(), Quality::Original)));
+        deliver(
+            job,
+            Ok(LoadedImage::Inline(original.clone(), Quality::Original)),
+        );
     }
     drop(original);
     loader.cancel(2, &mut rooms);
@@ -213,7 +216,7 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
         .unwrap();
     deliver(
         &mut loader.pending[0],
-        Ok((Arc::from([7]), Quality::Preview)),
+        Ok(LoadedImage::Inline(Arc::from([7]), Quality::Preview)),
     );
     assert!(loader.poll(&mut rooms));
     click(&mut loader, &rt, &mut rooms[0], 0).unwrap();
@@ -225,7 +228,7 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
     click(&mut loader, &rt, &mut rooms[0], 0).unwrap();
     deliver(
         &mut loader.pending[0],
-        Ok((Arc::from([8, 9]), Quality::Original)),
+        Ok(LoadedImage::Inline(Arc::from([8, 9]), Quality::Original)),
     );
     assert!(loader.poll(&mut rooms));
     let pic = &rooms[0].messages[0].images[0];
@@ -255,7 +258,10 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
         .unwrap();
     deliver(
         &mut loader.pending[0],
-        Ok((Arc::from(&b"GIF89a"[..]), Quality::Preview)),
+        Ok(LoadedImage::Inline(
+            Arc::from(&b"GIF89a"[..]),
+            Quality::Preview,
+        )),
     );
     assert!(loader.poll(&mut rooms));
     let pic = &rooms[0].messages[0].images[0];
@@ -279,7 +285,10 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
     assert!(pic.loading);
     deliver(
         &mut loader.pending[0],
-        Ok((Arc::from(&b"GIF89a-original"[..]), Quality::Original)),
+        Ok(LoadedImage::Inline(
+            Arc::from(&b"GIF89a-original"[..]),
+            Quality::Original,
+        )),
     );
     assert!(loader.poll(&mut rooms));
     let pic = &rooms[0].messages[0].images[0];
@@ -309,7 +318,10 @@ fn cache_eviction_keeps_the_cap_until_click_or_room_reentry() {
         click(&mut loader, &rt, &mut rooms[0], index).unwrap();
         deliver(
             &mut loader.pending[0],
-            Ok((Arc::from([index as u8]), Quality::Original)),
+            Ok(LoadedImage::Inline(
+                Arc::from([index as u8]),
+                Quality::Original,
+            )),
         );
         loader.poll(&mut rooms);
         // 取消的任务要等运行时回收后才归还并发名额。
@@ -347,11 +359,83 @@ fn bounded_pending_jobs_cannot_overwrite_a_new_message_generation() {
     assert!(!rooms[0].messages[0].images[MAX_PENDING].loading);
     deliver(
         &mut loader.pending[0],
-        Ok((Arc::from([1]), Quality::Original)),
+        Ok(LoadedImage::Inline(Arc::from([1]), Quality::Original)),
     );
     rooms[0] = room(1);
     rooms[0].messages[0].images[0].loading = true;
     assert!(!loader.poll(&mut rooms));
     assert!(loader.pending.is_empty());
     assert!(rooms[0].messages[0].images[0].bytes.is_none());
+}
+
+#[test]
+fn an_old_message_generation_or_changed_account_cannot_publish_a_large_original() {
+    let mut rooms = [room(1)];
+    let remote = rooms[0].messages[0].images[0].remote.clone().unwrap();
+    let target = Target {
+        account: 1,
+        room: 8,
+        remote_room: -8,
+        message: 1,
+        index: 0,
+        stamp: remote.stamp(),
+    };
+    let reading = ica_config::cpui::Reading {
+        archive_large_chat_images: true,
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let mut loader = Loader::chat();
+    let key = remote.archive_key(22, -8);
+    let stage = || {
+        let guard = archive::Guard::open(temp.path().to_owned()).unwrap();
+        ArchiveReady {
+            key: key.clone(),
+            uid: 22,
+            staged: original_save::stream::Staged::fixture(temp.path(), b"demo"),
+            guard,
+        }
+    };
+    let set_fallback = |rooms: &mut [Room]| {
+        rooms[0].messages[0].images[0].image_limit = Some(ChatImageLimit::OriginalNotPreviewable);
+    };
+    let before = |rooms: &[Room]| rooms[0].messages[0].images[0].image_limit;
+    set_fallback(&mut rooms);
+    loader.archives.push((target.clone(), stage()));
+    assert!(!loader.publish_archives(&mut rooms, reading, |_| Some(23)));
+    assert!(archive::find(temp.path(), &key, 32).is_none());
+    assert_eq!(before(&rooms), Some(ChatImageLimit::OriginalNotPreviewable));
+
+    loader.archives.push((target.clone(), stage()));
+    let off = ica_config::cpui::Reading {
+        archive_large_chat_images: false,
+        ..reading
+    };
+    assert!(!loader.publish_archives(&mut rooms, off, |_| Some(22)));
+    assert_eq!(before(&rooms), Some(ChatImageLimit::OriginalNotPreviewable));
+
+    let mut too_large = stage();
+    too_large.staged.bytes = 33 << 20;
+    loader.archives.push((target.clone(), too_large));
+    assert!(loader.publish_archives(&mut rooms, reading, |_| Some(22)));
+    assert_eq!(before(&rooms), Some(ChatImageLimit::Configured(32 << 20)));
+    set_fallback(&mut rooms);
+
+    loader.archives.push((target.clone(), stage()));
+    assert!(loader.publish_archives(&mut rooms, reading, |_| Some(22)));
+    assert_eq!(before(&rooms), Some(ChatImageLimit::ArchivedOriginal));
+    std::fs::remove_file(archive::find(temp.path(), &key, 32).unwrap()).unwrap();
+
+    loader.archives.push((target, stage()));
+    rooms[0].messages[0].images[0].remote =
+        Remote::parse("https://gchat.qpic.cn/download?fileid=demo");
+    set_fallback(&mut rooms);
+    assert!(!loader.publish_archives(&mut rooms, reading, |_| Some(22)));
+    assert!(archive::find(temp.path(), &key, 32).is_none());
+    assert_eq!(before(&rooms), Some(ChatImageLimit::OriginalNotPreviewable));
+    assert_eq!(
+        std::fs::read_dir(temp.path()).unwrap().count(),
+        1,
+        "只剩跨进程锁文件"
+    );
 }

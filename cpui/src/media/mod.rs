@@ -1,6 +1,7 @@
 //! 可见的远程图片按需加载，必要时也能只响应点击。任务和缓存归属于原始消息中的
 //! 一个图片槽，不依赖当前窗口。
 
+mod archive;
 pub mod avatars;
 mod cache;
 pub mod gallery;
@@ -44,13 +45,19 @@ pub const CHAT_IMAGE_BUFFER_BYTES: usize = 32 * 1024 * 1024;
 pub enum ChatImageLimit {
     Configured(u64),
     PreviewMemory,
+    LocalPreview,
+    OriginalNotPreviewable,
+    ArchivedOriginal,
 }
 
 impl ChatImageLimit {
     pub fn blocks(self, current: u64) -> bool {
         match self {
             Self::Configured(previous) => current <= previous,
-            Self::PreviewMemory => true,
+            Self::PreviewMemory
+            | Self::LocalPreview
+            | Self::OriginalNotPreviewable
+            | Self::ArchivedOriginal => true,
         }
     }
 
@@ -59,6 +66,9 @@ impl ChatImageLimit {
         match self {
             Self::Configured(_) => tr.chat_image_download_limit,
             Self::PreviewMemory => tr.chat_image_preview_limit,
+            Self::LocalPreview => tr.chat_local_large_preview,
+            Self::OriginalNotPreviewable => tr.chat_disk_only_original,
+            Self::ArchivedOriginal => tr.chat_copy_cached_original,
         }
     }
 }
@@ -71,6 +81,7 @@ pub enum LoadError {
     RefreshFailed,
     RefreshTimeout,
     RefreshedUnavailable,
+    ArchiveFailed,
     Limit(ChatImageLimit),
 }
 
@@ -83,7 +94,7 @@ impl LoadError {
             Self::RefreshFailed => "图片地址刷新失败",
             Self::RefreshTimeout => "图片地址刷新超时",
             Self::RefreshedUnavailable => "图片仍不可用",
-            Self::Limit(_) => return None,
+            Self::Limit(_) | Self::ArchiveFailed => return None,
         })
     }
 }
@@ -98,6 +109,7 @@ impl From<&'static str> for LoadError {
 pub struct LoadScope {
     pub owner: Option<i64>,
     pub chat_limit: Option<u64>,
+    pub archive: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -112,7 +124,23 @@ pub struct Request {
     pub quality: Quality,
 }
 
-type Loaded = Result<(Arc<[u8]>, Quality), LoadError>;
+pub type Loaded = Result<LoadedImage, LoadError>;
+
+pub enum LoadedImage {
+    Inline(Arc<[u8]>, Quality),
+    Archived {
+        preview: Option<Arc<[u8]>>,
+        staged: Option<ArchiveReady>,
+    },
+}
+
+pub struct ArchiveReady {
+    pub key: String,
+    pub uid: i64,
+    pub staged: original_save::stream::Staged,
+    // Temp 同样占用自动落盘名额，直到 UI 核对账号和代际。
+    pub guard: archive::Guard,
+}
 
 #[derive(Clone)]
 struct Target {
@@ -168,6 +196,7 @@ pub struct Loader {
     #[cfg(test)]
     stalled_timeout: Option<Duration>,
     pending: Vec<Pending>,
+    archives: Vec<(Target, ArchiveReady)>,
     slots: Arc<Semaphore>,
     // 编码数据只放在消息中；记录淘汰顺序与计费长度，不为已撤回图片续命。
     cached: VecDeque<(Target, usize)>,
@@ -181,6 +210,7 @@ impl Default for Loader {
             #[cfg(test)]
             stalled_timeout: None,
             pending: Vec::new(),
+            archives: Vec::new(),
             slots: Arc::new(Semaphore::new(MAX_PENDING)),
             cached: VecDeque::new(),
             max_bytes: CACHE_BYTES,
@@ -213,6 +243,7 @@ impl Loader {
             LoadScope {
                 owner,
                 chat_limit: None,
+                archive: false,
             },
             wake,
             room,
@@ -286,7 +317,11 @@ impl Loader {
         let stalled = self.stalled_timeout;
         let job = runtime.spawn(async move {
             let transfer = remote.load(handle, slot, quality, scope, remote_room);
-            let deadline = TIMEOUT;
+            let deadline = if scope.archive && scope.chat_limit.is_some() && scope.owner.is_some() {
+                Duration::from_secs(180)
+            } else {
+                TIMEOUT
+            };
             #[cfg(test)]
             let (deadline, transfer) = (stalled.unwrap_or(deadline), async move {
                 if stalled.is_some() {
@@ -322,7 +357,7 @@ impl Loader {
             };
             pic.loading = false;
             match outcome {
-                Ok((bytes, quality)) => {
+                Ok(LoadedImage::Inline(bytes, quality)) => {
                     // 原图替换预览，只计费一次；旧队列项不可在稍后淘汰新图。
                     self.cached
                         .retain(|(target, _)| !target.same_slot(&job.target));
@@ -342,7 +377,31 @@ impl Loader {
                         }
                     }
                 }
+                Ok(LoadedImage::Archived { preview, staged }) => {
+                    let found_cached = staged.is_none();
+                    if let Some(staged) = staged {
+                        self.archives.push((job.target.clone(), staged));
+                    }
+                    if pic.preview.is_none()
+                        && let Some(preview) = preview
+                    {
+                        self.cached
+                            .retain(|(target, _)| !target.same_slot(&job.target));
+                        self.cached.push_back((job.target.clone(), preview.len()));
+                        pic.preview = Some(preview);
+                        pic.image_limit = Some(ChatImageLimit::LocalPreview);
+                    } else {
+                        pic.image_limit = Some(if found_cached {
+                            ChatImageLimit::ArchivedOriginal
+                        } else {
+                            ChatImageLimit::OriginalNotPreviewable
+                        });
+                    }
+                }
                 Err(LoadError::Limit(limit)) => pic.image_limit = Some(limit),
+                Err(LoadError::ArchiveFailed) => {
+                    pic.image_limit = Some(ChatImageLimit::OriginalNotPreviewable);
+                }
                 Err(error) => pic.error = error.message(),
             }
             changed = true;
@@ -373,7 +432,39 @@ impl Loader {
         }
     }
 
+    pub fn publish_archives(
+        &mut self,
+        rooms: &mut [Room],
+        reading: ica_config::cpui::Reading,
+        uid: impl Fn(usize) -> Option<i64>,
+    ) -> bool {
+        let mut changed = false;
+        let limit = reading.chat_image_limit_bytes();
+        for (target, ready) in self.archives.drain(..) {
+            if uid(target.account) != Some(ready.uid) || !reading.archive_large_chat_images {
+                continue;
+            }
+            let Some(pic) = target.find(rooms) else {
+                continue;
+            };
+            if ready.staged.bytes > limit {
+                pic.image_limit = Some(ChatImageLimit::Configured(limit));
+                changed = true;
+                continue;
+            }
+            if archive::publish(ready.staged, &ready.key, &ready.guard).is_some()
+                && pic.image_limit == Some(ChatImageLimit::OriginalNotPreviewable)
+            {
+                pic.image_limit = Some(ChatImageLimit::ArchivedOriginal);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn cancel(&mut self, account: usize, rooms: &mut [Room]) {
+        self.archives
+            .retain(|(target, _)| target.account != account);
         self.pending.retain(|job| job.target.account != account);
         self.cached.retain(|(key, _)| key.account != account);
         for room in rooms.iter_mut().filter(|r| r.account == account) {

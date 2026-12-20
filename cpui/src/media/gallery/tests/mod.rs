@@ -242,8 +242,13 @@ fn remote_page_loads_only_trusted_slots_without_chat_history_and_uses_negotiated
     let (tx, rx) = tokio::sync::oneshot::channel();
     pending[0].result = rx;
     let bytes: Arc<[u8]> = Arc::from(include_bytes!("../../../app/demo/city.png").as_slice());
-    tx.send(Ok((bytes, crate::media::Quality::Original)))
-        .unwrap();
+    assert!(
+        tx.send(Ok(crate::media::LoadedImage::Inline(
+            bytes,
+            crate::media::Quality::Original
+        )))
+        .is_ok()
+    );
     cpui::doctest::update(|ctrl| cpui::App::update(&mut h.app, ctrl));
     h.frame();
     h.click(Role::Button, "查看大图");

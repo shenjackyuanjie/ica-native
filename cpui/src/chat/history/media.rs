@@ -306,7 +306,7 @@ pub fn auto_load(chat: &mut Chat, room_index: usize, slots: &[(u64, usize)]) -> 
                 index,
                 quality,
             },
-            Some(reading.chat_image_limit_bytes()),
+            Some(reading),
         );
     }
     false
@@ -368,8 +368,12 @@ fn placeholder(
             .aria_label(reason)
             .tooltip(reason);
         ui.text(reason).text_sm().muted().line_clamp(3);
-        if failure == crate::media::ChatImageLimit::PreviewMemory
-            && crate::media::original_save::eligible(pic)
+        if matches!(
+            failure,
+            crate::media::ChatImageLimit::PreviewMemory
+                | crate::media::ChatImageLimit::OriginalNotPreviewable
+                | crate::media::ChatImageLimit::ArchivedOriginal
+        ) && crate::media::original_save::eligible(pic)
             && ui
                 .button(crate::app::i18n::text(ui).chat_original_save_as)
                 .small()

@@ -87,6 +87,10 @@ fn legacy_chat_image_limit_defaults_to_32_mib_and_hand_edits_are_bounded() {
     );
     let mut bridge = cfg.cpui.bridge.take().unwrap();
     assert_eq!(bridge.reading.chat_image_limit_bytes(), 8 << 20);
+    assert!(
+        !bridge.reading.archive_large_chat_images,
+        "旧配置不得自动落盘"
+    );
     bridge.reading.chat_image_limit_mib = i64::MAX;
     bridge.normalize();
     assert_eq!(bridge.reading.chat_image_limit_mib, 1024);

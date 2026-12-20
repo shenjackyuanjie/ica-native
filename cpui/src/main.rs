@@ -167,6 +167,9 @@ impl cpui::App for App {
             chat.focus_composer = false;
         }
         chat.route_updates();
+        if let Some(bridge) = &mut chat.bridge {
+            bridge.publish_large_images(&mut chat.rooms, chat.preferences.committed_reading());
+        }
         media::original_save::update(chat, app.windows());
         chat::message_ops::poll_repeats(chat);
         chat::forward::update(chat, app);

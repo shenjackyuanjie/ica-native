@@ -1,6 +1,6 @@
 //! 普通聊天原图另存：只在用户确认后下载，并在发布前复查图片归属。
 
-mod stream;
+pub mod stream;
 #[cfg(test)]
 mod tests;
 
@@ -124,13 +124,17 @@ pub fn spawn(
     directory: PathBuf,
     limit: u64,
     wake: std::sync::Arc<dyn Fn() + Send + Sync>,
+    cached_key: String,
 ) -> Job {
     let (tx, result) = oneshot::channel();
     let abort = runtime
         .spawn(async move {
-            let outcome = tokio::time::timeout(DEADLINE, fetch(remote, handle, directory, limit))
-                .await
-                .unwrap_or(Err(Error::Network));
+            let outcome = tokio::time::timeout(
+                DEADLINE,
+                fetch(remote, handle, directory, limit, cached_key),
+            )
+            .await
+            .unwrap_or(Err(Error::Network));
             if tx.send(outcome).is_ok() {
                 wake();
             }

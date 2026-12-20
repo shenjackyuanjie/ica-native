@@ -755,11 +755,7 @@ impl Chat {
         }
         if let Some(bridge) = &mut self.bridge
             && let Some(room) = self.rooms.get_mut(room_index)
-            && let Err(error) = bridge.load_picture_with_limit(
-                room,
-                request,
-                Some(reading.chat_image_limit_bytes()),
-            )
+            && let Err(error) = bridge.load_picture_with_limit(room, request, Some(reading))
         {
             self.status = error.into();
         }

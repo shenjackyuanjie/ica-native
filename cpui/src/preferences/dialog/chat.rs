@@ -178,6 +178,12 @@ impl Editor {
         ui.text(tr.preferences_chat_image_limit_hint)
             .muted()
             .text_sm();
+        Self::toggle(
+            ui,
+            &mut s.reading.archive_large_chat_images,
+            tr.chat_archive_large,
+            Some(tr.chat_archive_large_hint),
+        );
         let mut paging = !s.reading.single_image;
         Self::toggle_tip(
             ui,

@@ -6,7 +6,9 @@ mod tests;
 
 use crate::ica::{BridgeHandle, IcaCommand};
 use crate::media::{
-    CHAT_IMAGE_BUFFER_BYTES, ChatImageLimit, LoadError, LoadScope, Loaded, Quality, cache,
+    ArchiveReady, CHAT_IMAGE_BUFFER_BYTES, ChatImageLimit, LoadError, LoadScope, Loaded,
+    LoadedImage, Quality, archive, cache,
+    original_save::{Error as SaveError, stream},
 };
 use crate::model::MAX_IMAGE_BYTES;
 use reqwest::{Client, StatusCode, Url, redirect};
@@ -19,6 +21,12 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 // 网络仍可并行；跨聊天和各转发窗口串行验证，避免三个大图同时展开完整像素。
 static VALIDATION: Semaphore = Semaphore::const_new(1);
+
+enum Encoded {
+    Inline(Vec<u8>),
+    Cached(std::path::PathBuf),
+    Staged(ArchiveReady),
+}
 
 #[derive(Clone, Copy)]
 struct DownloadLimit {
@@ -480,29 +488,43 @@ impl Remote {
             .ok()
             .flatten();
             if let Some(hit) = hit {
-                return Ok(hit);
+                return Ok(LoadedImage::Inline(hit.0, hit.1));
             }
         }
+        let archive_scope = scope.owner.zip(chat_limit).filter(|_| scope.archive);
         let host = self.host().to_owned();
         let client = Client::builder()
             .https_only(!self.0.external)
             .no_proxy()
             .redirect(redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_secs(4))
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|error| {
-                tracing::error!(
-                    host = %host,
-                    error = %crate::app::logging::request_error(error),
-                    "图片 HTTP 客户端初始化失败"
-                );
-                "图片服务不可用"
-            })?;
-        let (bytes, actual) = self
-            .recover(&handle, quality, |url| {
-                download_limited(&client, url, limit)
+            .connect_timeout(Duration::from_secs(4));
+        let client = if archive_scope.is_some() {
+            client.read_timeout(Duration::from_secs(10))
+        } else {
+            client.timeout(Duration::from_secs(10))
+        };
+        let client = client.build().map_err(|error| {
+            tracing::error!(
+                host = %host,
+                error = %crate::app::logging::request_error(error),
+                "图片 HTTP 客户端初始化失败"
+            );
+            "图片服务不可用"
+        })?;
+        let (encoded, actual) = self
+            .recover(&handle, quality, |url, actual| {
+                let client = &client;
+                async move {
+                    if actual == Quality::Original
+                        && let Some((uid, limit)) = archive_scope
+                    {
+                        return self.load_for_archive(client, url, uid, room, limit).await;
+                    }
+                    Ok(download_limited(client, url, limit)
+                        .await?
+                        .map(Encoded::Inline))
+                }
             })
             .await
             .inspect_err(|error| {
@@ -516,10 +538,36 @@ impl Remote {
                 );
             })?;
         let permit = VALIDATION.acquire().await.map_err(|_| "图片解码不可用")?;
-        let bytes_len = bytes.len();
+        let decode_limit = chat_limit.unwrap_or(MAX_IMAGE_BYTES as u64);
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let _slot = slot;
+            let bytes = match encoded {
+                Encoded::Inline(bytes) => bytes,
+                Encoded::Cached(path) => {
+                    return Ok(LoadedImage::Archived {
+                        preview: archive::preview(&path, decode_limit),
+                        staged: None,
+                    });
+                }
+                Encoded::Staged(staged) => {
+                    if staged.staged.bytes <= archive::LARGE_BYTES
+                        && let Some(bytes) =
+                            archive::read_bounded(staged.staged.path(), decode_limit)
+                        && let Ok(bytes) = validate(bytes)
+                    {
+                        if let Some((original, _)) = keys {
+                            cache::put(original, &bytes);
+                        }
+                        return Ok(LoadedImage::Inline(bytes, Quality::Original));
+                    }
+                    return Ok(LoadedImage::Archived {
+                        preview: archive::preview(staged.staged.path(), decode_limit),
+                        staged: Some(staged),
+                    });
+                }
+            };
+            let bytes_len = bytes.len();
             match validate(bytes) {
                 Ok(data) => {
                     if let Some((original, preview)) = keys {
@@ -532,7 +580,7 @@ impl Remote {
                             &data,
                         );
                     }
-                    Ok((data, actual))
+                    Ok(LoadedImage::Inline(data, actual))
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -552,6 +600,84 @@ impl Remote {
         })?
     }
 
+    async fn load_for_archive(
+        &self,
+        client: &Client,
+        url: Url,
+        uid: i64,
+        room: i64,
+        limit: u64,
+    ) -> Result<Option<Encoded>, LoadError> {
+        let key = self.archive_key(uid, room);
+        let Some(directory) = archive::folder() else {
+            return Ok(download_limited(client, url, DownloadLimit::chat(limit))
+                .await?
+                .map(Encoded::Inline));
+        };
+        let lookup = directory.clone();
+        let lookup_key = key.clone();
+        let (hit, guard) = tokio::task::spawn_blocking(move || {
+            let hit = archive::find(&lookup, &lookup_key, limit);
+            let guard = hit
+                .is_none()
+                .then(|| archive::Guard::open(directory))
+                .flatten();
+            (hit, guard)
+        })
+        .await
+        .map_err(|_| LoadError::DownloadFailed)?;
+        if let Some(path) = hit {
+            return Ok(Some(Encoded::Cached(path)));
+        }
+        let Some(guard) = guard else {
+            return Ok(download_limited(client, url, DownloadLimit::chat(limit))
+                .await?
+                .map(Encoded::Inline));
+        };
+        let Some(response) = image_response(client, url).await? else {
+            return Ok(None);
+        };
+        let declared = response.content_length();
+        if declared.is_some_and(|len| len > limit) {
+            return Err(LoadError::Limit(ChatImageLimit::Configured(limit)));
+        }
+        // 小响应不写临时档；未知长度和大响应才进入流式路径。
+        if declared.is_some_and(|len| len <= archive::LARGE_BYTES) {
+            return Ok(download_body(response, DownloadLimit::chat(limit))
+                .await?
+                .map(Encoded::Inline));
+        }
+        let budget = declared.unwrap_or(limit);
+        let guard =
+            tokio::task::spawn_blocking(move || archive::reserve(&guard, budget).map(|()| guard))
+                .await
+                .map_err(|_| LoadError::ArchiveFailed)?;
+        let Some(guard) = guard else {
+            return Ok(download_body(response, DownloadLimit::chat(limit))
+                .await?
+                .map(Encoded::Inline));
+        };
+        let staged = stream::stage(response, &guard.directory, budget)
+            .await
+            .map_err(|error| match error {
+                SaveError::Limit => LoadError::Limit(ChatImageLimit::Configured(limit)),
+                SaveError::Disk => LoadError::ArchiveFailed,
+                SaveError::Network | SaveError::Unavailable => LoadError::DownloadFailed,
+            })?;
+        Ok(staged.map(|staged| {
+            Encoded::Staged(ArchiveReady {
+                key,
+                uid,
+                staged,
+                guard,
+            })
+        }))
+    }
+
+    pub fn archive_key(&self, uid: i64, room: i64) -> String {
+        archive::key(uid, room, self.url(Quality::Original).as_str())
+    }
+
     pub fn stream_save_allowed(&self) -> bool {
         !self.0.external && self.demo_id().is_none()
     }
@@ -567,7 +693,7 @@ impl Remote {
         mut fetch: F,
     ) -> Result<(T, Quality), LoadError>
     where
-        F: FnMut(Url) -> Fut,
+        F: FnMut(Url, Quality) -> Fut,
         Fut: Future<Output = Result<Option<T>, LoadError>>,
     {
         if self.demo_id().is_some() {
@@ -576,7 +702,7 @@ impl Remote {
         // 只在服务明确没有预览时回落；超限、重定向或传输失败直接返回。
         // QQ 商城表情是固定的原始地址，不套用预览/原图规格，也不能刷新成其他资源。
         if self.0.pinned {
-            return fetch(self.0.url.clone())
+            return fetch(self.0.url.clone(), Quality::Original)
                 .await?
                 .map(|bytes| (bytes, Quality::Original))
                 .ok_or_else(|| {
@@ -585,12 +711,12 @@ impl Remote {
                 });
         }
         if quality == Quality::Preview
-            && let Some(bytes) = fetch(self.url(Quality::Preview)).await?
+            && let Some(bytes) = fetch(self.url(Quality::Preview), Quality::Preview).await?
         {
             return Ok((bytes, Quality::Preview));
         }
         let original = self.url(Quality::Original);
-        if let Some(bytes) = fetch(original.clone()).await? {
+        if let Some(bytes) = fetch(original.clone(), Quality::Original).await? {
             return Ok((bytes, Quality::Original));
         }
         let identity = self.0.nt.as_ref().ok_or_else(|| {
@@ -629,7 +755,7 @@ impl Remote {
             tracing::warn!(host = %self.host(), "图片地址刷新未获得新地址");
             return Err(failed);
         }
-        fetch(next.url(Quality::Original))
+        fetch(next.url(Quality::Original), Quality::Original)
             .await?
             .map(|bytes| (bytes, Quality::Original))
             .ok_or_else(|| {
@@ -656,9 +782,16 @@ async fn download_limited(
     url: Url,
     limit: DownloadLimit,
 ) -> Result<Option<Vec<u8>>, LoadError> {
-    let Some(mut response) = image_response(client, url).await? else {
+    let Some(response) = image_response(client, url).await? else {
         return Ok(None);
     };
+    download_body(response, limit).await
+}
+
+async fn download_body(
+    mut response: reqwest::Response,
+    limit: DownloadLimit,
+) -> Result<Option<Vec<u8>>, LoadError> {
     let host = response.url().host_str().unwrap_or("unknown").to_owned();
     if response
         .content_length()

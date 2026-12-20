@@ -662,6 +662,13 @@ impl Bridge {
         )
     }
 
+    pub fn publish_large_images(&mut self, rooms: &mut [Room], reading: ica_config::cpui::Reading) {
+        let sessions = &self.sessions;
+        self.media_changed |= self
+            .loader
+            .publish_archives(rooms, reading, |account| sessions.get(&account)?.user);
+    }
+
     pub fn load_picture(&mut self, room: &mut Room, request: Request) -> Outcome {
         self.load_picture_with_limit(room, request, None)
     }
@@ -670,14 +677,18 @@ impl Bridge {
         &mut self,
         room: &mut Room,
         request: Request,
-        chat_limit: Option<u64>,
+        reading: Option<ica_config::cpui::Reading>,
     ) -> Outcome {
         let owner = self.account_uid(room.account);
         let (handle, _, _) = target(&mut self.sessions, room)?;
         self.loader.request_with_scope(
             &self.runtime,
             handle.clone(),
-            crate::media::LoadScope { owner, chat_limit },
+            crate::media::LoadScope {
+                owner,
+                chat_limit: reading.map(ica_config::cpui::Reading::chat_image_limit_bytes),
+                archive: reading.is_some_and(|r| r.archive_large_chat_images),
+            },
             self.wake.clone(),
             room,
             request,
@@ -691,6 +702,8 @@ impl Bridge {
         directory: std::path::PathBuf,
         limit: u64,
     ) -> Result<crate::media::original_save::Job, &'static str> {
+        let uid = self.account_uid(room.account).ok_or("账号未确认")?;
+        let cached_key = source.archive_key(uid, room.remote_id);
         let (handle, remote, _) = target(&mut self.sessions, room)?;
         if room.remote_id != remote || handle.bridge_key() != room.account.to_string() {
             return Err("会话已失效");
@@ -702,6 +715,7 @@ impl Bridge {
             directory,
             limit,
             self.wake.clone(),
+            cached_key,
         ))
     }
 

@@ -35,7 +35,15 @@ impl Preview {
 
     pub fn can_save_original(&self) -> bool {
         self.stream_save_allowed
-            && self.image_limit == Some(crate::media::ChatImageLimit::PreviewMemory)
+            && matches!(
+                self.image_limit,
+                Some(
+                    crate::media::ChatImageLimit::PreviewMemory
+                        | crate::media::ChatImageLimit::OriginalNotPreviewable
+                        | crate::media::ChatImageLimit::ArchivedOriginal
+                        | crate::media::ChatImageLimit::LocalPreview
+                )
+            )
     }
 
     pub fn controls(&self, ui: &mut Ui<'_>, download_limit: u64) -> bool {
@@ -63,10 +71,8 @@ impl Preview {
 /// 即使用户切换账号、会话排序变化，也只使用打开时的消息和图片代际。
 fn request(chat: &mut Chat) -> Result<(), &'static str> {
     let demo = chat.is_demo();
-    let download_limit = chat
-        .preferences
-        .committed_reading()
-        .chat_image_limit_bytes();
+    let reading = chat.preferences.committed_reading();
+    let download_limit = reading.chat_image_limit_bytes();
     let Some(Opened {
         origin,
         slot,
@@ -123,7 +129,7 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
         if let Some(loader) = loader {
             bridge.load_detached_picture(loader, room, request)?;
         } else {
-            bridge.load_picture_with_limit(room, request, Some(download_limit))?;
+            bridge.load_picture_with_limit(room, request, Some(reading))?;
         }
     }
     preview.loading = picture(room).is_some_and(|(loading, _)| loading);
