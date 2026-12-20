@@ -15,9 +15,13 @@ impl App for Preview {
         if self.0.viewer.opened.is_none() {
             history::show(ui, &mut self.0);
         } else {
-            self.0
-                .viewer
-                .show(ui, &self.0.rooms, self.0.preferences.reading());
+            let preferences = &self.0.preferences;
+            self.0.viewer.show(
+                ui,
+                &self.0.rooms,
+                preferences.reading(),
+                preferences.committed_reading().chat_image_limit_bytes(),
+            );
             // 与真实窗口一致：查看器绘制完成后统一落地「在聊天中定位」。
             if std::mem::take(&mut self.0.viewer.locate) {
                 super::original::locate(ui, &mut self.0);
@@ -28,7 +32,8 @@ impl App for Preview {
 
 impl App for super::Viewer {
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        self.show(ui, &[], Default::default());
+        let reading = crate::preferences::Reading::default();
+        self.show(ui, &[], reading, reading.chat_image_limit_bytes());
     }
 }
 

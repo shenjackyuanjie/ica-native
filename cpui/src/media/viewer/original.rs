@@ -144,9 +144,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             std::slice::from_ref(room)
         }
     };
-    let mut reading = chat.preferences.reading();
-    reading.chat_image_limit_mib = chat.preferences.committed_reading().chat_image_limit_mib;
-    chat.viewer.show(ui, rooms, reading);
+    let reading = chat.preferences.reading();
+    let download_limit = chat
+        .preferences
+        .committed_reading()
+        .chat_image_limit_bytes();
+    chat.viewer.show(ui, rooms, reading, download_limit);
     chat.viewer.save_window_if_requested(&mut chat.preferences);
     if std::mem::take(&mut chat.viewer.request_original) {
         if let Err(error) = request(chat) {

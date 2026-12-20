@@ -78,7 +78,9 @@ fn viewer_can_pause_and_resume_a_synthetic_gif() {
             } else {
                 assert!(ui.theme().motion > 0.0, "未启用动效");
             }
-            self.viewer.show(ui, &[], Default::default());
+            let reading = crate::preferences::Reading::default();
+            self.viewer
+                .show(ui, &[], reading, reading.chat_image_limit_bytes());
         }
     }
     let message = Message {

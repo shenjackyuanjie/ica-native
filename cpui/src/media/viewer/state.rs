@@ -196,7 +196,14 @@ impl Viewer {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, rooms: &[Room], reading: crate::preferences::Reading) {
+    /// `reading` 允许界面预览未应用的设置，网络限额必须来自已应用的设置。
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        rooms: &[Room],
+        reading: crate::preferences::Reading,
+        download_limit: u64,
+    ) {
         if ui.key_pressed(Key::Escape) {
             self.pending_window_save = true;
             ui.close_window();
@@ -357,7 +364,7 @@ impl Viewer {
                     }
                     ui.spacer();
                     if let Some(preview) = &opened.preview {
-                        if preview.controls(ui, reading.chat_image_limit_bytes()) {
+                        if preview.controls(ui, download_limit) {
                             self.request_original = true;
                         }
                         if matches!(self.source, Source::Chat)

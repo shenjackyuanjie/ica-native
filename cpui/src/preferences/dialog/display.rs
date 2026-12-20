@@ -135,7 +135,7 @@ impl Editor {
             Self::font_input(ui, &mut d.font, px);
         }
         ui.row().w_fill().gap(10).items_center().children(|ui| {
-            ui.text("12").muted().text_sm();
+            ui.text(Font::MIN.to_string()).muted().text_sm();
             if ui
                 .slider(&mut px, Font::MIN..=Font::MAX)
                 .w_fill()
@@ -146,7 +146,7 @@ impl Editor {
             {
                 d.font = Font::Pixels(px);
             }
-            ui.text("20").muted().text_sm();
+            ui.text(Font::MAX.to_string()).muted().text_sm();
         });
         let border = ui.theme().border;
         ui.row().w_fill().h(1).bg(border);
