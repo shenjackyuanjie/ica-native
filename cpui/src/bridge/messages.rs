@@ -361,7 +361,7 @@ pub fn legacy_room(id: &str) -> Option<i64> {
     }
 }
 
-/// 截断时不留下半截标记，避免预览层把残缺的 <IcaAt> 当成正文显示。
+/// 截断时不留下半截标记，避免预览层把残缺的 `<IcaAt>` 当成正文显示。
 fn clip(text: &str) -> String {
     if text.chars().nth(SUMMARY_CHARS).is_none() {
         return text.to_owned();

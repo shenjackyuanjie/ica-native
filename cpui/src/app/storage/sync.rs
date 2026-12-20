@@ -22,10 +22,16 @@ pub struct Changes {
 }
 
 impl Changes {
+    /// 记下权威分组快照，等待下一次刷盘；`raw[index].index` 保留协议序号，缺失时按展示下标补齐。
+    /// 在此之前已有待写的分组行会被本次快照替换，成功落库后由 `sync` 清空。
     pub fn set_groups(&mut self, groups: &[crate::chat_groups::ChatGroup], raw: &Value) {
         self.groups = Some(group_rows(groups, raw));
     }
 
+    /// 清空尚未落盘的房间脏行与分组快照，不删除库中已提交的数据。
+    ///
+    /// 这里只清空共享表而不替换队列本身；之后仍绑定该写集的旧镜像再次调用 `changed` 时，
+    /// 仍可把条目写回这张表。需要让旧镜像彻底失联时应释放整个写集或重建房间模型。
     pub fn reset(&mut self) {
         self.rooms.borrow_mut().clear();
         self.groups = None;
@@ -47,6 +53,11 @@ pub struct RoomMirror {
 }
 
 impl RoomMirror {
+    /// 绑定当前账号代际的房间写集，并立即把该房间标脏。
+    ///
+    /// `local` 是跨刷新稳定的本地 ID，`slot` 只是当时的下标提示；只保留对写集的弱引用，
+    /// 不延长其生命周期。写集被释放（例如账号会话整体移除）后，旧镜像调用 `changed` 才会成为无操作；
+    /// 单独调用 [`Changes::reset`] 只是清表，不会自动解绑仍然存活的镜像。
     pub fn bind(&mut self, changes: &Changes, local: i64, slot: usize) {
         self.queue = Rc::downgrade(&changes.rooms);
         self.local = local;
@@ -54,6 +65,11 @@ impl RoomMirror {
         self.changed();
     }
 
+    /// 吸收原始房间快照中界面模型无法反推的协议字段。
+    ///
+    /// `users` 与 `notifyMode` 仅在帧里出现时更新；只有 `fresh` 才接受 `atMessageId`
+    /// （缺字段兼容旧桥，显式 null 则清空），并仅在 `summary` 时保留未脱敏的 `lastMessage` 原文。
+    /// 本方法只改镜像状态；由随后刷新房间模型的路径负责标脏。
     pub fn snapshot(&mut self, raw: &Value, fresh: bool, summary: bool) {
         self.index = raw["index"].as_i64().unwrap_or_default();
         if let Some(users) = raw.get("users") {
@@ -77,17 +93,21 @@ impl RoomMirror {
         }
     }
 
+    /// 丢弃缓存的原始 `lastMessage` 并标脏。之后写库时，只有房间没有列表摘要快照且已有加载消息，
+    /// 才会从最新一条可见消息重建摘要；仍有摘要快照或消息为空时该列写为空。
     pub fn drop_summary(&mut self) {
         self.summary = None;
         self.changed();
     }
 
+    /// 记录本地已读：显式清空 `atMessageId` 并标脏，使覆盖写能区别于旧桥未提供该字段的合并写。
     pub fn read(&mut self) {
         self.at_id_supplied = true;
         self.at_message_id = None;
         self.changed();
     }
 
+    /// 向弱引用仍存活的写集登记本房间；只记本地 ID 与位置提示，实际行内容到 `sync` 时从模型读取。
     pub fn changed(&self) {
         if let Some(queue) = self.queue.upgrade() {
             queue.borrow_mut().insert(self.local, self.slot);

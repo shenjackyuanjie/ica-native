@@ -1,4 +1,4 @@
-//! Bridge `renewMessage` 是 Partial<Message> 补丁（也可能是完整消息）；这里统一解析一次，
+//! Bridge `renewMessage` 是 `Partial<Message>` 补丁（也可能是完整消息）；这里统一解析一次，
 //! 供界面合并、检索索引与本地镜像共用，避免把它误当成必填齐全的完整协议消息。
 
 use crate::model::{Redaction, Visibility};

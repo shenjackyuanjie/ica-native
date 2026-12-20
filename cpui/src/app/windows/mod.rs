@@ -13,9 +13,14 @@ use crate::{
     directory, model::Chat,
 };
 
+/// 附属窗口与所属会话的登记表，挂在共享的 [`Chat`] 上随模型存活。
+///
+/// 聊天窗只按稳定本地房间 ID 定位，不缓存消息、草稿或历史锚点；每次绘制再解析到当前下标。
+/// 原生窗口关闭后，这里可能短暂保留旧键，由主循环在窗口列表变化时调用 [`Windows::retain`] 清理。
 #[derive(Default)]
 pub struct Windows {
     chats: HashMap<Window, Detached>,
+    /// 已打开的聊天记录检索窗到 `(账号下标, 房间稳定本地 ID)` 的映射，供独立窗按原会话取数。
     pub searches: HashMap<Window, (usize, i64)>,
 }
 
@@ -70,6 +75,9 @@ pub fn index(chat: &Chat, window: Window) -> Option<usize> {
     chat.rooms.iter().position(|room| room.id == id)
 }
 
+/// 取得主窗或已登记独立聊天窗的输入焦点标志，供获得焦点的交互重新聚焦编辑器。
+///
+/// 非主窗必须已经由 [`open_at`] 登记，否则会触发内部不变量 panic；会话本身不存在不是合法输入。
 pub fn focus(chat: &mut Chat, window: Window) -> &mut bool {
     if window == Window::MAIN {
         return &mut chat.focus_composer;
@@ -94,6 +102,10 @@ pub fn open(ui: &mut Ui<'_>, chat: &mut Chat) {
     open_at(ui, chat, chat.selected);
 }
 
+/// 为 `chat.rooms[index]` 打开或恢复以稳定房间 ID 命名的独立聊天窗，并把该窗焦点置为真。
+///
+/// `index` 必须是当前有效下标；同名窗已存在时只恢复并聚焦，不创建第二套会话状态。
+/// 登记先于原生窗口创建，重复调用不会叠加消息或草稿，关闭后仍回到同一个房间模型。
 pub fn open_at(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let room = &chat.rooms[index];
     let room_id = room.id;
@@ -114,7 +126,10 @@ pub fn open_at(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     ui.open_window(key, options);
 }
 
-/// 主窗在子窗存在时让出编辑器；关闭后沿用同一份草稿和锚点。
+/// 主窗为当前选中会话绘制正文：该房间有独立窗时不绘制嵌入的聊天与输入区，只显示提示和跳转按钮。
+///
+/// 独立窗读取的是同一个房间对象，所以关闭子窗后草稿、滚动锚点与正在进行的操作都仍在。
+/// 分支里只调整主窗的输入焦点标志，不关闭、不迁移也不复制独立窗状态。
 pub fn body(ui: &mut Ui<'_>, chat: &mut Chat) {
     let tr = crate::app::i18n::text(ui);
     if detached(ui, chat) {
@@ -131,6 +146,9 @@ pub fn body(ui: &mut Ui<'_>, chat: &mut Chat) {
     }
 }
 
+/// 绘制由 [`index`] 解析出的独立聊天窗；原会话已从模型移除时立即请求关闭该原生窗口。
+///
+/// 房间模型仍是唯一数据源，本函数只借用它渲染页头和会话正文，不创建账号或会话副本。
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let tr = crate::app::i18n::text(ui);
     let Some(index) = index(chat, ui.window()) else {

@@ -16,6 +16,11 @@ use crate::model::{ACCENT_OTHER, ACCENT_SELF, Chat, Room};
 /// 每页条数；翻页游标是当前最旧一条的 `(time, _id)`。
 pub const PAGE: usize = 40;
 
+/// 一次离线浏览持有的只读连接与会话状态。
+///
+/// `redactions` 与 `cursors` 只活在本次打开期间，用于让后到的旧页也服从已见到的撤回标记，
+/// 并从上一页实际返回的最旧行继续翻页；关闭后不写回数据库。
+/// `install` 装入房间后，连接随 [`Chat`] 中的 `storage.local` 一起释放。
 pub struct History {
     pub uin: i64,
     conn: Connection,

@@ -1,4 +1,8 @@
 //! 历史分页、撤回与复读、已读同步与服务端失败回执。
+//!
+//! 这里只改已通过身份门禁的当前代际模型：先登记遮蔽规则再投影到消息，防止同页后到的撤回
+//! 或晚加载的引用泄露原文；续传补丁只改补丁实际携带的字段。失败回执只结算与当前房间、
+//! 当前在途请求匹配的副本，不自动重发未知是否已提交的消息。
 
 use crate::bridge::events::EventEffect;
 use crate::bridge::patch::RenewalPatch;
@@ -9,6 +13,12 @@ use crate::model::{Redaction, Room, Visibility};
 use serde::Deserialize;
 use serde_json::Value;
 
+/// 把 `setMessages` 或 `appendOlderMessages` 的原始页合入已登记的房间。
+///
+/// `data.roomId` 必须映射到本账号现有会话；更旧的页只在存在已登记在途请求时接受，
+/// 匹配到会话后立即消费该请求。本页全部撤回/隐藏标记先入会话规则，再交给消息归并。
+/// 格式无效只提示并忽略。成功后 `appendOlderMessages` 按归并后消息数是否增长设置 `has_older`，
+/// `setMessages` 则看归并后的房间是否仍非空。
 pub fn apply_history(
     session: &mut Session,
     kind: &Event,
@@ -61,6 +71,9 @@ pub fn apply_history(
     EventEffect::Continue
 }
 
+/// 作废可能含原文的列表摘要：清缓存并标脏镜像，把快照水位抬到当前活跃时间。
+///
+/// 这样同一活跃时间的列表重放不会重新生成摘要；副标题退回不含正文的群聊/好友占位。
 pub fn invalidate_summary(room: &mut Room) {
     room.mirror.drop_summary();
     room.snapshot = None;
@@ -68,6 +81,11 @@ pub fn invalidate_summary(room: &mut Room) {
     room.subtitle = if room.group { "群聊" } else { "好友" }.into();
 }
 
+/// 应用删除（撤回）或隐藏事件：先登记账号内遮蔽规则，再刷新本账号已加载消息和可疑摘要。
+///
+/// 消息 ID 可来自 `messageId` 字段或直接载荷；对象载荷缺 `roomId` 时无法限定目标而忽略，
+/// 纯字符串 ID 保留旧桥无房间号的兼容路径。撤回原因文本只在删除时解析。
+/// 列表摘要只在其仍可能含原文时作废；无房间号且无法定位目标时，保守清理该账号所有仍有摘要的会话。
 pub fn apply_redaction(
     session: &mut Session,
     account: usize,
@@ -119,6 +137,10 @@ pub fn apply_redaction(
     EventEffect::Continue
 }
 
+/// 应用显式恢复显示事件，更新规则并刷新本账号匹配房间中的已加载消息。
+///
+/// 事件要求消息 ID，对象载荷必须带 `roomId`。物理删除墓碑中的 ID 直接跳过；仍是隐藏占位的
+/// 消息不让本事件把它变成可见原文，实际恢复需要带新内容/附件的续传补丁。
 pub fn apply_reveal(
     session: &mut Session,
     account: usize,
@@ -158,6 +180,12 @@ pub fn apply_reveal(
     EventEffect::Continue
 }
 
+/// 将同一条已解析的续传补丁投影到遮蔽规则和原消息，不重新解析载荷。
+///
+/// 补丁没有目标房间时忽略；有房间号就先更新该房间的显隐/撤回规则，即使本地尚无对应房间行。
+/// 命中已加载消息时，系统占位、闪照与未满足恢复条件的隐藏占位不接受正文替换；隐藏占位只有补丁
+/// 显式要求恢复且同时带来正文或附件时，才先解除遮蔽再应用更新。其余消息只覆盖补丁携带的正文字段，
+/// 正文替换会清掉旧转发卡，附件、引用、扩展数据和原始协议对象各自按需更新，并重新计算派生显示。
 pub fn apply_renewal(
     session: &mut Session,
     renewal: Option<&RenewalPatch>,
@@ -241,6 +269,9 @@ pub fn apply_renewal(
     EventEffect::Continue
 }
 
+/// 应用另一端已读：载荷是协议房间号，命中后把已读水位推到当前活跃时间并清零本端未读。
+///
+/// 同时清除未读请求、手动未读与 @ 提醒，并标脏房间镜像；不会修改活跃时间或消息列表。
 pub fn apply_sync_read(session: &Session, data: &Value, rooms: &mut [Room]) -> EventEffect {
     if let Some(c) = data.as_i64().and_then(|id| session.rooms.get(&id))
         && let Some(room) = rooms.iter_mut().find(|r| r.id == c.local_id)
@@ -256,6 +287,12 @@ pub fn apply_sync_read(session: &Session, data: &Value, rooms: &mut [Room]) -> E
     EventEffect::Continue
 }
 
+/// 按服务端 `commandFailed` 的类别结算当前房间的请求或待确认发送。
+///
+/// 无法定位账号会话时返回 `RouteOnly`，让上层仍可按当前登录身份匹配请求；`olderTimeout`
+/// 只有请求号等于当前在途值才结算，避免旧超时结束新分页。文本/图片发送失败只结算对应待核队列，
+/// 由队列决定安全回填草稿或标记待核实；文件消息始终提示人工处理且不自动重发，手打超级表情只在
+/// 确有 raw 标记待核时才结算。
 pub fn apply_command_failed(
     session: &mut Session,
     data: &Value,

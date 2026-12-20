@@ -108,7 +108,10 @@ fn io_err(error: std::io::Error) -> String {
     format!("本地历史库目录不可写：{error}")
 }
 
-/// 同步写入：按需建目录、建表。
+/// 以读写并可按需创建的方式打开同步库：补齐父目录，设置 2 秒忙等待，再确保表形兼容。
+///
+/// 仅用于已确认身份的本账号镜像库；写入失败由调用方转成状态提示。
+/// 以只读方式浏览已有库应使用 [`open_reader`]。
 pub fn open_writer(path: &Path) -> Result<Connection, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(io_err)?;
@@ -129,6 +132,11 @@ pub fn open_reader(path: &Path) -> Result<Connection, String> {
     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db_err)
 }
 
+/// 在单个事务里建立或补齐同步库表形。
+///
+/// 已带 `dbVersion` 的库只接受 [`SCHEMA_VERSION`]，其它版本直接报错、不擅自升级；
+/// 同版本或原版旧库只补缺失列与索引，不覆盖已有行，也不改写原版记录的版本号。
+/// 早期的 CPUI 墓碑表会在此切换到按会话作用域的布局。
 pub fn create_schema(conn: &Connection) -> Result<(), String> {
     let transaction = conn.unchecked_transaction().map_err(db_err)?;
     if table_exists(conn, "dbVersion")?
@@ -283,6 +291,11 @@ WHERE (roomName, \"index\", unreadCount, priority, utime, lastMessage, at) IS NO
    OR (?13 IS NOT NULL AND downloadPath IS NOT ?13)
 ";
 
+/// 插入或更新一份房间快照；对已有行，值未变化时不会执行更新。
+///
+/// `notify_mode`、`users`、`auto_download`、`download_path` 为 `None` 时保留旧值，
+/// 避免缺少字段的原始帧抹掉已同步设置；`at_message_id` 则只在 `at_id_supplied` 为真时覆盖，
+/// 以便显式已读能清空它，而旧桥省略字段时仍保留旧值。
 pub fn upsert_room(conn: &Connection, row: &RoomRow) -> Result<(), String> {
     conn.prepare_cached(ROOM_UPSERT)
         .map_err(db_err)?
@@ -313,6 +326,7 @@ ON CONFLICT(name) DO UPDATE SET \"index\" = excluded.\"index\", rooms = excluded
 WHERE (\"index\",rooms,includeAllPersonal) IS NOT (?2,?3,?4)
 ";
 
+/// 按分组名插入或更新一行；`rooms` 保持调用方给出的 JSON 文本，只在内容变化时写回。
 pub fn upsert_group(conn: &Connection, row: &GroupRow) -> Result<(), String> {
     conn.prepare_cached(GROUP_UPSERT)
         .map_err(db_err)?
@@ -377,6 +391,9 @@ pub fn finish_transaction(conn: &Connection, outcome: Result<(), String>) -> Res
     }
 }
 
+/// 读取全部房间，按最近活跃时间倒序、同时间按房间 ID 升序排列。
+///
+/// 兼容缺少后加列的原版库（缺失列读成空值），并把行视为已显式提供 `atMessageId`。
 pub fn load_rooms(conn: &Connection) -> Result<Vec<RoomRow>, String> {
     let fields = select_columns(conn, "rooms", ROOM_COLUMNS)?;
     let mut stmt = conn
@@ -407,6 +424,7 @@ pub fn load_rooms(conn: &Connection) -> Result<Vec<RoomRow>, String> {
     rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
 }
 
+/// 按协议序号读取分组；原版库没有 `chatGroups` 表时返回空列表，缺失列使用默认值。
 pub fn load_groups(conn: &Connection) -> Result<Vec<GroupRow>, String> {
     if !table_exists(conn, "chatGroups")? {
         return Ok(Vec::new());
@@ -498,6 +516,10 @@ WHERE messages.roomId IS NULL OR messages.roomId=excluded.roomId
 ";
 
 /// 把一条 Bridge 报文里的消息写进库；`room_id` 来自事件外层，避免消息体缺 roomId 时归错会话。
+///
+/// 命中本房间或账号级删除墓碑的 ID 不再写入，迟到的历史页因此不能复活已删除消息。
+/// 写入前把报文中的显隐标记与已保存的标记、撤回原因合并；报文缺 `recallInfo` 时保留旧值。
+/// `_id` 冲突只允许更新同一房间（或尚未归属房间）的行，防止跨会话覆盖。
 pub fn upsert_message(conn: &Connection, room_id: i64, msg: &Value) -> Result<(), String> {
     let id = text_of(msg.get("_id")).ok_or_else(|| "消息缺少 _id".to_owned())?;
     let removed: bool = conn
@@ -562,7 +584,7 @@ pub fn upsert_message(conn: &Connection, room_id: i64, msg: &Value) -> Result<()
     Ok(())
 }
 
-/// #5：renewMessage 携带的是 Partial<Message> 补丁；只覆盖补丁里确实出现的列。
+/// `renewMessage` 携带的是 `Partial<Message>` 补丁；只覆盖补丁里确实出现的列。
 fn patch_message(conn: &Connection, id: &str, fields: &Map<String, Value>) -> Result<(), String> {
     let mut sets: Vec<String> = Vec::new();
     let mut values: Vec<DbValue> = Vec::new();
@@ -747,6 +769,10 @@ fn merge_marker(
     Ok(())
 }
 
+/// 合并一条删除、隐藏或恢复标记；无正文可改时把标记暂存到作用域墓碑，待消息首次落库时再生效。
+///
+/// `scope` 为 `Some(room)` 时只作用于该房间；为 `None` 时写入消息或墓碑已出现过的每个作用域，
+/// 并始终包含账号级作用域 0，供无法确定房间的旧广播使用。重复投递幂等。
 pub fn mark_message(
     conn: &Connection,
     scope: Option<i64>,
@@ -835,6 +861,8 @@ pub fn message_flags(conn: &Connection, room: i64, id: &str) -> Result<Option<Fl
         .map_err(db_err)
 }
 
+/// 显隐变更标记：删除与隐藏会把对应标记置位，恢复只置 `reveal`，不会清除已置位的删除/隐藏位。
+/// 这里的软标记不等于物理删除墓碑 `cpuiRemoved`；恢复能否重新显示仍由可见性合成规则决定。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MessageMark {
     Deleted,

@@ -121,7 +121,12 @@ pub fn connection_error(kind: &Event) -> &'static str {
     }
 }
 
-/// 处理 onlineData：确认登录身份与在线状态；离线时断开并清空代际句柄。
+/// 处理 `onlineData`：以正整数 `uin` 确认登录身份，再按 `online` 字段推进或撤销就绪状态。
+///
+/// 缺少有效 `uin` 会保持身份未确认，入口继续暂存后续列表与消息；同一连接若从已确认身份切换为
+/// 另一个账号，返回 `StopAccount`，不把旧账号状态交给新身份。`online: true` 更新系统信息并置就绪，
+/// 由外层 [`apply_connection`] 随后安装当前代际句柄；`online: false` 断开并清除句柄；省略 `online` 时
+/// 只记录身份，不改变就绪状态。
 pub fn apply_online_data(
     session: &mut Session,
     account: usize,

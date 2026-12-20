@@ -1,4 +1,7 @@
 //! 会话列表、房间元数据与临时会话建立。
+//!
+//! 协议房间号是会话在每个账号内的键；CPUI 模型另分配全局稳定的本地 ID，列表刷新时保持不变。
+//! 房间列表只补元数据，已经到达的消息、临时会话和草稿优先，摘要不会覆盖已加载的聊天历史。
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,6 +17,10 @@ pub fn notify_mode_from_priority(priority: u8) -> u8 {
     if priority <= 1 { 4 } else { 1 }
 }
 
+/// 用全量 `setAllRooms` 校准本账号的会话索引与房间列表，并返回是否移除了本账号的房间行。
+///
+/// 会话表中只保留本次列表出现的协议房间号，再删除找不到对应会话的本地房间；其它账号不受影响。
+/// 同时就地按协议序号、活跃时间倒序排列 `list`，供后续按该顺序归并。
 pub fn retain_rooms(
     session: &mut Session,
     account: usize,
@@ -30,6 +37,11 @@ pub fn retain_rooms(
     removed
 }
 
+/// 归并一组协议房间行：复用已有会话或分配新本地 ID，刷新元数据并登记待写镜像。
+///
+/// 每个被归并的房间行都会把镜像重新绑定到当前账号代际的写集；只有时间不倒退的帧才接受 `atMessageId`，
+/// 且仅在没有已加载消息、活跃时间高于作废水位时采用列表摘要。`mark_read` 为假时本帧不自动清未读，
+/// 保留手动未读/增量设置的语义。返回 `Refresh` 提示调用方重排或重选，局部更新通常为 `Continue`。
 pub fn apply_rooms(
     session: &mut Session,
     account: usize,
@@ -163,6 +175,10 @@ fn update_room(room: &mut Room, wire: WireRoom, raw: &Value, user: Option<i64>) 
     }
 }
 
+/// 为在房间列表之前到达的消息建立同账号临时会话；已有会话时只返回 `false`，不覆盖其名称或草稿。
+///
+/// 新会话分配稳定本地 ID，群聊或自己发的消息先叫“新会话”，私聊可暂用发送者昵称；
+/// 随后绑定镜像即标脏，待后续列表帧补齐元数据。返回 `true` 表示列表新增了房间行。
 pub fn ensure_conversation(
     session: &mut Session,
     account: usize,
