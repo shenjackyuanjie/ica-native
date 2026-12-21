@@ -6,6 +6,7 @@ use cpui::{
     ClipboardImage, CursorIcon, FileDialog, FileDialogOutcome, IconName, Key, Shortcut, Ui,
 };
 
+use crate::chat::history::{can_force_preview, force_button};
 use crate::media::motion::Motion;
 use crate::media::viewer::archived;
 use crate::media::viewer::opened::{Opened, Swipe};
@@ -33,6 +34,7 @@ pub struct ImageWindow {
     save_sequence: u64,
     pub request_save: Option<&'static str>,
     pub request_original: bool,
+    pub force_preview: bool,
     pub request_archived_system: bool,
     pub request_save_original: bool,
     pub archived: archived::View,
@@ -289,6 +291,14 @@ impl ImageWindow {
                         let requested = if cached {
                             self.archived.controls(ui)
                         } else {
+                            if self.source.uses_chat()
+                                && preview
+                                    .picture(rooms, opened.origin, opened.slot)
+                                    .is_some_and(|pic| can_force_preview(pic, download_limit))
+                                && force_button(ui)
+                            {
+                                self.force_preview = true;
+                            }
                             preview.controls(ui, download_limit)
                         };
                         if requested {

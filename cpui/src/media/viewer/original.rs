@@ -4,8 +4,9 @@ use crate::media::viewer::{
     Origin, Source, archived, cached_original, open_image_path, opened::Opened,
 };
 use crate::{
+    chat::history::can_force_preview,
     media::{Quality, Request, Stamp},
-    model::{Chat, Picture},
+    model::{Chat, Picture, Room},
 };
 use cpui::{Ui, Window};
 
@@ -33,6 +34,19 @@ impl Preview {
         pic.remote
             .as_ref()
             .is_some_and(|remote| self.stamp.matches(remote))
+    }
+
+    pub fn picture<'a>(
+        &self,
+        rooms: &'a [Room],
+        origin: Origin,
+        slot: usize,
+    ) -> Option<&'a Picture> {
+        origin
+            .find(rooms)?
+            .images
+            .get(slot)
+            .filter(|pic| self.matches(pic) && pic.preview.is_some())
     }
 
     pub fn can_save_original(&self) -> bool {
@@ -76,7 +90,7 @@ impl Preview {
 }
 
 /// 即使用户切换账号、会话排序变化，也只使用打开时的消息和图片代际。
-fn request(chat: &mut Chat, window: Window) -> Result<(), &'static str> {
+fn request(chat: &mut Chat, window: Window, force: bool) -> Result<(), &'static str> {
     let demo = chat.is_demo();
     let reading = chat.preferences.committed_reading();
     let download_limit = reading.chat_image_limit_bytes();
@@ -109,25 +123,27 @@ fn request(chat: &mut Chat, window: Window) -> Result<(), &'static str> {
     }
     .filter(|(room, _)| room.account == origin.account && room.id == origin.room)
     .ok_or("原会话已关闭")?;
-    let picture = |room: &crate::model::Room| {
-        room.messages
-            .iter()
-            .find(|m| m.id == origin.message && !m.hidden && !m.system)
-            .and_then(|m| m.images.get(*slot))
-            .filter(|p| preview.matches(p) && p.preview.is_some())
-            .map(|p| (p.loading, p.image_limit))
-    };
-    let (loading, limit) = picture(room).ok_or("图片已失效")?;
-    if limit.is_some_and(|failure| failure.blocks(download_limit)) {
+    let pic = preview
+        .picture(std::slice::from_ref(room), *origin, *slot)
+        .ok_or("图片已失效")?;
+    if force {
+        // 强制显示只复用聊天的账号鉴权和一次性 QQ 下载策略，不进入相册/转发加载器。
+        if !view.source.uses_chat() || !can_force_preview(pic, download_limit) {
+            return Ok(());
+        }
+    } else if pic
+        .image_limit
+        .is_some_and(|failure| failure.blocks(download_limit))
+    {
         return Ok(());
     }
-    if !loading {
+    if !pic.loading {
         let request = Request {
             message: origin.message,
             index: *slot,
             quality: Quality::Original,
         };
-        if demo {
+        if demo && !force {
             crate::app::demo::images::load(room, request, download_limit)
                 .ok_or("演示原图不可用")?;
             if let Some(opened) = &mut view.opened {
@@ -136,13 +152,17 @@ fn request(chat: &mut Chat, window: Window) -> Result<(), &'static str> {
             return Ok(());
         }
         let bridge = chat.bridge.as_mut().ok_or("当前不在线")?;
-        if let Some(loader) = loader {
+        if force {
+            bridge.force_picture_preview(room, request)?;
+        } else if let Some(loader) = loader {
             bridge.load_detached_picture(loader, room, request)?;
         } else {
             bridge.load_picture_with_limit(room, request, Some(reading), true)?;
         }
     }
-    preview.loading = picture(room).is_some_and(|(loading, _)| loading);
+    preview.loading = preview
+        .picture(std::slice::from_ref(room), *origin, *slot)
+        .is_some_and(|pic| pic.loading);
     Ok(())
 }
 
@@ -176,11 +196,17 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, window: Window) {
         return;
     }
     let request_original = std::mem::take(&mut view.request_original);
+    let force_preview = std::mem::take(&mut view.force_preview);
     let request_system = std::mem::take(&mut view.request_archived_system);
     let save_original = std::mem::take(&mut view.request_save_original);
     let locate_requested = std::mem::take(&mut view.locate);
     let save = view.request_save.take();
-    if request_original || request_system {
+    if force_preview {
+        if let Err(error) = request(chat, window, true) {
+            ui.toast(error).warning();
+        }
+        ui.request_repaint();
+    } else if request_original || request_system {
         let cache_target = view.opened.as_ref().and_then(|opened| {
             let preview = opened
                 .preview
@@ -208,7 +234,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, window: Window) {
                     ui.toast("原图已不在缓存，可另存时重新下载").warning();
                 }
             }
-        } else if request_original && let Err(error) = request(chat, window) {
+        } else if request_original && let Err(error) = request(chat, window, false) {
             ui.toast(error).warning();
         }
         ui.request_repaint();

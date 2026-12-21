@@ -379,7 +379,7 @@ fn placeholder(
     limit_reason: Option<crate::media::ChatImageLimit>,
     download_limit: u64,
 ) -> Option<PlaceholderAction> {
-    use crate::media::{CHAT_IMAGE_BUFFER_BYTES, ChatImageLimit, large_preview};
+    use crate::media::CHAT_IMAGE_BUFFER_BYTES;
     let known_large = pic
         .original_size
         .is_some_and(|bytes| bytes > download_limit.min(CHAT_IMAGE_BUFFER_BYTES as u64));
@@ -408,31 +408,7 @@ fn placeholder(
             .line_clamp(2);
         return None;
     }
-    let can_force = (known_large
-        || matches!(
-            limit_reason,
-            Some(
-                ChatImageLimit::Configured(_)
-                    | ChatImageLimit::PreviewMemory
-                    | ChatImageLimit::DecodeBudget
-            )
-        ))
-        && !matches!(
-            limit_reason,
-            Some(
-                ChatImageLimit::OriginalNotPreviewable
-                    | ChatImageLimit::LocalPreview
-                    | ChatImageLimit::ArchivedOriginal
-            )
-        )
-        && pic
-            .original_size
-            .is_none_or(|n| n <= large_preview::MAX_BYTES)
-        && crate::media::original_save::eligible(pic)
-        && pic
-            .remote
-            .as_ref()
-            .is_some_and(crate::media::Remote::stream_save_allowed);
+    let can_force = can_force_preview(pic, download_limit);
     if let Some(failure) = limit_reason {
         let reason = failure.message(ui);
         ui.icon(IconName::Warning)
@@ -486,7 +462,42 @@ fn placeholder(
     button.clicked().then_some(PlaceholderAction::Load)
 }
 
-fn force_button(ui: &mut Ui<'_>) -> bool {
+/// 聊天占位和独立看图窗只对同一范围的超限 QQ 原图提供显式强制显示。
+pub fn can_force_preview(pic: &Picture, download_limit: u64) -> bool {
+    use crate::media::{CHAT_IMAGE_BUFFER_BYTES, ChatImageLimit, Remote, large_preview};
+    let limit_reason = pic
+        .image_limit
+        .filter(|failure| failure.blocks(download_limit));
+    let known_large = pic
+        .original_size
+        .is_some_and(|bytes| bytes > download_limit.min(CHAT_IMAGE_BUFFER_BYTES as u64));
+    !pic.loading
+        && pic.bytes.is_none()
+        && (known_large
+            || matches!(
+                limit_reason,
+                Some(
+                    ChatImageLimit::Configured(_)
+                        | ChatImageLimit::PreviewMemory
+                        | ChatImageLimit::DecodeBudget
+                )
+            ))
+        && !matches!(
+            limit_reason,
+            Some(
+                ChatImageLimit::OriginalNotPreviewable
+                    | ChatImageLimit::LocalPreview
+                    | ChatImageLimit::ArchivedOriginal
+            )
+        )
+        && pic
+            .original_size
+            .is_none_or(|n| n <= large_preview::MAX_BYTES)
+        && crate::media::original_save::eligible(pic)
+        && pic.remote.as_ref().is_some_and(Remote::stream_save_allowed)
+}
+
+pub fn force_button(ui: &mut Ui<'_>) -> bool {
     let tr = crate::app::i18n::text(ui);
     ui.button(tr.chat_force_preview)
         .small()

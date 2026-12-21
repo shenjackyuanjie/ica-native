@@ -520,7 +520,7 @@ fn sync(chat: &mut Chat) {
 }
 
 #[test]
-fn opening_an_already_limited_preview_keeps_the_reason_without_starting_a_load() {
+fn limited_chat_thumbnail_offers_one_explicit_force_load_then_the_archived_original() {
     struct Limited {
         preview: Preview,
     }
@@ -535,29 +535,78 @@ fn opening_an_already_limited_preview_keeps_the_reason_without_starting_a_load()
             }
         }
     }
-    let mut seeded = gallery();
-    seeded.app.0.preferences.config_lang = Some("zh-CN".into());
-    let pic = &mut seeded.app.0.room_mut().messages[0].images[0];
-    pic.preview = pic.bytes.take();
-    pic.remote = crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo");
-    pic.image_limit = Some(crate::media::ChatImageLimit::PreviewMemory);
+    use crate::media::{ChatImageLimit, Remote};
+
+    // 模拟账号和会话只存在于内存；测试构建不会访问图片服务。
+    let (bridge, _commands) = crate::bridge::Bridge::simulated(1);
+    for (name, payload) in [
+        (
+            "onlineData",
+            serde_json::json!([{"uin": 1, "online": true}]),
+        ),
+        (
+            "setAllRooms",
+            serde_json::json!([[{
+                "roomId": -7, "roomName": "示例群", "index": 0, "unreadCount": 0,
+                "priority": 1, "utime": 1, "lastMessage": {}
+            }]]),
+        ),
+    ] {
+        bridge.inject(crate::ica::BridgeEvent::from_protocol("1", name, payload));
+    }
+    let mut chat = Chat::new(Some(bridge));
+    for _ in 0..200 {
+        chat.bridge.as_mut().unwrap().poll(
+            &mut chat.rooms,
+            &mut chat.selected,
+            &mut chat.status,
+            &mut chat.groups,
+        );
+        if let Some(index) = chat.rooms.iter().position(|room| room.remote_id == -7) {
+            chat.selected = index;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(chat.room().remote_id, -7);
+    chat.preferences.config_lang = Some("zh-CN".into());
+    chat.preferences.reading.chat_image_limit_mib = 8;
+    chat.room_mut().messages = vec![Message {
+        id: 1,
+        images: vec![Picture {
+            preview: Some(LAKE.into()),
+            remote: Remote::parse("https://gchat.qpic.cn/download?fileid=demo"),
+            image_limit: Some(ChatImageLimit::Configured(8 << 20)),
+            original_size: Some(48 << 20),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }];
     let mut h = Harness::with(
-        Setup::new().size(600, 430),
+        Setup::new().size(420, 430),
         Limited {
-            preview: seeded.app,
+            preview: Preview(chat),
         },
     );
     h.click(Role::Image, "消息图片");
     h.settle();
-    let Preview(chat) = &h.app.preview;
-    assert!(!chat.viewer.latest().unwrap().1.request_original);
-    assert!(h.find(Role::Label, "当前不在线").is_none());
-    assert!(
-        h.find(Role::Label, "图片文件体积超过普通预览的缓冲上限。")
-            .is_some()
-    );
-    assert!(h.find(Role::Label, "正在加载原图").is_none());
-    assert!(h.find(Role::Button, "重试原图").is_none());
+    h.get(Role::Label, "图片超过下载上限，可在偏好设置 → 存储中调整。");
+    assert!(!h.app.preview.0.room().messages[0].images[0].loading);
+
+    h.click(Role::Button, "强制显示");
+    let chat = &mut h.app.preview.0;
+    let window = chat.viewer.latest().unwrap().0;
+    let pic = &mut chat.room_mut().messages[0].images[0];
+    assert!(pic.loading, "普通限额仍生效，只有显式强制请求能发起加载");
+    // 模拟既有加载器发布归档成功：保留聊天缩略图，只更新同一代图片的原图状态。
+    pic.loading = false;
+    pic.image_limit = Some(ChatImageLimit::ArchivedOriginal);
+    sync(chat);
+    h.settle();
+    assert_eq!(h.app.preview.0.viewer.latest().unwrap().0, window);
+    assert!(h.find(Role::Button, "强制显示").is_none());
+    h.get(Role::Button, "查看原图");
+    h.get(Role::Button, "用系统查看器打开原图");
 }
 
 #[test]
