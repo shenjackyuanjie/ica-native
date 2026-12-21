@@ -96,6 +96,13 @@ async fn wait_bridge_retry(
 ) -> bool {
     *attempt += 1;
     if *attempt > MAX_RECONNECT_ATTEMPTS {
+        tracing::warn!(
+            bridge = %bridge_key,
+            socket = "main",
+            stage = "reconnect",
+            attempts = MAX_RECONNECT_ATTEMPTS,
+            "Bridge 重连次数已用尽，停止重试"
+        );
         emit_ui_event(
             event_tx,
             bridge_key,
@@ -107,6 +114,15 @@ async fn wait_bridge_retry(
         return false;
     }
     let delay = reconnect_delay(*attempt);
+    tracing::debug!(
+        bridge = %bridge_key,
+        socket = "main",
+        stage = "reconnect",
+        attempt = *attempt,
+        max_attempts = MAX_RECONNECT_ATTEMPTS,
+        delay_seconds = delay.as_secs(),
+        "已安排 Bridge 重连退避"
+    );
     emit_ui_event(
         event_tx,
         bridge_key,
@@ -411,6 +427,7 @@ pub async fn run_bridge(
                 tracing::info!(
                     bridge = %bridge_key,
                     socket = "main",
+                    stage = "namespace_connect",
                     elapsed = ?start_connect_time.elapsed(),
                     "Socket.IO 命名空间已确认"
                 );
@@ -418,14 +435,24 @@ pub async fn run_bridge(
                 client
             }
             Err(error) => {
-                let message = match error {
-                    rust_socketio::Error::NamespaceRejected(_) => "Socket.IO 命名空间被拒绝".into(),
-                    rust_socketio::Error::NamespaceTimeout => {
-                        "等待 Socket.IO 命名空间确认超时".into()
+                let (message, category): (String, &'static str) = match error {
+                    rust_socketio::Error::NamespaceRejected(_) => {
+                        ("Socket.IO 命名空间被拒绝".into(), "namespace_rejected")
                     }
-                    error => error.to_string(),
+                    rust_socketio::Error::NamespaceTimeout => (
+                        "等待 Socket.IO 命名空间确认超时".into(),
+                        "namespace_timeout",
+                    ),
+                    error => (error.to_string(), "transport_error"),
                 };
-                tracing::warn!(bridge = %bridge_key, socket = "main", %message, "Socket.IO 连接失败");
+                tracing::warn!(
+                    bridge = %bridge_key,
+                    socket = "main",
+                    stage = "namespace_connect",
+                    category,
+                    elapsed_ms = start_connect_time.elapsed().as_millis() as u64,
+                    "Socket.IO 连接失败"
+                );
                 emit_ui_event(
                     &event_tx,
                     &bridge_key,
@@ -477,17 +504,57 @@ pub async fn run_bridge(
                 }
                 signal = connection_signal_rx.recv() => match signal {
                     Some(ConnectionSignal::Authenticated) => {
+                        if !authenticated {
+                            tracing::info!(
+                                bridge = %bridge_key,
+                                socket = "main",
+                                stage = "application_auth",
+                                "Bridge 应用鉴权通过"
+                            );
+                        }
                         authenticated = true;
                         reconnect_attempt = 0;
                     }
                     Some(ConnectionSignal::AuthRejected { event, payload }) => {
+                        tracing::warn!(
+                            bridge = %bridge_key,
+                            socket = "main",
+                            stage = "application_auth",
+                            category = "rejected",
+                            signal = event,
+                            "Bridge 拒绝应用鉴权"
+                        );
                         connection.close().await;
                         emit_ui_event(&event_tx, &bridge_key, event, payload);
                         return Ok(());
                     }
-                    Some(ConnectionSignal::Disconnected) | None => break "连接已断开",
+                    Some(ConnectionSignal::Disconnected) | None => {
+                        let category = if authenticated {
+                            "disconnected"
+                        } else {
+                            "closed_before_auth"
+                        };
+                        tracing::warn!(
+                            bridge = %bridge_key,
+                            socket = "main",
+                            stage = "connection",
+                            category,
+                            "Bridge 主连接已断开"
+                        );
+                        break "连接已断开";
+                    }
                 },
-                _ = &mut auth_deadline, if !authenticated => break "Bridge 应用鉴权超时",
+                _ = &mut auth_deadline, if !authenticated => {
+                    tracing::warn!(
+                        bridge = %bridge_key,
+                        socket = "main",
+                        stage = "application_auth",
+                        category = "timeout",
+                        timeout_seconds = BRIDGE_AUTH_TIMEOUT.as_secs(),
+                        "Bridge 应用鉴权超时"
+                    );
+                    break "Bridge 应用鉴权超时";
+                }
                 Some(command) = command_rx.recv(), if authenticated => {
                     if send_lane::is_send_command(&command) {
                         send_lane::try_submit(&send_tx, command, &event_tx, &bridge_key);

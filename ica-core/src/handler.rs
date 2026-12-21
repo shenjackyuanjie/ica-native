@@ -88,7 +88,19 @@ async fn send_message(
     http: &crate::http::BridgeHttpClients,
 ) {
     let room_id = message.room_id;
+    let channel = if message.has_base64_media() {
+        "http"
+    } else {
+        "socket"
+    };
     if let Err(error) = send_message_result(message, client, api_base_url, http).await {
+        tracing::warn!(
+            bridge = %bridge_key,
+            stage = "send",
+            channel,
+            category = "submit_failed",
+            "消息提交失败"
+        );
         emit_ui_event(
             event_tx,
             bridge_key,

@@ -207,6 +207,14 @@ pub async fn send_raw_message(
         "content": content.to_string(),
     });
     if !client::send_string_message(client, &payload).await {
+        tracing::warn!(
+            bridge = %bridge_key,
+            stage = "send",
+            channel = "socket",
+            tracked = receipt.is_some(),
+            category = "emit_failed",
+            "原始消息发送失败"
+        );
         let mut failure = json!({
             "kind": "sendRawMessage",
             "roomId": room_id,

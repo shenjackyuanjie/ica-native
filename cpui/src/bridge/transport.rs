@@ -54,8 +54,14 @@ pub async fn supervise(
         ))
         .await;
         if !retry {
+            tracing::debug!(bridge = %transport.name, stage = "supervise", "Bridge 连接监督已结束");
             break;
         }
+        tracing::debug!(
+            bridge = %transport.name,
+            stage = "supervise",
+            "Bridge 旧连接代际已结束，将重建连接"
+        );
         // 只替代已建立连接断开后的重试；首次连接失败仍使用协议层的退避和次数上限。
         tokio::select! {
             _ = &mut stop => break,
@@ -92,13 +98,18 @@ async fn generation<F: Future<Output = anyhow::Result<()>>>(
                 // 明确的拒绝不是短暂断网。保留失败原因，不让紧随的断开通知重启相同配置。
                 let rejected = matches!(event.kind, Event::AuthFailed(_)) || matches!(&event.kind, Event::Message(data) if data.get(0).unwrap_or(data).as_str() == Some("authFailed"));
                 let disconnected = matches!(event.kind, Event::SocketDisconnected(_));
-                if events.send(event).is_err() || rejected { return false; }
+                if events.send(event).is_err() {
+                    tracing::debug!(bridge = %key, stage = "supervise", "界面事件接收端已关闭，停止 Bridge 连接");
+                    return false;
+                }
+                if rejected { return false; }
                 if disconnected { return true; }
             }
             result = &mut connection => {
                 // 耗尽重试时，最后的状态和任务结束可能在同一次轮询中发生。
                 while let Ok(event) = incoming.try_recv() { let _ = events.send(event); }
                 if result.is_err() {
+                    tracing::error!(bridge = %key, stage = "supervise", category = "runtime_error", "Bridge 运行任务异常结束");
                     let _ = events.send(BridgeEvent::from_protocol(key, "fatal", serde_json::Value::Null));
                 }
                 return false;

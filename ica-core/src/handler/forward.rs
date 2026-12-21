@@ -328,6 +328,14 @@ pub async fn send_merged_forward(
         json!(target_room_id),
     ];
     if let Err(error) = client.emit("makeForward", args).await {
+        tracing::warn!(
+            bridge = %bridge_key,
+            stage = "send",
+            channel = "socket",
+            command = "makeForward",
+            category = "emit_failed",
+            "合并转发提交失败"
+        );
         emit_ui_event(
             event_tx,
             bridge_key,

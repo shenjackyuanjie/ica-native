@@ -49,13 +49,25 @@ async fn sign_with_key(
     let require_data = match payload {
         Payload::Text(vals) => vals,
         _ => {
-            event!(Level::WARN, bridge = %bridge_key, socket = "main", "sign_with_key: unexpected payload type");
+            tracing::warn!(
+                bridge = %bridge_key,
+                socket = "main",
+                stage = "auth",
+                category = "payload_not_text",
+                "Bridge 鉴权载荷无效"
+            );
             return;
         }
     };
 
     if require_data.is_empty() {
-        event!(Level::WARN, bridge = %bridge_key, socket = "main", "sign_with_key: empty payload");
+        tracing::warn!(
+            bridge = %bridge_key,
+            socket = "main",
+            stage = "auth",
+            category = "payload_empty",
+            "Bridge 鉴权载荷为空"
+        );
         return;
     }
 
@@ -109,13 +121,13 @@ async fn sign_with_key(
     // 第一个元素应为 auth_key 字符串
     let auth_key = match &require_data[0] {
         JsonValue::String(s) => s.clone(),
-        other => {
-            event!(
-                Level::WARN,
+        _ => {
+            tracing::warn!(
                 bridge = %bridge_key,
                 socket = "main",
-                "sign_with_key: auth_key is not string: {:?}",
-                other
+                stage = "auth",
+                category = "challenge_not_string",
+                "Bridge 鉴权挑战格式无效"
             );
             return;
         }
@@ -125,13 +137,13 @@ async fn sign_with_key(
     // ed25519 签名直接作用于这些原始字节。
     let salt = match hex::decode(&auth_key) {
         Ok(s) => s,
-        Err(e) => {
-            event!(
-                Level::ERROR,
+        Err(_) => {
+            tracing::warn!(
                 bridge = %bridge_key,
                 socket = "main",
-                "sign_with_key: auth_key 不是有效的十六进制: {}",
-                e
+                stage = "auth",
+                category = "challenge_not_hex",
+                "Bridge 鉴权挑战格式无效"
             );
             return;
         }
@@ -147,11 +159,12 @@ async fn sign_with_key(
     let array_key = match array_key_res {
         Ok(a) => a,
         Err(_) => {
-            event!(
-                Level::ERROR,
+            tracing::warn!(
                 bridge = %bridge_key,
                 socket = "main",
-                "sign_with_key: private key not valid 32-bytes hex"
+                stage = "auth",
+                category = "private_key_invalid",
+                "Bridge 私钥格式无效，无法签名"
             );
             return;
         }
@@ -169,10 +182,21 @@ async fn sign_with_key(
     ];
     match client.emit("auth", auth).await {
         Ok(_) => {
-            event!(Level::INFO, bridge = %bridge_key, socket = "main", "sign_with_key: auth signed & sent");
+            tracing::debug!(
+                bridge = %bridge_key,
+                socket = "main",
+                stage = "auth",
+                "Bridge 鉴权响应已签名并发送"
+            );
         }
-        Err(e) => {
-            event!(Level::ERROR, bridge = %bridge_key, socket = "main", error = ?e, "sign_with_key: 发送 auth 事件失败");
+        Err(_) => {
+            tracing::warn!(
+                bridge = %bridge_key,
+                socket = "main",
+                stage = "auth",
+                category = "emit_failed",
+                "Bridge 鉴权响应发送失败"
+            );
         }
     }
 }
@@ -226,11 +250,22 @@ pub async fn send_message(client: &Client, message: &SendMessage) -> bool {
     let value = message.as_value();
     match client.emit("sendMessage", value).await {
         Ok(_) => {
-            event!(Level::DEBUG, "send_message request sent");
+            tracing::debug!(
+                stage = "send",
+                channel = "socket",
+                command = "sendMessage",
+                "消息已交给 Socket.IO 发送通道"
+            );
             true
         }
-        Err(e) => {
-            event!(Level::WARN, "send_message 失败: {}", e);
+        Err(_) => {
+            tracing::debug!(
+                stage = "send",
+                channel = "socket",
+                command = "sendMessage",
+                category = "emit_failed",
+                "Socket.IO 发送原语失败"
+            );
             false
         }
     }
@@ -243,11 +278,22 @@ pub async fn send_message(client: &Client, message: &SendMessage) -> bool {
 pub async fn send_string_message(client: &Client, message: &JsonValue) -> bool {
     match client.emit("sendMessage", message.clone()).await {
         Ok(_) => {
-            event!(Level::INFO, "send_string_message request sent");
+            tracing::debug!(
+                stage = "send",
+                channel = "socket",
+                command = "sendRawMessage",
+                "原始消息已交给 Socket.IO 发送通道"
+            );
             true
         }
-        Err(e) => {
-            event!(Level::WARN, "send_message 失败: {}", e);
+        Err(_) => {
+            tracing::debug!(
+                stage = "send",
+                channel = "socket",
+                command = "sendRawMessage",
+                category = "emit_failed",
+                "Socket.IO 发送原语失败"
+            );
             false
         }
     }
@@ -266,11 +312,22 @@ pub async fn delete_message(client: &Client, message: &DeleteMessage) -> bool {
         .await
     {
         Ok(_) => {
-            event!(Level::DEBUG, "delete_message request sent");
+            tracing::debug!(
+                stage = "send",
+                channel = "socket",
+                command = "deleteMessage",
+                "撤回请求已交给 Socket.IO 发送通道"
+            );
             true
         }
-        Err(e) => {
-            event!(Level::WARN, "delete_message 失败: {}", e);
+        Err(_) => {
+            tracing::warn!(
+                stage = "send",
+                channel = "socket",
+                command = "deleteMessage",
+                category = "emit_failed",
+                "撤回请求发送失败"
+            );
             false
         }
     }

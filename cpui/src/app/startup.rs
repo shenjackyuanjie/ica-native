@@ -50,6 +50,10 @@ pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
         }
         path
     };
+    let explicit_config = matches!(
+        args,
+        [mode, path] if (mode == "--bridge" || mode == "--config") && !path.is_empty()
+    );
     let start = match args {
         [] => Startup::Pending(prepare(ica_config::default_config_path())),
         [mode] if mode == "--offline" || mode == "offline" || mode == "--demo" => {
@@ -71,6 +75,15 @@ pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
             "用法：ica-native [--offline [账号或数据库] | --read-only <账号或数据库> | --config <路径> | --bridge <路径>]"
         ),
     };
+    tracing::info!(
+        mode = "connect",
+        config_origin = if explicit_config {
+            "command_line"
+        } else {
+            "resolved_default"
+        },
+        "启动模式已选择"
+    );
     Ok(App {
         chat: Chat::connecting(),
         config_editor: ConfigEditor::default(),
@@ -84,6 +97,11 @@ pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
 
 /// 离线只读历史库：成功时没有任何连接；打不开时停在启动页显示具体原因，不创建空库顶替。
 fn read_only(target: &str, config: PathBuf) -> App {
+    tracing::info!(
+        mode = "read_only",
+        config_origin = "resolved_default",
+        "启动模式已选择"
+    );
     let mut app = App::default();
     match crate::app::storage::open_offline(target) {
         Ok(chat) => {
@@ -93,6 +111,12 @@ fn read_only(target: &str, config: PathBuf) -> App {
             app
         }
         Err(reason) => {
+            tracing::warn!(
+                mode = "read_only",
+                stage = "open_history",
+                category = "unavailable",
+                "本地只读历史库打开失败，保留启动页提示"
+            );
             app.chat = Chat::connecting();
             app.connect = Some(Startup::Offline(reason));
             app.lock = Lock::load();
@@ -102,8 +126,19 @@ fn read_only(target: &str, config: PathBuf) -> App {
 }
 
 fn demo(config: PathBuf) -> App {
+    tracing::info!(
+        mode = "offline_demo",
+        config_origin = "resolved_default",
+        "启动模式已选择"
+    );
     let mut app = App::default();
     if let Err(error) = app.chat.groups.load_local(0, "demo") {
+        tracing::warn!(
+            mode = "offline_demo",
+            stage = "load_groups",
+            category = "load_failed",
+            "离线分组加载失败，保留默认分组"
+        );
         app.chat.status = error;
     }
     preferences::load(&mut app.chat, config);
@@ -267,7 +302,17 @@ pub fn show(ui: &mut Ui<'_>, app: &mut App) {
     match ui.file_dialog_outcome(PICKER) {
         Some(FileDialogOutcome::Chosen(paths)) => {
             if let Some(path) = paths.first() {
-                *state = match read_config(path.clone()) {
+                let result = read_config(path.clone());
+                if let Err(Startup::Failed(_, reason)) = &result {
+                    tracing::warn!(
+                        mode = "connect",
+                        stage = "config_load",
+                        source = "file_picker",
+                        category = *reason,
+                        "启动配置读取或校验失败"
+                    );
+                }
+                *state = match result {
                     Ok(_) => Startup::Selected(path.clone()),
                     Err(issue) => issue,
                 };
