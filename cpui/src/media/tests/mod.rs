@@ -418,8 +418,17 @@ fn an_old_message_generation_or_changed_account_cannot_publish_a_large_original(
         archive_large_chat_images: false,
         ..reading
     };
-    assert!(!loader.publish_archives(&mut rooms, off, |_| Some(22)));
-    assert_eq!(before(&rooms), Some(ChatImageLimit::OriginalNotPreviewable));
+    let pic = &mut rooms[0].messages[0].images[0];
+    pic.image_limit = Some(ChatImageLimit::LocalPreview);
+    pic.preview = Some(Arc::from([1, 2, 3]));
+    assert!(loader.publish_archives(&mut rooms, off, |_| Some(22)));
+    assert_eq!(before(&rooms), None);
+    assert_eq!(
+        rooms[0].messages[0].images[0].preview.as_deref(),
+        Some([1, 2, 3].as_slice())
+    );
+    assert!(archive::find(temp.path(), &key, 32).is_none());
+    set_fallback(&mut rooms);
 
     // 单次显式加载不打开自动归档，也不受普通下载限额限制；已下载原图正常发布。
     let mut explicit = stage();

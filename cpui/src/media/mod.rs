@@ -523,14 +523,8 @@ impl Loader {
     ) -> bool {
         let mut changed = false;
         for (target, ready) in self.archives.drain(..) {
-            if uid(target.account) != Some(ready.uid)
-                || (!ready.manual && !reading.archive_large_chat_images)
-            {
-                tracing::debug!(
-                    stage = "发布",
-                    reason = "账号或设置已变更",
-                    "已取消缓存大图原图"
-                );
+            if uid(target.account) != Some(ready.uid) {
+                tracing::debug!(stage = "发布", reason = "账号已变更", "已取消缓存大图原图");
                 continue;
             }
             let Some(pic) = target.find(rooms) else {
@@ -541,6 +535,19 @@ impl Loader {
                 );
                 continue;
             };
+            if !ready.manual && !reading.archive_large_chat_images {
+                // 缩略图仍可用，但原图没有发布，不能让查看器以为缓存里已有原图。
+                if pic.image_limit == Some(ChatImageLimit::LocalPreview) {
+                    pic.image_limit = None;
+                    changed = true;
+                }
+                tracing::debug!(
+                    stage = "发布",
+                    reason = "自动归档已关闭",
+                    "已取消缓存大图原图"
+                );
+                continue;
+            }
             let limit = if ready.manual {
                 large_preview::MAX_BYTES
             } else {
