@@ -33,6 +33,13 @@ pub fn show(
         None => text,
     };
     let compact = reading.density.compact();
+    let standalone = range.start == 0
+        && range.end == message.text.len()
+        && message.images.is_empty()
+        && message.downloads.is_empty()
+        && message.file.is_none()
+        && message.pending_file.is_none()
+        && message.forward.is_none();
     let pangu_spacing = reading.pangu_spacing;
     let size: u32 = if compact { 14 } else { 15 };
     let height = line_height(compact);
@@ -48,7 +55,7 @@ pub fn show(
         }
     }
     if matches!(parts.as_slice(), [Part::Text(_)]) {
-        let (size, height) = if !plain && emoji_only(text) {
+        let (size, height) = if !plain && standalone && emoji_only(text) {
             (28, 36)
         } else {
             (size, height)
@@ -107,7 +114,11 @@ pub fn show(
         }
     };
     if parts.iter().any(|p| matches!(p, Part::Face(..))) {
-        let side = if parts.len() == 1 { 36 } else { 24 };
+        let side = if standalone && parts.len() == 1 {
+            36
+        } else {
+            24
+        };
         ui.flow().gap(0).items_center().children(|ui| {
             let mut start = 0;
             for (i, part) in parts.iter().enumerate() {

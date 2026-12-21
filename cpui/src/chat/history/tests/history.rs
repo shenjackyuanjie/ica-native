@@ -194,6 +194,36 @@ fn media_follows_utf16_offsets_without_splitting_emoji_or_renumbering_slots() {
 }
 
 #[test]
+fn only_a_standalone_emoji_message_uses_the_large_display() {
+    let mut chat = Chat::connecting();
+    let mut solo = message(1);
+    solo.text = "😀".into();
+    let mut mixed = message(2);
+    mixed.text = "😃".into();
+    mixed.images.push(Picture {
+        error: Some("图文混排图片"),
+        ..Default::default()
+    });
+    mixed.reply_files.push(MessageFile {
+        order: Some(0),
+        ..Default::default()
+    });
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![solo, mixed],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(440, 580), Timeline(chat));
+    h.settle();
+    let solo = h.get(Role::Label, "😀").rect();
+    let mixed = h.get(Role::Label, "😃").rect();
+    assert!(
+        solo.h > mixed.h,
+        "只有单独发送的表情应放大：{solo:?} 对比 {mixed:?}"
+    );
+}
+
+#[test]
 fn mixed_aspect_message_images_keep_their_slots_without_clickable_letterboxing() {
     let picture = |width, height, rgb| {
         let image = image::RgbImage::from_pixel(width, height, image::Rgb(rgb));
