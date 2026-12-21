@@ -11,6 +11,10 @@ use image::DynamicImage;
 use crate::media::viewer::{Origin, Viewer, decode};
 use crate::model::{Chat, Message, Picture};
 
+const GRID_GAP: f32 = 5.0;
+pub const MIN_TILE_WIDTH: f32 = 64.0;
+pub const MIN_DOUBLE_GRID_WIDTH: f32 = 2.0 * MIN_TILE_WIDTH + GRID_GAP;
+
 /// 本帧的图片请求：点按由用户触发，自动加载只补充真正画出来的槽位。
 #[derive(Default)]
 pub struct Requests {
@@ -139,14 +143,15 @@ impl Photo<'_> {
             Some(slot) => &message.images[slot..=slot],
             None => &message.images,
         };
+        let gap = GRID_GAP;
         let cols = match images.len() {
             1 => 1,
+            _ if width < MIN_DOUBLE_GRID_WIDTH => 1,
             2 | 4 => 2,
             _ if width < 290.0 => 2,
             _ => 3,
         };
-        let gap = 5.0;
-        let cell = ((width.min(420.0) + gap) / cols as f32 - gap).min(320.0);
+        let cell = ((width.min(420.0) + gap) / cols as f32 - gap).clamp(1.0, 320.0);
         ui.column().gap(gap).children(|ui| {
             for (row, pics) in images.chunks(cols).enumerate() {
                 ui.row().gap(gap).children(|ui| {

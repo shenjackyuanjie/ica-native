@@ -934,6 +934,35 @@ fn plain_history_draws_allowed_photos_and_keeps_explicit_hide_and_manual_loading
 }
 
 #[test]
+fn plain_multiselect_keeps_own_photos_readable_at_minimum_width() {
+    let mut chat = Chat::connecting();
+    chat.preferences.reading.density = Density::Plain;
+    let mut own = message(1);
+    own.mine = true;
+    own.author = "演示中名字较长的发送者".into();
+    own.text.clear();
+    own.images = vec![quote_picture([41, 113, 223]), quote_picture([223, 113, 41])];
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![own],
+        ..Default::default()
+    });
+    // 380 px 主窗保留 68 px 会话分组栏，聊天区只剩 312 px。
+    let mut h = Harness::with(Setup::new().size(312, 640), Timeline(chat));
+    h.secondary_click(Role::Image, "消息图片 1/2");
+    h.click(Role::MenuItem, "多选");
+    h.settle();
+    assert!(h.app.0.room().selection.selected(1));
+    for slot in [1, 2] {
+        let rect = h.get(Role::Image, &format!("消息图片 {slot}/2")).rect();
+        assert!(
+            rect.w >= 64.0 && rect.h >= 32.0 && rect.x >= 0.0 && rect.x + rect.w <= 312.0,
+            "{rect:?}"
+        );
+    }
+}
+
+#[test]
 fn quote_snapshot_faces_flow_with_small_text_and_keep_the_source_jump() {
     let mut chat = connected_chat();
     let mut messages: Vec<_> = (1..90).map(message).collect();

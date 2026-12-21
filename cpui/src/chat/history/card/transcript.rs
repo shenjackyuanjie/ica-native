@@ -6,7 +6,7 @@ use crate::chat::history::card::{
     Action, Actions, content, game_badge, message_text, quote_image, recall_label, show_feed_cover,
     show_images, struct_card_preview, timestamp,
 };
-use crate::chat::history::media::Photo;
+use crate::chat::history::media::{MIN_DOUBLE_GRID_WIDTH, MIN_TILE_WIDTH, Photo};
 use crate::preferences::{Density, Reading};
 
 pub fn show(
@@ -66,30 +66,52 @@ pub fn show(
                     });
             });
     } else {
-        let media_width = if !actions.hide_images
-            && (!msg.images.is_empty() || photo.as_ref().is_some_and(|p| p.quote_source.is_some()))
-        {
+        let has_media = !actions.hide_images
+            && (!msg.images.is_empty() || photo.as_ref().is_some_and(|p| p.quote_source.is_some()));
+        let (media_width, stacked_width) = if has_media {
             let theme = ui.theme();
             let time_width = ui
                 .font_system()
                 .measure(Font::ui(theme.text_size(12.0)), &timestamp(msg));
-            let author_width = if right {
-                if joined { 0.0 } else { 104.0 }
+            let author_width = if right && joined {
+                0.0
             } else {
                 byline_width(width)
             };
-            // 图片有固定像素尺寸；为发言人列、三道间距及消息操作留空间。
-            (width
-                - 2.0 * inset
-                - time_width.ceil()
-                - author_width
-                - 21.0
-                - 42.0 * theme.text_scale)
-                .max(1.0)
+            // 窄窗及多选仍要为图片保留可读的空间；不足时把发言人和时间单独排一行。
+            let stacked = (width - 2.0 * inset - 14.0 - 42.0 * theme.text_scale).max(1.0);
+            (
+                (stacked - time_width.ceil() - author_width - 7.0).max(1.0),
+                stacked,
+            )
         } else {
-            0.0
+            (0.0, 0.0)
         };
-        if right {
+        let min_inline = if msg.images.len() > 1 {
+            MIN_DOUBLE_GRID_WIDTH
+        } else {
+            MIN_TILE_WIDTH
+        };
+        if has_media && media_width < min_inline {
+            ui.column().w_fill().gap(2).children(|ui| {
+                if !joined {
+                    ui.row()
+                        .w_fill()
+                        .gap(7)
+                        .when(right, |row| row.justify_end())
+                        .children(|ui| {
+                            if right {
+                                byline(ui, msg, false, width, true);
+                                stamp(ui, msg, true);
+                            } else {
+                                stamp(ui, msg, false);
+                                byline(ui, msg, false, width, false);
+                            }
+                        });
+                }
+                body(ui, actions, reading, right, true, stacked_width, photo);
+            });
+        } else if right {
             // 镜像顺序：正文收成内容宽贴右，时间紧挨消息操作形成固定的右侧栏。
             body(ui, actions, reading, true, false, media_width, photo);
             byline(ui, msg, joined, width, true);
@@ -119,7 +141,9 @@ fn stamp(ui: &mut Ui<'_>, msg: &crate::model::Message, fixed: bool) {
 fn byline(ui: &mut Ui<'_>, msg: &crate::model::Message, joined: bool, width: f32, right: bool) {
     ui.column()
         .when(!right, |c| c.w(byline_width(width)))
-        .when(right && !joined, |c| c.min_w(22).max_w(104).items_end())
+        .when(right && !joined, |c| {
+            c.min_w(22).max_w(byline_width(width)).items_end()
+        })
         .children(|ui| {
             if !joined {
                 let ink = ui.theme().accent;
