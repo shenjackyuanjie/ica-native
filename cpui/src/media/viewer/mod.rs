@@ -53,6 +53,10 @@ pub struct SystemOriginal {
 /// 底部工具条高度；舞台按此行高扣减可视区。
 pub const BAR: f32 = 56.0;
 
+/// 静态图的解码缓冲预算；按每像素 4 字节为后续 RGBA 显示预留空间。
+const IMAGE_DECODE_BYTES: u64 = 128 << 20;
+const IMAGE_DECODE_PIXELS: u64 = IMAGE_DECODE_BYTES / 4;
+
 /// 图片临时副本的唯一序号，避免同进程并发写同名临时文件。
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -85,7 +89,13 @@ pub fn decode_checked(bytes: &[u8]) -> Result<DynamicImage, DecodeFailure> {
     if bytes.len() > CHAT_IMAGE_BUFFER_BYTES {
         return Err(DecodeFailure::Budget);
     }
-    decode_within(bytes, 16_384, 16 << 20, 64 << 20, false)
+    decode_within(
+        bytes,
+        16_384,
+        IMAGE_DECODE_PIXELS,
+        IMAGE_DECODE_BYTES,
+        false,
+    )
 }
 
 pub fn bounded_decode(bytes: &[u8], side: u32, pixels_limit: u64) -> Option<DynamicImage> {
@@ -105,7 +115,7 @@ fn decode_within(
     let mut limits = Limits::default();
     limits.max_image_width = Some(side);
     limits.max_image_height = Some(side);
-    limits.max_alloc = Some((pixels_limit * 8).min(96 * 1024 * 1024));
+    limits.max_alloc = Some((pixels_limit * 8).min(decoded_limit));
     reader.limits(limits);
     let mut decoder = reader.into_decoder()?;
     let (w, h) = decoder.dimensions();

@@ -10,7 +10,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::media::{ChatImageLimit, archive};
 
-// 允许一个看图窗持有最多 96 MiB 的远程原图像素。解码中关闭也要等工作退出才释放名额。
+// 单独缓存的原图使用同一像素预算，只允许一个看图窗持有；解码工作结束才释放名额。
 static ORIGINAL: Semaphore = Semaphore::const_new(1);
 
 #[derive(Default)]
@@ -37,9 +37,15 @@ pub fn cached_limit(limit: ChatImageLimit) -> bool {
 
 pub fn decode(path: &Path) -> Option<Bitmap> {
     let bytes = archive::read_bounded(path, crate::media::CHAT_IMAGE_BUFFER_BYTES as u64)?;
-    let pixels = super::decode_within(&bytes, 8192, 24 << 20, 96 << 20, true)
-        .ok()?
-        .into_rgba8();
+    let pixels = super::decode_within(
+        &bytes,
+        8192,
+        super::IMAGE_DECODE_PIXELS,
+        super::IMAGE_DECODE_BYTES,
+        true,
+    )
+    .ok()?
+    .into_rgba8();
     Bitmap::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())
 }
 

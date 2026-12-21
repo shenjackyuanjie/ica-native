@@ -566,10 +566,10 @@ fn cached_large_jpeg_opens_at_full_resolution_without_replacing_the_chat_preview
     image::GrayImage::from_pixel(width, height, image::Luma([190]))
         .save(&source)
         .unwrap();
-    assert!(matches!(
-        super::decode_checked(&std::fs::read(&source).unwrap()),
-        Err(super::DecodeFailure::Budget),
-    ));
+    let jpeg = std::fs::read(&source).unwrap();
+    let ordinary = super::decode_checked(&jpeg).expect("同尺寸 JPEG 应直接通过普通预览");
+    assert_eq!((ordinary.width(), ordinary.height()), (width, height));
+    drop(ordinary);
 
     let mut inner = gallery().app;
     let pic = &mut inner.0.room_mut().messages[0].images[0];
