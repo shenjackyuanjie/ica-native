@@ -244,6 +244,9 @@ fn recalled_message_keeps_sender_and_shows_recall_details() {
     recalled.remote_id = "recalled-1".into();
     recalled.author = "吃♡".into();
     recalled.avatar = "吃".into();
+    recalled.text = "仍然可读的回复正文".into();
+    recalled.quote = Some("甲：原引用".into());
+    recalled.quote_author = Some("甲".into());
     recalled.mark_recalled(Some(crate::ica::types::message::RecallInfo {
         time: Some(1_797_315_276_660),
         operator: "吃♡(1366348913)".into(),
@@ -255,7 +258,7 @@ fn recalled_message_keeps_sender_and_shows_recall_details() {
         messages: vec![recalled],
         ..Default::default()
     });
-    let h = Harness::with(Setup::new().size(520, 480), Timeline(chat));
+    let mut h = Harness::with(Setup::new().size(520, 480), Timeline(chat));
     assert!(
         h.find(Role::Label, "吃♡").is_some(),
         "撤回后仍保留发送者身份"
@@ -271,6 +274,13 @@ fn recalled_message_keeps_sender_and_shows_recall_details() {
         }),
         "撤回气泡应显示撤回时间与操作者: {labels:?}"
     );
+    assert!(h.find(Role::Label, "仍然可读的回复正文").is_none());
+    assert!(h.find(Role::Label, "已撤回 · 已手动显示").is_none());
+    assert!(h.app.0.room_mut().messages[0].show_recalled());
+    h.settle();
+    h.get(Role::Label, "已撤回 · 已手动显示");
+    h.get(Role::Label, "原引用");
+    h.get(Role::Label, "仍然可读的回复正文");
 }
 
 #[test]

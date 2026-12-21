@@ -374,19 +374,35 @@ fn bubble(
     let theme = ui.theme();
     let compact = reading.density.compact();
     let padding = if compact { 10.0 } else { 13.0 };
+    let revealed_recall = msg.visibility.deleted && msg.visibility.reveal && !msg.hidden;
     let ((), card) = ui
         .column()
         .max_w(cap)
         .px(padding)
         .py(if compact { 6 } else { 10 })
         .gap(7)
-        .bg(if msg.recalled() { theme.muted } else { color })
+        .bg(if msg.recalled() || revealed_recall {
+            theme.muted
+        } else {
+            color
+        })
+        .when(revealed_recall, |bubble| bubble.muted())
         .rounded(14)
         .when(msg.mine, |c| c.rounded_tr(4))
         .when(!msg.mine, |c| c.rounded_tl(4))
         .shadow(3, 1, theme.shadow)
         .children_with_response(|ui| {
             let mut mixed = false;
+            if revealed_recall {
+                let ink = theme.muted_foreground;
+                ui.row().items_center().gap(5).children(|ui| {
+                    ui.icon(IconName::Ban).size(13).text_color(ink);
+                    ui.text("已撤回 · 已手动显示")
+                        .text_sm()
+                        .text_color(ink)
+                        .tooltip(recall_label(msg));
+                });
+            }
             if !msg.recalled() {
                 if let Some(quote) = &msg.quote {
                     // 气泡与引用卡片的左右内边距都算在气泡宽度上限内。
