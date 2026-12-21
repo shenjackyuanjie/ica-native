@@ -473,34 +473,32 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 .row_key(|index| room.messages[index].id)
                 .show(|ui, index| {
                     let message = &room.messages[index];
-                    let quote_source = (!reading.density.text_only()
-                        && !message.system
-                        && !message.hidden
-                        && message.quote.is_some())
-                    .then_some(message.quote_id.as_deref())
-                    .flatten()
-                    .filter(|id| !id.is_empty())
-                    .and_then(|id| {
-                        // 只索引此窗口绑定账号和会话的已加载消息；不信任嵌套引用里的 URL。
-                        quoted_sources
-                            .get_or_init(|| {
-                                room.messages
-                                    .iter()
-                                    .enumerate()
-                                    .filter(|(_, m)| {
-                                        !m.remote_id.is_empty()
-                                            && !m.system
-                                            && !m.hidden
-                                            && m.visibility.redaction().is_none()
-                                            && (!m.images.is_empty() || m.file.is_some())
+                    let quote_source =
+                        (!message.system && !message.hidden && message.quote.is_some())
+                            .then_some(message.quote_id.as_deref())
+                            .flatten()
+                            .filter(|id| !id.is_empty())
+                            .and_then(|id| {
+                                // 只索引此窗口绑定账号和会话的已加载消息；不信任嵌套引用里的 URL。
+                                quoted_sources
+                                    .get_or_init(|| {
+                                        room.messages
+                                            .iter()
+                                            .enumerate()
+                                            .filter(|(_, m)| {
+                                                !m.remote_id.is_empty()
+                                                    && !m.system
+                                                    && !m.hidden
+                                                    && m.visibility.redaction().is_none()
+                                                    && (!m.images.is_empty() || m.file.is_some())
+                                            })
+                                            .map(|(index, m)| (m.remote_id.clone(), index))
+                                            .collect::<HashMap<_, _>>()
                                     })
-                                    .map(|(index, m)| (m.remote_id.clone(), index))
-                                    .collect::<HashMap<_, _>>()
-                            })
-                            .get(id)
-                            .filter(|&&source| source != index)
-                            .map(|&source| &room.messages[source])
-                    });
+                                    .get(id)
+                                    .filter(|&&source| source != index)
+                                    .map(|&source| &room.messages[source])
+                            });
                     let can_recall_other = self_rank > 0
                         && message.sender_id > 1
                         && !message.role.eq_ignore_ascii_case("owner")
@@ -616,8 +614,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     message,
                                     selection: &mut room.selection,
                                     group: room.group,
-                                    hide_images: chat.preferences.hide_images
-                                        || reading.density.text_only(),
+                                    hide_images: chat.preferences.hide_images,
                                     reply_author: colors.reply_author,
                                     reply_text: colors.reply_text,
                                     can_recall_other,

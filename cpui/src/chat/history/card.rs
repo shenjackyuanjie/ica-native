@@ -145,7 +145,14 @@ pub fn show(
                 );
             }
             if plain {
-                transcript::show(ui, &mut actions, reading, joined, width - avatar_space);
+                transcript::show(
+                    ui,
+                    &mut actions,
+                    reading,
+                    joined,
+                    (width - avatar_space, inset),
+                    photo,
+                );
             } else {
                 if joined && msg.mine {
                     actions.more(ui);
@@ -206,11 +213,11 @@ pub fn image_positions(msg: &Message) -> Option<Vec<(usize, usize)>> {
     Some(slots)
 }
 
-fn message_text(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading) {
+fn message_text(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading, max_width: f32) {
     let msg = actions.message;
     for range in crate::chat::forward::body_ranges(&msg.text, msg.forward.as_ref()) {
         if !range.is_empty() {
-            text_part(ui, actions, reading, range);
+            text_part(ui, actions, reading, range, max_width);
         }
     }
 }
@@ -220,6 +227,7 @@ fn text_part(
     actions: &mut Actions<'_>,
     reading: Reading,
     range: std::ops::Range<usize>,
+    max_width: f32,
 ) {
     if let Some(id) = body::show(
         ui,
@@ -227,6 +235,7 @@ fn text_part(
         range,
         actions.group,
         reading,
+        max_width,
         |ui, target| {
             actions.context(ui, target, None);
         },
@@ -390,6 +399,8 @@ fn bubble(
     let theme = ui.theme();
     let compact = reading.density.compact();
     let padding = if compact { 10.0 } else { 13.0 };
+    // CPUI 的文本最小宽度取最宽单词；直接限制正文叶节点，不让无断点长串越过气泡内边距。
+    let content_width = (cap - 2.0 * padding).max(1.0);
     let revealed_recall = revealed_recall(msg);
     let ((), card) = ui
         .column()
@@ -433,28 +444,8 @@ fn bubble(
                     ))
                     .muted()
                     .text_sm();
-                } else if let Some(mut photo) = photo {
-                    let width = cap - 2.0 * padding;
-                    if let Some(slots) = image_positions(msg) {
-                        let mut cursor = 0;
-                        for (offset, slot) in slots {
-                            if cursor < offset {
-                                text_part(ui, actions, reading, cursor..offset);
-                            }
-                            photo.show(ui, msg, width, Some(slot), |ui, target, slot| {
-                                actions.context(ui, target, Some(slot));
-                            });
-                            cursor = offset;
-                        }
-                        if cursor < msg.text.len() {
-                            text_part(ui, actions, reading, cursor..msg.text.len());
-                        }
-                        mixed = true;
-                    } else {
-                        photo.show(ui, msg, width, None, |ui, target, slot| {
-                            actions.context(ui, target, Some(slot));
-                        });
-                    }
+                } else if let Some(photo) = photo {
+                    mixed = show_images(ui, actions, reading, content_width, photo);
                 }
                 if !msg.downloads.is_empty() {
                     attachments_card(ui, actions, voices, reading);
@@ -520,7 +511,7 @@ fn bubble(
                         ui.text(game).font_semibold().text_color(theme.accent);
                     });
             } else if !msg.text.is_empty() {
-                message_text(ui, actions, reading);
+                message_text(ui, actions, reading, content_width);
             }
         });
     actions.context(ui, &card, None);
@@ -538,13 +529,8 @@ fn reply(
     let (author, body) = quote_parts(msg.quote_author.as_deref(), quote);
     let locatable = msg.quote_id.as_deref().is_some_and(|id| !id.is_empty());
     let source = photo.as_ref().and_then(|p| p.quote_source);
-    let thumbnail = if !actions.hide_images
-        && available >= 1.0
-        && let (Some(photo), Some(source)) = (photo.as_deref_mut(), source)
-    {
-        let ordered = image_positions(source);
-        let slots = (0..source.images.len()).map(|i| ordered.as_ref().map_or(i, |s| s[i].1));
-        photo.quote_image(source, slots)
+    let thumbnail = if !actions.hide_images && available >= 1.0 {
+        photo.as_deref_mut().and_then(quote_image)
     } else {
         None
     };
@@ -609,6 +595,43 @@ fn reply(
             actions.pending = Some(Action::LocateQuote);
         }
     }
+}
+
+pub fn show_images(
+    ui: &mut Ui<'_>,
+    actions: &mut Actions<'_>,
+    reading: Reading,
+    width: f32,
+    mut photo: Photo<'_>,
+) -> bool {
+    let msg = actions.message;
+    let Some(slots) = image_positions(msg) else {
+        photo.show(ui, msg, width, None, |ui, target, slot| {
+            actions.context(ui, target, Some(slot));
+        });
+        return false;
+    };
+    let mut cursor = 0;
+    for (offset, slot) in slots {
+        if cursor < offset {
+            text_part(ui, actions, reading, cursor..offset, width);
+        }
+        photo.show(ui, msg, width, Some(slot), |ui, target, slot| {
+            actions.context(ui, target, Some(slot));
+        });
+        cursor = offset;
+    }
+    if cursor < msg.text.len() {
+        text_part(ui, actions, reading, cursor..msg.text.len(), width);
+    }
+    true
+}
+
+pub fn quote_image(photo: &mut Photo<'_>) -> Option<(usize, Bitmap)> {
+    let source = photo.quote_source?;
+    let ordered = image_positions(source);
+    let slots = (0..source.images.len()).map(|i| ordered.as_ref().map_or(i, |s| s[i].1));
+    photo.quote_image(source, slots)
 }
 
 /// Electron 的回复卡片把被引用发言人单独放在第一行；`quote` 仍保留 `作者：正文` 供草稿与协议复用。

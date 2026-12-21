@@ -1,8 +1,9 @@
-use cpui::{App, Ui};
+use cpui::{App, Key, Ui};
 use cpui_test::{Harness, Role, Setup};
 
 use crate::ica::types::files::MessageFile;
 use crate::model::{Chat, Message, Picture, Room};
+use crate::preferences::Density;
 
 struct Timeline(Chat);
 
@@ -105,25 +106,89 @@ fn only_focused_following_rooms_advance_the_read_watermark() {
 
 #[test]
 fn clicking_a_quote_keeps_the_reply_draft_and_reveals_the_local_source() {
-    let mut chat = Chat::connecting();
     let mut messages: Vec<_> = (1..90).map(message).collect();
     messages[0].remote_id = "source".into();
     let last = messages.last_mut().unwrap();
     last.quote = Some("朋友：Earlier message".into());
     last.quote_author = Some("朋友".into());
     last.quote_id = Some("source".into());
-    chat.rooms.push(Room {
-        id: 1,
-        messages,
-        ..Default::default()
-    });
-    chat.room_mut().draft.text = "pending".into();
+    for density in [
+        Density::Comfortable,
+        Density::Compact,
+        Density::Plain,
+        Density::Qq2008,
+    ] {
+        let mut chat = Chat::connecting();
+        chat.preferences.reading.density = density;
+        chat.rooms.push(Room {
+            id: 1,
+            messages: messages.clone(),
+            ..Default::default()
+        });
+        chat.room_mut().draft.text = "pending".into();
+        let mut h = Harness::with(Setup::new().size(440, 480), Timeline(chat));
+        if density == Density::Qq2008 {
+            let label = "↳ 朋友：Earlier message";
+            h.get(Role::Link, label);
+            let mut focused = false;
+            for _ in 0..32 {
+                h.key(Key::Tab);
+                if h.focused()
+                    .and_then(|e| e.name().map(str::to_owned))
+                    .as_deref()
+                    == Some(label)
+                {
+                    focused = true;
+                    break;
+                }
+            }
+            assert!(focused, "按 Tab 可聚焦引用行");
+            h.key(Key::Enter);
+        } else if density == Density::Plain {
+            h.click(Role::Link, "↳ 朋友：Earlier message");
+        } else {
+            h.click(Role::Label, "Earlier message");
+        }
+        h.settle();
+        assert!(
+            h.get(Role::Label, &message(1).text).rect().y < 240.0,
+            "{density:?}"
+        );
+        assert_eq!(h.app.0.room().draft.text, "pending");
+    }
+}
+
+#[test]
+fn unavailable_quote_stays_in_the_current_room_despite_a_matching_id_elsewhere() {
+    let mut chat = Chat::connecting();
+    chat.preferences.reading.density = Density::Plain;
+    let mut reply = message(2);
+    set_quote(&mut reply, "朋友", "源消息不在当前会话");
+    chat.rooms = vec![
+        Room {
+            id: 1,
+            account: 1,
+            messages: vec![reply],
+            ..Default::default()
+        },
+        Room {
+            id: 2,
+            account: 2,
+            messages: vec![Message {
+                remote_id: "source".into(),
+                ..message(1)
+            }],
+            ..Default::default()
+        },
+    ];
     let mut h = Harness::with(Setup::new().size(440, 480), Timeline(chat));
-    assert!(h.find(Role::Label, "朋友：Earlier message").is_none());
-    h.click(Role::Label, "Earlier message");
-    h.settle();
-    assert!(h.get(Role::Label, &message(1).text).rect().y < 240.0);
-    assert_eq!(h.app.0.room().draft.text, "pending");
+    h.click(Role::Link, "↳ 朋友：源消息不在当前会话");
+    assert_eq!(h.app.0.room().id, 1);
+    assert!(
+        h.app.0.room().lookup.seeking(),
+        "沿用当前会话的缺失定位流程"
+    );
+    assert!(!h.app.0.rooms[1].lookup.seeking());
 }
 
 #[test]
@@ -824,6 +889,48 @@ fn quote_picture(rgb: [u8; 3]) -> Picture {
 }
 
 #[test]
+fn plain_history_draws_allowed_photos_and_keeps_explicit_hide_and_manual_loading() {
+    let mut chat = connected_chat();
+    chat.preferences.reading.density = Density::Plain;
+    chat.preferences.reading.manual_images = true;
+    let mut source = message(1);
+    source.remote_id = "source".into();
+    source.mine = true;
+    source.text.clear();
+    source.images = vec![quote_picture([41, 113, 223])];
+    let mut reply = message(2);
+    set_quote(&mut reply, "图像作者", "[图片或附件]");
+    reply.images = vec![Picture {
+        remote: Some(
+            crate::media::Remote::parse(
+                "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=demo&rkey=old",
+            )
+            .unwrap(),
+        ),
+        ..Default::default()
+    }];
+    chat.room_mut().messages = vec![source, reply];
+    let mut h = Harness::with(Setup::new().size(300, 600), Timeline(chat));
+    let picture = h.get(Role::Image, "消息图片").rect();
+    assert!(picture.x >= 0.0 && picture.x + picture.w < 300.0);
+    assert!((picture.w / picture.h - 2.0).abs() < 0.05);
+    assert!(solid_extent(h.snapshot(), 0x2971df, 10).is_some());
+    h.get(Role::Image, "引用图片");
+    h.get(Role::Button, "加载图片");
+    assert!(!h.app.0.room().messages[1].images[0].loading);
+    assert!(h.find(Role::Label, "[图片 × 1]").is_none());
+
+    h.app.0.preferences.hide_images = true;
+    h.app.0.preferences.reading.manual_images = false;
+    h.frame();
+    assert!(h.find(Role::Image, "消息图片").is_none());
+    assert!(h.find(Role::Image, "引用图片").is_none());
+    assert!(solid_extent(h.snapshot(), 0x2971df, 10).is_none());
+    assert!(h.find(Role::Button, "加载图片").is_none());
+    assert!(!h.app.0.room().messages[1].images[0].loading);
+}
+
+#[test]
 fn quote_snapshot_faces_flow_with_small_text_and_keep_the_source_jump() {
     let mut chat = connected_chat();
     let mut messages: Vec<_> = (1..90).map(message).collect();
@@ -1140,6 +1247,35 @@ fn solid_extent(
 
 fn inside(inner: (u32, u32, u32, u32), outer: (u32, u32, u32, u32)) -> bool {
     inner.0 >= outer.0 && inner.1 >= outer.1 && inner.2 <= outer.2 && inner.3 <= outer.3
+}
+
+#[test]
+fn invite_deep_link_wraps_inside_bubble_without_changing_copy() {
+    let raw = format!(
+        "[JSON][链接] mqqapi://group/invite_join?sample={}",
+        "W".repeat(160)
+    );
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![Message {
+            text: raw.clone(),
+            code: Some(serde_json::json!({"prompt": "邀请你加入群聊"})),
+            ..message(1)
+        }],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(300, 460), Timeline(chat));
+    h.get(Role::Label, "邀请你加入群聊");
+    let body = h.get(Role::Label, &raw).rect();
+    assert!(
+        body.w <= 210.0 && body.x + body.w < 300.0,
+        "正文超出气泡: {body:?}"
+    );
+    assert!(body.h > 2.0 * 23.0, "无断点地址必须折到多行: {body:?}");
+    h.secondary_click(Role::Label, &raw);
+    let frame = h.click(Role::MenuItem, "复制文本");
+    assert_eq!(frame.clipboard.as_deref(), Some(raw.as_str()));
 }
 
 #[test]

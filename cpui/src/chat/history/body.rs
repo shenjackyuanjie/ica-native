@@ -3,7 +3,7 @@
 use crate::chat::history::content::{self, Part};
 use crate::chat::superface::{self, SuperFace};
 use crate::{chat::composer::faces, model::Message, preferences::Reading};
-use cpui::{Response, Ui};
+use cpui::{Font, Response, Sizing, Ui};
 
 pub fn line_height(compact: bool) -> u32 {
     if compact { 20 } else { 23 }
@@ -15,6 +15,7 @@ pub fn show(
     range: std::ops::Range<usize>,
     group: bool,
     reading: Reading,
+    max_width: f32,
     mut menu: impl FnMut(&mut Ui<'_>, &Response),
 ) -> Option<i64> {
     let text = &message.text[range.clone()];
@@ -65,8 +66,10 @@ pub fn show(
         } else {
             std::borrow::Cow::Borrowed(text)
         };
+        let width = paragraph_width(ui, display.split_whitespace(), size, max_width);
         let body = ui
             .text(display.as_ref())
+            .w(width)
             .text_size(size)
             .line_height(height)
             .selectable()
@@ -76,6 +79,15 @@ pub fn show(
     }
     let mut person = None;
     let mut paragraph = |ui: &mut Ui<'_>, runs: &[Part<'_>]| {
+        let words = runs
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text(text) | Part::Link(text) => Some(*text),
+                Part::At(_, name) => Some(name.as_ref()),
+                Part::Face(..) => None,
+            })
+            .flat_map(str::split_whitespace);
+        let width = paragraph_width(ui, words, size, max_width);
         let (clicked, body) = ui
             .rich_text(|span| {
                 for (index, part) in runs.iter().enumerate() {
@@ -100,6 +112,7 @@ pub fn show(
                     }
                 }
             })
+            .w(width)
             .text_size(size)
             .line_height(height)
             .selectable()
@@ -153,6 +166,22 @@ pub fn show(
         }
     }
     person
+}
+
+/// 普通文本与富文本只在不可断片段超过内宽时改用固定宽度，交给 CPUI 按字素折行。
+fn paragraph_width<'a>(
+    ui: &Ui<'_>,
+    mut words: impl Iterator<Item = &'a str>,
+    size: u32,
+    max_width: f32,
+) -> Sizing {
+    if max_width.is_finite() && max_width > 0.0 {
+        let font = Font::ui(ui.theme().text_size(size as f32));
+        if words.any(|word| ui.font_system().measure(font, word) > max_width) {
+            return Sizing::Fixed(max_width);
+        }
+    }
+    Sizing::Fit
 }
 
 fn show_markdown(

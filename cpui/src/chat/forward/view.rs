@@ -480,7 +480,7 @@ fn content(
     let reading = chat.preferences.reading();
     let body = |ui: &mut Ui<'_>, range: std::ops::Range<usize>| {
         if !range.is_empty() {
-            let _ = show_body(ui, msg, range, false, reading, |_, _| {});
+            let _ = show_body(ui, msg, range, false, reading, width, |_, _| {});
         }
     };
     let hide_images = chat.preferences.hide_images || reading.density.text_only();

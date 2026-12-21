@@ -1,11 +1,12 @@
 //! 无气泡的聊天记录：两种排版共用引用、附件、正文和单条消息操作。
 
-use cpui::{Color, IconName, Ui};
+use cpui::{Color, Font, IconName, Ui};
 
 use crate::chat::history::card::{
-    Action, Actions, content, game_badge, message_text, recall_label, show_feed_cover,
-    struct_card_preview, timestamp,
+    Action, Actions, content, game_badge, message_text, quote_image, recall_label, show_feed_cover,
+    show_images, struct_card_preview, timestamp,
 };
+use crate::chat::history::media::Photo;
 use crate::preferences::{Density, Reading};
 
 pub fn show(
@@ -13,7 +14,8 @@ pub fn show(
     actions: &mut Actions<'_>,
     reading: Reading,
     joined: bool,
-    width: f32,
+    (width, inset): (f32, f32),
+    photo: Option<Photo<'_>>,
 ) {
     let msg = actions.message;
     // 纯文本布局默认把自己说的话靠到右边，别人留在左边；关闭偏好后整行恢复左对齐。
@@ -51,17 +53,52 @@ pub fn show(
                     .when(right, |c| c.pr(18))
                     .when(!right, |c| c.pl(18))
                     .when(right, |c| c.items_end())
-                    .children(|ui| body(ui, actions, reading, right, true));
+                    .children(|ui| {
+                        body(
+                            ui,
+                            actions,
+                            reading,
+                            right,
+                            true,
+                            (width - 2.0 * inset - 18.0).max(1.0),
+                            photo,
+                        );
+                    });
             });
-    } else if right {
-        // 镜像顺序：正文收成内容宽贴右，时间紧挨消息操作形成固定的右侧栏。
-        body(ui, actions, reading, true, false);
-        byline(ui, msg, joined, width, true);
-        stamp(ui, msg, true);
     } else {
-        stamp(ui, msg, false);
-        byline(ui, msg, joined, width, false);
-        body(ui, actions, reading, false, true);
+        let media_width = if !actions.hide_images
+            && (!msg.images.is_empty() || photo.as_ref().is_some_and(|p| p.quote_source.is_some()))
+        {
+            let theme = ui.theme();
+            let time_width = ui
+                .font_system()
+                .measure(Font::ui(theme.text_size(12.0)), &timestamp(msg));
+            let author_width = if right {
+                if joined { 0.0 } else { 104.0 }
+            } else {
+                byline_width(width)
+            };
+            // 图片有固定像素尺寸；为发言人列、三道间距及消息操作留空间。
+            (width
+                - 2.0 * inset
+                - time_width.ceil()
+                - author_width
+                - 21.0
+                - 42.0 * theme.text_scale)
+                .max(1.0)
+        } else {
+            0.0
+        };
+        if right {
+            // 镜像顺序：正文收成内容宽贴右，时间紧挨消息操作形成固定的右侧栏。
+            body(ui, actions, reading, true, false, media_width, photo);
+            byline(ui, msg, joined, width, true);
+            stamp(ui, msg, true);
+        } else {
+            stamp(ui, msg, false);
+            byline(ui, msg, joined, width, false);
+            body(ui, actions, reading, false, true, media_width, photo);
+        }
     }
     actions.more(ui);
 }
@@ -81,7 +118,7 @@ fn stamp(ui: &mut Ui<'_>, msg: &crate::model::Message, fixed: bool) {
 /// 纯文本布局的发言人列：靠左时用固定窄列让正文对齐，靠右时收成内容宽，避免时间与昵称之间留白。
 fn byline(ui: &mut Ui<'_>, msg: &crate::model::Message, joined: bool, width: f32, right: bool) {
     ui.column()
-        .when(!right, |c| c.w((width * 0.18).clamp(48.0, 104.0)))
+        .when(!right, |c| c.w(byline_width(width)))
         .when(right && !joined, |c| c.min_w(22).max_w(104).items_end())
         .children(|ui| {
             if !joined {
@@ -92,6 +129,10 @@ fn byline(ui: &mut Ui<'_>, msg: &crate::model::Message, joined: bool, width: f32
                     .truncate();
             }
         });
+}
+
+fn byline_width(width: f32) -> f32 {
+    (width * 0.18).clamp(48.0, 104.0)
 }
 
 fn classic_header(ui: &mut Ui<'_>, msg: &crate::model::Message, right: bool) {
@@ -117,7 +158,15 @@ fn classic_header(ui: &mut Ui<'_>, msg: &crate::model::Message, right: bool) {
         });
 }
 
-fn body(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading, right: bool, fill: bool) {
+fn body(
+    ui: &mut Ui<'_>,
+    actions: &mut Actions<'_>,
+    reading: Reading,
+    right: bool,
+    fill: bool,
+    media_width: f32,
+    mut photo: Option<Photo<'_>>,
+) {
     let msg = actions.message;
     let tr = crate::app::i18n::text(ui);
     let revealed = super::revealed_recall(msg);
@@ -132,20 +181,36 @@ fn body(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading, right: boo
                 super::recall_marker(ui, msg);
             }
             if let Some(quote) = &msg.quote {
-                let target = ui
-                    .text(format_args!("↳ {}", content::readable(quote)))
-                    .muted()
-                    .text_sm()
-                    .truncate()
-                    .response();
-                if msg.quote_id.as_deref().is_some_and(|id| !id.is_empty()) && target.clicked() {
-                    actions.pending = Some(Action::LocateQuote);
+                let label = format!("↳ {}", content::readable(quote));
+                if msg.quote_id.as_deref().is_some_and(|id| !id.is_empty()) && !actions.preview {
+                    let clicked = ui
+                        .rich_text(|text| {
+                            text.link(&label, ()).muted();
+                        })
+                        .text_sm()
+                        .truncate()
+                        .clicked_key();
+                    if clicked.is_some() {
+                        actions.pending = Some(Action::LocateQuote);
+                    }
+                } else {
+                    ui.text(&label).muted().text_sm().truncate();
+                }
+                if !actions.hide_images
+                    && let Some(photo) = &mut photo
+                    && let Some(source) = photo.quote_source
+                    && let Some((slot, image)) = quote_image(photo)
+                {
+                    photo.show_quote(ui, source, slot, &image, (media_width.min(70.0), 60.0));
                 }
             }
-            if !msg.images.is_empty() {
+            let mut mixed = false;
+            if actions.hide_images && !msg.images.is_empty() {
                 ui.text(format_args!("[{} × {}]", tr.plain_image, msg.images.len()))
                     .text_sm()
                     .muted();
+            } else if let Some(photo) = photo {
+                mixed = show_images(ui, actions, reading, media_width, photo);
             }
             for (slot, file) in msg.downloads.iter().enumerate() {
                 let name = file.name.as_deref().unwrap_or(tr.plain_file);
@@ -179,8 +244,8 @@ fn body(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading, right: boo
                 {
                     ui.text(title).selectable();
                 }
-            } else {
-                message_text(ui, actions, reading);
+            } else if !mixed {
+                message_text(ui, actions, reading, f32::INFINITY);
             }
         });
     actions.context(ui, &row, None);
