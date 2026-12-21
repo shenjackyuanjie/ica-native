@@ -130,6 +130,26 @@ async fn publish_preserves_bytes_and_does_not_overwrite_a_previous_file() {
 }
 
 #[tokio::test]
+async fn copying_an_archived_original_does_not_use_the_network_publish_limit() {
+    let data = png();
+    let dir = tempfile::tempdir().unwrap();
+    let cached = dir.path().join("cached.png");
+    fs::write(&cached, &data).unwrap();
+    let limit = 16;
+    let remote = stage(response(declared(&data)).await, dir.path(), 1024)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!remote.within_download_limit(limit));
+    let archived = stream::copy_local(&cached, dir.path(), stream::archive_copy_limit(limit))
+        .await
+        .unwrap();
+    assert!(archived.within_download_limit(limit));
+    archived.publish_named("原图").unwrap();
+    assert_eq!(fs::read(dir.path().join("原图.png")).unwrap(), data);
+}
+
+#[tokio::test]
 async fn replacing_the_message_image_while_saving_discards_the_staged_file() {
     let url = "https://gchat.qpic.cn/download?fileid=demo";
     let mut chat = Chat::connecting();

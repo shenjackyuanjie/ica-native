@@ -332,7 +332,7 @@ pub fn update(chat: &mut Chat, windows: &[Window]) {
         .committed_reading()
         .chat_image_limit_bytes();
     let result = match job.result.try_recv() {
-        Ok(Ok(staged)) if staged.bytes <= limit => staged
+        Ok(Ok(staged)) if staged.within_download_limit(limit) => staged
             .publish_named(&origin.stem)
             .inspect_err(|error| error.log("发布")),
         Ok(Ok(staged)) => {

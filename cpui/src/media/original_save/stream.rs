@@ -23,6 +23,7 @@ pub struct Staged {
     file: NamedTempFile,
     extension: &'static str,
     pub bytes: u64,
+    archived: bool,
 }
 
 impl Staged {
@@ -35,7 +36,17 @@ impl Staged {
             file,
             extension: "jpg",
             bytes: data.len() as u64,
+            archived: false,
         }
+    }
+
+    pub fn within_download_limit(&self, limit: u64) -> bool {
+        let limit = if self.archived {
+            archive_copy_limit(limit)
+        } else {
+            limit
+        };
+        self.bytes <= limit
     }
 
     pub fn path(&self) -> &Path {
@@ -105,6 +116,7 @@ pub fn stage_bytes(bytes: &[u8], directory: &Path) -> Result<Staged, Error> {
         file,
         extension,
         bytes: bytes.len() as u64,
+        archived: false,
     })
 }
 
@@ -171,6 +183,7 @@ pub async fn stage(
         file,
         extension,
         bytes: received,
+        archived: false,
     }))
 }
 
@@ -189,20 +202,12 @@ pub async fn fetch(
         .await
         .map_err(|_| Error::Disk)?;
     crate::media::transfers::storage::local(&directory).map_err(|_| Error::Disk)?;
+    let cache_limit = archive_copy_limit(limit);
     if let Some(cache) = crate::media::archive::folder()
-        && let Some(path) = crate::media::archive::find(
-            &cache,
-            &cached_key,
-            limit.max(crate::media::large_preview::MAX_BYTES),
-        )
+        && let Some(path) = crate::media::archive::find(&cache, &cached_key, cache_limit)
     {
         // 显式预览已缓存的原图可以直接复制，不需要再次放宽网络下载上限。
-        return copy_local(
-            &path,
-            &directory,
-            limit.max(crate::media::large_preview::MAX_BYTES),
-        )
-        .await;
+        return copy_local(&path, &directory, cache_limit).await;
     }
     let client = Client::builder()
         .https_only(true)
@@ -235,7 +240,11 @@ pub async fn fetch(
 }
 
 /// 已缓存原图仍按当前上限流式复制，避免把整个文件读入内存。
-async fn copy_local(path: &Path, directory: &Path, limit: u64) -> Result<Staged, Error> {
+pub fn archive_copy_limit(download_limit: u64) -> u64 {
+    download_limit.max(crate::media::large_preview::MAX_BYTES)
+}
+
+pub async fn copy_local(path: &Path, directory: &Path, limit: u64) -> Result<Staged, Error> {
     let mut source = tokio::fs::File::open(path).await.map_err(|_| Error::Disk)?;
     let mut signature = [0; SIGNATURE_BYTES];
     source
@@ -268,5 +277,6 @@ async fn copy_local(path: &Path, directory: &Path, limit: u64) -> Result<Staged,
         file,
         extension,
         bytes,
+        archived: true,
     })
 }

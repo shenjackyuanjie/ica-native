@@ -313,9 +313,9 @@ pub fn update(chat: &mut Chat, windows: &[Window]) {
             Ok(result) => result,
         };
         if let Ok(result) = result
-            && image
-                .find(&chat.rooms[index])
-                .is_some_and(|pic| pic.remote.is_none() || result.bytes <= limit(chat))
+            && image.find(&chat.rooms[index]).is_some_and(|pic| {
+                pic.remote.is_none() || result.within_download_limit(limit(chat))
+            })
             && result
                 .publish_named(&crate::preferences::image_filename_stem(chat, "ica-image"))
                 .is_ok()
