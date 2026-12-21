@@ -21,6 +21,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 // 网络仍可并行；跨聊天和各转发窗口串行验证，避免三个大图同时展开完整像素。
 static VALIDATION: Semaphore = Semaphore::const_new(1);
+const NT_EXPIRED_KEY_CODE: i64 = -5503007;
+const NT_ERROR_BODY_LIMIT: usize = 4096;
 
 enum Encoded {
     Inline(Vec<u8>),
@@ -736,7 +738,8 @@ impl Remote {
         if self.demo_id().is_some() {
             return Err(LoadError::Unavailable);
         }
-        // 只在服务明确没有预览时回落；超限、重定向或传输失败直接返回。
+        // 规格不可用时试旧原图；已确认凭据失效时直接刷新，不拿同一个凭据再试旧原图。
+        // 超限、重定向或传输失败仍直接返回。
         // QQ 商城表情是固定的原始地址，不套用预览/原图规格，也不能刷新成其他资源。
         if self.0.pinned {
             return fetch(self.0.url.clone(), Quality::Original)
@@ -747,14 +750,23 @@ impl Remote {
                     LoadError::Unavailable
                 });
         }
-        if quality == Quality::Preview
-            && let Some(bytes) = fetch(self.url(Quality::Preview), Quality::Preview).await?
-        {
-            return Ok((bytes, Quality::Preview));
-        }
         let original = self.url(Quality::Original);
-        if let Some(bytes) = fetch(original.clone(), Quality::Original).await? {
-            return Ok((bytes, Quality::Original));
+        let expired = if quality == Quality::Preview {
+            match fetch(self.url(Quality::Preview), Quality::Preview).await {
+                Ok(Some(bytes)) => return Ok((bytes, Quality::Preview)),
+                Ok(None) => false,
+                Err(LoadError::ExpiredImageKey) => true,
+                Err(error) => return Err(error),
+            }
+        } else {
+            false
+        };
+        if !expired {
+            match fetch(original.clone(), Quality::Original).await {
+                Ok(Some(bytes)) => return Ok((bytes, Quality::Original)),
+                Ok(None) | Err(LoadError::ExpiredImageKey) => {}
+                Err(error) => return Err(error),
+            }
         }
         let identity = self.0.nt.as_ref().ok_or_else(|| {
             tracing::warn!(host = %self.host(), external = self.0.external, "图片缺少可刷新身份");
@@ -792,13 +804,23 @@ impl Remote {
             tracing::warn!(host = %self.host(), "图片地址刷新未获得新地址");
             return Err(failed);
         }
-        fetch(next.url(Quality::Original), Quality::Original)
-            .await?
-            .map(|bytes| (bytes, Quality::Original))
-            .ok_or_else(|| {
+        // Electron 刷新后仍按原本需要的规格显示；能取缩略图时不下原图。
+        if quality == Quality::Preview {
+            match fetch(next.url(quality), quality).await {
+                Ok(Some(bytes)) => return Ok((bytes, quality)),
+                Ok(None) => {}
+                Err(LoadError::ExpiredImageKey) => return Err(LoadError::RefreshedUnavailable),
+                Err(error) => return Err(error),
+            }
+        }
+        match fetch(next.url(Quality::Original), Quality::Original).await {
+            Ok(Some(bytes)) => Ok((bytes, Quality::Original)),
+            Ok(None) | Err(LoadError::ExpiredImageKey) => {
                 tracing::warn!(host = %self.host(), "刷新后的图片地址仍不可用");
-                LoadError::RefreshedUnavailable
-            })
+                Err(LoadError::RefreshedUnavailable)
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -925,4 +947,41 @@ pub async fn image_response(
         }
     }
     Ok(Some(response))
+}
+    let nt = response.status() == StatusCode::BAD_REQUEST
+        && Remote::parse(response.url().as_str()).is_some_and(|remote| remote.0.nt.is_some());
+    check_image_response(response, nt).await
+}
+
+async fn check_image_response(
+    mut response: reqwest::Response,
+    nt: bool,
+) -> Result<Option<reqwest::Response>, LoadError> {
+    let host = response.url().host_str().unwrap_or("unknown").to_owned();
+    if status == StatusCode::BAD_REQUEST && nt && nt_key_expired(&mut response).await {
+        tracing::debug!(%host, "QQ NT 图片链接已过期");
+        return Err(LoadError::ExpiredImageKey);
+    }
+
+async fn nt_key_expired(response: &mut reqwest::Response) -> bool {
+    if response
+        .content_length()
+        .is_some_and(|len| len > NT_ERROR_BODY_LIMIT as u64)
+    {
+        return false;
+    }
+    let mut body = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) if chunk.len() <= NT_ERROR_BODY_LIMIT - body.len() => {
+                body.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            _ => return false,
+        }
+    }
+    serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|value| value.get("retcode")?.as_i64())
+        == Some(NT_EXPIRED_KEY_CODE)
 }

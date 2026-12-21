@@ -260,3 +260,75 @@ async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once()
     assert_eq!(rejected, Err(LoadError::RefreshFailed));
     bridge.await.unwrap();
 }
+
+#[tokio::test]
+async fn qq_expired_key_response_refreshes_before_requesting_the_original() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/image", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        for body in [
+            r#"{"retcode":-5503007,"retmsg":"rkey expired"}"#,
+            r#"{"retcode":-1}"#,
+        ] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            assert_ne!(socket.read(&mut [0; 1024]).await.unwrap(), 0);
+            let response = format!(
+                "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let old = URL.replace("multimedia.nt.qq.com.cn", "gchat.qpic.cn");
+    let remote = Remote::parse(&old).unwrap();
+    let new = URL.replace("rkey=old", "rkey=new");
+    let expected_new = format!("{new}&spec=720");
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let handle = BridgeHandle::new("1".into(), tx);
+    let bridge = async {
+        let Some(IcaCommand::RefreshImageUrl {
+            file_id,
+            app_id,
+            result_tx,
+        }) = rx.recv().await
+        else {
+            panic!("QQ 返回凭据过期时应请求 Bridge 刷新");
+        };
+        assert_eq!((file_id.as_str(), app_id.as_str()), ("demo+file", "1407"));
+        result_tx.send(Ok(new)).unwrap();
+    };
+    let load = || {
+        remote.recover(&handle, Quality::Preview, |url, actual| {
+            let client = &client;
+            let endpoint = &endpoint;
+            let expected_new = &expected_new;
+            let old = &old;
+            async move {
+                assert_eq!(actual, Quality::Preview, "凭据过期后不应请求旧原图");
+                if url.as_str() == expected_new {
+                    return Ok(Some(vec![7]));
+                }
+                assert_eq!(url.as_str(), format!("{old}&spec=720"));
+                let response = client.get(endpoint).send().await.unwrap();
+                check_image_response(response, true).await?;
+                Ok(None)
+            }
+        })
+    };
+    let (recovered, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::join!(load(), bridge)
+    })
+    .await
+    .unwrap();
+    assert_eq!(recovered, Ok((vec![7], Quality::Preview)));
+    assert_eq!(load().await, Err(LoadError::DownloadFailed));
+    assert!(rx.try_recv().is_err(), "普通 HTTP 400 不应触发刷新");
+    server.await.unwrap();
+}

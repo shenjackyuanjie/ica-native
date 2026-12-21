@@ -98,6 +98,7 @@ impl ChatImageLimit {
 pub enum LoadError {
     Legacy(&'static str),
     DownloadFailed,
+    ExpiredImageKey,
     Unavailable,
     RefreshFailed,
     RefreshTimeout,
@@ -111,6 +112,7 @@ impl LoadError {
         Some(match self {
             Self::Legacy(message) => message,
             Self::DownloadFailed => "图片下载失败",
+            Self::ExpiredImageKey => "图片链接已过期",
             Self::Unavailable => "图片不可用",
             Self::RefreshFailed => "图片地址刷新失败",
             Self::RefreshTimeout => "图片地址刷新超时",
