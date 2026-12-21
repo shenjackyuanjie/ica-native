@@ -57,7 +57,7 @@ ica-native --read-only <账号或.db 路径>            # 只读打开本地历�
 ica-native --offline <账号或.db 路径>              # 同上，兼容 offline <目标>
 ```
 
-配置路径依次取 `--config <路径>` / `--bridge <路径>`、非空环境变量 `ICA_NATIVE_CONFIG`、当前工作目录的 `ica_native.toml`。`--config` 与 `--bridge` 只针对正常连接模式，不能与 `--offline`、`--read-only` 同时给出。
+有 `--config <路径>` / `--bridge <路径>` 或非空的 `ICA_NATIVE_CONFIG` 时，按指定路径打开。否则先找当前工作目录里的 `ica_native.toml`，没有再找程序旁边的同名文件。从 PowerShell、PowerToys Run、资源管理器或快捷方式启动时，工作目录可以不同；把配置放在程序旁边即可作为备用。`--config` 与 `--bridge` 只用于正常连接，不能和 `--offline`、`--read-only` 同时使用。
 
 ### 连接模式
 
@@ -79,7 +79,7 @@ Noticer 配置独立校验：Noticer 出错只阻止 Noticer 启动，并在状�
 
 只有显式 `--offline`（或 `offline`、`--demo`）或在启动页点「离线体验」才进入离线演示：使用内置模拟会话，不连接 Bridge，也不对外发送。
 
-离线演示，以及 `--read-only <账号或 .db 路径>` / `--offline <账号或 .db 路径>` 打开的本地历史库，仍从默认配置路径（`ICA_NATIVE_CONFIG` 或当前工作目录的 `ica_native.toml`）读取并保存 `[cpui.demo]` 偏好与主窗初始尺寸：
+离线演示，以及 `--read-only <账号或 .db 路径>` / `--offline <账号或 .db 路径>` 打开的本地历史库，也按同样的选址顺序读取并保存 `[cpui.demo]` 偏好与主窗初始尺寸：
 
 - 配置缺失、损坏或校验失败时，离线演示仍可使用，不创建或覆盖原文件；偏好仅本次运行生效，并在偏好设置中提示。
 - 只读历史库打不开时停在启动页显示原因，可改选配置文件或进入离线演示，不会新建空库顶替；只读模式下不写入历史库，也不能发送或执行会改动消息的操作。

@@ -23,7 +23,7 @@ pub use ica_config::cpui::{
     Alerts, Density, Display, Font, ImageQuality, Language, OptimizeMethod, Reading, SendKey,
     Settings, StickerPanelLayout, StickerSort, Zoom,
 };
-pub use storage::{default_config_path, load, load_connected};
+pub use storage::{load, load_connected};
 
 const DIALOG: &str = "preferences";
 

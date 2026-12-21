@@ -130,3 +130,18 @@ fn command_line_config_path_has_priority() {
     assert_eq!(path, PathBuf::from("custom.toml"));
     assert_eq!(source, ConfigPathSource::CommandLine);
 }
+
+#[test]
+fn default_config_prefers_working_directory_and_falls_back_beside_exe() {
+    let working = tempfile::tempdir().unwrap();
+    let installation = tempfile::tempdir().unwrap();
+    let exe = installation.path().join("ica-native.exe");
+    let in_cwd = working.path().join(DEFAULT_CFG_PATH);
+    let beside_exe = installation.path().join(DEFAULT_CFG_PATH);
+    let resolve = || search_config(Some(working.path()), Some(&exe));
+    assert_eq!(resolve(), in_cwd, "没有配置时保留工作目录入口");
+    std::fs::write(&beside_exe, "# 安装目录的配置").unwrap();
+    assert_eq!(resolve(), beside_exe);
+    std::fs::write(&in_cwd, "损坏的工作目录配置").unwrap();
+    assert_eq!(resolve(), in_cwd, "损坏配置仍应报错，不能改连其它配置");
+}

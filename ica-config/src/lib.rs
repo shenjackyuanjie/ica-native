@@ -17,7 +17,7 @@ pub use cpui::CpuiConfig;
 pub use noticer::{NoticerBridgeConfig, NoticerConfig, NoticerRoom};
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
-pub use store::{ConfigPaths, ConfigStore};
+pub use store::{ConfigPaths, ConfigStore, default_config_path};
 
 /// 配置文件
 ///
@@ -311,7 +311,7 @@ impl Default for RelationNetworkSetting {
     }
 }
 
-/// 默认配置文件路径（相对于进程工作目录）。
+/// 工作目录和程序目录使用的默认配置文件名。
 pub const DEFAULT_CFG_PATH: &str = "ica_native.toml";
 
 /// 指定配置文件路径的环境变量名；优先级低于命令行 `--config`。

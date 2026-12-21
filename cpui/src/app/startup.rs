@@ -1,4 +1,4 @@
-//! 默认连接已有配置；显式离线不探测配置，手动选文件仍需确认。
+//! 默认连接已有配置；显式离线只读本机偏好，不连接 Bridge，手选配置仍需确认。
 
 mod legacy;
 
@@ -41,38 +41,31 @@ pub fn read_config(path: PathBuf) -> Result<config::Loaded, Startup> {
     }
 }
 
-fn default_config() -> PathBuf {
-    preferences::default_config_path()
-}
-
-/// 迁移读取 `sticker_path` 时使用的配置路径：显式 `--config/--bridge` 优先，其余沿用默认配置路径。
-fn migration_config_path(args: &[OsString]) -> PathBuf {
-    match args {
-        [mode, path] if (mode == "--bridge" || mode == "--config") && !path.is_empty() => {
-            PathBuf::from(path)
-        }
-        _ => default_config(),
-    }
-}
-
 pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
     // 数据根一次性导入必须先于任何模块读取状态，尤其是随后立即执行的 Lock::load。
-    // 测试不触碰真实用户目录；迁移规则由 ica-config 的注入环境用例覆盖。
-    if !cfg!(test) {
-        let config_path = migration_config_path(args);
-        ica_config::migration::migrate_default(Some(&config_path));
-    }
+    // 迁移与启动/偏好共用这次选定的路径，不能分别搜到不同配置。
+    let prepare = |path: PathBuf| {
+        if !cfg!(test) {
+            ica_config::migration::migrate_default(Some(&path));
+        }
+        path
+    };
     let start = match args {
-        [] => Startup::Pending(default_config()),
-        [mode] if mode == "--offline" || mode == "offline" || mode == "--demo" => return Ok(demo()),
+        [] => Startup::Pending(prepare(ica_config::default_config_path())),
+        [mode] if mode == "--offline" || mode == "offline" || mode == "--demo" => {
+            return Ok(demo(prepare(ica_config::default_config_path())));
+        }
         [mode, target]
             if (mode == "--offline" || mode == "--read-only" || mode == "offline")
                 && !target.is_empty() =>
         {
-            return Ok(read_only(target.to_string_lossy().as_ref()));
+            return Ok(read_only(
+                target.to_string_lossy().as_ref(),
+                prepare(ica_config::default_config_path()),
+            ));
         }
         [mode, path] if (mode == "--bridge" || mode == "--config") && !path.is_empty() => {
-            Startup::Pending(path.into())
+            Startup::Pending(prepare(path.into()))
         }
         _ => anyhow::bail!(
             "用法：ica-native [--offline [账号或数据库] | --read-only <账号或数据库> | --config <路径> | --bridge <路径>]"
@@ -90,12 +83,12 @@ pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
 }
 
 /// 离线只读历史库：成功时没有任何连接；打不开时停在启动页显示具体原因，不创建空库顶替。
-fn read_only(target: &str) -> App {
+fn read_only(target: &str, config: PathBuf) -> App {
     let mut app = App::default();
     match crate::app::storage::open_offline(target) {
         Ok(chat) => {
             app.chat = chat;
-            preferences::load(&mut app.chat, false);
+            preferences::load(&mut app.chat, config);
             app.lock = Lock::load();
             app
         }
@@ -108,12 +101,12 @@ fn read_only(target: &str) -> App {
     }
 }
 
-fn demo() -> App {
+fn demo(config: PathBuf) -> App {
     let mut app = App::default();
     if let Err(error) = app.chat.groups.load_local(0, "demo") {
         app.chat.status = error;
     }
-    preferences::load(&mut app.chat, false);
+    preferences::load(&mut app.chat, config);
     // 离线体验同样服从本机锁定口令，不因数据是演示而绕过。
     app.lock = Lock::load();
     app
@@ -347,7 +340,7 @@ pub fn show(ui: &mut Ui<'_>, app: &mut App) {
                 .filter("TOML 配置", &["toml"]),
         );
     } else if offline {
-        *app = demo();
+        *app = demo(ica_config::default_config_path());
         ui.request_repaint();
         ui.waker().wake();
     } else if let Startup::Legacy(migration) = state

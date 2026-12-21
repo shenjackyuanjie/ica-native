@@ -3,7 +3,7 @@
 //! `ConfigStore` 持有一份可克隆共享的内存配置快照与解析出的路径，
 //! 取代了旧版的进程级全局单例。
 //! 写盘走「临时文件 + 原子替换」，避免半截配置损坏用户文件；
-//! 路径优先级：命令行 `--config` > 环境变量 `ICA_NATIVE_CONFIG` > 默认 `ica_native.toml`。
+//! 路径优先级：命令行 `--config` > 环境变量 `ICA_NATIVE_CONFIG` > 工作目录 > 程序目录。
 
 #[cfg(test)]
 mod tests;
@@ -176,11 +176,44 @@ where
         }
     }
 
+    configured_path()
+}
+
+/// 取非空环境变量，或依次查找工作目录和程序目录下的默认配置。
+pub fn default_config_path() -> PathBuf {
+    configured_path().0
+}
+
+fn configured_path() -> (PathBuf, ConfigPathSource) {
     if let Some(path) = std::env::var_os(CFG_ENV_VAR).filter(|path| !path.is_empty()) {
         (PathBuf::from(path), ConfigPathSource::Environment)
     } else {
-        (PathBuf::from(DEFAULT_CFG_PATH), ConfigPathSource::Default)
+        let cwd = std::env::current_dir().ok();
+        let exe = std::env::current_exe().ok();
+        (
+            search_config(cwd.as_deref(), exe.as_deref()),
+            ConfigPathSource::Default,
+        )
     }
+}
+
+fn search_config(cwd: Option<&Path>, exe: Option<&Path>) -> PathBuf {
+    let in_cwd = cwd.unwrap_or_else(|| Path::new("")).join(DEFAULT_CFG_PATH);
+    // 只在路径确实不存在时继续找；已存在的坏文件或无法检查的路径交给加载者报错，
+    // 不静默换用另一份配置（可能是不同的账号）。
+    let missing = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    };
+    if missing(&in_cwd)
+        && let Some(dir) = exe.and_then(Path::parent)
+    {
+        let beside_exe = dir.join(DEFAULT_CFG_PATH);
+        if !missing(&beside_exe) {
+            return beside_exe;
+        }
+    }
+    in_cwd
 }
 
 /// 原子写配置：先写同目录临时文件并 `sync_all`，再替换目标路径。

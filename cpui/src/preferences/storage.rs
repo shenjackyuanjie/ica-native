@@ -6,7 +6,7 @@
 use crate::preferences::{Chat, Settings, SettingsExt};
 use cpui::Ui;
 use ica_config::{ConfigStore, IcaCfg, cpui::ViewerWindow};
-use std::{env, fs, io, path::PathBuf};
+use std::{fs, io, path::PathBuf};
 
 /// 偏好序列化上限；下载目录等自由文本超长时宁可拒绝保存，也不写出异常大的配置段。
 const MAX_BYTES: usize = 16_384;
@@ -46,19 +46,9 @@ pub fn connected_config_path(store: &Store) -> Option<&std::path::Path> {
         .map(|config| config.paths().config_file())
 }
 
-/// 与宿主一致的默认配置路径：环境变量优先，其次工作目录的 `ica_native.toml`。
-pub fn default_config_path() -> PathBuf {
-    env::var_os(ica_config::CFG_ENV_VAR)
-        .filter(|path| !path.is_empty())
-        .map_or_else(
-            || PathBuf::from(ica_config::DEFAULT_CFG_PATH),
-            PathBuf::from,
-        )
-}
-
-/// 离线演示、只读模式按默认配置路径读取 `[cpui.demo]`；缺失或损坏时仅本次生效。
-pub fn load(chat: &mut Chat, connected: bool) {
-    bind_paths(chat, default_config_path(), connected);
+/// 离线演示、只读模式按启动时选定的配置读取 `[cpui.demo]`；缺失或损坏时仅本次生效。
+pub fn load(chat: &mut Chat, path: PathBuf) {
+    bind_paths(chat, path, false);
 }
 
 /// 连接模式使用启动时一次性读取并校验的共享配置与源文本。
