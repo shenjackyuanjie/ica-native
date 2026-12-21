@@ -167,8 +167,10 @@ impl cpui::App for App {
             .bridge
             .as_mut()
             .is_some_and(bridge::Bridge::take_media_change);
-        if (media_changed || changed) && chat.viewer.source == media::viewer::Source::Chat {
-            chat.viewer.sync(app, &chat.rooms);
+        if media_changed || changed {
+            chat.viewer.sync(app, |source| {
+                source.uses_chat().then_some(chat.rooms.as_slice())
+            });
         }
         crate::media::gallery::update(chat, app);
         // 独立关系网窗口被系统关闭时停止加载调度；打开时按账号同步数据并刷新图。
@@ -203,11 +205,7 @@ impl cpui::App for App {
     /// 关闭主窗口时按偏好留在托盘；独立偏好窗口只回滚自己的草稿。
     fn close_requested(&mut self, window: Window) -> bool {
         // 系统标题栏关闭不会经过查看器自己的按钮：先保存最后一帧记住的正常尺寸/最大化。
-        if window == media::viewer::window() {
-            self.chat
-                .viewer
-                .persist_observed_window(&mut self.chat.preferences);
-        }
+        self.chat.viewer.close(window, &mut self.chat.preferences);
         if window == preferences::window() {
             self.chat.preferences.discard();
             return true;
@@ -230,7 +228,7 @@ impl cpui::App for App {
             self.chat
                 .viewer
                 .remember_main_work_area(ui.window_monitor().map(|monitor| monitor.work_area));
-        } else if ui.window() == media::viewer::window() {
+        } else {
             // 在应用任何新外观之前，用与当前 renderer 一致的界面倍率采样。
             self.chat.viewer.observe_window(ui);
         }
@@ -293,8 +291,8 @@ impl cpui::App for App {
         if self.chat.auto_sign.running {
             ui.request_repaint_after(crate::features::auto_sign::REPAINT);
         }
-        if ui.window() == media::viewer::window() {
-            media::viewer::show(ui, &mut self.chat);
+        if self.chat.viewer.get(ui.window()).is_some() {
+            media::viewer::show(ui, &mut self.chat, ui.window());
             return;
         }
         if let Some(&key) = self.chat.windows.searches.get(&ui.window()) {

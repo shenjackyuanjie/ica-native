@@ -20,13 +20,14 @@ fn offline_chat_quote_opens_the_first_source_picture_and_locates_the_original() 
         thumbnail.x + thumbnail.w / 2.0,
         thumbnail.y + thumbnail.h / 2.0,
     ));
+    let (window, image) = h.app.chat.viewer.latest().unwrap();
     assert!(
         frame
             .open_windows
             .iter()
-            .any(|(window, _)| { *window == crate::media::viewer::window() })
+            .any(|(opened, _)| *opened == window)
     );
-    let opened = h.app.chat.viewer.opened.as_ref().unwrap();
+    let opened = image.opened.as_ref().unwrap();
     let room = h.app.chat.room();
     let source = room
         .messages

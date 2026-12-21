@@ -153,19 +153,24 @@ fn show_details(ui: &mut Ui<'_>, chat: &mut Chat, mut view: View) {
             {
                 chat.viewer.open(
                     ui,
-                    viewer::Origin {
-                        account: room.account,
-                        room: room.id,
-                        message: message_id,
+                    viewer::Open {
+                        source: viewer::Source::Forward(ImageSource {
+                            window,
+                            token: view.page.token,
+                        }),
+                        origin: viewer::Origin {
+                            account: room.account,
+                            room: room.id,
+                            message: message_id,
+                        },
+                        message,
+                        slot,
                     },
-                    message,
-                    slot,
                     viewer::room_pictures(&room.messages),
+                    chat.preferences
+                        .committed_reading()
+                        .allow_multiple_image_windows,
                 );
-                chat.viewer.source = viewer::Source::Forward(ImageSource {
-                    window,
-                    token: view.page.token,
-                });
             }
         }
         Action::Enter(card) => {

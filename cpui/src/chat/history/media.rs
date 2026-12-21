@@ -31,6 +31,7 @@ pub struct Photo<'a> {
     pub auto: bool,
     /// 点击图片交给系统默认查看器，不开内置大图窗口。
     pub system_viewer: bool,
+    pub allow_multiple_image_windows: bool,
     pub download_limit: u64,
 }
 
@@ -108,10 +109,14 @@ impl Photo<'_> {
             } else {
                 self.viewer.open(
                     ui,
-                    origin,
-                    message,
-                    slot,
+                    crate::media::viewer::Open {
+                        source: crate::media::viewer::Source::Chat,
+                        origin,
+                        message,
+                        slot,
+                    },
                     crate::media::viewer::room_pictures(self.messages),
+                    self.allow_multiple_image_windows,
                 );
             }
         }

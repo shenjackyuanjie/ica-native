@@ -1,33 +1,27 @@
 //! 查看器窗口状态、缩放手势、工具条与翻页。
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use cpui::{
-    AppControl, Bitmap, ClipboardImage, CursorIcon, FileDialog, FileDialogOutcome, IconName, Key,
-    Shortcut, Ui,
+    ClipboardImage, CursorIcon, FileDialog, FileDialogOutcome, IconName, Key, Shortcut, Ui,
 };
 
 use crate::media::motion::Motion;
 use crate::media::viewer::opened::{Opened, Swipe};
 use crate::media::viewer::{
     BAR, Origin, Source, button,
-    placement::{self, MIN_HEIGHT, MIN_WIDTH},
-    source_url, window,
+    placement::{MIN_HEIGHT, MIN_WIDTH},
+    source_url,
     zoom::{Request as ZoomRequest, Zoom},
 };
-use crate::model::{Message, Picture, Room};
-use crate::preferences::Preferences;
+use crate::model::Room;
 use ica_config::cpui::ViewerWindow;
 
 #[derive(Default)]
-pub struct Viewer {
+pub struct ImageWindow {
     swipe: Swipe,
     pub opened: Option<Opened>,
     pub source: Source,
-    motion: Motion,
-    tile_delay: Option<Duration>,
-    animated_tiles: Vec<(cpui::Rect, Duration)>,
     paused_at: Option<Duration>,
     offset: Duration,
     // 自动适配或用户显式倍率；位移相对视口中心。
@@ -35,26 +29,24 @@ pub struct Viewer {
     shift: (f32, f32),
     drag: Option<(f32, f32)>,
     pending_save: bool,
+    save_sequence: u64,
     pub request_original: bool,
     pub request_save_original: bool,
     // 定位要改动会话与历史锚点，只在这里记意图，交给持有 Chat 的调用方执行。
     pub locate: bool,
-    // 系统查看器待打开的原图来源键；远程图只有预览时不立即打开，等原图字节到位。
-    pub system_open: Option<crate::media::viewer::SystemOriginal>,
     // 独立窗口的正常尺寸与最大化状态；换图或翻页时保留，关闭后留给下次打开。
     window_state: ViewerWindow,
     // 只保存窗口实际绘制过的几何，不让创建失败或账号重建后的空状态写盘。
     window_observed: bool,
-    // 本帧按 Esc 或工具条关闭后，交由持有偏好的调用方在窗口真正消失前落盘。
-    pending_window_save: bool,
-    // 主窗最近一次所在显示器的可用工作区；从独立聊天窗点图时仍按主窗定位。
-    main_work_area: Option<cpui::Rect>,
+    pub closing: bool,
 }
 
-impl Viewer {
-    /// 从已加载配置恢复窗口几何；尚未保存过时保持默认值。
-    pub fn restore_window(&mut self, geometry: Option<ViewerWindow>) {
-        self.window_state = placement::sanitize(geometry.unwrap_or_default());
+impl ImageWindow {
+    pub fn new(geometry: ViewerWindow) -> Self {
+        Self {
+            window_state: geometry,
+            ..Self::default()
+        }
     }
 
     #[cfg(test)]
@@ -84,116 +76,20 @@ impl Viewer {
         self.remember_window(width * zoom, height * zoom, ui.window_maximized());
     }
 
-    /// 保存最近一帧的正常尺寸与最大化状态；配置不可用时内存值仍供同进程重开。
-    pub fn persist_window(&mut self, preferences: &mut Preferences) -> Result<bool, &'static str> {
-        let geometry = placement::sanitize(self.window_state);
-        self.window_state = geometry;
-        preferences.save_viewer_window(geometry)
+    pub fn take_geometry(&mut self) -> Option<ViewerWindow> {
+        std::mem::take(&mut self.window_observed).then_some(self.window_state)
     }
 
-    pub fn persist_observed_window(&mut self, preferences: &mut Preferences) {
-        if std::mem::take(&mut self.window_observed)
-            && let Err(error) = self.persist_window(preferences)
-        {
-            tracing::warn!(%error, "看图窗口大小未能写入配置，仅保留本次运行");
-        }
-    }
-
-    pub fn save_window_if_requested(&mut self, preferences: &mut Preferences) {
-        if std::mem::take(&mut self.pending_window_save) {
-            self.persist_observed_window(preferences);
-        }
-    }
-
-    /// 主窗每次绘制时记录自己的显示器工作区，独立聊天窗打开共享查看器也沿用这里。
-    pub fn remember_main_work_area(&mut self, work_area: Option<cpui::Rect>) {
-        self.main_work_area = work_area;
-    }
-
-    /// 虚拟列表也会预构建相邻行，先取帧，等可见范围确定后再统一调度。
-    pub fn frame(&mut self, ui: &mut Ui<'_>, bytes: &Arc<[u8]>) -> Option<Bitmap> {
-        let frame = self.motion.frame(ui, bytes, ui.elapsed());
-        self.tile_delay = frame.as_ref().map(|(_, delay)| *delay);
-        frame.map(|(image, _)| image)
-    }
-
-    pub fn note_tile(&mut self, photo: &cpui::Response) {
-        if let Some(delay) = self.tile_delay.take() {
-            self.animated_tiles.push((photo.rect(), delay));
-        }
-    }
-
-    pub fn finish_list(&mut self, ui: &mut Ui<'_>, list: &cpui::Response) {
-        if let Some(delay) = self.visible_delay(list.rect()) {
-            ui.request_repaint_after(delay);
-        }
-    }
-
-    fn visible_delay(&mut self, viewport: cpui::Rect) -> Option<Duration> {
-        self.tile_delay = None;
-        self.animated_tiles
-            .drain(..)
-            .filter_map(|(rect, delay)| {
-                let overlap = rect.intersect(viewport);
-                (overlap.w > 0.0 && overlap.h > 0.0).then_some(delay)
-            })
-            .min()
-    }
-
-    pub fn open<'a>(
-        &mut self,
-        ui: &mut Ui<'_>,
-        origin: Origin,
-        message: &Message,
-        slot: usize,
-        items: impl Iterator<Item = (u64, usize, &'a Picture)>,
-    ) {
-        // CPUI 对重复 open 只前置聚焦，不会重新应用 options。工作区收口仅用于创建窗口，
-        // 不改写上次实际看到的正常尺寸（例如这次在较小显示器上全程最大化）。
-        let work_area = self
-            .main_work_area
-            .or_else(|| ui.window_monitor().map(|monitor| monitor.work_area));
-        let (geometry, position) = placement::place(self.window_state, work_area);
-        let options = placement::options(ui, geometry, position);
-        let mut opened = Opened::new(origin, message, slot);
-        if let Some(image) = &mut opened {
-            image.loaded = Opened::pages(image.sticker, items).collect();
-            if !image.locate() {
-                image.loaded.clear();
-            }
-        }
+    pub fn replace(&mut self, source: Source, opened: Option<Opened>) {
         *self = Self {
             request_original: opened.as_ref().is_some_and(|image| image.preview.is_some()),
+            source,
             opened,
-            motion: std::mem::take(&mut self.motion),
             window_state: self.window_state,
             window_observed: self.window_observed,
-            main_work_area: self.main_work_area,
-            ..Default::default()
+            save_sequence: self.save_sequence,
+            ..Self::default()
         };
-        ui.open_window(window(), options);
-    }
-
-    pub fn update(&mut self, app: &mut AppControl<'_>, preferences: &mut Preferences) {
-        self.motion.collect();
-        if !app.windows().contains(&window()) {
-            self.persist_observed_window(preferences);
-            self.opened = None;
-        }
-    }
-
-    /// 仅在收到潜在变更时校验，不逐帧遍历消息或复制原图。先清空位图再申请关闭，
-    /// 即使窗口尚有未处理的复制快捷键，也不能拿到已经失效的图片。
-    pub fn sync(&mut self, app: &mut AppControl<'_>, rooms: &[Room]) {
-        self.motion.collect();
-        if self
-            .opened
-            .as_mut()
-            .is_some_and(|image| !image.refresh(rooms))
-        {
-            self.opened = None;
-            app.close_window(window());
-        }
     }
 
     /// `reading` 允许界面预览未应用的设置，网络限额必须来自已应用的设置。
@@ -201,11 +97,12 @@ impl Viewer {
         &mut self,
         ui: &mut Ui<'_>,
         rooms: &[Room],
+        motion: &mut Motion,
         reading: crate::preferences::Reading,
         download_limit: u64,
     ) {
-        if ui.key_pressed(Key::Escape) {
-            self.pending_window_save = true;
+        if self.closing || ui.key_pressed(Key::Escape) {
+            self.closing = true;
             ui.close_window();
             return;
         }
@@ -213,14 +110,14 @@ impl Viewer {
             ui.column().fill().center().gap(16).children(|ui| {
                 ui.text("图片已损坏、格式不受支持或超过大小限制");
                 if ui.button("关闭").clicked() {
-                    self.pending_window_save = true;
+                    self.closing = true;
                     ui.close_window();
                 }
             });
             return;
         };
         if self.pending_save {
-            match ui.file_dialog_outcome("viewer-save-image") {
+            match ui.file_dialog_outcome(("viewer-save-image", self.save_sequence)) {
                 Some(FileDialogOutcome::Chosen(paths)) => {
                     self.pending_save = false;
                     if let Some(path) = paths.first()
@@ -242,7 +139,7 @@ impl Viewer {
         let now = ui.elapsed();
         let playhead = self.paused_at.unwrap_or(now).saturating_sub(self.offset);
         let animated = opened.source.upgrade().and_then(|bytes| {
-            let (bitmap, delay) = self.motion.frame(ui, &bytes, playhead)?;
+            let (bitmap, delay) = motion.frame(ui, &bytes, playhead)?;
             if self.paused_at.is_none() {
                 ui.request_repaint_after(delay);
             }
@@ -367,7 +264,7 @@ impl Viewer {
                         if preview.controls(ui, download_limit) {
                             self.request_original = true;
                         }
-                        if matches!(self.source, Source::Chat)
+                        if self.source.uses_chat()
                             && preview.can_save_original()
                             && ui
                                 .button(crate::app::i18n::text(ui).chat_original_save_as)
@@ -398,8 +295,10 @@ impl Viewer {
                                     _ => "png",
                                 });
                             self.pending_save = true;
+                            // 切图前的文件对话框结果不得被下一张图消费。
+                            self.save_sequence += 1;
                             ui.show_file_dialog(
-                                "viewer-save-image",
+                                ("viewer-save-image", self.save_sequence),
                                 FileDialog::save_file()
                                     .title("保存图片")
                                     .file_name(format!("ica-image.{ext}")),
@@ -429,7 +328,7 @@ impl Viewer {
                         self.locate = true;
                     }
                     if button(ui, "关闭", IconName::Close) {
-                        self.pending_window_save = true;
+                        self.closing = true;
                         ui.close_window();
                     }
                 });
@@ -437,6 +336,9 @@ impl Viewer {
                 switch = opened.navigation(ui, swipe, reading.loop_images);
             }
         });
+        if self.closing {
+            return;
+        }
         if let Some(cursor) = switch {
             let (id, slot) = opened.loaded[cursor];
             let origin = Origin {
@@ -452,16 +354,10 @@ impl Viewer {
             {
                 next.loaded = self.opened.take().unwrap().loaded;
                 next.cursor = cursor;
-                *self = Self {
-                    opened: Some(next),
-                    source: self.source,
-                    swipe: std::mem::take(&mut self.swipe),
-                    motion: std::mem::take(&mut self.motion),
-                    window_state: self.window_state,
-                    window_observed: self.window_observed,
-                    main_work_area: self.main_work_area,
-                    ..Default::default()
-                };
+                let swipe = std::mem::take(&mut self.swipe);
+                self.replace(self.source, Some(next));
+                self.swipe = swipe;
+                self.request_original = false;
                 ui.request_repaint();
             } else {
                 ui.toast("此图片暂时无法显示");

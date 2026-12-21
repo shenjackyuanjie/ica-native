@@ -607,6 +607,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     images: &mut chat.thumbnails,
                                     viewer: &mut chat.viewer,
                                     system_viewer: committed.system_image_viewer,
+                                    allow_multiple_image_windows: committed
+                                        .allow_multiple_image_windows,
                                     download_limit: committed.chat_image_limit_bytes(),
                                 }),
                                 actions::Actions {

@@ -66,6 +66,16 @@ impl Opened {
         true
     }
 
+    /// 按消息槽识别重复点击，同时判断槽内仍是同一份图片。
+    pub fn matches_picture(&self, picture: &Picture) -> bool {
+        self.sticker == picture.sticker
+            && self.preview.as_ref().is_none_or(|p| p.matches(picture))
+            && picture.display_bytes().is_some_and(|bytes| {
+                self.source.ptr_eq(&Arc::downgrade(bytes))
+                    || <[u8; 32]>::from(Sha256::digest(bytes)) == self.digest
+            })
+    }
+
     pub fn refresh(&mut self, rooms: &[Room]) -> bool {
         let Some(message) = self.origin.find(rooms) else {
             return false;

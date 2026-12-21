@@ -307,14 +307,25 @@ fn logging_out_preserves_the_viewer_geometry_and_other_account() {
     let path = dir.join("bridge.toml");
     fs::write(&path, sample(false)).unwrap();
     let (mut h, _commands) = connected(2, &path);
+    h.app.chat.room_mut().messages.push(crate::model::Message {
+        id: 10,
+        images: vec![crate::model::Picture::local(
+            include_bytes!("../../demo/lake.png").as_slice(),
+        )],
+        ..Default::default()
+    });
+    h.settle();
+    let window = h.click(Role::Image, "消息图片").open_windows[0].0;
+    // 配置中的「隐藏聊天图片」生效前打开查看器；仍须保留这项独立偏好。
     let loaded = bridge::config::from_source(&path, fs::read_to_string(&path).unwrap()).unwrap();
     crate::preferences::load_connected(&mut h.app.chat, loaded.store, loaded.source, true);
     h.app.account.request_logout(1);
     h.settle();
     // 模拟独立查看器在确认注销前最后一次正常帧和最大化帧。
-    h.app.chat.viewer.remember_window(1000.0, 720.0, false);
-    h.app.chat.viewer.remember_window(1920.0, 1040.0, true);
-    let expected = h.app.chat.viewer.window_state();
+    let image = h.app.chat.viewer.get_mut(window).unwrap();
+    image.remember_window(1000.0, 720.0, false);
+    image.remember_window(1920.0, 1040.0, true);
+    let expected = image.window_state();
     h.click(Role::Button, "注销账号");
     let loaded = bridge::config::from_source(&path, fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(loaded.cfg.cpui.viewer, Some(expected));

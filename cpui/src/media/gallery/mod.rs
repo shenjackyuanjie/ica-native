@@ -223,8 +223,11 @@ pub fn update(chat: &mut Chat, app: &mut AppControl<'_>) {
         .loader
         .poll(std::slice::from_mut(&mut gallery.remote))
         | std::mem::take(&mut gallery.changed);
-    if changed && chat.viewer.source == crate::media::viewer::Source::Gallery {
-        chat.viewer.sync(app, std::slice::from_ref(&gallery.remote));
+    if changed {
+        chat.viewer.sync(app, |source| {
+            (source == crate::media::viewer::Source::Gallery)
+                .then_some(std::slice::from_ref(&gallery.remote))
+        });
     }
 }
 

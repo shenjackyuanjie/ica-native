@@ -5,7 +5,7 @@ use crate::{
     model::{Chat, Message, Picture, Room},
     preferences,
 };
-use cpui::{App, Ui};
+use cpui::{App, Ui, Window};
 use cpui_test::{Harness, Role, Setup};
 use std::{
     fs,
@@ -18,14 +18,33 @@ struct ViewerOnly(Chat);
 
 impl App for ViewerOnly {
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        if self.0.viewer.opened.is_none() {
+        if ui.window() == Window::MAIN {
             ui.set_zoom(1.25);
             history::show(ui, &mut self.0);
         } else {
             self.0.viewer.observe_window(ui);
-            viewer::show(ui, &mut self.0);
+            viewer::show(ui, &mut self.0, ui.window());
         }
     }
+}
+
+fn open_viewer(mut chat: Chat) -> (Harness<ViewerOnly>, Window) {
+    chat.rooms.push(Room {
+        account: 1,
+        id: 5,
+        messages: vec![Message {
+            id: 1,
+            images: vec![Picture::local(LAKE)],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(700, 560), ViewerOnly(chat));
+    h.frame();
+    let window = h.click(Role::Image, "消息图片").open_windows[0].0;
+    h.ctx.set_windows(window, &[Window::MAIN, window]);
+    h.settle();
+    (h, window)
 }
 
 fn isolated_dir(case: &str) -> PathBuf {
@@ -107,52 +126,54 @@ fn viewer_window_geometry_reloads_from_synthetic_config_without_saving_maximized
     };
     let mut first = Chat::connecting();
     preferences::bind_storage(&mut first, Some(dir.clone()), false);
-    assert_eq!(first.viewer.window_state(), ViewerWindow::default());
-    first.viewer.remember_window(1080.0, 700.0, false);
-    first.viewer.remember_window(1920.0, 1080.0, true);
-    assert_eq!(first.viewer.window_state(), expected);
-    assert_eq!(
-        first.viewer.persist_window(&mut first.preferences),
-        Ok(true)
-    );
+    assert_eq!(first.viewer.default_geometry(), ViewerWindow::default());
+    let (mut h, window) = open_viewer(first);
+    let first = &mut h.app.0;
+    let image = first.viewer.get_mut(window).unwrap();
+    image.remember_window(1080.0, 700.0, false);
+    image.remember_window(1920.0, 1080.0, true);
+    first.viewer.close(window, &mut first.preferences);
     let raw = fs::read_to_string(dir.join("ica_native.toml")).unwrap();
     let cfg: ica_config::IcaCfg = toml::from_str(&raw).unwrap();
     assert_eq!(cfg.cpui.viewer, Some(expected));
     assert!(!raw.contains("1920"), "最大化帧尺寸不能成为正常尺寸: {raw}");
-    drop(first);
+    drop(h);
 
     let mut restarted = Chat::connecting();
     preferences::bind_storage(&mut restarted, Some(dir.clone()), false);
     assert_eq!(restarted.preferences.viewer_window(), Some(expected));
-    assert_eq!(restarted.viewer.window_state(), expected);
+    assert_eq!(restarted.viewer.default_geometry(), expected);
     // 还原后调整正常尺寸，最大化标志随真实窗口状态清除。
-    restarted.viewer.remember_window(1200.0, 760.0, false);
+    let (mut h, window) = open_viewer(restarted);
+    let restarted = &mut h.app.0;
+    restarted
+        .viewer
+        .get_mut(window)
+        .unwrap()
+        .remember_window(1200.0, 760.0, false);
     let updated = ViewerWindow {
         width: 1200.0,
         height: 760.0,
         maximized: false,
     };
-    assert_eq!(
-        restarted.viewer.persist_window(&mut restarted.preferences),
-        Ok(true)
-    );
-    drop(restarted);
+    restarted.viewer.close(window, &mut restarted.preferences);
+    drop(h);
     let mut third = Chat::connecting();
     preferences::bind_storage(&mut third, Some(dir.clone()), false);
-    assert_eq!(third.viewer.window_state(), updated);
+    assert_eq!(third.viewer.default_geometry(), updated);
     cleanup(&dir);
 
     // 没有可用配置文件时不写真实配置；同一进程的重开仍从 Chat 里的内存状态恢复。
     let mut memory = Chat::connecting();
     preferences::bind_storage(&mut memory, None, false);
-    memory.viewer.remember_window(1000.0, 720.0, false);
-    memory.viewer.remember_window(1600.0, 900.0, true);
+    let (mut h, window) = open_viewer(memory);
+    let memory = &mut h.app.0;
+    let image = memory.viewer.get_mut(window).unwrap();
+    image.remember_window(1000.0, 720.0, false);
+    image.remember_window(1600.0, 900.0, true);
+    memory.viewer.close(window, &mut memory.preferences);
     assert_eq!(
-        memory.viewer.persist_window(&mut memory.preferences),
-        Ok(false)
-    );
-    assert_eq!(
-        memory.viewer.window_state(),
+        memory.viewer.default_geometry(),
         ViewerWindow {
             width: 1000.0,
             height: 720.0,
@@ -166,23 +187,10 @@ fn closing_viewer_with_toolbar_saves_native_size_at_nondefault_ui_zoom() {
     let dir = isolated_dir("close");
     let mut chat = Chat::connecting();
     preferences::bind_storage(&mut chat, Some(dir.clone()), false);
-    chat.rooms.push(Room {
-        account: 1,
-        id: 5,
-        messages: vec![Message {
-            id: 1,
-            images: vec![Picture::local(LAKE)],
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-    let mut h = Harness::with(Setup::new().size(700, 560), ViewerOnly(chat));
-    h.frame();
-    h.click(Role::Image, "消息图片");
-    h.settle();
+    let (mut h, window) = open_viewer(chat);
     h.resize(900, 700);
     h.settle();
-    assert!((h.app.0.viewer.window_state().width - 900.0).abs() < 0.01);
+    assert!((h.app.0.viewer.get(window).unwrap().window_state().width - 900.0).abs() < 0.01);
     h.click(Role::Button, "关闭");
     h.settle();
     let raw = fs::read_to_string(dir.join("ica_native.toml")).unwrap();
@@ -196,6 +204,6 @@ fn closing_viewer_with_toolbar_saves_native_size_at_nondefault_ui_zoom() {
     drop(h);
     let mut reopened = Chat::connecting();
     preferences::bind_storage(&mut reopened, Some(dir.clone()), false);
-    assert_eq!(reopened.viewer.window_state(), expected);
+    assert_eq!(reopened.viewer.default_geometry(), expected);
     cleanup(&dir);
 }

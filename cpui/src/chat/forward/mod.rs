@@ -62,24 +62,27 @@ impl Forward {
     fn poll_images(&mut self, viewer: &mut viewer::Viewer, app: &mut AppControl<'_>) {
         // 看大图时详情窗可能不再重绘，仍需轮询同一页的原图请求。
         for (window, view) in &mut self.views {
-            if view.loader.poll(std::slice::from_mut(&mut view.page.room))
-                && let viewer::Source::Forward(source) = viewer.source
-                && source.window == *window
-                && source.matches(view)
-            {
-                viewer.sync(app, std::slice::from_ref(&view.page.room));
+            if view.loader.poll(std::slice::from_mut(&mut view.page.room)) {
+                let rooms = std::slice::from_ref(&view.page.room);
+                viewer.sync(app, |source| match source {
+                    viewer::Source::Forward(source)
+                        if source.window == *window && source.matches(view) =>
+                    {
+                        Some(rooms)
+                    }
+                    _ => None,
+                });
             }
         }
-        if let viewer::Source::Forward(source) = viewer.source
-            && self.image_room(source).is_none()
-        {
-            viewer.sync(app, &[]);
-        }
+        viewer.sync(app, |source| match source {
+            viewer::Source::Forward(source) if self.image_room(source).is_none() => Some(&[]),
+            _ => None,
+        });
     }
 }
 
 /// 详情消息编号只在当前页有效，不能当作普通会话或另一份转发里的消息编号。
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ImageSource {
     window: Window,
     token: u64,

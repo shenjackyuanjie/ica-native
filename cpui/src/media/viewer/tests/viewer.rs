@@ -1,4 +1,4 @@
-use cpui::{App, Ui};
+use cpui::{App, Ui, Window};
 use cpui_test::{Harness, Role, Setup};
 use std::time::Duration;
 
@@ -12,32 +12,158 @@ struct Preview(Chat);
 impl App for Preview {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
-        if self.0.viewer.opened.is_none() {
-            history::show(ui, &mut self.0);
-        } else {
+        if let Some((window, _)) = self.0.viewer.latest() {
             let preferences = &self.0.preferences;
-            self.0.viewer.show(
+            self.0.viewer.draw(
+                window,
                 ui,
                 &self.0.rooms,
                 preferences.reading(),
                 preferences.committed_reading().chat_image_limit_bytes(),
             );
             // 与真实窗口一致：查看器绘制完成后统一落地「在聊天中定位」。
-            if std::mem::take(&mut self.0.viewer.locate) {
-                super::original::locate(ui, &mut self.0);
+            let view = self.0.viewer.get_mut(window).unwrap();
+            if std::mem::take(&mut view.locate) {
+                let (source, origin) = (view.source, view.opened.as_ref().unwrap().origin);
+                super::original::locate(ui, &mut self.0, source, origin);
             }
+        } else {
+            history::show(ui, &mut self.0);
         }
     }
 }
 
-impl App for super::Viewer {
+struct Closing(super::Viewer, Window);
+
+impl App for Closing {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let reading = crate::preferences::Reading::default();
-        self.show(ui, &[], reading, reading.chat_image_limit_bytes());
+        self.0
+            .draw(self.1, ui, &[], reading, reading.chat_image_limit_bytes());
     }
 }
 
 const LAKE: &[u8] = include_bytes!("../../../app/demo/lake.png");
+const SUMMIT: &[u8] = include_bytes!("../../../app/demo/summit.png");
+
+struct Multi(Chat);
+
+impl App for Multi {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        let window = ui.window();
+        if window == Window::MAIN {
+            ui.column().fill().children(|ui| {
+                if ui.button("保存为单窗模式").clicked() {
+                    crate::preferences::update(ui, &mut self.0, |settings| {
+                        settings.reading.allow_multiple_image_windows = false;
+                    });
+                }
+                history::show(ui, &mut self.0);
+            });
+        } else {
+            self.0.viewer.observe_window(ui);
+            super::show(ui, &mut self.0, window);
+        }
+    }
+}
+
+fn show_window(h: &mut Harness<Multi>, window: Window, open: &[Window]) {
+    h.ctx.set_windows(window, open);
+    h.settle();
+}
+
+#[test]
+fn opening_and_closing_independent_windows_preserves_the_other_viewers_page_and_zoom() {
+    let mut chat = gallery().app.0;
+    chat.room_mut().messages[0]
+        .images
+        .extend([Picture::local(SUMMIT), Picture::local(LAKE)]);
+    let mut h = Harness::with(Setup::new().size(800, 760), Multi(chat));
+    let first = h.click(Role::Image, "消息图片 1/3").open_windows[0].0;
+    let two = [Window::MAIN, first];
+    show_window(&mut h, first, &two);
+    h.click(Role::Button, "下一张");
+    h.click(Role::Button, "下一张");
+    h.click(Role::Button, "放大");
+    h.settle();
+    h.get(Role::Label, "3 / 3");
+    let zoomed = h.only(Role::Image).rect();
+
+    show_window(&mut h, Window::MAIN, &two);
+    let second = h.click(Role::Image, "消息图片 2/3").open_windows[0].0;
+    assert_ne!(first, second);
+    let three = [Window::MAIN, first, second];
+    show_window(&mut h, second, &three);
+    h.get(Role::Label, "2 / 3");
+    let portrait = h.only(Role::Image).rect();
+    assert!(portrait.h > portrait.w);
+
+    show_window(&mut h, Window::MAIN, &three);
+    let clicked = h.click(Role::Image, "消息图片 3/3");
+    assert_eq!(
+        clicked.open_windows[0].0, first,
+        "重复点击当前图片唤起已有窗口"
+    );
+    show_window(&mut h, second, &three);
+    assert!(h.key(cpui::Key::Escape).close_window);
+    show_window(&mut h, first, &two);
+    h.get(Role::Label, "3 / 3");
+    assert_eq!(h.only(Role::Image).rect(), zoomed);
+}
+
+#[test]
+fn committed_single_window_mode_reuses_the_latest_window_without_crossing_accounts() {
+    let mut chat = gallery().app.0;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("ica_native.toml");
+    std::fs::write(&config, "[cpui.demo.reading]\nloop_images = false\n").unwrap();
+    crate::preferences::bind_storage(&mut chat, Some(dir.path().to_path_buf()), false);
+    chat.rooms.push(Room {
+        account: 2,
+        id: 5,
+        messages: vec![Message {
+            id: 1,
+            images: vec![Picture::local(LAKE), Picture::local(SUMMIT)],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(800, 760), Multi(chat));
+    let first = h.click(Role::Image, "消息图片").open_windows[0].0;
+    h.app.0.select(1);
+    h.settle();
+    let second = h.click(Role::Image, "消息图片 1/2").open_windows[0].0;
+    assert_ne!(
+        first, second,
+        "账号不同，即使会话、消息、槽和字节相同也不去重"
+    );
+
+    let three = [Window::MAIN, first, second];
+    show_window(&mut h, Window::MAIN, &three);
+    assert!(!h.click(Role::Button, "保存为单窗模式").close_window);
+    let cfg: ica_config::IcaCfg =
+        toml::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
+    assert!(!cfg.cpui.demo.unwrap().reading.allow_multiple_image_windows);
+    assert!(!h.app.0.viewer.get(first).unwrap().closing);
+    assert!(!h.app.0.viewer.get(second).unwrap().closing);
+    let switched = h.click(Role::Image, "消息图片 2/2");
+    assert_eq!(switched.open_windows[0].0, second);
+    show_window(&mut h, second, &three);
+    let portrait = h.only(Role::Image).rect();
+    assert!(portrait.h > portrait.w, "复用的窗口当帧显示新图");
+
+    h.app.0.rooms[0].messages[0].hidden = true;
+    sync(&mut h.app.0);
+    show_window(&mut h, first, &three);
+    assert!(
+        h.shortcut(cpui::Shortcut::command('c'))
+            .clipboard_image
+            .is_none()
+    );
+    assert!(h.all(Role::Image).is_empty(), "撤回只清掉原账号的图片");
+    show_window(&mut h, second, &[Window::MAIN, second]);
+    assert_eq!(h.only(Role::Image).rect(), portrait);
+}
 
 fn gallery() -> Harness<Preview> {
     let mut chat = Chat::connecting();
@@ -58,11 +184,12 @@ fn gallery() -> Harness<Preview> {
 fn opening_a_thumbnail_fits_the_window_and_copies_the_original_or_remote_link() {
     let mut h = gallery();
     let opened = h.click(Role::Image, "消息图片");
+    let window = h.app.0.viewer.latest().unwrap().0;
     assert!(
         opened
             .open_windows
             .iter()
-            .any(|(window, _)| *window == super::window())
+            .any(|(opened, _)| *opened == window)
     );
     h.settle();
     // 内嵌图片没有源地址：拒绝复制链接，不伪造链接。
@@ -249,10 +376,11 @@ fn opening_viewer_uses_fixed_chrome_and_restores_geometry_on_the_main_monitor() 
         .viewer
         .remember_main_work_area(Some(cpui::Rect::new(100.0, 50.0, 1600.0, 1000.0)));
     let opened = h.click(Role::Image, "消息图片");
+    let window = h.app.0.viewer.latest().unwrap().0;
     let (_, options) = opened
         .open_windows
         .iter()
-        .find(|(window, _)| *window == super::window())
+        .find(|(opened, _)| *opened == window)
         .expect("点击图片应打开独立查看器");
     assert_eq!(options.title, "图片查看");
     let main_icon = crate::options_with(Default::default())
@@ -308,7 +436,7 @@ fn gallery_paging_follows_clicked_slots_skips_missing_or_sticker_images_and_prun
         let chat = &mut h.app.0;
         chat.room_mut().messages[0].images.pop();
         sync(chat);
-        assert!(chat.viewer.opened.is_none());
+        assert!(chat.viewer.latest().is_none());
     }
 
     // 同一张图重复出现也按消息和槽位分别成页；表情不进普通图片翻页，横滑只翻一页。
@@ -336,7 +464,20 @@ fn gallery_paging_follows_clicked_slots_skips_missing_or_sticker_images_and_prun
         h.scroll_at((200.0, 300.0), 80.0, 0.0);
         h.scroll_at((200.0, 300.0), 55.0, 0.0);
         h.settle();
-        assert_eq!(h.app.0.viewer.opened.as_ref().unwrap().origin.message, 3);
+        assert_eq!(
+            h.app
+                .0
+                .viewer
+                .latest()
+                .unwrap()
+                .1
+                .opened
+                .as_ref()
+                .unwrap()
+                .origin
+                .message,
+            3
+        );
         h.advance(Duration::from_millis(250));
         h.scroll_at((200.0, 300.0), 80.0, 0.0);
         h.get(Role::Label, "2 / 2");
@@ -345,12 +486,16 @@ fn gallery_paging_follows_clicked_slots_skips_missing_or_sticker_images_and_prun
         sync(&mut h.app.0);
         h.frame();
         assert!(h.find(Role::Button, "上一张").is_none());
-        assert!(h.app.0.viewer.opened.is_some());
+        assert!(h.app.0.viewer.latest().is_some());
     }
 }
 
 fn sync(chat: &mut Chat) {
-    cpui::doctest::update(|app| chat.viewer.sync(app, &chat.rooms));
+    cpui::doctest::update(|app| {
+        chat.viewer.sync(app, |source| {
+            source.uses_chat().then_some(chat.rooms.as_slice())
+        });
+    });
     chat.thumbnails.prune();
 }
 
@@ -363,8 +508,8 @@ fn opening_an_already_limited_preview_keeps_the_reason_without_starting_a_load()
         fn ui(&mut self, ui: &mut Ui<'_>) {
             let Preview(chat) = &mut self.preview;
             crate::preferences::sync(ui, chat);
-            if chat.viewer.opened.is_some() {
-                super::original::show(ui, chat);
+            if let Some((window, _)) = chat.viewer.latest() {
+                super::original::show(ui, chat, window);
             } else {
                 self.preview.ui(ui);
             }
@@ -385,7 +530,7 @@ fn opening_an_already_limited_preview_keeps_the_reason_without_starting_a_load()
     h.click(Role::Image, "消息图片");
     h.settle();
     let Preview(chat) = &h.app.preview;
-    assert!(!chat.viewer.request_original);
+    assert!(!chat.viewer.latest().unwrap().1.request_original);
     assert!(h.find(Role::Label, "当前不在线").is_none());
     assert!(
         h.find(Role::Label, "图片超过内置预览的下载上限。")
@@ -404,7 +549,10 @@ fn preview_waits_for_its_original_before_enabling_copy_and_save() {
     h.frame();
     h.click(Role::Image, "消息图片");
     h.settle();
-    assert!(std::mem::take(&mut h.app.0.viewer.request_original));
+    let window = h.app.0.viewer.latest().unwrap().0;
+    assert!(std::mem::take(
+        &mut h.app.0.viewer.get_mut(window).unwrap().request_original
+    ));
     assert!(
         h.shortcut(cpui::Shortcut::command('c'))
             .clipboard_image
@@ -415,7 +563,7 @@ fn preview_waits_for_its_original_before_enabling_copy_and_save() {
     sync(&mut h.app.0);
     h.frame();
     h.click(Role::Button, "重试原图");
-    assert!(h.app.0.viewer.request_original);
+    assert!(h.app.0.viewer.get(window).unwrap().request_original);
     let pic = &mut h.app.0.room_mut().messages[0].images[0];
     pic.preview = None;
     pic.error = None;
@@ -440,7 +588,7 @@ fn replacing_hiding_or_switching_account_invalidates_the_open_viewer_and_thumbna
         &include_bytes!("../../../app/demo/summit.png")[..],
     )];
     sync(chat);
-    assert!(chat.viewer.opened.is_none());
+    assert!(chat.viewer.latest().is_none());
     h.frame();
     let updated = h.only(Role::Image).rect();
     assert!(updated.w < original.w);
@@ -448,12 +596,12 @@ fn replacing_hiding_or_switching_account_invalidates_the_open_viewer_and_thumbna
     // 照片未变化时已打开的窗口保持；隐藏消息则立即失效并释放缩略图。
     h.click(Role::Image, "消息图片");
     let chat = &mut h.app.0;
-    assert!(chat.viewer.opened.is_some());
+    assert!(chat.viewer.latest().is_some());
     sync(chat);
-    assert!(chat.viewer.opened.is_some());
+    assert!(chat.viewer.latest().is_some());
     chat.room_mut().messages[0].system = true;
     sync(chat);
-    assert!(chat.viewer.opened.is_none());
+    assert!(chat.viewer.latest().is_none());
     h.frame();
     assert!(h.all(Role::Image).is_empty());
 
@@ -462,12 +610,13 @@ fn replacing_hiding_or_switching_account_invalidates_the_open_viewer_and_thumbna
     h.frame();
     h.click(Role::Image, "消息图片");
     let chat = &mut h.app.0;
-    assert!(chat.viewer.opened.is_some());
+    let old_window = chat.viewer.latest().unwrap().0;
+    assert!(chat.viewer.latest().is_some());
     chat.room_mut().account = 2;
     sync(chat);
-    assert!(chat.viewer.opened.is_none());
+    assert!(chat.viewer.latest().is_none());
     // 关闭请求尚未生效、积压的快捷键仍送达原图窗时，也不能复制旧图。
-    let mut closing = Harness::new(std::mem::take(&mut chat.viewer));
+    let mut closing = Harness::new(Closing(std::mem::take(&mut chat.viewer), old_window));
     let copied = closing.shortcut(cpui::Shortcut::command('c'));
     assert!(copied.clipboard_image.is_none());
     assert!(closing.all(Role::Image).is_empty());
@@ -489,7 +638,17 @@ fn locating_from_the_viewer_returns_to_the_message_room_and_rejects_stale_origin
     h.frame();
     h.click(Role::Image, "消息图片");
     h.settle();
-    let origin = h.app.0.viewer.opened.as_ref().unwrap().origin;
+    let origin = h
+        .app
+        .0
+        .viewer
+        .latest()
+        .unwrap()
+        .1
+        .opened
+        .as_ref()
+        .unwrap()
+        .origin;
     assert_eq!(super::locate_target(&h.app.0.rooms, origin), Some((1, 1)));
     h.app.0.select(0);
     h.frame();
@@ -552,10 +711,7 @@ fn system_viewer_requests_the_original_instead_of_opening_the_preview() {
     h.frame();
     let clicked = h.click(Role::Image, "消息图片");
     assert!(
-        !clicked
-            .open_windows
-            .iter()
-            .any(|(window, _)| *window == super::window()),
+        clicked.open_windows.is_empty() && h.app.0.viewer.latest().is_none(),
         "系统查看器模式不弹内置大图窗口"
     );
     let chat = &h.app.0;

@@ -1,4 +1,4 @@
-//! 消息图查看器：只消费内存中的编码数据，多个聊天窗口共享一个大图窗口。
+//! 内置图片查看器：每个独立窗口保留自己的图片与交互状态。
 
 mod opened;
 mod original;
@@ -7,27 +7,37 @@ mod state;
 #[cfg(test)]
 #[path = "tests/viewer.rs"]
 mod tests;
+mod windows;
 mod zoom;
 
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cpui::{IconName, Ui, Window};
+use cpui::{IconName, Ui};
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
 use crate::media::CHAT_IMAGE_BUFFER_BYTES;
 use crate::model::{Chat, Message, Picture, Room};
 
 pub use original::show;
-pub use state::Viewer;
+pub use windows::{Open, Viewer};
 
-#[derive(Clone, Copy, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Source {
     #[default]
     Chat,
+    /// 已加载的本地消息按相册筛选结果翻页，但原图与定位仍沿用聊天数据。
+    LocalGallery,
+    /// 远端相册的消息编号仅在当前相册缓存中有效。
     Gallery,
     Forward(crate::chat::forward::ImageSource),
+}
+
+impl Source {
+    pub fn uses_chat(self) -> bool {
+        matches!(self, Self::Chat | Self::LocalGallery)
+    }
 }
 
 /// 系统查看器待打开的原图来源键：账号、会话、消息与槽位。
@@ -44,10 +54,6 @@ pub const BAR: f32 = 56.0;
 
 /// 图片临时副本的唯一序号，避免同进程并发写同名临时文件。
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-pub fn window() -> Window {
-    Window::named("viewer")
-}
 
 /// 缩略图、待发送预览与大图共用同一套限制，在分配像素前同时检查边长和总量。
 pub fn decode(bytes: &[u8]) -> Option<DynamicImage> {
@@ -76,7 +82,7 @@ pub fn bounded_decode(bytes: &[u8], side: u32, pixels_limit: u64) -> Option<Dyna
 }
 
 /// 不用数组下标或当前选中会话识别已打开图片：窗口存续期间列表可重排。
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Origin {
     pub account: usize,
     pub room: i64,

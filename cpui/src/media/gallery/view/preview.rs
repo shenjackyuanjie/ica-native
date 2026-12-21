@@ -2,7 +2,7 @@
 
 use crate::media::gallery::Entry;
 use crate::media::gallery::view::Intents;
-use crate::media::viewer::Origin;
+use crate::media::viewer::{Open, Origin, Source};
 use crate::media::{Quality, Remote, Request};
 use crate::model::Chat;
 use cpui::Ui;
@@ -74,17 +74,24 @@ pub fn open_viewer(
     };
     chat.viewer.open(
         ui,
-        origin,
-        message,
-        slot,
+        Open {
+            source: if entry.from_loaded {
+                Source::LocalGallery
+            } else {
+                Source::Gallery
+            },
+            origin,
+            message,
+            slot,
+        },
         visible
             .iter()
             .filter(|e| e.from_loaded == entry.from_loaded)
             .filter_map(|e| Some((e.message, e.slot?, e.picture.as_ref()?))),
+        chat.preferences
+            .committed_reading()
+            .allow_multiple_image_windows,
     );
-    if !entry.from_loaded {
-        chat.viewer.source = crate::media::viewer::Source::Gallery;
-    }
 }
 
 fn load(chat: &mut Chat, index: usize, local: bool, request: Request) -> Result<(), &'static str> {

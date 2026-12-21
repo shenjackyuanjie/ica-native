@@ -280,6 +280,9 @@ pub struct Reading {
     /// 普通聊天原图进入独立的大图磁盘缓存；默认不自动落盘。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub archive_large_chat_images: bool,
+    /// 允许同时打开多个内置图片查看窗；关闭后点击新图会复用已有窗口。
+    #[serde(skip_serializing_if = "is_true")]
+    pub allow_multiple_image_windows: bool,
     pub single_image: bool,
     /// 到达首尾后是否继续从另一端翻页，默认关闭。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -383,6 +386,7 @@ impl Default for Reading {
             chat_image_limit_mib: Self::DEFAULT_CHAT_IMAGE_LIMIT_MIB,
             chat_image_cache_days: Self::DEFAULT_CHAT_IMAGE_CACHE_DAYS,
             archive_large_chat_images: false,
+            allow_multiple_image_windows: true,
             single_image: false,
             loop_images: false,
             disable_gestures: false,

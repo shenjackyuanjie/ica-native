@@ -46,7 +46,7 @@ fn excessive_frame_count_keeps_only_the_static_preview() {
 #[test]
 fn viewer_can_pause_and_resume_a_synthetic_gif() {
     use crate::{
-        media::viewer::{Origin, Viewer},
+        media::viewer::{Open, Origin, Source, Viewer},
         model::{Message, Picture},
     };
     use cpui_test::{Harness, Role};
@@ -65,22 +65,27 @@ fn viewer_can_pause_and_resume_a_synthetic_gif() {
                 );
                 self.viewer.open(
                     ui,
-                    Origin {
-                        account: 1,
-                        room: 3,
-                        message: 4,
+                    Open {
+                        source: Source::Chat,
+                        origin: Origin {
+                            account: 1,
+                            room: 3,
+                            message: 4,
+                        },
+                        message: &self.message,
+                        slot: 0,
                     },
-                    &self.message,
-                    0,
                     crate::media::viewer::room_pictures(std::slice::from_ref(&self.message)),
+                    true,
                 );
                 self.open = true;
             } else {
                 assert!(ui.theme().motion > 0.0, "未启用动效");
             }
             let reading = crate::preferences::Reading::default();
+            let window = self.viewer.latest().unwrap().0;
             self.viewer
-                .show(ui, &[], reading, reading.chat_image_limit_bytes());
+                .draw(window, ui, &[], reading, reading.chat_image_limit_bytes());
         }
     }
     let message = Message {

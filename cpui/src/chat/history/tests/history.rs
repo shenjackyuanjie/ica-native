@@ -262,9 +262,21 @@ fn mixed_aspect_message_images_keep_their_slots_without_clickable_letterboxing()
     let square = rect(&h, 3);
     assert!(wide.x < tall.x && square.y > tall.y + tall.h);
     h.click_at((tall.x + tall.w + 8.0, tall.y + tall.h / 2.0));
-    assert!(h.app.0.viewer.opened.is_none());
+    assert!(h.app.0.viewer.latest().is_none());
     h.click(Role::Image, "消息图片 2/3");
-    assert_eq!(h.app.0.viewer.opened.as_ref().unwrap().slot, 1);
+    assert_eq!(
+        h.app
+            .0
+            .viewer
+            .latest()
+            .unwrap()
+            .1
+            .opened
+            .as_ref()
+            .unwrap()
+            .slot,
+        1
+    );
 }
 
 #[test]
@@ -957,13 +969,14 @@ fn quote_photo_reuses_one_original_slot_without_stealing_the_quote_jump() {
     h.app.0.preferences.hide_images = false;
     h.frame();
     let frame = h.click(Role::Image, "引用图片");
+    let (window, image) = h.app.0.viewer.latest().unwrap();
     assert!(
         frame
             .open_windows
             .iter()
-            .any(|(w, _)| *w == crate::media::viewer::window())
+            .any(|(opened, _)| *opened == window)
     );
-    let opened = h.app.0.viewer.opened.as_ref().unwrap();
+    let opened = image.opened.as_ref().unwrap();
     assert_eq!(
         (opened.origin.account, opened.origin.message, opened.slot),
         (1, 1, 2)

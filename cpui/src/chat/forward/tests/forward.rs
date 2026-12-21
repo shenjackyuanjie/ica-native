@@ -195,7 +195,7 @@ fn forwarded_body_renders_markdown_and_keeps_images_at_their_text_offset() {
 }
 
 #[test]
-fn clicking_forwarded_picture_opens_shared_viewer_until_source_closes() {
+fn clicking_forwarded_picture_opens_viewer_until_source_closes() {
     let mut h = demo();
     let detail = h
         .click(Role::Button, "查看聊天记录：白描 · 图文与 Markdown")
@@ -203,23 +203,57 @@ fn clicking_forwarded_picture_opens_shared_viewer_until_source_closes() {
         .0;
     h.ctx.set_windows(detail, &[Window::MAIN, detail]);
     h.settle();
-    let viewer = crate::media::viewer::window();
     let frame = h.click(Role::Image, "转发图片");
-    assert_eq!(
-        frame.open_windows.first().map(|(window, _)| *window),
-        Some(viewer)
-    );
+    let viewer = frame.open_windows[0].0;
+    assert!(h.app.chat.viewer.get(viewer).unwrap().opened.is_some());
     h.ctx.set_windows(viewer, &[Window::MAIN, detail, viewer]);
     h.settle();
     h.get(Role::Image, "消息图片");
     h.get(Role::Button, "放大");
     assert!(h.find(Role::Button, "在聊天中定位").is_none());
 
-    // 离屏帧只绘制 UI；随后驱动宿主的更新，模拟转发详情被系统关闭。
-    h.ctx.set_windows(viewer, &[Window::MAIN, viewer]);
+    // 另一份详情即使来自同一张卡，图片仍绑定各自的详情窗和页面代际。
+    h.ctx
+        .set_windows(Window::MAIN, &[Window::MAIN, detail, viewer]);
+    h.settle();
+    let other_detail = h
+        .click(Role::Button, "查看聊天记录：白描 · 图文与 Markdown")
+        .open_windows[0]
+        .0;
+    h.ctx
+        .set_windows(other_detail, &[Window::MAIN, detail, viewer, other_detail]);
+    h.settle();
+    let other_viewer = h.click(Role::Image, "转发图片").open_windows[0].0;
+    assert_ne!(viewer, other_viewer);
+
+    // 模拟只关闭第一份详情，后台轮询不能清除另一来源的图片。
+    h.app.chat.forward.views.remove(&detail);
+    cpui::doctest::update(|app| h.app.chat.forward.poll_images(&mut h.app.chat.viewer, app));
+    assert!(h.app.chat.viewer.get(viewer).unwrap().opened.is_none());
+    assert!(
+        h.app
+            .chat
+            .viewer
+            .get(other_viewer)
+            .unwrap()
+            .opened
+            .is_some()
+    );
+
+    // 真实详情关闭后的后台更新也会清除最后一份图片，不能再操作失效内容。
+    h.ctx
+        .set_windows(other_viewer, &[Window::MAIN, other_viewer]);
     cpui::doctest::update(|app| update(&mut h.app.chat, app));
     h.frame();
-    assert!(h.app.chat.viewer.opened.is_none());
+    assert!(
+        h.app
+            .chat
+            .viewer
+            .get(other_viewer)
+            .unwrap()
+            .opened
+            .is_none()
+    );
     assert!(h.find(Role::Image, "消息图片").is_none());
 }
 

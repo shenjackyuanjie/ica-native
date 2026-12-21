@@ -1,11 +1,11 @@
 //! 打开预览才升级原图；左右翻页只浏览缓存，避免扫过相册触发整批下载。
 
-use crate::media::viewer::{Source, opened::Opened};
+use crate::media::viewer::{Origin, Source, opened::Opened};
 use crate::{
     media::{Quality, Request, Stamp},
     model::{Chat, Picture},
 };
-use cpui::Ui;
+use cpui::{Ui, Window};
 
 pub struct Preview {
     stamp: Stamp,
@@ -69,24 +69,27 @@ impl Preview {
 }
 
 /// 即使用户切换账号、会话排序变化，也只使用打开时的消息和图片代际。
-fn request(chat: &mut Chat) -> Result<(), &'static str> {
+fn request(chat: &mut Chat, window: Window) -> Result<(), &'static str> {
     let demo = chat.is_demo();
     let reading = chat.preferences.committed_reading();
     let download_limit = reading.chat_image_limit_bytes();
+    let Some(view) = chat.viewer.get_mut(window) else {
+        return Ok(());
+    };
     let Some(Opened {
         origin,
         slot,
         preview: Some(preview),
         ..
-    }) = &mut chat.viewer.opened
+    }) = &mut view.opened
     else {
         return Ok(());
     };
     if preview.loading {
         return Ok(());
     }
-    let (room, loader) = match chat.viewer.source {
-        Source::Chat => chat
+    let (room, loader) = match view.source {
+        Source::Chat | Source::LocalGallery => chat
             .rooms
             .iter_mut()
             .find(|room| room.account == origin.account && room.id == origin.room)
@@ -120,7 +123,7 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
         if demo {
             crate::app::demo::images::load(room, request, download_limit)
                 .ok_or("演示原图不可用")?;
-            if let Some(opened) = &mut chat.viewer.opened {
+            if let Some(opened) = &mut view.opened {
                 opened.refresh(std::slice::from_ref(room));
             }
             return Ok(());
@@ -136,14 +139,16 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
-    let rooms = match chat.viewer.source {
-        Source::Chat => chat.rooms.as_slice(),
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, window: Window) {
+    let Some(source) = chat.viewer.get(window).map(|image| image.source) else {
+        return;
+    };
+    let rooms = match source {
+        Source::Chat | Source::LocalGallery => chat.rooms.as_slice(),
         Source::Gallery => std::slice::from_ref(&chat.gallery.remote),
         Source::Forward(source) => {
             let Some(room) = chat.forward.image_room(source) else {
-                chat.viewer.opened = None;
-                chat.viewer.persist_observed_window(&mut chat.preferences);
+                chat.viewer.close(window, &mut chat.preferences);
                 ui.close_window();
                 return;
             };
@@ -155,38 +160,51 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         .preferences
         .committed_reading()
         .chat_image_limit_bytes();
-    chat.viewer.show(ui, rooms, reading, download_limit);
-    chat.viewer.save_window_if_requested(&mut chat.preferences);
-    if std::mem::take(&mut chat.viewer.request_original) {
-        if let Err(error) = request(chat) {
+    chat.viewer.draw(window, ui, rooms, reading, download_limit);
+    let Some(view) = chat.viewer.get_mut(window) else {
+        return;
+    };
+    if view.closing {
+        chat.viewer.close(window, &mut chat.preferences);
+        return;
+    }
+    let request_original = std::mem::take(&mut view.request_original);
+    let save_original = std::mem::take(&mut view.request_save_original);
+    let locate_requested = std::mem::take(&mut view.locate);
+    if request_original {
+        if let Err(error) = request(chat, window) {
             ui.toast(error).warning();
         }
         ui.request_repaint();
     }
-    if std::mem::take(&mut chat.viewer.request_save_original)
-        && matches!(chat.viewer.source, Source::Chat)
-        && let Some(opened) = &chat.viewer.opened
+    let Some(opened) = chat
+        .viewer
+        .get(window)
+        .and_then(|image| image.opened.as_ref())
+    else {
+        return;
+    };
+    let (origin, slot) = (opened.origin, opened.slot);
+    if save_original
+        && source.uses_chat()
         && let Some(index) = chat
             .rooms
             .iter()
-            .position(|room| room.account == opened.origin.account && room.id == opened.origin.room)
+            .position(|room| room.account == origin.account && room.id == origin.room)
     {
-        crate::media::original_save::choose(ui, chat, index, opened.origin.message, opened.slot);
+        crate::media::original_save::choose(ui, chat, index, origin.message, slot);
     }
-    if std::mem::take(&mut chat.viewer.locate) {
-        locate(ui, chat);
+    if locate_requested && locate(ui, chat, source, origin) {
+        chat.viewer.close(window, &mut chat.preferences);
     }
 }
 
 /// 跳回主窗的消息位置。原会话关闭或消息已不在本地时只提示，不改动当前选中会话。
-pub fn locate(ui: &mut Ui<'_>, chat: &mut Chat) {
-    let Some(origin) = chat.viewer.opened.as_ref().map(|opened| opened.origin) else {
-        return;
-    };
-    if matches!(chat.viewer.source, Source::Forward(_)) {
-        return;
+pub fn locate(ui: &mut Ui<'_>, chat: &mut Chat, source: Source, origin: Origin) -> bool {
+    if matches!(source, Source::Forward(_)) {
+        return false;
     }
-    if chat.viewer.source == Source::Gallery {
+    if source == Source::Gallery {
         if let Some(msg) = origin.find(std::slice::from_ref(&chat.gallery.remote))
             && let Some(index) = chat
                 .rooms
@@ -199,15 +217,17 @@ pub fn locate(ui: &mut Ui<'_>, chat: &mut Chat) {
             crate::chat::lookup::jump_remote(chat, index, remote);
             ui.close_window();
             ui.request_repaint();
+            return true;
         }
-        return;
+        return false;
     }
     let Some((index, message)) = crate::media::viewer::locate_target(&chat.rooms, origin) else {
         ui.toast("原消息已不在本地会话中").warning();
-        return;
+        return false;
     };
     chat.select(index);
     chat.history.jump_to_message(chat.rooms[index].id, message);
     ui.close_window();
     ui.request_repaint();
+    true
 }

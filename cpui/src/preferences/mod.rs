@@ -380,7 +380,7 @@ pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
         let lang = chat.preferences.lang;
         ui.set_locale(locale(lang, chat));
     }
-    if ui.window() != crate::media::viewer::window()
+    if chat.viewer.get(ui.window()).is_none()
         && let Some(font) = Font::shortcut(ui)
     {
         let p = &mut chat.preferences;
