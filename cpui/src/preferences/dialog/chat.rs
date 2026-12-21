@@ -150,6 +150,12 @@ impl Editor {
             Some(tr.preferences_mute_all_hint),
         );
         s.reading.mute_all = !count_all;
+        Self::toggle(
+            ui,
+            &mut s.reading.mention_admins_first,
+            tr.preferences_mention_admins_first,
+            Some(tr.preferences_mention_admins_first_hint),
+        );
         let mut automatic = !s.reading.manual_images;
         Self::toggle(
             ui,

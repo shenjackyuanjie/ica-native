@@ -267,6 +267,9 @@ pub struct Reading {
     pub left_align_self: bool,
     pub hide_speaker_avatar: bool,
     pub manual_images: bool,
+    /// 每次打开 @ 成员浮层时的初始顺序；浮层里的临时切换不保存。
+    #[serde(skip_serializing_if = "is_true")]
+    pub mention_admins_first: bool,
     pub original_images: bool,
     /// 普通聊天单张图片的编码文件下载上限，不改变解码内存预算。
     #[serde(skip_serializing_if = "is_default_chat_image_limit")]
@@ -375,6 +378,7 @@ impl Default for Reading {
             left_align_self: false,
             hide_speaker_avatar: false,
             manual_images: false,
+            mention_admins_first: true,
             original_images: false,
             chat_image_limit_mib: Self::DEFAULT_CHAT_IMAGE_LIMIT_MIB,
             chat_image_cache_days: Self::DEFAULT_CHAT_IMAGE_CACHE_DAYS,
@@ -412,6 +416,10 @@ fn is_default_chat_image_limit(value: &i64) -> bool {
 
 fn is_default_chat_image_cache_days(value: &i64) -> bool {
     *value == Reading::DEFAULT_CHAT_IMAGE_CACHE_DAYS
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 /// 通知级别只有 1–5；旧文件或手工编辑越界时按最近的有效档位读回。

@@ -38,7 +38,15 @@ pub fn show(
     let mut toggle_faces = false;
     if editor.focused() && ui.window_focused() && !room.draft.composing && !room.draft.picking {
         let shortcut = |c| ui.shortcut_pressed(cpui::Shortcut::new(c).ctrl());
-        let trigger = editor.changed() && !editor.pasted() && ui.input().text == "@";
+        // 与 Electron 一样看编辑后光标前的字符；删除错字退回 @ 时也能打开。
+        let trigger = editor.changed()
+            && !editor.pasted()
+            && ui.text_selection(&editor).is_some_and(|s| {
+                s.range().is_empty()
+                    && s.caret
+                        .checked_sub(1)
+                        .is_some_and(|i| room.draft.text.as_bytes().get(i) == Some(&b'@'))
+            });
         mention_from_at = trigger;
         pick = room.group && (trigger || shortcut('n') || shortcut('m'));
         if shortcut('e') {
@@ -213,8 +221,7 @@ pub fn show(
     if pick {
         mentions::open(ui, chat, index, mention_from_at);
     }
-    let picking = ui.is_dialog_open(("mention", id));
-    focus |= mentions::show(ui, chat, index, &editor);
+    let picking = mentions::show(ui, chat, index, &editor);
     let account = chat.rooms[index].account;
     // 本地贴图排序与面板布局跟随阅读设置（含未保存的预览），与历史列表的展示偏好一致。
     let reading = chat.preferences.reading();

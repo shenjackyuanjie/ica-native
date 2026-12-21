@@ -227,6 +227,15 @@ fn typed_at_with_no_match_closes_picker_and_keeps_query_in_composer() {
         "无匹配时应收起弹窗"
     );
     assert_eq!(h.app.chat.room().draft.text, "@zzzz");
+    for _ in 0..4 {
+        h.key(Key::Backspace);
+    }
+    h.settle();
+    assert_eq!(h.app.chat.room().draft.text, "@");
+    assert!(
+        h.find(Role::TextInput, "搜索群成员").is_some(),
+        "删回 @ 时应重新打开"
+    );
 
     // 空查询退格取消与 Electron SearchInput 的 breakspace 一致，保留输入框中的 @。
     let mut h = editor();
@@ -256,4 +265,46 @@ fn typed_at_with_no_match_closes_picker_and_keeps_query_in_composer() {
         "空搜索退格应关闭弹窗"
     );
     assert_eq!(h.app.chat.room().draft.text, "@");
+}
+
+#[test]
+fn mention_overlay_keeps_temporary_role_sort_separate_from_its_default() {
+    let mut h = editor();
+    let room = &mut h.app.chat.rooms[0];
+    room.group = true;
+    room.remote_id = -7;
+    room.messages = vec![
+        Message {
+            sender_id: 10001,
+            author: "Zed".into(),
+            mine: true,
+            ..Default::default()
+        },
+        Message {
+            sender_id: 10002,
+            author: "Adam".into(),
+            ..Default::default()
+        },
+    ];
+    let owner_first = |h: &super::Harness<super::Editor>| {
+        h.get(Role::Button, "Zed · 10001").rect().y < h.get(Role::Button, "Adam · 10002").rect().y
+    };
+    let shortcut = Shortcut::new('m').ctrl();
+    h.shortcut(shortcut);
+    h.settle();
+    assert!(owner_first(&h));
+    h.click(Role::CheckBox, "管理员优先");
+    h.settle();
+    assert!(!owner_first(&h));
+    h.click(Role::MultilineTextInput, "消息输入框");
+    h.settle();
+    assert!(h.find(Role::TextInput, "搜索群成员").is_none());
+    h.shortcut(shortcut);
+    h.settle();
+    assert!(owner_first(&h));
+    h.key(Key::Escape);
+    h.app.chat.preferences.reading.mention_admins_first = false;
+    h.shortcut(shortcut);
+    h.settle();
+    assert!(!owner_first(&h));
 }
