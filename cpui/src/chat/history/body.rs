@@ -267,7 +267,7 @@ fn emoji_only(text: &str) -> bool {
     count > 0
 }
 
-fn link_dialog(ui: &mut Ui<'_>, id: u64, label: &str, url: &reqwest::Url) {
+pub fn link_dialog(ui: &mut Ui<'_>, id: u64, label: &str, url: &reqwest::Url) {
     let key = ("url", id, label);
     ui.dialog(key).title("打开外部链接？").children(|ui| {
         ui.text(url.host_str().unwrap_or_default())

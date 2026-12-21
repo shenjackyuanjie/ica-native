@@ -3,8 +3,8 @@
 use cpui::{Color, IconName, Ui};
 
 use crate::chat::history::card::{
-    Action, Actions, content, game_badge, message_text, recall_label, struct_card_preview,
-    timestamp,
+    Action, Actions, content, game_badge, message_text, recall_label, show_feed_cover,
+    struct_card_preview, timestamp,
 };
 use crate::preferences::{Density, Reading};
 
@@ -168,6 +168,7 @@ fn body(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading, right: boo
             if msg.forward.is_some() && ui.button(tr.plain_forward).small().ghost().clicked() {
                 actions.pending = Some(Action::OpenForward);
             }
+            show_feed_cover(ui, msg, actions.hide_images, reading.disable_links);
             if msg.text.is_empty() {
                 if let Some(title) = msg
                     .code

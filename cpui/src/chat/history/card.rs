@@ -492,6 +492,7 @@ fn bubble(
                             }
                         });
                 }
+                show_feed_cover(ui, msg, actions.hide_images, reading.disable_links);
             }
             if mixed {
                 return;
@@ -846,6 +847,53 @@ fn game_badge(msg: &Message) -> Option<String> {
         return Some(t.trim_matches(['[', ']']).to_owned());
     }
     None
+}
+
+/// 卡片自身的封面不是图片附件；只允许用户明确打开协议已知的两个官方图源。
+pub fn feed_cover_target(msg: &Message) -> Option<reqwest::Url> {
+    if msg.hidden
+        || msg.system
+        || msg.recalled()
+        || msg.visibility.flash
+        || msg.visibility.deleted
+        || !msg.images.is_empty()
+        || msg.forward.is_some()
+    {
+        return None;
+    }
+    let code = msg.code.as_ref()?;
+    let parsed;
+    let code = if let Some(raw) = code.as_str() {
+        parsed = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+        &parsed
+    } else {
+        code
+    };
+    let raw = code.pointer("/meta/feed/cover")?.as_str()?;
+    let remote = crate::media::Remote::parse(raw)?;
+    let url = content::target(remote.source_url())?;
+    (url.scheme() == "https"
+        && matches!(
+            url.host_str(),
+            Some("qungz.photo.store.qq.com" | "channel.qpic.cn")
+        ))
+    .then_some(url)
+}
+
+pub fn show_feed_cover(ui: &mut Ui<'_>, msg: &Message, hide_images: bool, disable_links: bool) {
+    if hide_images || disable_links {
+        return;
+    }
+    if let Some(url) = feed_cover_target(msg) {
+        let label = url.as_str();
+        let key = ("url", msg.id, label);
+        if ui.button("打开卡片封面").small().ghost().clicked() {
+            ui.open_dialog(key);
+        }
+        if ui.is_dialog_open(key) {
+            body::link_dialog(ui, msg.id, label, &url);
+        }
+    }
 }
 
 fn struct_card_preview(

@@ -51,6 +51,29 @@ fn archive_chat() -> Chat {
 }
 
 #[test]
+fn card_cover_uses_only_official_feed_metadata_and_keeps_attachments_separate() {
+    let mut m = message(1);
+    let archive = "http://qungz.photo.store.qq.com/example/photo/cover/640?token=demo";
+    let example = |cover| serde_json::json!({ "meta": { "feed": { "cover": cover } } });
+    let cover = |m: &Message| super::card::feed_cover_target(m).map(|url| url.to_string());
+    m.code = Some(example(archive));
+    assert_eq!(cover(&m), Some(archive.replacen("http:", "https:", 1)));
+    let channel = "https://channel.qpic.cn/example/cover/640";
+    m.code = Some(serde_json::Value::String(example(channel).to_string()));
+    assert_eq!(cover(&m).as_deref(), Some(channel));
+    m.images.push(Picture::default());
+    assert!(cover(&m).is_none());
+    m.images.clear();
+    m.visibility.deleted = true;
+    assert!(cover(&m).is_none());
+    m.visibility.deleted = false;
+    m.code = Some(example("https://channel.qpic.cn.invalid/cover.png"));
+    assert!(cover(&m).is_none());
+    m.code = Some(serde_json::json!({ "meta": { "news": { "cover": channel } } }));
+    assert!(cover(&m).is_none());
+}
+
+#[test]
 fn only_focused_following_rooms_advance_the_read_watermark() {
     let mut chat = Chat::connecting();
     chat.rooms.push(Room {
