@@ -291,6 +291,7 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     history_start: ["已到最早消息", "已到最早的訊息", "Start of chat", "最初のメッセージです", "첫 메시지입니다"],
     history_earlier: ["以上是更早的消息", "以上是更早的訊息", "Earlier messages above", "これより上は過去のメッセージです", "이전 메시지는 위에 있습니다"],
     history_load: ["加载更早消息", "載入更早的訊息", "Load earlier messages", "以前のメッセージを読み込む", "이전 메시지 불러오기"],
+    history_loading: ["正在加载更早消息…", "正在載入更早的訊息…", "Loading earlier messages…", "以前のメッセージを読み込み中…", "이전 메시지 불러오는 중…"],
     history_bottom: ["回到底部", "回到底部", "Jump to latest", "最新に移動", "맨 아래로"],
     new_message: ["条新消息", "則新訊息", "new message", "件の新着メッセージ", "개의 새 메시지"],
     new_messages: ["条新消息", "則新訊息", "new messages", "件の新着メッセージ", "개의 새 메시지"],

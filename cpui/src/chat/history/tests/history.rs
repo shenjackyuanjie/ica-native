@@ -467,27 +467,33 @@ fn oversized_chat_image_only_offers_reload_after_the_limit_increases() {
 }
 
 #[test]
-fn preloading_older_loads_automatically_on_scroll_and_respects_disable() {
-    let mut h = Harness::with(Setup::new().size(460, 520), Timeline(archive_chat()));
+fn preloading_older_follows_wheel_glide_without_repeating() {
+    let mut h = Harness::with(
+        Setup::new().size(460, 520).motion(true),
+        Timeline(archive_chat()),
+    );
     h.settle();
     let count = |h: &Harness<Timeline>| h.app.0.room().messages.len();
     let start = count(&h);
-    // 首次进入停在底部，不自动翻历史；顶部也不再提供手动加载按钮。
+    // 首次进入停在底部，不自动翻历史。
     assert_eq!(count(&h), start);
     assert!(h.find(Role::Button, "加载更早消息").is_none());
 
-    // 默认策略：继续向上滚动接近顶部时自动补一页。
-    h.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
+    // 程序跳到首条不应补页。由此向下离开预取范围，再滚一格回到附近。
+    let room_id = h.app.0.room().id;
+    let first = h.app.0.room().messages[0].id;
+    h.app.0.history.jump_to_message(room_id, first);
+    h.settle();
+    assert_eq!(count(&h), start);
+    h.get(Role::Button, "加载更早消息");
+    h.scroll_at((240.0, 260.0), 0.0, 620.0);
+    h.settle();
+    h.ctx.input.scroll_notches = true;
+    h.scroll_at((240.0, 260.0), 0.0, -330.0);
+    assert_eq!(count(&h), start, "滚轮输入帧尚未缓动到预取区");
     h.settle();
     let after_scroll = count(&h);
-    assert!(after_scroll > start, "滚到顶部应自动加载更早消息");
-    assert!(h.find(Role::Button, "加载更早消息").is_none());
-    let earlier = h
-        .all(Role::Label)
-        .into_iter()
-        .filter(|label| label.name() == Some("以上是更早的消息"))
-        .count();
-    assert!(earlier <= 1, "分页说明不能在旧页边界重复显示");
+    assert!(after_scroll > start, "缓动跨入预取区后应加载，不必再滚一次");
 
     // 同一次滚动只补一页；静置或布局变化不会继续翻历史。
     h.settle();
@@ -504,15 +510,49 @@ fn preloading_older_loads_automatically_on_scroll_and_respects_disable() {
     h.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
     h.settle();
     assert_eq!(count(&h), after_scroll, "定位任务在途时不抢占补页");
+}
 
-    // 关闭策略：滚动不再自动补页，也不显示手动加载按钮。
+#[test]
+fn preloading_older_accepts_top_scroll_and_keeps_the_manual_button() {
+    let mut h = Harness::with(Setup::new().size(460, 520), Timeline(archive_chat()));
+    let go_to_top = |h: &mut Harness<Timeline>| {
+        let room = h.app.0.room();
+        let (room_id, first) = (room.id, room.messages[0].id);
+        h.app.0.history.jump_to_message(room_id, first);
+        h.settle();
+    };
+    go_to_top(&mut h);
+    let before = h.app.0.room().messages.len();
+    h.app.0.room_mut().loading = true;
+    h.frame();
+    h.get(Role::Button, "正在加载更早消息…");
+    h.scroll_at((240.0, 260.0), 0.0, -40.0);
+    assert_eq!(h.app.0.room().messages.len(), before);
+
+    h.app.0.room_mut().loading = false;
+    h.frame();
+    h.scroll_at((240.0, 260.0), 0.0, -40.0);
+    h.settle();
+    let after = h.app.0.room().messages.len();
+    assert!(after > before, "已贴顶再上滚时也能加载");
+
+    go_to_top(&mut h);
+    h.click(Role::Button, "加载更早消息");
+    h.settle();
+    assert_eq!(
+        h.app.0.room().messages.len() - after,
+        after - before,
+        "手动也恰好加载一页"
+    );
+
+    // 关闭策略时保持仅显示已加载消息。
     let mut off = Harness::with(Setup::new().size(460, 520), Timeline(archive_chat()));
     off.app.0.preferences.reading.optimize_method = crate::preferences::OptimizeMethod::None;
-    off.frame();
-    let before = count(&off);
-    off.scroll_at((240.0, 260.0), 0.0, -2_000_000.0);
+    go_to_top(&mut off);
+    let before = off.app.0.room().messages.len();
+    off.scroll_at((240.0, 260.0), 0.0, -40.0);
     off.settle();
-    assert_eq!(count(&off), before);
+    assert_eq!(off.app.0.room().messages.len(), before);
     assert!(off.find(Role::Button, "加载更早消息").is_none());
 }
 

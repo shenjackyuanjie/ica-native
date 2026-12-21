@@ -57,8 +57,9 @@ struct Position {
     // 进入会话时的未读边界。只用于显示分隔线和用户主动跳转，不参与已读上报。
     unread: Option<UnreadBoundary>,
     opened: bool,
-    // 上一帧列表的滚动偏移；只有它本帧变小才算用户把历史向上滚了一次。
+    // 鼠标滚轮的位移可能在输入结束后的缓动帧才到达预取区。
     offset: Option<f32>,
+    scroll_up_until: Option<Duration>,
 }
 
 enum Jump {
@@ -237,25 +238,43 @@ impl Position {
     ///
     /// 只认落在列表上的向上滚动；进入会话、布局变更和程序跳转都不会自己翻历史。
     /// 失败后没有新滚动就不再重试，仍可由用户点按按钮重来。
-    fn preload(&mut self, ui: &Ui<'_>, list: &Response, room: &Room, enabled: bool) -> bool {
-        // 离顶部还有一屏的零头就开始补，滚动手感不中断。
-        const MARGIN: f32 = 240.0;
+    fn preload(&mut self, ui: &mut Ui<'_>, list: &Response, enabled: bool) -> bool {
         let Some(metrics) = ui.scroll_metrics(list) else {
             self.offset = None;
+            self.scroll_up_until = None;
             return false;
         };
         let moved_up = self
             .offset
             .replace(metrics.offset)
             .is_some_and(|previous| metrics.offset < previous);
-        enabled
-            && moved_up
-            && ui.input().scroll < 0.0
-            && metrics.max_offset() > 0.0
-            && metrics.offset <= MARGIN
-            && room.has_older
-            && !room.loading
-            && !room.lookup.seeking()
+        let pointer = ui.input().pointer;
+        if !enabled
+            || !ui.window_focused()
+            || ui.input().command
+            || ui.input().pressed
+            || ui.input().scroll > 0.0
+            || !pointer
+                .zip(ui.scroll_viewport(list))
+                .is_some_and(|((x, y), view)| view.contains(x, y))
+        {
+            self.scroll_up_until = None;
+            return false;
+        }
+        let now = ui.elapsed();
+        let scrolling_up = ui.input().scroll < 0.0;
+        if scrolling_up {
+            self.scroll_up_until = Some(now + Duration::from_millis(400));
+        }
+        // 提前约一屏补页。已贴顶或内容不足一屏时，向上滚也应生效，即使偏移没变。
+        if metrics.offset <= metrics.viewport
+            && ((scrolling_up && metrics.offset == 0.0)
+                || (moved_up && self.scroll_up_until.is_some_and(|until| now <= until)))
+        {
+            self.scroll_up_until = None;
+            return true;
+        }
+        false
     }
 
     fn highlight(&mut self, ui: &mut Ui<'_>) -> Option<u64> {
@@ -405,7 +424,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let reading = chat.preferences.reading();
     // 历史加载策略只认已保存的偏好，避免独立窗口里未保存的勾选就改变加载行为。
     let committed = chat.preferences.committed_reading();
-    let loading_mode = committed.optimize_method;
+    let scroll_history = committed.optimize_method.preload_older();
+    let can_page = scroll_history && room.has_older;
+    let pagination_busy = room.loading || room.lookup.seeking();
     let colors = chat.preferences.colors(ui.theme());
     let mut load = false;
     let mut mark_read = false;
@@ -421,8 +442,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             if room.messages.is_empty() {
                 ui.column().fill().center().gap(10).children(|ui| {
                     ui.text(tr.history_empty).muted();
-                    if room.has_older && loading_mode.preload_older() {
-                        load = older(ui, room.loading);
+                    if can_page {
+                        load = older(ui, room.loading, pagination_busy);
                     }
                 });
                 return;
@@ -540,12 +561,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     if index > 0 {
                                         return;
                                     }
-                                    let label = if !room.has_older {
-                                        tr.history_start
+                                    if can_page {
+                                        load |= older(ui, room.loading, pagination_busy);
                                     } else {
-                                        tr.history_earlier
-                                    };
-                                    ui.text(label).muted().text_sm();
+                                        let label = if room.has_older {
+                                            tr.history_earlier
+                                        } else {
+                                            tr.history_start
+                                        };
+                                        ui.text(label).muted().text_sm();
+                                    }
                                 });
                             }
                             if gap_before {
@@ -606,9 +631,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 
             let jumping = pos.jump.is_some();
             mark_read = pos.after_layout(ui, &list, room);
-            if !jumping && !load && pos.preload(ui, &list, room, loading_mode.preload_older()) {
-                load = true;
-            }
+            let auto_page = can_page && !pagination_busy && !jumping && pos.jump.is_none() && !load;
+            load |= pos.preload(ui, &list, auto_page);
             chat.viewer.finish_list(ui, &list);
         });
     });
@@ -655,6 +679,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     crate::media::viewer::service_system_open(ui, chat);
     if load {
         chat.load_older_at(room_index);
+        ui.request_repaint();
     }
 }
 
@@ -722,14 +747,18 @@ fn external_dialog(ui: &mut Ui<'_>, chat: &mut Chat, room_index: usize) {
     }
 }
 
-fn older(ui: &mut Ui<'_>, loading: bool) -> bool {
-    ui.button(crate::app::i18n::text(ui).history_load)
-        .icon(IconName::ArrowUp)
-        .small()
-        .ghost()
-        .loading(loading)
-        .disabled(loading)
-        .clicked()
+fn older(ui: &mut Ui<'_>, loading: bool, busy: bool) -> bool {
+    let tr = crate::app::i18n::text(ui);
+    ui.button(if loading {
+        tr.history_loading
+    } else {
+        tr.history_load
+    })
+    .icon(IconName::ArrowUp)
+    .small()
+    .ghost()
+    .disabled(busy)
+    .clicked()
 }
 
 fn unread_separator(ui: &mut Ui<'_>) {
