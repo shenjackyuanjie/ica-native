@@ -4,6 +4,7 @@
 mod archive;
 pub mod avatars;
 mod cache;
+pub mod cache_overview;
 pub mod gallery;
 pub mod large_preview;
 pub mod motion;

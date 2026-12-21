@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use crate::model::MAX_IMAGE_BYTES;
 
 pub type Key = [u8; 32];
+pub const DB_FILE: &str = "chat-images.sqlite3";
 const DISK_BYTES: i64 = 1024 * 1024 * 1024;
 const DISK_ENTRIES: i64 = 4096;
 static CACHE: OnceLock<Option<Mutex<Cache>>> = OnceLock::new();
@@ -144,8 +145,7 @@ fn with<T>(f: impl FnOnce(&mut Cache) -> T) -> Option<T> {
             let data = ica_config::paths::DataPaths::current();
             let dir = data.root()?.join("cache");
             std::fs::create_dir_all(&dir).ok()?;
-            let cache =
-                Cache::open(&dir.join("chat-images.sqlite3"), DISK_BYTES, DISK_ENTRIES).ok()?;
+            let cache = Cache::open(&dir.join(DB_FILE), DISK_BYTES, DISK_ENTRIES).ok()?;
             let _ = cache
                 .db
                 .execute("DELETE FROM image WHERE touched < ?1", [cutoff()]);

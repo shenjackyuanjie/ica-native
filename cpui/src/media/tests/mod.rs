@@ -2,6 +2,8 @@ use super::*;
 use crate::model::{Message, Picture};
 use tokio::sync::mpsc;
 
+mod cache_overview;
+
 fn room(account: usize) -> Room {
     let remote = Remote::parse("https://gchat.qpic.cn/download?fileid=demo").unwrap();
     Room {

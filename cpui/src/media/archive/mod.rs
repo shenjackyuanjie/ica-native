@@ -18,6 +18,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use super::original_save::stream::Staged;
 
 pub const LARGE_BYTES: u64 = 16 << 20;
+pub const DIRECTORY: &str = "large-originals";
 const CAPACITY: u64 = 2 << 30;
 const ENTRIES: usize = 32;
 static WRITER: Semaphore = Semaphore::const_new(1);
@@ -137,7 +138,7 @@ pub fn folder() -> Option<PathBuf> {
         ica_config::paths::DataPaths::current()
             .root()?
             .join("cache")
-            .join("large-originals"),
+            .join(DIRECTORY),
     )
 }
 
@@ -149,14 +150,21 @@ pub fn key(uid: i64, room: i64, url: &str) -> String {
     hex::encode(digest.finalize())
 }
 
-fn managed(path: &Path) -> bool {
-    path.file_stem()
+pub fn managed_format(path: &Path) -> Option<&'static str> {
+    if !path
+        .file_stem()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        && matches!(
-            path.extension().and_then(|extension| extension.to_str()),
-            Some("png" | "jpg" | "webp" | "gif")
-        )
+    {
+        return None;
+    }
+    match path.extension()?.to_str()? {
+        "png" => Some("PNG"),
+        "jpg" => Some("JPEG"),
+        "webp" => Some("WebP"),
+        "gif" => Some("GIF"),
+        _ => None,
+    }
 }
 
 pub fn find(directory: &Path, key: &str, limit: u64) -> Option<PathBuf> {
@@ -188,7 +196,7 @@ fn make_room(directory: &Path, bytes: u64, capacity: u64, entries: usize) -> Res
     let mut files = Vec::new();
     for entry in fs::read_dir(directory).map_err(scan)? {
         let path = entry.map_err(scan)?.path();
-        if managed(&path) {
+        if managed_format(&path).is_some() {
             let meta = path.symlink_metadata().map_err(scan)?;
             if meta.is_file() {
                 files.push((meta.modified().ok(), path, meta.len()));

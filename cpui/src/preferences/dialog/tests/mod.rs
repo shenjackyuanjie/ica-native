@@ -8,6 +8,7 @@ use crate::App;
 use crate::model::Room;
 
 mod apply;
+mod cache_overview;
 mod cursor;
 mod tooltips;
 

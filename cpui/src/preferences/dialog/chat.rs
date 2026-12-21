@@ -71,6 +71,32 @@ impl Editor {
                 FileDialog::open_folder().title(tr.preferences_download_dir_choose),
             );
         }
+        ui.row().w_fill().h(1).bg(border);
+        if ui.button(tr.cache_overview_open).clicked() {
+            self.cache_overview.open(ui);
+        }
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.text(tr.preferences_chat_image_cache_days)
+                .font_medium()
+                .w_fill();
+            ui.number_input(
+                &mut s.reading.chat_image_cache_days,
+                ica_config::cpui::Reading::CHAT_IMAGE_CACHE_DAYS,
+            )
+            .w(112)
+            .aria_label(tr.preferences_chat_image_cache_days)
+            .aria_description(tr.preferences_chat_image_cache_days_hint);
+        });
+        ui.text(tr.preferences_chat_image_cache_days_hint)
+            .muted()
+            .text_sm();
+        Self::toggle(
+            ui,
+            &mut s.reading.archive_large_chat_images,
+            tr.chat_archive_large,
+            Some(tr.chat_archive_large_hint),
+        );
+        ui.row().w_fill().h(1).bg(border);
         let mut links = !s.reading.disable_links;
         Self::toggle(
             ui,
@@ -188,27 +214,6 @@ impl Editor {
         ui.text(tr.preferences_chat_image_limit_hint)
             .muted()
             .text_sm();
-        ui.row().w_fill().items_center().gap(8).children(|ui| {
-            ui.text(tr.preferences_chat_image_cache_days)
-                .font_medium()
-                .w_fill();
-            ui.number_input(
-                &mut s.reading.chat_image_cache_days,
-                ica_config::cpui::Reading::CHAT_IMAGE_CACHE_DAYS,
-            )
-            .w(112)
-            .aria_label(tr.preferences_chat_image_cache_days)
-            .aria_description(tr.preferences_chat_image_cache_days_hint);
-        });
-        ui.text(tr.preferences_chat_image_cache_days_hint)
-            .muted()
-            .text_sm();
-        Self::toggle(
-            ui,
-            &mut s.reading.archive_large_chat_images,
-            tr.chat_archive_large,
-            Some(tr.chat_archive_large_hint),
-        );
         let mut paging = !s.reading.single_image;
         Self::toggle(
             ui,

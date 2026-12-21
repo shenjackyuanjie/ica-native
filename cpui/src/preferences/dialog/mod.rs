@@ -1,6 +1,7 @@
 //! 偏好设置的模态与独立窗口：页面切换、草稿提交和实时外观预览。
 
 mod about;
+mod cache_overview;
 mod chat;
 mod display;
 mod general;
@@ -44,6 +45,7 @@ pub fn open(ui: &mut Ui<'_>) {
 #[derive(Default)]
 pub struct Editor {
     page: Page,
+    cache_overview: cache_overview::Panel,
     pub draft: Settings,
     pub connected: bool,
     /// 已请求独立窗口；窗口出现后由它接管草稿。
@@ -215,6 +217,9 @@ impl Editor {
     ) -> Choice {
         let tr = crate::app::i18n::text(ui);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
+            if self.cache_overview.show(ui) {
+                return Choice::Keep;
+            }
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.segmented(&mut self.page)
                     .w_fill()
