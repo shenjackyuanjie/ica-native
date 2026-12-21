@@ -48,24 +48,27 @@ fn about_changelog_can_collapse_and_expand_each_version() {
     h.click(Role::Button, "关于");
     h.settle();
     h.get(Role::Heading, "Added");
-    h.click(Role::Button, "[Unreleased]");
+    let versions: Vec<_> = h
+        .all(Role::Button)
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .name()
+                .filter(|name| name.starts_with("[Unreleased]") || name.starts_with("[0."))
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(versions.len(), 2);
+    let latest = &versions[0];
+    let previous = &versions[1];
+    h.click(Role::Button, latest);
     h.settle();
     assert!(h.find(Role::Heading, "Added").is_none(), "旧版本默认收起");
 
-    let previous = h
-        .all(Role::Button)
-        .iter()
-        .find_map(|entry| {
-            entry
-                .name()
-                .filter(|name| name.starts_with("[0."))
-                .map(str::to_owned)
-        })
-        .expect("最近一次发布有单独的展开按钮");
-    h.click(Role::Button, &previous);
+    h.click(Role::Button, previous);
     h.settle();
     h.get(Role::Heading, "Added");
     h.key(Key::Escape);
     h.settle();
-    assert!(h.find(Role::Button, &previous).is_none());
+    assert!(h.find(Role::Button, previous).is_none());
 }

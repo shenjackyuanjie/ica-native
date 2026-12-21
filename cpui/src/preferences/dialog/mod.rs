@@ -146,11 +146,12 @@ fn settle(ui: &mut Ui<'_>, chat: &mut Chat, choice: Choice) -> bool {
     match choice {
         Choice::Apply | Choice::Done => {
             if let Some(settings) = chat.preferences.editor.as_ref().map(|e| e.draft.clone()) {
-                if super::image_filename::format_timestamp(
-                    &chrono::Local::now(),
-                    &settings.image_filename.format,
-                )
-                .is_none()
+                if settings.image_filename.timestamp
+                    && super::image_filename::format_timestamp(
+                        &chrono::Local::now(),
+                        &settings.image_filename.format,
+                    )
+                    .is_none()
                 {
                     ui.toast(crate::app::i18n::text(ui).preferences_image_filename_invalid)
                         .warning();

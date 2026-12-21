@@ -8,12 +8,13 @@ const HOMEPAGE: &str = "https://github.com/shenjackyuanjie/ica-native";
 const CHANGELOG_URL: &str = "https://github.com/shenjackyuanjie/ica-native/blob/main/CHANGELOG.md";
 const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
 
-/// 只展示未发布与最近一个版本，完整记录交给浏览器。
+/// 展示最近两个有条目的章节，发行后跳过空的未发布段。
 fn recent(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.split("\n## ")
         .skip(1)
-        .take(2)
         .filter_map(|section| section.split_once('\n'))
+        .filter(|(_, body)| body.lines().any(|line| line.starts_with("- ")))
+        .take(2)
         .map(|(version, body)| (version.trim_end(), body))
 }
 

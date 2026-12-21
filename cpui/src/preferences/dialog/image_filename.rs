@@ -23,6 +23,10 @@ impl Editor {
             tr.preferences_image_filename_timestamp,
             None,
         );
+        if !prefs.timestamp {
+            ui.text("ica-image.jpg").muted().text_sm();
+            return;
+        }
         let mut preset = match prefs.format.as_str() {
             DEFAULT_FORMAT if !self.editing_custom_image_filename => Preset::Compact,
             READABLE_FORMAT if !self.editing_custom_image_filename => Preset::Readable,
@@ -57,12 +61,7 @@ impl Editor {
                 .text_sm();
         }
         if let Some(suffix) = format_timestamp(&Local::now(), &prefs.format) {
-            let example = if prefs.timestamp {
-                format!("ica-image-{suffix}.jpg")
-            } else {
-                "ica-image.jpg".to_owned()
-            };
-            ui.text(example).muted().text_sm();
+            ui.text(format!("ica-image-{suffix}.jpg")).muted().text_sm();
         } else {
             ui.text(tr.preferences_image_filename_invalid).text_sm();
         }
