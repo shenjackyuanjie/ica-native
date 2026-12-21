@@ -210,6 +210,37 @@ fn deleted_favorites_are_hidden_and_a_repeated_page_stops_pagination() {
 }
 
 #[test]
+fn flash_tab_and_input_fit_inside_the_resource_dialog() {
+    let (mut chat, _commands) = fixture();
+    chat.rooms[chat.selected].loading = false;
+    open(&mut chat);
+    let mut h = Harness::with(
+        Setup::new().size(900, 700),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.settle();
+    h.click(Role::RadioButton, "QQ 闪传");
+    for width in [900, 380] {
+        h.resize(width, 700);
+        h.settle();
+        let dialog = h.get(Role::Dialog, "QQ 验证请求 · 收藏 · 闪传").rect();
+        for (role, label) in [
+            (Role::RadioButton, "QQ 闪传"),
+            (Role::TextInput, "闪传分享链接或文件集 ID"),
+        ] {
+            let widget = h.get(role, label).rect();
+            assert!(
+                widget.w > 0.0 && widget.x > dialog.x && widget.x + widget.w < dialog.x + dialog.w,
+                "{label} 应位于弹窗内：{widget:?}，弹窗 {dialog:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn panel_asks_before_submitting_the_request() {
     let (mut chat, mut commands) = fixture();
     inject(

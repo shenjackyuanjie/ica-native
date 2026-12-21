@@ -22,7 +22,7 @@ pub fn show_main(
     ui.dialog(DIALOG)
         .title("QQ 验证请求 · 收藏 · 闪传")
         .children(|ui| {
-            ui.column().w(540).h(height).gap(10).children(|ui| {
+            ui.column().w_fill().h(height).gap(10).children(|ui| {
                 let _ = ui
                     .segmented(&mut resources.tab)
                     .w_fill()
