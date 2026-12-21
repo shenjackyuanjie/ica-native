@@ -234,13 +234,16 @@ pub fn account_button(
     };
     let single = accounts.len() == 1;
     let name = if account == 0 {
-        tr.rail_me.to_owned()
+        tr.rail_me
     } else {
-        label(account)
+        chat.bridge
+            .as_ref()
+            .and_then(|bridge| bridge.account_display_name(account))
+            .unwrap_or(tr.account)
     };
     let trigger = ui.row().h(size).px(4).items_center().gap(2).children(|ui| {
         ui.row().max_w(140).children(|ui| {
-            ui.text(&name).text_size(13).font_medium().truncate();
+            ui.text(name).text_size(13).font_medium().truncate();
         });
         ui.icon(IconName::ChevronDown)
             .size(12)
@@ -261,9 +264,9 @@ pub fn account_button(
                         tr.rail_switch_account
                     })
                     .tooltip(if single {
-                        label(account)
+                        name.to_owned()
                     } else {
-                        format!("{} · {}", label(account), tr.rail_switch_account)
+                        format!("{name} · {}", tr.rail_switch_account)
                     })
                     .response()
             },

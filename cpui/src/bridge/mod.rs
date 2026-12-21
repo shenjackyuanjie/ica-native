@@ -365,6 +365,14 @@ impl Bridge {
         }
     }
 
+    /// 顶栏只显示配置的名称，不用 QQ 号码代替空名称。
+    pub fn account_display_name(&self, account: usize) -> Option<&str> {
+        let session = self.sessions.get(&account)?;
+        let name = session.label.trim();
+        (!name.is_empty() && !session.user.is_some_and(|uin| name.parse() == Ok(uin)))
+            .then_some(name)
+    }
+
     pub fn connection(&self, account: usize) -> &'static str {
         self.sessions
             .get(&account)

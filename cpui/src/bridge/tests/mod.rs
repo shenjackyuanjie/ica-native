@@ -500,6 +500,8 @@ fn same_room_and_message_ids_stay_separate_across_accounts_and_page_overlap() {
     let bridge = f.chat.bridge.as_ref().unwrap();
     assert_eq!(bridge.account_label(1), "同名 · 1");
     assert_eq!(bridge.account_label(2), "同名 · 2");
+    assert_eq!(bridge.account_display_name(1), Some("同名"));
+    assert_eq!(bridge.account_display_name(2), Some("同名"));
     f.emit(2, "socketDisconnected", Value::Null);
     f.emit(1, "onlineData", json!([{"uin":1,"online":true}]));
     let bridge = f.chat.bridge.as_ref().unwrap();

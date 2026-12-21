@@ -626,6 +626,7 @@ pub struct MenuOutcome {
     restore: Option<(usize, i64)>,
     sync: bool,
     preferences: bool,
+    verification: bool,
 }
 
 /// 会话管理按钮与顶栏「选项」共用的下拉菜单；偏好与演示导览只放在顶栏版本。
@@ -671,6 +672,10 @@ fn menu_content(
         {
             outcome.preferences = true;
         }
+        outcome.verification = ui
+            .menu_item(crate::app::i18n::text(ui).verification_requests)
+            .icon(IconName::Inbox)
+            .clicked();
         outcome.target = demo_guide::pick(ui, chat);
         ui.menu_separator();
     }
@@ -862,6 +867,9 @@ pub fn apply_outcome(ui: &mut Ui<'_>, chat: &mut Chat, outcome: MenuOutcome) {
     let account = chat.rooms.get(chat.selected).map_or(0, |room| room.account);
     if outcome.preferences {
         crate::preferences::open(ui);
+    }
+    if outcome.verification {
+        crate::features::resources::open_requests(chat);
     }
     if let Some(index) = outcome.target {
         actions::apply(ui, chat, index, Action::Open);

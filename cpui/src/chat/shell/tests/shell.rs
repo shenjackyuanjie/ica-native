@@ -474,7 +474,9 @@ fn online_status_is_sent_only_after_the_user_picks_one() {
             ..Default::default()
         },
     );
+    assert!(h.find(Role::Label, "QQ 1").is_none());
     h.click(Role::Button, "账号菜单");
+    h.get(Role::MenuItem, "QQ 1");
     // 打开菜单不发送，必须先由用户点选状态。
     assert!(commands[0].try_recv().is_err());
     h.click(Role::MenuItem, "在线状态");

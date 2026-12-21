@@ -129,6 +129,11 @@ pub fn open(chat: &mut Chat) {
     chat.resources.opening = true;
 }
 
+pub fn open_requests(chat: &mut Chat) {
+    chat.resources.tab = Tab::Requests;
+    open(chat);
+}
+
 /// 只消费验证消息相关事件。连接序号直接定位账号，再用 UIN 核对当前登录身份：
 /// 重新登录后同一序号可能换了账号，旧代际的回执不能写进新列表。
 pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {

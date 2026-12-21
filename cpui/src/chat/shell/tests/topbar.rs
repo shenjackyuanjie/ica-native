@@ -790,6 +790,19 @@ fn all_bad_ignored_rows_keep_local_list_but_valid_empty_array_clears_it() {
 }
 
 #[test]
+fn topbar_options_open_verification_requests_directly() {
+    let dir = isolated_dir("verification-entry");
+    let mut app = demo_app(&dir);
+    app.chat.resources.tab = crate::features::resources::Tab::Favorites;
+    let mut h = Harness::with(Setup::new().size(1000, 680), app);
+    h.click(Role::Button, "选项");
+    h.click(Role::MenuItem, "验证请求");
+    h.settle();
+    h.get(Role::Button, "刷新验证消息");
+    cleanup(&dir);
+}
+
+#[test]
 fn topbar_current_session_opens_room_actions() {
     let dir = isolated_dir("room-actions");
     let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
