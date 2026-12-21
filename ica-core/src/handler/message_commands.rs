@@ -186,7 +186,15 @@ pub async fn send_multi_image_message(
 }
 
 /// 发送原始（raw）消息，内容由调用方按 Bridge 协议自行拼装。
-pub async fn send_raw_message(ctx: CommandContext<'_>, room_id: RoomId, content: JsonValue) {
+///
+/// `receipt` 是界面待核副本的本地回执号；只在发送原语失败时原样带回，
+/// 不进入 Socket.IO 载荷，也不作为 QQ 消息 ID。
+pub async fn send_raw_message(
+    ctx: CommandContext<'_>,
+    room_id: RoomId,
+    content: JsonValue,
+    receipt: Option<u64>,
+) {
     let CommandContext {
         client,
         event_tx,
@@ -199,16 +207,15 @@ pub async fn send_raw_message(ctx: CommandContext<'_>, room_id: RoomId, content:
         "content": content.to_string(),
     });
     if !client::send_string_message(client, &payload).await {
-        emit_ui_event(
-            event_tx,
-            bridge_key,
-            "commandFailed",
-            json!({
-                "kind": "sendRawMessage",
-                "roomId": room_id,
-                "message": "sendRawMessage 失败",
-            }),
-        );
+        let mut failure = json!({
+            "kind": "sendRawMessage",
+            "roomId": room_id,
+            "message": "sendRawMessage 失败",
+        });
+        if let Some(receipt) = receipt {
+            failure["receipt"] = json!(receipt);
+        }
+        emit_ui_event(event_tx, bridge_key, "commandFailed", failure);
     }
 }
 

@@ -7,6 +7,7 @@
 mod tests;
 
 use crate::bridge::{Bridge, Outcome, messages, target};
+use crate::ica::IcaCommand;
 use crate::ica::types::message::{Mention, Message as WireMessage};
 use crate::model::PendingFile;
 use crate::model::{Message, Picture, Room};
@@ -76,6 +77,14 @@ impl Entry {
             Echo::Missing => "待核实",
         }
     }
+
+    /// 只有以 raw 文字链按字面发出的手打超级表情才持有待核回执。
+    fn is_raw_marker(&self) -> bool {
+        self.images.is_empty()
+            && self.file.is_none()
+            && !self.super_face
+            && crate::chat::superface::parse(&self.text).is_some()
+    }
 }
 
 /// 回显能对上的图片数量：附件全是图片时返回附件数，混有普通附件时返回 `None`。
@@ -133,8 +142,18 @@ impl Bridge {
         };
         let command = messages::command(target, remote, message)?;
         let pending = &mut state.pending;
+        let id = pending.sequence + 1;
+        // raw 文字待核副本用本地流水号绑定本次提交；普通直发、猜拳等继续走无回执命令。
+        let command = match command {
+            IcaCommand::SendRawMessage { room_id, content } => IcaCommand::SendRawMessageTracked {
+                room_id,
+                content,
+                receipt: id,
+            },
+            command => command,
+        };
         let entry = Entry {
-            id: pending.sequence + 1,
+            id,
             text: message.text.clone(),
             super_face: message.super_face,
             images: message.images.clone(),
@@ -291,14 +310,25 @@ impl Outbox {
         });
     }
 
-    /// 待核队列里是否有以 raw 文本链按字面发出的同形标记（手打超级表情）。
-    /// 猜拳、骰子等其它 raw 命令不入待核队列，它们失败时不能让无关副本变成待核。
-    pub fn has_raw_marker(&self) -> bool {
-        self.entries.iter().any(|entry| {
-            entry.images.is_empty()
-                && entry.file.is_none()
-                && !entry.super_face
-                && crate::chat::superface::parse(&entry.text).is_some()
+    /// 结算与 `receipt` 精确绑定的 raw 文字待核副本。
+    ///
+    /// 没有流水号或流水号不对应 raw 文字副本时返回 `None`，绝不按房间或文字
+    /// 猜测归属。命中时只处理该副本；草稿不可写时把这一份标为待核实。
+    pub fn raw_failed(&mut self, receipt: u64, room: &mut Room) -> Option<&'static str> {
+        let index = self.entries.iter().position(|entry| {
+            entry.id == receipt
+                && entry.is_raw_marker()
+                && !entry.uncertain
+                && !entry.echo.is_bound()
+        })?;
+        if self.entries.len() == 1 && self.restore(0, room) {
+            return Some("草稿已恢复，请核实记录后再发送");
+        }
+        self.entries[index].uncertain = true;
+        Some(if self.entries.is_empty() {
+            "发送结果不确定，请先核实聊天记录"
+        } else {
+            "发送结果不确定，请在原会话「待核」中找回"
         })
     }
 

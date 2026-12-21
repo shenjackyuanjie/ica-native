@@ -104,6 +104,7 @@ fn mixed_plus_one_waits_for_all_originals_and_only_sends_once() {
                     IcaCommand::SendImageMessage { .. }
                         | IcaCommand::SendMultiImageMessage { .. }
                         | IcaCommand::SendRawMessage { .. }
+                        | IcaCommand::SendRawMessageTracked { .. }
                         | IcaCommand::SendMessage(_)
                 )
             })
@@ -382,6 +383,24 @@ fn merged_forward_anonymizes_sender_and_raw_card_validates_syntax() {
     h.click(Role::Button, "发送卡片");
     h.settle();
     h.get(Role::Label, "JSON 格式无效，请检查括号与引号");
+}
+
+#[test]
+fn forward_feedback_distinguishes_missing_targets_rejections_partial_and_queued_only() {
+    use dialogs::ForwardOutcome;
+    use dialogs::ForwardOutcome::{AllQueued, NoTargets, NoneQueued, Partial};
+
+    // 只有全部目标进入命令通道才给中性等待提示；其他情况都必须留在告警路径。
+    assert_eq!(ForwardOutcome::classify(0, 0), NoTargets);
+    assert_eq!(ForwardOutcome::classify(0, 3), NoneQueued);
+    assert_eq!(
+        ForwardOutcome::classify(1, 3),
+        Partial {
+            queued: 1,
+            skipped: 2
+        }
+    );
+    assert_eq!(ForwardOutcome::classify(3, 3), AllQueued { queued: 3 });
 }
 
 #[test]

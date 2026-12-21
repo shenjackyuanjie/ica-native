@@ -326,6 +326,18 @@ pub enum IcaCommand {
         /// 原始内容，按字符串塞进 `sendMessage` 的 `content` 字段。
         content: JsonValue,
     },
+    /// 与界面待核副本绑定的 raw 消息发送。
+    ///
+    /// `receipt` 只在界面与核心之间使用，不写入 Socket.IO 载荷；本地拒绝或
+    /// 发送原语失败时原样带回，界面据此只结算对应副本。
+    SendRawMessageTracked {
+        /// 目标会话。
+        room_id: RoomId,
+        /// 原始内容，按字符串塞进 `sendMessage` 的 `content` 字段。
+        content: JsonValue,
+        /// 界面生成的本地回执号，仅用于关联当前账号的待核发送。
+        receipt: u64,
+    },
     /// 按关键词、发送者或日期检索聊天存档。
     SearchMessages(SearchRequest),
     /// 拉取合并转发消息的节点内容。

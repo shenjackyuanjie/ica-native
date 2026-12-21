@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 use crate::model::{Chat, Message};
 
+#[cfg(test)]
+pub use forward::ForwardOutcome;
+
 const FORWARD_DIALOG: &str = "ica-msg-forward-picker";
 const RAW_CARD_DIALOG: &str = "ica-msg-raw-card";
 const SOURCE_DIALOG: &str = "ica-msg-source-view";

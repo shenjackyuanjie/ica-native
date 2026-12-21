@@ -31,6 +31,7 @@ pub fn is_send_command(command: &IcaCommand) -> bool {
             | IcaCommand::SendMultiImageMessage { .. }
             | IcaCommand::SendNoticerMessage { .. }
             | IcaCommand::SendRawMessage { .. }
+            | IcaCommand::SendRawMessageTracked { .. }
             | IcaCommand::SendMergedForward { .. }
             | IcaCommand::UploadGroupFile { .. }
             | IcaCommand::SendFileMessage { .. }
@@ -46,7 +47,15 @@ pub fn try_submit(
 ) -> bool {
     match tx.try_send(command) {
         Ok(()) => true,
-        Err(TrySendError::Full(command) | TrySendError::Closed(command)) => {
+        Err(error) => {
+            let category = match &error {
+                TrySendError::Full(_) => "queue_full",
+                TrySendError::Closed(_) => "lane_closed",
+            };
+            let command = match error {
+                TrySendError::Full(command) | TrySendError::Closed(command) => command,
+            };
+            tracing::warn!(bridge = %bridge_key, stage = "enqueue_send", category, "发送命令未进入发送队列");
             reject(command, event_tx, bridge_key);
             false
         }
@@ -104,13 +113,12 @@ pub fn reject(
     bridge_key: &str,
 ) {
     const FULL: &str = "发送队列已满或连接已断开，请稍后重试";
-    let failed = |kind: &str, room_id: i64| {
-        emit_ui_event(
-            event_tx,
-            bridge_key,
-            "commandFailed",
-            json!({ "kind": kind, "roomId": room_id, "message": FULL }),
-        );
+    let failed = |kind: &str, room_id: i64, receipt: Option<u64>| {
+        let mut payload = json!({ "kind": kind, "roomId": room_id, "message": FULL });
+        if let Some(receipt) = receipt {
+            payload["receipt"] = json!(receipt);
+        }
+        emit_ui_event(event_tx, bridge_key, "commandFailed", payload);
     };
     match command {
         IcaCommand::SendNoticerMessage { result_tx, .. } => {
@@ -147,17 +155,20 @@ pub fn reject(
                 "message": "编辑重发草稿已保留",
             }),
         ),
-        IcaCommand::SendMessage(message) => failed("sendMessage", message.room_id),
-        IcaCommand::SendImageMessage { room_id, .. } => failed("sendImageMessage", room_id),
+        IcaCommand::SendMessage(message) => failed("sendMessage", message.room_id, None),
+        IcaCommand::SendImageMessage { room_id, .. } => failed("sendImageMessage", room_id, None),
         IcaCommand::SendMultiImageMessage { room_id, .. } => {
-            failed("sendMultiImageMessage", room_id)
+            failed("sendMultiImageMessage", room_id, None)
         }
-        IcaCommand::SendRawMessage { room_id, .. } => failed("sendRawMessage", room_id),
-        IcaCommand::SendFileMessage { room_id, .. } => failed("sendFileMessage", room_id),
+        IcaCommand::SendRawMessage { room_id, .. } => failed("sendRawMessage", room_id, None),
+        IcaCommand::SendRawMessageTracked {
+            room_id, receipt, ..
+        } => failed("sendRawMessage", room_id, Some(receipt)),
+        IcaCommand::SendFileMessage { room_id, .. } => failed("sendFileMessage", room_id, None),
         IcaCommand::SendMergedForward { target_room_id, .. } => {
-            failed("makeForward", target_room_id)
+            failed("makeForward", target_room_id, None)
         }
-        IcaCommand::UploadGroupFile { group_id, .. } => failed("uploadGroupFile", -group_id),
+        IcaCommand::UploadGroupFile { group_id, .. } => failed("uploadGroupFile", -group_id, None),
         _ => {}
     }
 }

@@ -250,8 +250,13 @@ pub async fn handle_command(
             let _ = result_tx.send(result);
         }
         IcaCommand::SendRawMessage { room_id, content } => {
-            message_commands::send_raw_message(ctx, room_id, content).await
+            message_commands::send_raw_message(ctx, room_id, content, None).await
         }
+        IcaCommand::SendRawMessageTracked {
+            room_id,
+            content,
+            receipt,
+        } => message_commands::send_raw_message(ctx, room_id, content, Some(receipt)).await,
         IcaCommand::SearchMessages(request) => {
             history_commands::search_messages(ctx, request).await
         }

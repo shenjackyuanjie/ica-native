@@ -184,11 +184,40 @@ async fn full_queue_rejects_new_commands_with_existing_receipt_shapes() {
         .unwrap();
     assert!(explicit.is_err());
     let message = IcaCommand::SendMessage(SendMessage::new("聊天".into(), -7, None));
-    assert!(!try_submit(&tx, message, &Some(event_tx), "1"));
+    assert!(!try_submit(&tx, message, &Some(event_tx.clone()), "1"));
     let event = event_rx.try_recv().expect("GUI 发送应收到 commandFailed");
     assert_eq!(event.name(), "commandFailed");
     assert_eq!(event.payload()["kind"], "sendMessage");
     assert_eq!(event.payload()["roomId"], -7);
+    // 直发 raw 不带回执；持有待核回执号的 raw 必须在同一个失败事件里原样回传。
+    assert!(!try_submit(
+        &tx,
+        IcaCommand::SendRawMessage {
+            room_id: -8,
+            content: serde_json::json!([]),
+        },
+        &Some(event_tx.clone()),
+        "1",
+    ));
+    let plain = event_rx.try_recv().expect("直发 raw 拒绝应反馈");
+    assert_eq!(plain.payload()["kind"], "sendRawMessage");
+    assert_eq!(plain.payload()["roomId"], -8);
+    assert!(plain.payload().get("receipt").is_none());
+    let tracked = IcaCommand::SendRawMessageTracked {
+        room_id: -9,
+        content: serde_json::json!([]),
+        receipt: 42,
+    };
+    assert!(is_send_command(&tracked));
+    assert!(!try_submit(&tx, tracked, &Some(event_tx.clone()), "1"));
+    let tracked = event_rx.try_recv().expect("待核 raw 拒绝应反馈");
+    assert_eq!(tracked.payload()["kind"], "sendRawMessage");
+    assert_eq!(tracked.payload()["roomId"], -9);
+    assert_eq!(tracked.payload()["receipt"], 42);
+    assert_eq!(
+        event_rx.try_recv().unwrap_err(),
+        mpsc::error::TryRecvError::Empty
+    );
 
     release.notify_waiters();
     let _ = tokio::time::timeout(Duration::from_secs(1), first_rx).await;

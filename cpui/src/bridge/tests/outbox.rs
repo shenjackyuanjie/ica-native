@@ -373,29 +373,83 @@ fn restored_super_face_copy_keeps_its_identity_but_typed_text_does_not_gain_one(
 
 #[test]
 fn failed_raw_marker_receipt_restores_the_typed_draft_instead_of_hanging() {
-    let (mut chat, _commands) = connected();
+    let (mut chat, mut commands) = connected();
     let marker = "[QLottie: 1,311]";
-    // 手打的同形标记走 raw 文本链；它的失败回执要像普通文本一样结算待核副本并回滚草稿。
+    let tracked = |commands: &mut [mpsc::UnboundedReceiver<IcaCommand>]| match commands[0]
+        .try_recv()
+        .expect("应提交一条 raw 待核命令")
+    {
+        IcaCommand::SendRawMessageTracked {
+            room_id: -7,
+            receipt,
+            ..
+        } => receipt,
+        _ => panic!("手打标记必须携带本地待核回执号"),
+    };
+    // 手打同形标记持有回执号；没有回执号的 raw 失败只提示，不能动待核副本或空草稿。
     assert!(chat.send(Message {
         text: marker.into(),
         ..Default::default()
     }));
+    let receipt = tracked(&mut commands);
     emit(
         &mut chat,
         1,
         "commandFailed",
         json!({"kind":"sendRawMessage","roomId":-7,"message":"sendRawMessage 失败"}),
+    );
+    assert!(chat.status.contains("原始消息发送失败"));
+    assert!(!chat.status.contains("sendRawMessage 失败"));
+    assert!(chat.room().draft.is_empty());
+    assert_eq!(state(&mut chat).entries.len(), 1);
+    assert!(!state(&mut chat).entries[0].uncertain);
+    emit(
+        &mut chat,
+        1,
+        "commandFailed",
+        json!({"kind":"sendRawMessage","roomId":-7,"receipt":receipt + 1}),
+    );
+    assert_eq!(state(&mut chat).entries.len(), 1);
+    assert!(!state(&mut chat).entries[0].uncertain);
+    // 只有与本地回执号精确匹配的失败才结算这份待核副本并回填原文字草稿。
+    emit(
+        &mut chat,
+        1,
+        "commandFailed",
+        json!({"kind":"sendRawMessage","roomId":-7,"receipt":receipt}),
     );
     assert_eq!(chat.room().draft.text, marker);
     assert!(!chat.room().draft.message_parts().super_face);
     assert!(state(&mut chat).entries.is_empty());
-    // 猜拳、骰子等不入待核队列的 raw 失败不能动无关草稿。
+
+    // 多份副本同在时只标记回执号命中的那一份，不把其他文字副本一起变成结果未知。
     chat.room_mut().draft.text.clear();
+    assert!(chat.send(Message {
+        text: marker.into(),
+        ..Default::default()
+    }));
+    let first = tracked(&mut commands);
+    assert!(chat.send(Message {
+        text: "[QLottie: 1,312]".into(),
+        ..Default::default()
+    }));
+    let second = tracked(&mut commands);
+    assert_ne!(first, second);
     emit(
         &mut chat,
         1,
         "commandFailed",
-        json!({"kind":"sendRawMessage","roomId":-7,"message":"sendRawMessage 失败"}),
+        json!({"kind":"sendRawMessage","roomId":-7,"receipt":second}),
     );
     assert!(chat.room().draft.text.is_empty());
+    let pending = state(&mut chat);
+    assert_eq!(pending.entries.len(), 2);
+    assert_eq!(
+        pending
+            .entries
+            .iter()
+            .map(|entry| (entry.id, entry.uncertain))
+            .collect::<Vec<_>>(),
+        [(first, false), (second, true)]
+    );
 }

@@ -287,12 +287,12 @@ pub fn apply_sync_read(session: &Session, data: &Value, rooms: &mut [Room]) -> E
     EventEffect::Continue
 }
 
-/// 按服务端 `commandFailed` 的类别结算当前房间的请求或待确认发送。
+/// 按 `commandFailed` 的类别结算当前房间的请求或待确认发送。
 ///
 /// 无法定位账号会话时返回 `RouteOnly`，让上层仍可按当前登录身份匹配请求；`olderTimeout`
 /// 只有请求号等于当前在途值才结算，避免旧超时结束新分页。文本/图片发送失败只结算对应待核队列，
-/// 由队列决定安全回填草稿或标记待核实；文件消息始终提示人工处理且不自动重发，手打超级表情只在
-/// 确有 raw 标记待核时才结算。
+/// 由队列决定安全回填草稿或标记待核实；文件消息始终提示人工处理且不自动重发。raw 失败只有携带
+/// 本地回执号时才结算精确匹配的文字副本；直发或其他无回执 raw 错误只给固定提示。
 pub fn apply_command_failed(
     session: &mut Session,
     data: &Value,
@@ -318,9 +318,16 @@ pub fn apply_command_failed(
         } else {
             "文件未提交，请检查连接和本地附件后重试"
         }),
-        // 手打的同形标记文本走 raw 文本链发送，同样要结算待核副本并回滚草稿。
-        Some("sendRawMessage") if state.pending.has_raw_marker() => {
-            notice(state.pending.failed(room));
+        // raw 直发与 Bridge 事后回报没有界面流水号：只提示失败，不触碰任何待核副本。
+        // 本地拒绝或发送原语失败会带回回执号，此时才结算对应的手打超级表情副本。
+        Some("sendRawMessage") => {
+            let matched = data["receipt"]
+                .as_u64()
+                .and_then(|receipt| state.pending.raw_failed(receipt, room));
+            notice(matched.unwrap_or("原始消息发送失败，请核实聊天记录"));
+        }
+        Some("makeForward") => {
+            notice("合并转发提交失败，请检查连接后重试");
         }
         _ => {}
     }

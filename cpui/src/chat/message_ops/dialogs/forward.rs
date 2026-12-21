@@ -8,6 +8,61 @@ use crate::chat::message_ops::dialogs::{FORWARD_DIALOG, ForwardDialog, build_for
 use crate::ica::{IcaCommand, types::message::Message as WireMessage};
 use crate::model::{Chat, Message};
 
+/// 本次转发同步入队的结果；只报告是否交给命令通道，不代表 Bridge 或 QQ 已送达。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForwardOutcome {
+    NoTargets,
+    NoneQueued,
+    Partial { queued: usize, skipped: usize },
+    AllQueued { queued: usize },
+}
+
+impl ForwardOutcome {
+    pub fn classify(queued: usize, attempted: usize) -> Self {
+        if attempted == 0 {
+            Self::NoTargets
+        } else if queued == 0 {
+            Self::NoneQueued
+        } else if queued < attempted {
+            Self::Partial {
+                queued,
+                skipped: attempted - queued,
+            }
+        } else {
+            Self::AllQueued { queued }
+        }
+    }
+}
+
+/// 只在同步入队全部成功时给中性等待提示；没有目标、全部或部分未入队都明确告警。
+fn notify(ui: &mut Ui<'_>, merged: bool, outcome: ForwardOutcome) {
+    let (text, complete) = match outcome {
+        ForwardOutcome::NoTargets => ("所选转发目标已不可用，未提交转发".to_owned(), false),
+        ForwardOutcome::NoneQueued => ("转发消息未提交，请检查连接或会话状态".to_owned(), false),
+        ForwardOutcome::Partial { queued, skipped } if merged => (
+            format!("已请求向 {queued} 个会话提交合并转发，{skipped} 个未提交"),
+            false,
+        ),
+        ForwardOutcome::Partial { queued, skipped } => (
+            format!("已请求逐条转发 {queued} 条消息，{skipped} 条未提交"),
+            false,
+        ),
+        ForwardOutcome::AllQueued { queued } if merged => (
+            format!("已请求向 {queued} 个会话提交合并转发，等待发送结果"),
+            true,
+        ),
+        ForwardOutcome::AllQueued { queued } => (
+            format!("已请求逐条转发 {queued} 条消息，等待发送结果"),
+            true,
+        ),
+    };
+    if complete {
+        ui.toast(text);
+    } else {
+        ui.toast(text).warning();
+    }
+}
+
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let Some(mut dlg) = chat.rooms[index].selection.forward.take() else {
         if ui.is_dialog_open(FORWARD_DIALOG) {
@@ -127,6 +182,7 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
         .map(|(i, _)| i)
         .collect();
     if targets.is_empty() {
+        notify(ui, dlg.merged, ForwardOutcome::NoTargets);
         return;
     }
 
@@ -164,7 +220,11 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
                 }
             }
         }
-        ui.toast(format!("已逐条转发 {sent} 条消息")).success();
+        notify(
+            ui,
+            false,
+            ForwardOutcome::classify(sent, targets.len() * messages.len()),
+        );
         return;
     }
 
@@ -189,8 +249,11 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
                 sent_targets += 1;
             }
         }
-        ui.toast(format!("已向 {sent_targets} 个会话提交合并转发"))
-            .success();
+        notify(
+            ui,
+            true,
+            ForwardOutcome::classify(sent_targets, targets.len()),
+        );
     } else {
         let mut preview_lines = Vec::new();
         let mut wire_rows = Vec::new();

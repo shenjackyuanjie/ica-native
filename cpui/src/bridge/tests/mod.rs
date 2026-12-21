@@ -1007,3 +1007,85 @@ fn failed_hide_retains_intervening_recall_and_resets_inflight_image() {
         &f.chat.room().messages[0].images[0]
     ));
 }
+
+#[test]
+fn late_send_failures_report_on_source_account_without_settling_unrelated_raw_pending() {
+    let mut f = Fixture::new();
+    let second_room = f
+        .chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 2 && room.remote_id == -7)
+        .expect("账号 2 的示例会话应存在");
+    f.chat.select(second_room);
+    while f.second.try_recv().is_ok() {}
+    let marker = "[QLottie: 1,311]";
+    assert!(f.chat.send(Message {
+        text: marker.into(),
+        ..Default::default()
+    }));
+    let IcaCommand::SendRawMessageTracked {
+        room_id: -7,
+        receipt,
+        ..
+    } = f.second.try_recv().expect("应提交 raw 待核命令")
+    else {
+        panic!("文字待核副本必须携带回执号");
+    };
+
+    // 合并转发在发送通道被拒绝时只提示来源账号，不向界面透传底层错误文本。
+    f.emit(
+        2,
+        "commandFailed",
+        json!({"kind":"makeForward","roomId":-7,"message":"模拟敏感底层错误"}),
+    );
+    assert_eq!(f.chat.status, "账号 2 · 合并转发提交失败，请检查连接后重试");
+    assert!(!f.chat.status.contains("模拟敏感底层错误"));
+
+    // 同房间号的另一账号收到无回执 raw 错误，不得动账号 2 的文字待核副本。
+    f.emit(
+        1,
+        "commandFailed",
+        json!({"kind":"sendRawMessage","roomId":-7,"message":"模拟敏感底层错误"}),
+    );
+    assert_eq!(f.chat.status, "账号 1 · 原始消息发送失败，请核实聊天记录");
+    {
+        let pending = &f
+            .chat
+            .bridge
+            .as_ref()
+            .unwrap()
+            .sessions
+            .get(&2)
+            .unwrap()
+            .rooms
+            .get(&-7)
+            .unwrap()
+            .pending;
+        assert_eq!(pending.unconfirmed(), 1);
+    }
+    assert!(f.chat.room().draft.is_empty());
+
+    // 来源账号上的精确回执仍可结算该副本并回填文字草稿。
+    f.emit(
+        2,
+        "commandFailed",
+        json!({"kind":"sendRawMessage","roomId":-7,"receipt":receipt}),
+    );
+    assert_eq!(f.chat.room().draft.text, marker);
+    assert_eq!(
+        f.chat
+            .bridge
+            .as_ref()
+            .unwrap()
+            .sessions
+            .get(&2)
+            .unwrap()
+            .rooms
+            .get(&-7)
+            .unwrap()
+            .pending
+            .unconfirmed(),
+        0
+    );
+}
