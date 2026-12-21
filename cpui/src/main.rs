@@ -286,6 +286,7 @@ impl cpui::App for App {
         }
         preferences::sync(ui, &mut self.chat);
         media::original_save::show(ui, &mut self.chat);
+        chat::message_ops::show_repeats(ui, &mut self.chat);
         app::desktop::show(ui, &mut self.chat);
         // 推进在 `update` 里做；这里只保证运行中的任务有帧可跑。
         if self.chat.auto_sign.running {

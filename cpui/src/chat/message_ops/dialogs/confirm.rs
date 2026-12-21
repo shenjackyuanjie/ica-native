@@ -16,7 +16,13 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     if std::mem::take(&mut dlg.opening) {
         ui.open_dialog(CONFIRM_DIALOG);
     }
-    let count = chat.rooms[index].selection.ids.len();
+    let room = &chat.rooms[index];
+    let batch = matches!(
+        dlg.kind,
+        ConfirmKind::RecallBatch | ConfirmKind::DeleteBatch
+    )
+    .then(|| room.selection.ordered(room));
+    let count = batch.as_ref().map_or(0, Vec::len);
     let (title, desc, confirm_label) = match dlg.kind {
         ConfirmKind::RecallSingle(_) => (
             "撤回消息？",
@@ -56,29 +62,15 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                 execute_delete_ids(ui, chat, index, &[msg_id]);
             }
             ConfirmKind::RecallBatch => {
-                let ids: Vec<u64> = chat.rooms[index]
-                    .messages
-                    .iter()
-                    .filter(|m| {
-                        !m.system && !m.hidden && chat.rooms[index].selection.ids.contains(&m.id)
-                    })
-                    .map(|m| m.id)
-                    .collect();
-                for id in ids {
+                for id in batch.unwrap_or_default() {
                     recall_one(ui, chat, index, id);
                 }
                 chat.rooms[index].selection.ids.clear();
             }
             ConfirmKind::DeleteBatch => {
-                let ids: Vec<u64> = chat.rooms[index]
-                    .messages
-                    .iter()
-                    .filter(|m| {
-                        !m.system && !m.hidden && chat.rooms[index].selection.ids.contains(&m.id)
-                    })
-                    .map(|m| m.id)
-                    .collect();
-                execute_delete_ids(ui, chat, index, &ids);
+                if let Some(ids) = batch.filter(|ids| !ids.is_empty()) {
+                    execute_delete_ids(ui, chat, index, &ids);
+                }
                 chat.rooms[index].selection.ids.clear();
             }
         }

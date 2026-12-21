@@ -1,5 +1,6 @@
 //! 普通聊天原图另存：只在用户确认后下载，并在发布前复查图片归属。
 
+pub mod batch;
 pub mod stream;
 #[cfg(test)]
 mod tests;
@@ -170,11 +171,12 @@ pub struct Save {
     sequence: u64,
     state: Option<State>,
     notice: Option<(Window, Result<(), Error>)>,
+    batch: batch::SaveBatch,
 }
 
 pub fn choose(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message: u64, slot: usize) {
     let tr = crate::app::i18n::text(ui);
-    if chat.original_save.state.is_some() {
+    if chat.original_save.state.is_some() || chat.original_save.batch.active() {
         ui.toast(tr.chat_original_busy).warning();
         return;
     }
@@ -224,7 +226,7 @@ fn start(chat: &mut Chat, origin: &Origin, directory: PathBuf) -> Result<Option<
     if demo {
         let sample =
             crate::app::demo::images::Sample::for_save(&remote).ok_or(Error::Unavailable)?;
-        stream::stage_demo(sample, &directory)?.publish()?;
+        stream::stage_bytes(sample, &directory)?.publish()?;
         return Ok(None);
     }
     let bridge = chat.bridge.as_mut().ok_or(Error::Unavailable)?;
@@ -235,6 +237,7 @@ fn start(chat: &mut Chat, origin: &Origin, directory: PathBuf) -> Result<Option<
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
+    batch::show(ui, chat);
     let tr = crate::app::i18n::text(ui);
     if chat
         .original_save
@@ -296,6 +299,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 
 /// 更新已处理账号/消息变更后才收尾。窗口关闭、换号、撤回、隐藏或编辑会丢弃临时文件。
 pub fn update(chat: &mut Chat, windows: &[Window]) {
+    batch::update(chat, windows);
     let Some(state) = chat.original_save.state.take() else {
         return;
     };

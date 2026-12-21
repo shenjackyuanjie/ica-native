@@ -1,6 +1,10 @@
 //! 在来源会话重发完整消息：优先原始消息链；缺链时按卡片、图片或正文还原。
 
-use std::sync::{Arc, Weak};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Weak},
+    time::{Duration, Instant},
+};
 
 use cpui::Ui;
 use serde_json::{Value, json};
@@ -13,6 +17,10 @@ use crate::{
 };
 
 pub fn plus_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64) {
+    if chat.rooms[index].selection.repeat_batch.is_some() {
+        ui.toast("当前会话正在批量 +1").warning();
+        return;
+    }
     let Some(msg) = chat.rooms[index]
         .messages
         .iter()
@@ -179,6 +187,70 @@ pub struct Pending {
     text: String,
     files: Vec<MessageFile>,
     slots: Vec<Slot>,
+}
+
+pub struct Batch {
+    ids: VecDeque<u64>,
+    sent: usize,
+    skipped: usize,
+    next: Instant,
+    window: cpui::Window,
+}
+
+const BATCH_INTERVAL: Duration = Duration::from_millis(500);
+
+pub fn can_batch(msg: &Message) -> bool {
+    super::Selection::selectable(msg)
+        && !msg.markdown
+        && msg.file.is_none()
+        && msg
+            .downloads
+            .iter()
+            .all(|file| file.is_image() || file.file_type.starts_with("audio/"))
+}
+
+pub fn begin_batch(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, ids: Vec<u64>) {
+    if chat.is_read_only() || chat.rooms[index].selection.repeating_batch() || ids.is_empty() {
+        return;
+    }
+    let selection = &mut chat.rooms[index].selection;
+    selection.repeat_batch = Some(Batch {
+        ids: ids.into(),
+        sent: 0,
+        skipped: 0,
+        next: Instant::now(),
+        window: ui.window(),
+    });
+    selection.ids.clear();
+    ui.toast("正在批量 +1…");
+    ui.request_repaint();
+}
+
+pub fn show_batch(ui: &mut Ui<'_>, chat: &mut Chat) {
+    let now = Instant::now();
+    let mut next = None;
+    for room in &mut chat.rooms {
+        if let Some((window, sent, skipped)) = room.selection.repeat_notice
+            && window == ui.window()
+        {
+            room.selection.repeat_notice = None;
+            let message = format!("批量 +1：已提交 {sent} 条，{skipped} 条未发送");
+            if skipped == 0 {
+                ui.toast(message).success();
+            } else {
+                ui.toast(message).warning();
+            }
+        }
+        if room.selection.repeat_picture.is_none()
+            && let Some(batch) = &room.selection.repeat_batch
+        {
+            let delay = batch.next.saturating_duration_since(now);
+            next = Some(next.map_or(delay, |current: Duration| current.min(delay)));
+        }
+    }
+    if let Some(delay) = next {
+        ui.request_repaint_after(delay);
+    }
 }
 
 fn supports_images(msg: &Message) -> bool {
@@ -351,6 +423,10 @@ pub fn poll(chat: &mut Chat) {
         return;
     }
     for index in 0..chat.rooms.len() {
+        if chat.rooms[index].selection.repeat_batch.is_some() {
+            poll_batch(chat, index);
+            continue;
+        }
         let Some(pending) = chat.rooms[index].selection.repeat_picture.take() else {
             continue;
         };
@@ -360,5 +436,45 @@ pub fn poll(chat: &mut Chat) {
             Ok(true) => chat.status = "已提交图片 +1".into(),
             Err(error) => chat.status = format!("图片 +1 未发送：{error}"),
         }
+    }
+}
+
+fn poll_batch(chat: &mut Chat, index: usize) {
+    let Some(mut batch) = chat.rooms[index].selection.repeat_batch.take() else {
+        return;
+    };
+    let now = Instant::now();
+    let result = if let Some(pending) = chat.rooms[index].selection.repeat_picture.take() {
+        Some(advance_at(chat, index, pending))
+    } else if batch.next <= now {
+        batch.ids.pop_front().map(|id| {
+            let message = chat.rooms[index]
+                .messages
+                .iter()
+                .find(|msg| msg.id == id && can_batch(msg))
+                .cloned();
+            message
+                .ok_or("消息已失效或不支持批量 +1")
+                .and_then(|msg| submit(chat, index, msg))
+        })
+    } else {
+        None
+    };
+    match result {
+        Some(Ok(true)) => {
+            batch.sent += 1;
+            batch.next = now + BATCH_INTERVAL;
+        }
+        Some(Err(_)) => {
+            batch.skipped += 1;
+            batch.next = now + BATCH_INTERVAL;
+        }
+        Some(Ok(false)) | None => {}
+    }
+    let selection = &mut chat.rooms[index].selection;
+    if batch.ids.is_empty() && selection.repeat_picture.is_none() {
+        selection.repeat_notice = Some((batch.window, batch.sent, batch.skipped));
+    } else {
+        selection.repeat_batch = Some(batch);
     }
 }

@@ -53,13 +53,17 @@ impl Staged {
             .map_err(|_| Error::Disk)
     }
 
-    pub fn publish(mut self) -> Result<(), Error> {
+    pub fn publish(self) -> Result<(), Error> {
+        self.publish_named("image")
+    }
+
+    pub fn publish_named(mut self, stem: &str) -> Result<(), Error> {
         let directory = self.file.path().parent().ok_or(Error::Disk)?.to_owned();
         for ordinal in 0..1_000 {
             let basename = if ordinal == 0 {
-                "image".to_owned()
+                stem.to_owned()
             } else {
-                format!("image ({ordinal})")
+                format!("{stem} ({ordinal})")
             };
             let path = directory.join(format!("{basename}.{}", self.extension));
             match self.file.persist_noclobber(path) {
@@ -84,8 +88,8 @@ fn extension(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// 演示状态模拟超限，用户实际另存的仍是体积很小的合成原图。
-pub fn stage_demo(bytes: &[u8], directory: &Path) -> Result<Staged, Error> {
+/// 已加载的编码原图也先暂存，再经消息和文件名校验提交。
+pub fn stage_bytes(bytes: &[u8], directory: &Path) -> Result<Staged, Error> {
     crate::media::transfers::storage::local(directory).map_err(|_| Error::Disk)?;
     let directory = directory.canonicalize().map_err(|_| Error::Disk)?;
     crate::media::transfers::storage::local(&directory).map_err(|_| Error::Disk)?;
@@ -95,6 +99,7 @@ pub fn stage_demo(bytes: &[u8], directory: &Path) -> Result<Staged, Error> {
         .tempfile_in(directory)
         .map_err(|_| Error::Disk)?;
     file.write_all(bytes).map_err(|_| Error::Disk)?;
+    file.as_file().sync_all().map_err(|_| Error::Disk)?;
     Ok(Staged {
         file,
         extension,

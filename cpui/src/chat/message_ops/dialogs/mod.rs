@@ -115,5 +115,4 @@ pub fn show_all(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     inspect::show_source(ui, chat, index);
     inspect::show_reaction(ui, chat, index);
     crate::chat::message_ops::save::poll_single(ui, chat, index);
-    crate::chat::message_ops::save::poll_batch(ui, chat, index);
 }

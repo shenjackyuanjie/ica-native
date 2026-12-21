@@ -46,6 +46,20 @@ fn copy_rechecks_visible_messages_in_room_order_and_cancel_preserves_drafts() {
     h.app.chat.room_mut().messages[1].system = true;
     h.resize(380, 680);
     h.settle();
+    for button in [
+        "逐条转发",
+        "合并转发",
+        "批量撤回",
+        "批量删除",
+        "批量存图",
+        "+1",
+    ] {
+        let rect = h.get(Role::Button, button).rect();
+        assert!(
+            rect.x >= 0.0 && rect.x + rect.w <= 380.0,
+            "{button} 应放在窄窗可用范围内"
+        );
+    }
     let copied = h.click(Role::Button, "复制所选");
     assert_eq!(
         copied.clipboard.as_deref(),
@@ -60,6 +74,100 @@ fn copy_rechecks_visible_messages_in_room_order_and_cancel_preserves_drafts() {
     assert!(!h.app.chat.room().selection.active());
     h.get(Role::MultilineTextInput, "消息输入框");
     assert_eq!(h.app.chat.room().draft.text, "稍后继续");
+}
+
+#[test]
+fn batch_save_uses_unloaded_originals_and_preserves_existing_files() {
+    use crate::app::demo::images::Sample;
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
+
+    let mut h = Harness::with(Setup::new().size(1060, 840), App::default());
+    h.click(Role::Button, "普通消息演练场");
+    h.settle();
+    let source = h.app.chat.room().messages.last().unwrap();
+    assert!(
+        source
+            .images
+            .iter()
+            .all(|pic| pic.bytes.is_none() && pic.preview.is_some())
+    );
+    let target = tempfile::tempdir().unwrap();
+    let existing = target.path().join("ica-image.png");
+    fs::write(&existing, b"existing").unwrap();
+
+    h.secondary_click(Role::Image, "消息图片 1/2");
+    h.click(Role::MenuItem, "多选");
+    let (dialog, _) = h.click(Role::Button, "批量存图").file_dialog.unwrap();
+    assert_eq!(fs::read_dir(target.path()).unwrap().count(), 1);
+    h.ctx.input.file_dialog = Some((dialog, vec![target.path().to_owned()]));
+    h.settle();
+    let finished = target.path().join("ica-image (2).png");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !finished.exists() && Instant::now() < deadline {
+        crate::media::original_save::update(&mut h.app.chat, &[cpui::Window::MAIN]);
+        std::thread::sleep(Duration::from_millis(10));
+        h.settle();
+    }
+    assert_eq!(fs::read(existing).unwrap(), b"existing");
+    assert_eq!(
+        fs::read(target.path().join("ica-image (1).png")).unwrap(),
+        Sample::RepeatBridge.original()
+    );
+    assert_eq!(fs::read(finished).unwrap(), Sample::RepeatLake.original());
+    assert!(!h.app.chat.room().selection.active());
+}
+
+#[test]
+fn batch_plus_one_follows_history_order_without_sending_the_draft() {
+    use std::time::{Duration, Instant};
+
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        name: "多选演练".into(),
+        messages: ["合成消息甲", "合成消息乙"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| Message {
+                id: (i + 1) as u64,
+                author: "演练者".into(),
+                time: format!("10:0{i}"),
+                text: text.into(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    });
+    chat.room_mut().draft.text = "保留这份草稿".into();
+    let mut h = Harness::with(
+        Setup::new().size(700, 720),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.secondary_click(Role::Label, "合成消息乙");
+    h.click(Role::MenuItem, "多选");
+    h.click(Role::CheckBox, "选择消息：演练者 10:00");
+    h.click(Role::Button, "+1");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while h.app.chat.room().messages.len() < 4 && Instant::now() < deadline {
+        super::poll_repeats(&mut h.app.chat);
+        std::thread::sleep(Duration::from_millis(10));
+        h.settle();
+    }
+    let room = h.app.chat.room();
+    assert_eq!(
+        room.messages[2..]
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect::<Vec<_>>(),
+        ["合成消息甲", "合成消息乙"]
+    );
+    assert_eq!(room.draft.text, "保留这份草稿");
 }
 
 #[test]

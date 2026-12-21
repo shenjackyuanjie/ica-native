@@ -20,6 +20,7 @@ pub use recall::{
     execute_delete_ids, mark_unread, recall_one, request_delete_one, request_recall_one,
     reveal_recalled, schedule_recall, set_hidden,
 };
+pub use repeat::show_batch as show_repeats;
 pub use repeat::{plus_one, poll as poll_repeats};
 pub use share::{open_forward, open_raw_card, open_source};
 
@@ -30,7 +31,7 @@ use std::time::Instant;
 use cpui::Ui;
 
 use crate::ica::{BridgeEvent, IcaCommand, types::message::DeleteMessage};
-use crate::model::{Chat, Message};
+use crate::model::{Chat, Message, Room};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
@@ -58,8 +59,9 @@ pub struct Selection {
     pub source: Option<dialogs::SourceDialog>,
     pub reaction: Option<dialogs::ReactionDialog>,
     pub save_image: Option<(u64, usize)>,
-    pub save_batch_pending: bool,
     pub repeat_picture: Option<repeat::Pending>,
+    pub repeat_batch: Option<repeat::Batch>,
+    pub repeat_notice: Option<(cpui::Window, usize, usize)>,
 }
 
 impl Selection {
@@ -71,14 +73,33 @@ impl Selection {
         self.ids.contains(&id)
     }
 
+    pub fn selectable(message: &Message) -> bool {
+        !message.system
+            && !message.hidden
+            && !message.visibility.flash
+            && !message.visibility.deleted
+    }
+
+    pub fn ordered(&self, room: &Room) -> Vec<u64> {
+        room.messages
+            .iter()
+            .filter(|message| Self::selectable(message) && self.selected(message.id))
+            .map(|message| message.id)
+            .collect()
+    }
+
+    pub fn repeating_batch(&self) -> bool {
+        self.repeat_batch.is_some() || self.repeat_picture.is_some()
+    }
+
     pub fn menu(&mut self, ui: &mut Ui<'_>, message: &Message) {
-        if !message.system && !self.active() && ui.menu_item("多选").clicked() {
+        if Self::selectable(message) && !self.active() && ui.menu_item("多选").clicked() {
             self.ids.insert(message.id);
         }
     }
 
     pub fn checkbox(&mut self, ui: &mut Ui<'_>, message: &Message) {
-        if !self.active() || message.system {
+        if !self.active() || !Self::selectable(message) {
             return;
         }
         let mut selected = self.selected(message.id);
@@ -95,7 +116,7 @@ impl Selection {
     fn transcript(&self, messages: &[Message]) -> String {
         let mut text = String::new();
         for m in messages {
-            if m.system || !self.selected(m.id) {
+            if !Self::selectable(m) || !self.selected(m.id) {
                 continue;
             }
             if !text.is_empty() {
@@ -192,6 +213,8 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
 pub fn on_reset(chat: &mut Chat, account: usize, _removed: bool) {
     for room in chat.rooms.iter_mut().filter(|room| room.account == account) {
         room.selection.repeat_picture = None;
+        room.selection.repeat_batch = None;
+        room.selection.repeat_notice = None;
     }
     events::disconnect(chat, account);
 }

@@ -2,15 +2,15 @@
 
 use std::time::{Duration, Instant};
 
-use cpui::{FileDialog, IconName, Shortcut, Ui};
+use cpui::{Shortcut, Ui};
 
 use crate::app::windows;
 use crate::chat::message_ops::{
-    dialogs,
-    share::{open_forward, open_raw_card},
+    Selection, dialogs, repeat,
+    share::{open_forward, open_forward_anonymous, open_raw_card},
     tick,
 };
-use crate::model::{Chat, Room};
+use crate::{media::original_save::batch, model::Chat};
 
 /// 多选时替换输入框，防止复制或取消操作意外发送草稿；同时驱动弹窗与延时撤回提示。
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
@@ -61,132 +61,129 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
         }
     }
 
-    let room = &mut chat.rooms[index];
+    let room = &chat.rooms[index];
     if !room.selection.active() {
         return false;
     }
 
+    let selected = room.selection.ordered(room);
+    let writable = !chat.is_read_only();
+    let can_save = room.messages.iter().any(|message| {
+        room.selection.selected(message.id)
+            && Selection::selectable(message)
+            && message.images.iter().any(batch::can_save)
+    });
+    let can_send = writable && !selected.is_empty();
+    let can_repeat = can_send
+        && !room.selection.repeating_batch()
+        && room
+            .messages
+            .iter()
+            .any(|msg| room.selection.selected(msg.id) && repeat::can_batch(msg));
+    let actions = [
+        (BatchAction::Forward, "逐条转发", can_send),
+        (BatchAction::Merge, "合并转发", can_send),
+        (BatchAction::Recall, "批量撤回", can_send),
+        (BatchAction::Delete, "批量删除", can_send),
+        (BatchAction::Save, "批量存图", can_save),
+        (BatchAction::Repeat, "+1", can_repeat),
+    ];
+
     let mut action = None;
     let surface = ui.theme().surface;
-    let selected_count = room.selection.ids.len();
-    let has_images = room
-        .messages
-        .iter()
-        .any(|m| room.selection.selected(m.id) && m.images.iter().any(|p| p.bytes.is_some()));
-
     ui.key(("selection", room.id), |ui| {
-        ui.row()
+        ui.column()
             .w_fill()
-            .h(60)
             .px(12)
-            .gap(6)
+            .py(6)
+            .gap(4)
             .bg(surface)
-            .items_center()
             .children(|ui| {
-                ui.text(format!("已选 {selected_count} 条"))
-                    .font_medium()
-                    .w_fill()
-                    .truncate();
-                if ui
-                    .button("复制所选")
-                    .icon(IconName::Copy)
-                    .primary()
-                    .small()
-                    .clicked()
-                {
-                    let text = room.selection.transcript(&room.messages);
-                    if text.is_empty() {
-                        ui.toast("所选消息已不可用").warning();
-                    } else {
-                        ui.copy_text(text);
-                        ui.toast("已复制所选消息");
+                ui.row().w_fill().gap(6).items_center().children(|ui| {
+                    ui.text(format!("已选 {} 条", selected.len()))
+                        .font_medium()
+                        .w_fill()
+                        .truncate();
+                    if ui.button("复制所选").ghost().small().clicked() {
+                        action = Some(BatchAction::Copy);
                     }
-                    room.selection.ids.clear();
-                }
-                let fwd = ui.button("转发").outline().small().response();
-                ui.dropdown_menu(&fwd).children(|ui| {
-                    if ui.menu_item("逐条转发").icon(IconName::Share).clicked() {
-                        action = Some(0);
-                    }
-                    if ui.menu_item("合并转发").icon(IconName::Files).clicked() {
-                        action = Some(1);
+                    if ui.button("取消多选").ghost().small().clicked() {
+                        action = Some(BatchAction::Cancel);
                     }
                 });
-                let batch = ui
-                    .button("更多")
-                    .outline()
-                    .small()
-                    .icon(IconName::More)
-                    .icon_only()
-                    .tooltip("批量操作")
-                    .response();
-                ui.dropdown_menu(&batch).children(|ui| {
-                    if has_images && ui.menu_item("批量保存图片").icon(IconName::Save).clicked()
-                    {
-                        action = Some(2);
-                    }
-                    if ui.menu_item("批量撤回").icon(IconName::Undo).clicked() {
-                        action = Some(3);
-                    }
-                    if ui
-                        .menu_item("批量删除")
-                        .icon(IconName::Trash)
-                        .danger()
-                        .clicked()
-                    {
-                        action = Some(4);
-                    }
-                });
-                if ui.button("取消多选").ghost().small().clicked() {
-                    room.selection.ids.clear();
+                let columns = ((ui.available_width() + 6.0) / 92.0) as usize;
+                for row in actions.chunks(columns.clamp(1, actions.len())) {
+                    ui.row().w_fill().gap(6).children(|ui| {
+                        for &(kind, label, enabled) in row {
+                            let button = ui.button(label).outline().small().disabled(!enabled);
+                            let button = match kind {
+                                BatchAction::Forward | BatchAction::Merge => button.primary(),
+                                BatchAction::Delete => button.danger(),
+                                _ => button,
+                            };
+                            let response = button.response();
+                            if response.clicked() {
+                                action = Some(kind);
+                            }
+                            if enabled && kind == BatchAction::Merge {
+                                ui.context_menu(&response).children(|ui| {
+                                    if ui.menu_item("合并转发（隐藏发送者）").clicked() {
+                                        action = Some(BatchAction::Anonymous);
+                                    }
+                                });
+                            }
+                        }
+                    });
                 }
             });
     });
 
     match action {
-        Some(0) => {
-            let ids = ordered_selected(&chat.rooms[index]);
-            open_forward(chat, index, ids, false);
-        }
-        Some(1) => {
-            let ids = ordered_selected(&chat.rooms[index]);
-            open_forward(chat, index, ids, true);
-        }
-        Some(2) => {
-            let rid = chat.rooms[index].id;
-            chat.rooms[index].selection.save_batch_pending = true;
-            ui.show_file_dialog(
-                ("msg-ops-save-batch", rid),
-                FileDialog::open_folder().title("选择批量保存图片的目录"),
-            );
-        }
-        Some(3) => {
+        Some(BatchAction::Forward) => open_forward(chat, index, selected, false),
+        Some(BatchAction::Merge) => open_forward(chat, index, selected, true),
+        Some(BatchAction::Anonymous) => open_forward_anonymous(chat, index, selected),
+        Some(BatchAction::Save) => batch::choose(ui, chat, index),
+        Some(BatchAction::Recall | BatchAction::Delete) => {
             chat.rooms[index].selection.dialog = Some(dialogs::ConfirmDialog {
                 local: 0,
-                kind: dialogs::ConfirmKind::RecallBatch,
+                kind: if action == Some(BatchAction::Recall) {
+                    dialogs::ConfirmKind::RecallBatch
+                } else {
+                    dialogs::ConfirmKind::DeleteBatch
+                },
                 opening: true,
             });
         }
-        Some(4) => {
-            chat.rooms[index].selection.dialog = Some(dialogs::ConfirmDialog {
-                local: 0,
-                kind: dialogs::ConfirmKind::DeleteBatch,
-                opening: true,
-            });
+        Some(BatchAction::Repeat) => repeat::begin_batch(ui, chat, index, selected),
+        Some(BatchAction::Copy) => {
+            let room = &mut chat.rooms[index];
+            let text = room.selection.transcript(&room.messages);
+            if text.is_empty() {
+                ui.toast("所选消息已不可用").warning();
+            } else {
+                ui.copy_text(text);
+                ui.toast("已复制所选消息");
+            }
+            room.selection.ids.clear();
         }
-        _ => {}
+        Some(BatchAction::Cancel) => chat.rooms[index].selection.ids.clear(),
+        None => {}
     }
-
     if !chat.rooms[index].selection.active() {
         ui.request_repaint();
     }
     true
 }
 
-fn ordered_selected(room: &Room) -> Vec<u64> {
-    room.messages
-        .iter()
-        .filter(|m| !m.system && !m.hidden && room.selection.selected(m.id))
-        .map(|m| m.id)
-        .collect()
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BatchAction {
+    Forward,
+    Merge,
+    Anonymous,
+    Recall,
+    Delete,
+    Save,
+    Repeat,
+    Copy,
+    Cancel,
 }

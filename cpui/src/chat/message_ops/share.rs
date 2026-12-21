@@ -9,6 +9,10 @@ pub fn open_forward(chat: &mut Chat, index: usize, ids: Vec<u64>, merged: bool) 
     open_forward_with_mode(chat, index, ids, merged, false);
 }
 
+pub fn open_forward_anonymous(chat: &mut Chat, index: usize, ids: Vec<u64>) {
+    open_forward_with_mode(chat, index, ids, true, true);
+}
+
 fn open_forward_with_mode(
     chat: &mut Chat,
     index: usize,
