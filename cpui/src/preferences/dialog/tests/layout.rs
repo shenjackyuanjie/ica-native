@@ -12,6 +12,38 @@ fn rows(rects: &[Rect]) -> usize {
 }
 
 #[test]
+fn preferences_modal_is_wider_but_stays_centered_and_fits_narrow_windows() {
+    let mut h = Harness::with(Setup::new().size(1310, 960), crate::App::default());
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    let left = h.get(Role::Button, "恢复默认").rect();
+    let right = h.get(Role::Button, "完成").rect();
+    let right_edge = right.x + right.w;
+    assert!(
+        right_edge - left.x > 560.0,
+        "常规窗口内底栏不会缩在旧的窄框中"
+    );
+    assert!((left.x - (1310.0 - right_edge)).abs() < 2.0, "面板仍居中");
+    h.click_at((left.x - 10.0, left.y));
+    h.settle();
+    h.get(Role::Button, "完成");
+
+    h.resize(420, 560);
+    h.settle();
+    let rect = h.get(Role::Button, "完成").rect();
+    assert!(
+        rect.x + rect.w < 410.0 && rect.y + rect.h < 555.0,
+        "窄窗口内按钮不被裁切"
+    );
+    h.click_at((5.0, 260.0));
+    h.settle();
+    assert!(
+        h.find(Role::Button, "完成").is_none(),
+        "单击遮罩仍返回主窗口"
+    );
+}
+
+#[test]
 fn independent_window_size_fits_the_work_area_without_shrinking_on_normal_screens() {
     let regular = super::super::window_sizing(None);
     assert_eq!(

@@ -12,7 +12,7 @@ mod storage;
 mod tests;
 
 use crate::preferences::{Chat, DIALOG, Density, DisplayUi, Font, FontUi, Settings, SettingsExt};
-use cpui::{Key, Options, Shortcut, Ui, Window};
+use cpui::{Key, Options, Place, Shortcut, Ui, Window};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -187,20 +187,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             return;
         };
         let before = editor.draft.display;
-        let choice = ui
-            .dialog(DIALOG)
-            .title(tr.preferences_title)
-            .children(|ui| {
-                let height = (ui.window_size().1 - 132.0).clamp(218.0, 742.0);
-                editor.show(
-                    ui,
-                    chat.preferences.store.warning,
-                    height,
-                    false,
-                    &mut chat.preferences.updater,
-                )
-            })
-            .unwrap_or(Choice::Keep);
+        let choice = wide_modal(ui, tr.preferences_title, |ui, height| {
+            editor.show(
+                ui,
+                chat.preferences.store.warning,
+                height,
+                false,
+                &mut chat.preferences.updater,
+            )
+        })
+        .unwrap_or(Choice::Keep);
         (before, choice)
     };
     if settle(ui, chat, choice) {
@@ -212,6 +208,50 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     {
         editor.draft.display.apply(ui);
     }
+}
+
+fn wide_modal<R>(
+    ui: &mut Ui<'_>,
+    title: &str,
+    body: impl FnOnce(&mut Ui<'_>, f32) -> R,
+) -> Option<R> {
+    let (window_width, window_height) = ui.window_size();
+    let width = (window_width * 0.5)
+        .clamp(620.0, 720.0)
+        .min((window_width - 32.0).max(0.0));
+    let theme = ui.theme();
+    let padding = theme.spacing * 2.5;
+    let title_size = theme.text_size(16);
+    let height = (window_height - 32.0 - 2.0 * padding - title_size * 1.5 - 2.0 * theme.spacing)
+        .clamp(0.0, 742.0);
+    let opacity = ui.animate("preferences-panel", f32::from(ui.is_dialog_open(DIALOG)));
+
+    // CPUI 0.4 的 Dialog 外壳不能设宽。保留原模态的遮罩、焦点和关闭规则，
+    // 在模态分支内用居中面板替换固定宽度的外观。
+    let mut shell = theme;
+    shell.surface = shell.surface.alpha(0.0);
+    shell.border = shell.border.alpha(0.0);
+    shell.shadow = shell.shadow.alpha(0.0);
+    shell.foreground = shell.foreground.alpha(0.0);
+    ui.with_theme(shell, |ui| {
+        ui.dialog(DIALOG).title(title).children(|ui| {
+            ui.with_theme(theme, |ui| {
+                ui.overlay(Place::Center)
+                    .w(width)
+                    .p(padding)
+                    .gap(theme.spacing * 2.0)
+                    .bg(theme.surface)
+                    .border(1, theme.border)
+                    .rounded(theme.radius_lg)
+                    .shadow(40, 16, theme.shadow.alpha(theme.shadow.a * 2.5))
+                    .opacity(opacity)
+                    .children(|ui| {
+                        ui.text(title).text_size(16).font_semibold();
+                        body(ui, height)
+                    })
+            })
+        })
+    })
 }
 
 /// 独立窗口铺满偏好页面；Esc 与标题栏关闭都回滚同一份草稿。
