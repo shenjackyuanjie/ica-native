@@ -8,7 +8,7 @@ fn changing_chat_image_limit_only_takes_effect_after_apply() {
     let dir = isolated_dir("image-limit");
     let mut h = Harness::with(Setup::new().size(1000, 1500), app_with_config(&dir));
     let pop = open_popped(&mut h);
-    h.click(Role::RadioButton, "消息");
+    h.click(Role::Button, "存储");
     h.settle();
     let label = "单张聊天图片下载上限";
     assert_eq!(h.get(Role::SpinButton, label).node.value(), Some("32"));
@@ -48,6 +48,7 @@ fn apply_persists_and_keeps_editing_while_cancel_only_drops_unapplied_changes() 
     let mut h = Harness::with(Setup::new().size(920, 680), app_with_config(&dir));
     h.click(Role::Button, "偏好设置");
     h.settle();
+    h.click(Role::Button, "媒体");
     h.click(Role::Switch, "隐藏聊天图片");
     assert!(!h.app.chat.preferences.hide_images, "未应用前只保留草稿");
     assert!(saved(&dir).cpui.demo.is_none());
@@ -62,6 +63,7 @@ fn apply_persists_and_keeps_editing_while_cancel_only_drops_unapplied_changes() 
     assert!(demo.hide_images);
     assert!(!demo.hide_previews);
 
+    h.click(Role::Button, "常用");
     h.click(Role::Switch, "隐藏会话预览");
     h.click(Role::Button, "取消");
     h.settle();
@@ -92,6 +94,7 @@ fn popped_window_apply_stays_open_and_escape_or_titlebar_only_drops_unapplied_ch
         let dir = isolated_dir(&format!("apply-popped-{close}"));
         let mut h = Harness::with(Setup::new().size(920, 1000), app_with_config(&dir));
         let pop = open_popped(&mut h);
+        h.click(Role::Button, "媒体");
         h.click(Role::Switch, "隐藏聊天图片");
         let applied = h.click(Role::Button, "应用");
         assert!(!applied.close_window, "应用不关闭独立窗口");
@@ -107,6 +110,7 @@ fn popped_window_apply_stays_open_and_escape_or_titlebar_only_drops_unapplied_ch
                 .is_some_and(|s| s.hide_images)
         );
 
+        h.click(Role::Button, "常用");
         h.click(Role::Switch, "隐藏会话预览");
         match close {
             "Esc" => assert!(h.key(Key::Escape).close_window),

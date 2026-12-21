@@ -1,5 +1,6 @@
-//! 外观页：主题配色、字号密度与消息预览。
+//! 外观页：主题配色、头像、字号密度与消息预览。
 
+use crate::chat::shell::AvatarShape;
 use crate::preferences::dialog::Editor;
 use crate::preferences::{Density, Display, Font, FontUi};
 use cpui::{IconName, Ui};
@@ -105,9 +106,14 @@ impl Editor {
 
     pub fn display(&mut self, ui: &mut Ui<'_>) {
         let tr = crate::app::i18n::text(ui);
-        let d = &mut self.draft.display;
+        let connected = self.connected;
+        let draft = &mut self.draft;
+        let d = &mut draft.display;
+        let r = &mut draft.reading;
         Self::theme(ui, d);
         ui.text(tr.preferences_theme_tip).w_fill().text_sm().muted();
+        let border = ui.theme().border;
+        ui.row().w_fill().h(1).bg(border);
         let narrow = ui.available_width() < 24.0 * ui.theme().font_size;
         let mut px = Font::pixels(ui);
         ui.text(tr.preferences_reading).font_semibold();
@@ -149,9 +155,7 @@ impl Editor {
             ui.text(Font::MAX.to_string()).muted().text_sm();
         });
         ui.text(tr.preferences_font_hint).w_fill().text_sm().muted();
-        let border = ui.theme().border;
         ui.row().w_fill().h(1).bg(border);
-        let r = &mut self.draft.reading;
         ui.text(tr.preferences_density).font_semibold();
         let choices = [
             (Density::Comfortable, tr.preferences_density_comfortable),
@@ -221,12 +225,47 @@ impl Editor {
             Some(tr.preferences_reduce_motion_tip),
         );
         // 高对比度与深浅正交：勾上后仍按当前明暗取对应的高对比配色。
-        // 放在页面末尾，前面既有控件的位置不变。
+        // 与减少动效一起放在阅读设置末尾。
         Self::toggle(
             ui,
             &mut d.high_contrast,
             tr.preferences_high_contrast,
             Some(tr.preferences_high_contrast_tip),
         );
+        ui.row().w_fill().h(1).bg(border);
+        // 头像属于外观：从常用页归入此处，按加载、形状、群头像发言标记集中排列；
+        // 放在主题与阅读设置之后，原有外观控件的位置保持不变。
+        let mut avatars = !draft.hide_avatars;
+        Self::toggle_with(
+            ui,
+            &mut avatars,
+            tr.preferences_avatars,
+            connected.then_some(tr.preferences_avatars_hint),
+            |ui| {
+                ui.select(
+                    &mut r.avatar_shape,
+                    &[
+                        (AvatarShape::Circle, tr.preferences_avatar_circle),
+                        (AvatarShape::Rounded, tr.preferences_avatar_rounded),
+                    ],
+                )
+                .w(144)
+                .aria_label(tr.preferences_avatar_shape)
+                .aria_description(tr.preferences_avatar_shape_tip);
+            },
+        );
+        ui.text(tr.preferences_avatar_shape_tip)
+            .w_fill()
+            .text_sm()
+            .muted();
+        draft.hide_avatars = !avatars;
+        let mut speaker = !r.hide_speaker_avatar;
+        Self::toggle(
+            ui,
+            &mut speaker,
+            tr.preferences_speaker,
+            Some(tr.preferences_speaker_tip),
+        );
+        r.hide_speaker_avatar = !speaker;
     }
 }

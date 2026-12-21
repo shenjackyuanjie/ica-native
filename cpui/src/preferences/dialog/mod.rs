@@ -5,6 +5,9 @@ mod cache_overview;
 mod chat;
 mod display;
 mod general;
+mod media;
+mod notifications;
+mod storage;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +20,9 @@ enum Page {
     General,
     Display,
     Chat,
+    Notifications,
+    Media,
+    Storage,
     About,
 }
 
@@ -25,11 +31,58 @@ pub fn window() -> Window {
     Window::named(DIALOG)
 }
 
+/// 独立偏好窗默认内容尺寸：比旧版 520 适当加宽，分类按钮仍可自动折行。
+const DEFAULT_WIDTH: f32 = 620.0;
+const DEFAULT_HEIGHT: f32 = 720.0;
+const MIN_WIDTH: f32 = 380.0;
+const MIN_HEIGHT: f32 = 480.0;
+/// 系统标题栏和边框占用的逻辑像素余量，避免内容区刚好等于工作区时外框越界。
+const FRAME_WIDTH: f32 = 32.0;
+const FRAME_HEIGHT: f32 = 56.0;
+
+/// 默认窗口尺寸与缩放下限；没有工作区信息时沿用默认值，否则同时受可用视口约束。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct WindowSizing {
+    default_size: (f32, f32),
+    min_size: (f32, f32),
+}
+
+fn window_sizing(work_area: Option<(f32, f32)>) -> WindowSizing {
+    let (available_width, available_height) =
+        work_area.map_or((f32::INFINITY, f32::INFINITY), |(width, height)| {
+            (
+                (width - FRAME_WIDTH).max(0.0),
+                (height - FRAME_HEIGHT).max(0.0),
+            )
+        });
+    let min_width = MIN_WIDTH.min(available_width);
+    let min_height = MIN_HEIGHT.min(available_height);
+    WindowSizing {
+        default_size: (
+            DEFAULT_WIDTH.min(available_width).max(min_width),
+            DEFAULT_HEIGHT.min(available_height).max(min_height),
+        ),
+        min_size: (min_width, min_height),
+    }
+}
+
+/// 使用主窗当前所在显示器的工作区；离屏环境没有显示器时退回默认尺寸。
+fn work_area(ui: &Ui<'_>) -> Option<(f32, f32)> {
+    let monitor = ui.window_monitor().or_else(|| {
+        ui.monitors()
+            .iter()
+            .find(|monitor| monitor.primary)
+            .copied()
+    })?;
+    Some((monitor.work_area.w, monitor.work_area.h))
+}
+
 fn options(ui: &Ui<'_>) -> Options {
     let tr = crate::app::i18n::text(ui);
+    let sizing = window_sizing(work_area(ui));
     crate::app::windows::options(tr.preferences_title)
-        .size(520, 720)
-        .min_size(380, 480)
+        .size(sizing.default_size.0, sizing.default_size.1)
+        .min_size(sizing.min_size.0, sizing.min_size.1)
         .locale(ui.locale())
 }
 
@@ -221,19 +274,57 @@ impl Editor {
                 return Choice::Keep;
             }
             ui.row().w_fill().gap(8).items_center().children(|ui| {
-                ui.segmented(&mut self.page)
-                    .w_fill()
-                    .aria_label(tr.preferences_categories)
-                    .children(|g| {
-                        g.item(Page::General, tr.preferences_page_general)
-                            .tooltip(tr.preferences_page_general_tip);
-                        g.item(Page::Display, tr.preferences_page_display)
-                            .tooltip(tr.preferences_page_display_tip);
-                        g.item(Page::Chat, tr.messages)
-                            .tooltip(tr.preferences_page_chat_tip);
-                        g.item(Page::About, tr.preferences_page_about)
-                            .tooltip(tr.preferences_page_about_tip);
-                    });
+                // 页数增多且五语标签长短不一：分类按钮按可用宽度自动折行，
+                // 避免固定分段条在模态和窄窗里截断或需要横向滚动才能找全。
+                ui.flow().w_fill().gap(4).items_center().children(|ui| {
+                    for (page, label, tip) in [
+                        (
+                            Page::General,
+                            tr.preferences_page_general,
+                            tr.preferences_page_general_tip,
+                        ),
+                        (
+                            Page::Display,
+                            tr.preferences_page_display,
+                            tr.preferences_page_display_tip,
+                        ),
+                        (
+                            Page::Chat,
+                            tr.preferences_page_chat,
+                            tr.preferences_page_chat_tip,
+                        ),
+                        (
+                            Page::Notifications,
+                            tr.preferences_page_notifications,
+                            tr.preferences_page_notifications_tip,
+                        ),
+                        (
+                            Page::Media,
+                            tr.preferences_page_media,
+                            tr.preferences_page_media_tip,
+                        ),
+                        (
+                            Page::Storage,
+                            tr.preferences_page_storage,
+                            tr.preferences_page_storage_tip,
+                        ),
+                        (
+                            Page::About,
+                            tr.preferences_page_about,
+                            tr.preferences_page_about_tip,
+                        ),
+                    ] {
+                        let button = ui.button(label).small().tooltip(tip);
+                        let clicked = if self.page == page {
+                            button.primary().clicked()
+                        } else {
+                            button.ghost().clicked()
+                        };
+                        if clicked {
+                            self.page = page;
+                        }
+                    }
+                });
                 // 进入独立窗口后由窗口自身承担编辑，不再重复提供入口。
                 if !popped && crate::app::windows::popout_button(ui) {
                     // 先保留模态；窗口确认存在后由 show 收起，建窗失败仍可继续编辑。
@@ -268,6 +359,9 @@ impl Editor {
                         self.display(ui);
                     }
                     Page::Chat => self.chat(ui),
+                    Page::Notifications => self.notifications(ui),
+                    Page::Media => self.media(ui),
+                    Page::Storage => self.storage(ui),
                     Page::About => self.about(ui, updater),
                 });
             });

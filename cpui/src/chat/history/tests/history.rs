@@ -474,7 +474,7 @@ fn oversized_chat_image_shows_size_and_only_allows_an_explicit_force_preview() {
     assert!(
         h.find(
             Role::Label,
-            "Image exceeds the download limit. Adjust it in Preferences → Messages."
+            "Image exceeds the download limit. Adjust it in Preferences → Storage."
         )
         .is_some()
     );

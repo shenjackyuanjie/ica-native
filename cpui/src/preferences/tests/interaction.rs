@@ -28,6 +28,7 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     let mut h = start(false);
     h.shortcut(Shortcut::command(','));
     h.click(Role::RadioButton, "110%");
+    h.click(Role::Button, "媒体");
     h.click(Role::Switch, "隐藏聊天图片");
     h.click(Role::Button, "取消");
     h.settle();
@@ -42,7 +43,7 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     h.click(Role::Button, "偏好设置");
     h.settle();
     h.click(Role::RadioButton, "未读消息数");
-    h.click(Role::RadioButton, "外观");
+    h.click(Role::Button, "外观");
     h.click(Role::RadioButton, "深色");
     h.click(Role::RadioButton, "紧凑");
     h.settle();
@@ -51,7 +52,7 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     h.scroll_at(density, 0.0, 150.0);
     h.settle();
     h.click(Role::Switch, "紧凑、纯文本和 QQ 2008 显示小头像");
-    h.click(Role::RadioButton, "消息");
+    h.click(Role::Button, "消息");
     h.click(Role::RadioButton, "Ctrl+Enter");
     h.click(Role::Button, "完成");
     let mut restarted = start(false);
@@ -127,7 +128,7 @@ fn download_folder_applies_only_after_done_and_survives_restart() {
         storage::bind(&mut app.chat, Some(dir.to_path_buf()), false);
         Harness::with(Setup::new().size(920, 1200), app)
     };
-    // 用铺满窗口的偏好独立窗口，消息页末的下载目录整块可见。
+    // 用铺满窗口的偏好独立窗口，存储页顶部的下载目录整块可见。
     let open = |h: &mut Harness<App>| {
         h.shortcut(Shortcut::command(','));
         h.settle();
@@ -137,7 +138,7 @@ fn download_folder_applies_only_after_done_and_survives_restart() {
         h.settle();
         h.ctx.set_windows(pop, &both);
         h.settle();
-        h.click(Role::RadioButton, "消息");
+        h.click(Role::Button, "存储");
         h.settle();
     };
     // 只走系统文件夹选择器：把宿主的返回值当作对话框结果交回。
@@ -227,7 +228,7 @@ fn display_theme_font_shortcuts_persist_through_restart_and_cancel() {
     assert!(h.app.chat.preferences.reading().merge);
     assert!(!h.app.chat.preferences.reading().compact_avatars);
     h.shortcut(Shortcut::command(','));
-    h.click(Role::RadioButton, "外观");
+    h.click(Role::Button, "外观");
     h.click(Role::Button, "深色配色");
     h.settle();
     h.click(Role::MenuItem, "ICA 黑");
@@ -262,7 +263,7 @@ fn display_theme_font_shortcuts_persist_through_restart_and_cancel() {
     assert!(h.ctx.theme().is_dark());
     assert_eq!(h.ctx.theme().background, black);
     h.shortcut(Shortcut::command(','));
-    h.click(Role::RadioButton, "外观");
+    h.click(Role::Button, "外观");
     h.click(Role::Button, "系统 · 深色配色");
     h.settle();
     h.click(Role::MenuItem, "蓝灰");

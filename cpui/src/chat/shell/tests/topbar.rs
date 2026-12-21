@@ -248,7 +248,8 @@ fn topbar_notifications_survive_finishing_an_open_preferences_draft() {
     h.ctx.set_windows(pop, &both);
     h.settle();
 
-    // 独立偏好窗口里先改一项无关偏好，不保存。
+    // 独立偏好窗口里先改一项无关偏好，不保存（隐藏聊天图片现在位于「媒体」）。
+    h.click(Role::Button, "媒体");
     h.click(Role::Switch, "隐藏聊天图片");
     assert!(!h.app.chat.preferences.hide_images);
 

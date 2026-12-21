@@ -24,11 +24,11 @@ fn cache_overview_opens_in_narrow_preferences_without_applying_draft() {
     open_popped(&mut h);
     h.resize(380, 620);
     h.settle();
-    h.click(Role::RadioButton, "消息");
+    h.click(Role::Button, "存储");
     h.settle();
     let entry = h.get(Role::Button, "查看聊天图片磁盘缓存");
     let cache_setting = h.get(Role::SpinButton, "聊天图片缓存天数");
-    assert!(entry.rect().y < cache_setting.rect().y && cache_setting.rect().y < 620.0);
+    assert!(cache_setting.rect().y < entry.rect().y && entry.rect().y < 620.0);
     let committed = h.app.chat.preferences.committed_reading();
     assert!(!committed.archive_large_chat_images);
     let editor = h.app.chat.preferences.editor.as_mut().unwrap();
@@ -66,7 +66,7 @@ fn cache_overview_opens_in_narrow_preferences_without_applying_draft() {
             .all(|label| !label.name().is_some_and(|name| name.contains(&key)))
     );
 
-    h.click(Role::Button, "返回消息设置");
+    h.click(Role::Button, "返回存储设置");
     h.settle();
     assert_eq!(
         h.get(Role::SpinButton, "聊天图片缓存天数").node.value(),

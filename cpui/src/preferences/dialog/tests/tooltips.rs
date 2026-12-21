@@ -47,7 +47,7 @@ fn inline_hints_stay_visible_and_history_mode_remains_editable() {
     );
 
     h.resize(600, 920);
-    h.click(Role::RadioButton, "消息");
+    h.click(Role::Button, "消息");
     h.settle();
     h.scroll_at((300.0, 450.0), 0.0, 8_000.0);
     h.settle();

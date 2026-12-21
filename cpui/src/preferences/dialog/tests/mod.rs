@@ -10,6 +10,7 @@ use crate::model::Room;
 mod apply;
 mod cache_overview;
 mod cursor;
+mod layout;
 mod tooltips;
 
 #[test]
