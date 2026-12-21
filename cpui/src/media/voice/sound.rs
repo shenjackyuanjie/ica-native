@@ -23,7 +23,7 @@ pub enum Update {
     Playing(Arc<rodio::Player>, Duration),
     Metadata(Duration),
     Finished,
-    Recording(Duration),
+    Recording(Duration, u8),
     Encoding,
     Ready(Arc<[u8]>, Duration),
     Failed(String),

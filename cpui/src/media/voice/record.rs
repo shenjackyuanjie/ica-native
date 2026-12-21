@@ -64,21 +64,24 @@ pub fn capture(
         .map_err(|_| "无法启动麦克风录音".to_string())?;
 
     let started = Instant::now();
+    let mut metered_samples = 0;
     loop {
         match cancel.try_recv() {
             Ok(()) => break,
             Err(oneshot::error::TryRecvError::Closed) => return Ok(()),
             Err(oneshot::error::TryRecvError::Empty) => {}
         }
-        let (len, err) = {
+        let (len, level, err) = {
             let guard = buffer.lock().unwrap_or_else(|p| p.into_inner());
-            (guard.samples.len(), guard.error.clone())
+            let level = input_level(&guard.samples[metered_samples..]);
+            metered_samples = guard.samples.len();
+            (metered_samples, level, guard.error.clone())
         };
         if let Some(e) = err {
             return Err(e);
         }
         let dur = Duration::from_secs_f64(len as f64 / f64::from(sample_rate));
-        let _ = tx.send(Update::Recording(dur));
+        let _ = tx.send(Update::Recording(dur, level));
         if dur >= Duration::from_secs(MAX_RECORD_SECONDS)
             || started.elapsed() >= Duration::from_secs(MAX_RECORD_SECONDS + 1)
         {
@@ -101,6 +104,21 @@ pub fn capture(
         std::mem::take(&mut guard.samples)
     };
     complete(tx, &samples, sample_rate)
+}
+
+pub fn input_level(samples: &[f32]) -> u8 {
+    let mean_square =
+        samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len().max(1) as f32;
+    level_from_rms(mean_square.sqrt())
+}
+
+fn level_from_rms(rms: f32) -> u8 {
+    // 低音量也要看得出变化，同时保留真正的静音基线。
+    (rms.clamp(0.0, 1.0).sqrt() * 100.0).round() as u8
+}
+
+fn demo_gain(seconds: f32) -> f32 {
+    (seconds * std::f32::consts::TAU * 1.4).sin().powi(4) * 0.24
 }
 
 pub fn complete(
@@ -141,7 +159,9 @@ pub fn capture_demo(
         if elapsed >= Duration::from_secs(MAX_RECORD_SECONDS) {
             break;
         }
-        let _ = tx.send(Update::Recording(elapsed));
+        let level =
+            level_from_rms(demo_gain(elapsed.as_secs_f32()) * std::f32::consts::FRAC_1_SQRT_2);
+        let _ = tx.send(Update::Recording(elapsed, level));
         std::thread::sleep(Duration::from_millis(50));
     }
     let _ = tx.send(Update::Encoding);
@@ -153,7 +173,7 @@ pub fn capture_demo(
     let samples = (0..length)
         .map(|index| {
             let seconds = index as f32 / RATE as f32;
-            (seconds * 440.0 * std::f32::consts::TAU).sin() * 0.15
+            (seconds * 440.0 * std::f32::consts::TAU).sin() * demo_gain(seconds)
         })
         .collect::<Vec<_>>();
     complete(tx, &samples, RATE)

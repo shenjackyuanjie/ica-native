@@ -22,6 +22,7 @@ use crate::ica::{BridgeEvent, IcaCommand, types::files::MessageFile};
 use crate::model::{Chat, Message};
 
 static NEXT_REQ: AtomicU64 = AtomicU64::new(1);
+const METER_BARS: usize = 28;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PlayStage {
@@ -89,6 +90,7 @@ pub struct Recorder {
     pub room_id: i64,
     pub stage: RecordStage,
     pub duration: Duration,
+    levels: [u8; METER_BARS],
     pub wav: Option<Arc<[u8]>>,
     pub request_id: Option<u64>,
     pub error: Option<String>,
@@ -110,6 +112,7 @@ impl Default for Recorder {
             room_id: 0,
             stage: RecordStage::Idle,
             duration: Duration::ZERO,
+            levels: [0; METER_BARS],
             wav: None,
             request_id: None,
             error: None,
@@ -185,7 +188,11 @@ impl Voice {
         if let Some(task) = &self.rec_task {
             loop {
                 match task.events.try_recv() {
-                    Ok(sound::Update::Recording(dur)) => self.recorder.duration = dur,
+                    Ok(sound::Update::Recording(dur, level)) => {
+                        self.recorder.duration = dur;
+                        self.recorder.levels.rotate_left(1);
+                        self.recorder.levels[METER_BARS - 1] = level;
+                    }
                     Ok(sound::Update::Encoding) => self.recorder.stage = RecordStage::Stopping,
                     Ok(sound::Update::Ready(bytes, duration)) => {
                         self.recorder.wav = Some(bytes);
@@ -603,6 +610,25 @@ pub fn show_composer(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                     RecordStage::Sending => "正在发送语音…".into(),
                 };
                 ui.text(label).text_sm().font_semibold();
+                if stage == RecordStage::Recording {
+                    let theme = ui.theme();
+                    ui.row().h(22).gap(3).items_center().children(|ui| {
+                        ui.text(crate::app::i18n::text(ui).recording_input_level)
+                            .muted()
+                            .text_sm();
+                        for level in voice.recorder.levels {
+                            ui.row()
+                                .w(3)
+                                .h(2.0 + f32::from(level) * 0.18)
+                                .rounded_sm()
+                                .bg(if level > 0 {
+                                    theme.accent
+                                } else {
+                                    theme.border_strong
+                                });
+                        }
+                    });
+                }
                 if let Some(error) = error {
                     let danger = ui.theme().danger;
                     ui.text(error).text_sm().text_color(danger);
@@ -667,6 +693,7 @@ pub fn show_composer(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
             chat.voice.stop_playback();
             chat.voice.recorder.error = None;
             chat.voice.recorder.duration = Duration::ZERO;
+            chat.voice.recorder.levels.fill(0);
             let waker = ui.waker();
             match sound::Task::start_recording(move || waker.wake()) {
                 Ok(task) => {
@@ -699,6 +726,8 @@ pub fn show_composer(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         }
         Some(Action::Demo) => {
             chat.voice.recorder.error = None;
+            chat.voice.recorder.duration = Duration::ZERO;
+            chat.voice.recorder.levels.fill(0);
             let waker = ui.waker();
             match sound::Task::start_demo_recording(move || waker.wake()) {
                 Ok(task) => {

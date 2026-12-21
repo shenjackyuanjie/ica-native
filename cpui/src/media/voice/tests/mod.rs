@@ -222,6 +222,20 @@ fn manual_stop_keeps_encoded_twelve_second_recording_for_preview() {
         stop: Some(stop),
     });
 
+    // 音量反馈来自最近采样；一段声音之后的静音应回到基线，而不是一直沿用峰值。
+    let signal = record::input_level(&tone(24_000, 440.0, 50));
+    let silence = record::input_level(&[0.0; 1_200]);
+    tx.send(sound::Update::Recording(Duration::from_millis(50), signal))
+        .unwrap();
+    tx.send(sound::Update::Recording(
+        Duration::from_millis(100),
+        silence,
+    ))
+    .unwrap();
+    voice.poll_tasks();
+    assert!(voice.recorder.levels[METER_BARS - 2] > 0);
+    assert_eq!(voice.recorder.levels[METER_BARS - 1], 0);
+
     voice.finish_recording();
     assert!(stop_requested.try_recv().is_ok());
     voice.poll_tasks();
