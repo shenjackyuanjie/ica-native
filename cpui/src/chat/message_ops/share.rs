@@ -6,13 +6,24 @@ use crate::chat::message_ops::dialogs;
 use crate::model::Chat;
 
 pub fn open_forward(chat: &mut Chat, index: usize, ids: Vec<u64>, merged: bool) {
+    open_forward_with_mode(chat, index, ids, merged, false);
+}
+
+fn open_forward_with_mode(
+    chat: &mut Chat,
+    index: usize,
+    ids: Vec<u64>,
+    merged: bool,
+    hide_sender: bool,
+) {
     if let Some(room) = chat.rooms.get_mut(index)
         && !ids.is_empty()
     {
         room.selection.forward = Some(dialogs::ForwardDialog {
             ids,
             merged,
-            hide_sender: false,
+            hide_sender,
+            sort: dialogs::ForwardSort::Recent,
             query: String::new(),
             targets: HashSet::new(),
             opening: true,

@@ -1,12 +1,23 @@
 //! 转发目标选择与逐条/合并转发执行。
 
+#[cfg(test)]
+#[path = "tests/forward.rs"]
+mod tests;
+
+use std::cmp::Reverse;
+
 use chrono::Local;
 use cpui::Ui;
 use serde_json::{Value, json};
 
-use crate::chat::message_ops::dialogs::{FORWARD_DIALOG, ForwardDialog, build_forward_node};
+use crate::chat::composer::mention_search::MentionQuery;
+use crate::chat::groups::room_name;
+use crate::chat::message_ops::dialogs::forward_payload::elements;
+use crate::chat::message_ops::dialogs::{
+    FORWARD_DIALOG, ForwardDialog, ForwardSort, build_forward_node,
+};
 use crate::ica::{IcaCommand, types::message::Message as WireMessage};
-use crate::model::{Chat, Message};
+use crate::model::{Chat, Message, Room};
 
 /// 本次转发同步入队的结果；只报告是否交给命令通道，不代表 Bridge 或 QQ 已送达。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +74,42 @@ fn notify(ui: &mut Ui<'_>, merged: bool, outcome: ForwardOutcome) {
     }
 }
 
+fn eligible_target(room: &Room, account: usize, demo: bool) -> bool {
+    room.account == account && room.id != 0 && (demo || room.remote_id != 0)
+}
+
+fn target_number(room: &Room) -> u64 {
+    if room.remote_id != 0 {
+        room.remote_id.unsigned_abs()
+    } else {
+        room.id.unsigned_abs()
+    }
+}
+
+fn targets(chat: &Chat, account: usize, sort: ForwardSort) -> Vec<(usize, &Room)> {
+    let demo = chat.is_demo();
+    let reading = chat.preferences.reading();
+    let mut rooms: Vec<_> = chat
+        .rooms
+        .iter()
+        .enumerate()
+        .filter(|(_, room)| eligible_target(room, account, demo))
+        .collect();
+    match sort {
+        ForwardSort::Recent => rooms.sort_by_key(|(_, room)| {
+            // 与聊天列表一致：非置顶会话可按通知优先级排序，同级再按最近活动。
+            let priority = if reading.sort_priority && !room.pinned {
+                room.priority
+            } else {
+                0
+            };
+            (!room.pinned, Reverse(priority), Reverse(room.activity_ms))
+        }),
+        ForwardSort::Number => rooms.sort_by_key(|(_, room)| target_number(room)),
+    }
+    rooms
+}
+
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let Some(mut dlg) = chat.rooms[index].selection.forward.take() else {
         if ui.is_dialog_open(FORWARD_DIALOG) {
@@ -74,13 +121,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         ui.open_dialog(FORWARD_DIALOG);
     }
     let account = chat.rooms[index].account;
-    let demo = chat.is_demo();
-    let rooms_list: Vec<(i64, String, bool)> = chat
-        .rooms
-        .iter()
-        .filter(|r| (demo || r.account == account) && !(r.id == 0 && r.name.is_empty()))
-        .map(|r| (r.id, r.name.clone(), r.group))
-        .collect();
+    dlg.targets.retain(|id| {
+        chat.rooms
+            .iter()
+            .any(|room| room.id == *id && eligible_target(room, account, chat.is_demo()))
+    });
 
     let mut submit = false;
     let mut close = false;
@@ -88,7 +133,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     ui.dialog(FORWARD_DIALOG)
         .title(format!("转发 {} 条消息", dlg.ids.len()))
         .children(|ui| {
-            ui.column().w(400).h(height).gap(10).children(|ui| {
+            ui.column().w_fill().h(height).gap(10).children(|ui| {
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
                     ui.segmented(&mut dlg.merged)
                         .w_fill()
@@ -101,26 +146,41 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                 if dlg.merged {
                     ui.checkbox(&mut dlg.hide_sender, "隐藏发送者（匿名转发）");
                 }
+                ui.segmented(&mut dlg.sort)
+                    .w_fill()
+                    .aria_label("转发目标排序")
+                    .children(|g| {
+                        g.item(ForwardSort::Recent, "最近");
+                        g.item(ForwardSort::Number, "QQ/群号升序");
+                    });
                 ui.text_input(&mut dlg.query)
-                    .placeholder("搜索目标会话…")
+                    .placeholder("搜索名称、拼音、首字母或 QQ/群号…")
                     .aria_label("搜索转发目标会话")
                     .clearable()
                     .w_fill();
-                let needle = dlg.query.trim().to_lowercase();
+                let query = MentionQuery::new(dlg.query.trim());
+                let clean_name = chat.preferences.reading().clean_group_names;
                 ui.scroll().fill().gap(4).children(|ui| {
-                    for (rid, name, is_group) in &rooms_list {
-                        if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+                    for (_, room) in targets(chat, account, dlg.sort) {
+                        let name = room_name(room, clean_name);
+                        let number = target_number(room).to_string();
+                        if !query.matches(&name, &number) && !query.matches(&room.name, &number) {
                             continue;
                         }
-                        let mut checked = dlg.targets.contains(rid);
-                        let tag = if *is_group { "[群] " } else { "" };
-                        if ui.checkbox(&mut checked, format!("{tag}{name}")).changed() {
-                            if checked {
-                                dlg.targets.insert(*rid);
-                            } else {
-                                dlg.targets.remove(rid);
+                        let mut checked = dlg.targets.contains(&room.id);
+                        let tag = if room.group { "群" } else { "QQ" };
+                        ui.key(("forward-target", room.id), |ui| {
+                            if ui
+                                .checkbox(&mut checked, format!("{name}（{tag} {number}）"))
+                                .changed()
+                            {
+                                if checked {
+                                    dlg.targets.insert(room.id);
+                                } else {
+                                    dlg.targets.remove(&room.id);
+                                }
                             }
-                        }
+                        });
                     }
                 });
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
@@ -164,10 +224,18 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
     }
     let source_remote = chat.rooms[source_index].remote_id;
     let source_group = chat.rooms[source_index].group;
+    let source_account = chat.rooms[source_index].account;
     let messages: Vec<Message> = chat.rooms[source_index]
         .messages
         .iter()
-        .filter(|m| !m.system && !m.hidden && dlg.ids.contains(&m.id))
+        .filter(|m| {
+            !m.system
+                && !m.hidden
+                && !m.visibility.flash
+                && !m.visibility.deleted
+                && !m.visibility.hide
+                && dlg.ids.contains(&m.id)
+        })
         .cloned()
         .collect();
     if messages.is_empty() {
@@ -178,7 +246,9 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
         .rooms
         .iter()
         .enumerate()
-        .filter(|(_, r)| dlg.targets.contains(&r.id))
+        .filter(|(_, r)| {
+            eligible_target(r, source_account, chat.is_demo()) && dlg.targets.contains(&r.id)
+        })
         .map(|(i, _)| i)
         .collect();
     if targets.is_empty() {
@@ -189,20 +259,23 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
     if !dlg.merged {
         let mut sent = 0usize;
         let online = chat.bridge.is_some();
+        let payloads: Vec<_> = if online {
+            messages
+                .iter()
+                .map(|m| Value::Array(elements(m, false)))
+                .collect()
+        } else {
+            Vec::new()
+        };
         for &target_idx in &targets {
-            for msg in &messages {
-                if online && let Some(raw) = &msg.raw_msg {
+            for (pos, msg) in messages.iter().enumerate() {
+                if online {
                     let target_remote = chat.rooms[target_idx].remote_id;
-                    let content = match raw {
-                        Value::Array(_) => raw.clone(),
-                        Value::Object(_) => json!([raw]),
-                        _ => continue,
-                    };
                     if chat.submit_to_room(
                         target_idx,
                         IcaCommand::SendRawMessage {
                             room_id: target_remote,
-                            content,
+                            content: payloads[pos].clone(),
                         },
                     ) {
                         sent += 1;
@@ -214,7 +287,10 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
                     cloned.quote = None;
                     cloned.quote_author = None;
                     cloned.quote_id = None;
-                    if chat.send_at(target_idx, cloned) {
+                    let reply = chat.rooms[target_idx].reply.take();
+                    let submitted = chat.send_at(target_idx, cloned);
+                    chat.rooms[target_idx].reply = reply;
+                    if submitted {
                         sent += 1;
                     }
                 }
@@ -233,7 +309,7 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
             .iter()
             .map(|m| build_forward_node(m, dlg.hide_sender))
             .collect();
-        let origin = source_group.then(|| source_remote.abs());
+        let origin = (source_group && !dlg.hide_sender).then(|| source_remote.saturating_abs());
         let mut sent_targets = 0usize;
         for &target_idx in &targets {
             let target_remote = chat.rooms[target_idx].remote_id;
@@ -255,7 +331,6 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
             ForwardOutcome::classify(sent_targets, targets.len()),
         );
     } else {
-        let mut preview_lines = Vec::new();
         let mut wire_rows = Vec::new();
         for m in &messages {
             let author = if dlg.hide_sender {
@@ -268,10 +343,6 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
             } else {
                 m.text.as_str()
             };
-            preview_lines.push(format!(
-                "{author}: {}",
-                body.chars().take(40).collect::<String>()
-            ));
             wire_rows.push(json!({
                 "_id": format!("fwd-{}", m.id),
                 "senderId": if dlg.hide_sender { 10000 } else { m.sender_id },
@@ -316,7 +387,9 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
                 forward: card.clone(),
                 ..Default::default()
             };
+            let reply = chat.rooms[target_idx].reply.take();
             chat.send_at(target_idx, msg);
+            chat.rooms[target_idx].reply = reply;
         }
         ui.toast(format!("已向 {} 个会话发送合并转发", targets.len()))
             .success();

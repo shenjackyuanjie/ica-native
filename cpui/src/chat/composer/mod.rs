@@ -6,7 +6,7 @@
 mod attachment;
 pub mod drafts;
 pub mod faces;
-mod mention_search;
+pub mod mention_search;
 mod mentions;
 mod preview;
 mod spacing;
