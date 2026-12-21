@@ -16,6 +16,75 @@ fn tone(rate: u32, hz: f32, millis: usize) -> Vec<f32> {
         .collect()
 }
 
+#[test]
+fn bridge_record_uses_the_accounts_records_directory_not_an_arbitrary_relative_path() {
+    let name = "0123456789abcdef0123456789abcdef.ogg";
+    let url = source::voice_url(
+        name,
+        Some("https://example.invalid/account-a/?session=unused"),
+    )
+    .unwrap();
+    assert_eq!(
+        url.as_str(),
+        format!("https://example.invalid/account-a/records/{name}")
+    );
+    assert!(source::voice_url(name, None).is_err());
+    assert!(source::voice_url("../voice.ogg", Some("https://example.invalid/bridge")).is_err());
+}
+
+#[test]
+fn silent_capture_does_not_produce_a_sendable_recording() {
+    let (tx, mut_updates) = std::sync::mpsc::channel();
+    let result = record::complete(&tx, &[0.0; 24_000], 24_000);
+    assert!(result.is_err());
+    assert!(
+        mut_updates.try_recv().is_err(),
+        "无声录音不能进入待发送状态"
+    );
+}
+
+#[test]
+fn demo_voice_card_shows_decoded_time_instead_of_a_cache_filename() {
+    struct History(Chat);
+    impl cpui::App for History {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.0.voice.poll_tasks();
+            crate::chat::history::show(ui, &mut self.0);
+        }
+    }
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![Message {
+            id: 1,
+            downloads: vec![MessageFile {
+                name: Some("内部缓存名称.wav".into()),
+                file_type: "audio/wav".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(760, 520), History(chat));
+    assert!(h.find(Role::Label, "内部缓存名称.wav").is_none());
+    h.click(Role::Button, "播放语音");
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        h.frame();
+        if h.find(Role::Label, "0:00 / 0:01").is_some()
+            || h.find(Role::Label, "0:01 / 0:01").is_some()
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "播放器应显示实测的一秒时长"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn rms(samples: &[f32]) -> f32 {
     (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
 }

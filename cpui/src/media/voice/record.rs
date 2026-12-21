@@ -96,6 +96,16 @@ pub fn complete(
     samples: &[f32],
     sample_rate: u32,
 ) -> Result<(), String> {
+    if !samples.is_empty() {
+        let (min, max) = samples
+            .iter()
+            .fold((1.0_f32, -1.0_f32), |(min, max), &sample| {
+                (min.min(sample), max.max(sample))
+            });
+        if max - min <= 2.0 / 32768.0 {
+            return Err("没有录到可听的声音，请检查麦克风或输入设备后重录".into());
+        }
+    }
     let encoded = wav::encode(samples, sample_rate)?;
     let duration = Duration::from_secs_f64(samples.len() as f64 / f64::from(sample_rate));
     let _ = tx.send(Update::Ready(Arc::from(encoded), duration));

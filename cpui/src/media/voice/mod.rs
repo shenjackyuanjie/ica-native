@@ -1,7 +1,9 @@
 //! 语音录制、试听重录、发送与消息语音解码播放（C14, D17）。
 
+mod metadata;
 mod record;
 mod sound;
+mod source;
 mod wav;
 
 #[cfg(test)]
@@ -33,15 +35,43 @@ pub enum PlayStage {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum PlayTarget {
     Preview,
-    Message(usize, i64, u64),
+    Message(usize, i64, u64, usize),
 }
 
 pub struct Playback {
     pub target: PlayTarget,
+    name: String,
     pub stage: PlayStage,
     pub duration: Duration,
     pub error: Option<String>,
     player: Option<Arc<rodio::Player>>,
+}
+
+/// 语音气泡按实际附件槽位显示时长与位置，不使用缓存文件名充当正文。
+pub struct Tile {
+    pub stage: Option<PlayStage>,
+    pub duration: Option<Duration>,
+    pub position: Duration,
+    pub error: Option<String>,
+}
+
+pub fn is_audio(file: &MessageFile) -> bool {
+    let mime = file.file_type.to_ascii_lowercase();
+    let name = file
+        .name
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    mime.starts_with("audio/")
+        || matches!(mime.as_str(), "record" | "audio")
+        || [".amr", ".silk", ".mp3", ".wav", ".ogg", ".flac", ".m4a"]
+            .iter()
+            .any(|ext| name.ends_with(ext))
+}
+
+pub fn clock(duration: Duration, round_up: bool) -> String {
+    let seconds = duration.as_secs() + u64::from(round_up && duration.subsec_nanos() != 0);
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -91,6 +121,7 @@ pub struct Voice {
     pub volume: u8,
     pub recorder: Recorder,
     pub playback: Option<Playback>,
+    metadata: metadata::Metadata,
     task: Option<sound::Task>,
     rec_task: Option<sound::Task>,
 }
@@ -101,6 +132,7 @@ impl Default for Voice {
             volume: 100,
             recorder: Recorder::default(),
             playback: None,
+            metadata: Default::default(),
             task: None,
             rec_task: None,
         }
@@ -108,7 +140,48 @@ impl Default for Voice {
 }
 
 impl Voice {
+    pub fn tile(
+        &mut self,
+        ui: &Ui<'_>,
+        target: PlayTarget,
+        url: &str,
+        bridge: Option<&str>,
+    ) -> Tile {
+        let playback = self
+            .playback
+            .as_ref()
+            .filter(|pb| pb.target == target && pb.name == url);
+        let duration = playback
+            .filter(|pb| !pb.duration.is_zero())
+            .map(|pb| pb.duration)
+            .or_else(|| {
+                // 已点击播放时复用播放器读取，避免第二次下载同一份录音。
+                if playback.is_some() {
+                    return None;
+                }
+                let waker = ui.waker();
+                self.metadata
+                    .duration(target, url, bridge, move || waker.wake())
+            });
+        let position = playback.map_or(Duration::ZERO, |pb| {
+            if pb.stage == PlayStage::Finished {
+                pb.duration
+            } else {
+                pb.player
+                    .as_ref()
+                    .map_or(Duration::ZERO, |p| p.get_pos().min(pb.duration))
+            }
+        });
+        Tile {
+            stage: playback.map(|pb| pb.stage),
+            duration,
+            position,
+            error: playback.and_then(|pb| pb.error.clone()),
+        }
+    }
+
     pub fn poll_tasks(&mut self) {
+        self.metadata.poll();
         if let Some(task) = &self.rec_task {
             loop {
                 match task.events.try_recv() {
@@ -148,6 +221,13 @@ impl Voice {
                             pb.stage = PlayStage::Playing;
                             pb.duration = dur;
                             pb.player = Some(player);
+                            if matches!(pb.target, PlayTarget::Message(..)) {
+                                self.metadata.remember(
+                                    pb.target.clone(),
+                                    pb.name.clone(),
+                                    Some(dur),
+                                );
+                            }
                         }
                     }
                     sound::Update::Finished => {
@@ -175,6 +255,7 @@ impl Voice {
     }
 
     pub fn reset(&mut self, account: usize, _removed: bool) {
+        self.metadata.reset(account);
         if self.recorder.account == account {
             self.stop_preview();
             self.stop_record_task();
@@ -183,7 +264,7 @@ impl Voice {
         if self
             .playback
             .as_ref()
-            .is_some_and(|p| matches!(p.target, PlayTarget::Message(acc, _, _) if acc == account))
+            .is_some_and(|p| matches!(p.target, PlayTarget::Message(acc, ..) if acc == account))
         {
             self.stop_playback();
         }
@@ -327,14 +408,16 @@ pub fn toggle_message_voice(
     chat: &mut Chat,
     index: usize,
     msg_id: u64,
+    slot: usize,
     url: &str,
 ) {
     let Some(room) = chat.rooms.get(index) else {
         return;
     };
-    let target = PlayTarget::Message(room.account, room.id, msg_id);
+    let target = PlayTarget::Message(room.account, room.id, msg_id, slot);
     if let Some(pb) = &mut chat.voice.playback
         && pb.target == target
+        && pb.name == url
     {
         match pb.stage {
             PlayStage::Playing => {
@@ -360,36 +443,47 @@ pub fn toggle_message_voice(
     }
 
     chat.voice.stop_playback();
-    if url.trim().is_empty() {
-        if chat.is_demo() {
+    chat.voice.metadata.suspend_for_playback(&target);
+    if chat.bridge.is_none() {
+        if chat.is_demo() && url.trim().is_empty() {
             start_preview_play(
                 &mut chat.voice,
                 target,
                 Arc::from(crate::app::demo::VOICE_SAMPLE),
             );
         } else {
-            ui.toast("语音地址未就绪，请尝试在消息菜单点击“重新获取”")
-                .warning();
+            ui.toast("离线模式不能下载聊天语音").warning();
         }
         return;
     }
-    let Ok(parsed) = reqwest::Url::parse(url) else {
-        ui.toast("语音地址格式无效").warning();
-        return;
-    };
-    match sound::Task::start(sound::SourceData::Url(parsed), chat.voice.volume) {
+    let bridge = chat
+        .bridge
+        .as_ref()
+        .and_then(|bridge| bridge.http_url(room.account));
+    let playback = source::voice_url(url, bridge)
+        .map_err(String::from)
+        .and_then(|parsed| sound::Task::start(sound::SourceData::Url(parsed), chat.voice.volume));
+    match playback {
         Ok(task) => {
             chat.voice.task = Some(task);
             chat.voice.playback = Some(Playback {
                 target,
+                name: url.to_owned(),
                 stage: PlayStage::Loading,
                 duration: Duration::ZERO,
                 error: None,
                 player: None,
             });
         }
-        Err(err) => {
-            ui.toast(err).warning();
+        Err(error) => {
+            chat.voice.playback = Some(Playback {
+                target,
+                name: url.to_owned(),
+                stage: PlayStage::Failed,
+                duration: Duration::ZERO,
+                error: Some(error),
+                player: None,
+            })
         }
     }
 }
@@ -401,6 +495,7 @@ fn start_preview_play(voice: &mut Voice, target: PlayTarget, bytes: Arc<[u8]>) {
             voice.task = Some(task);
             voice.playback = Some(Playback {
                 target,
+                name: String::new(),
                 stage: PlayStage::Loading,
                 duration: Duration::ZERO,
                 error: None,

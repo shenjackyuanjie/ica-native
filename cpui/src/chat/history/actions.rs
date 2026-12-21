@@ -41,7 +41,7 @@ pub enum Action {
     Poke(i64),
     SenderHistory(i64, String),
     MarkUnread,
-    PlayVoice(String),
+    PlayVoice(usize),
     DownloadFile(usize),
     SaveFileAs(usize),
     OpenVideo(usize),
@@ -561,8 +561,10 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         Action::MarkUnread => {
             message_ops::mark_unread(ui, chat, index, msg.id);
         }
-        Action::PlayVoice(url) => {
-            voice::toggle_message_voice(ui, chat, index, msg.id, &url);
+        Action::PlayVoice(slot) => {
+            if let Some(file) = msg.downloads.get(slot) {
+                voice::toggle_message_voice(ui, chat, index, msg.id, slot, &file.url);
+            }
         }
         Action::DownloadFile(slot) => {
             if let Some(dl) = msg.downloads.get(slot) {

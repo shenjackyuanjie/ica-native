@@ -12,21 +12,22 @@ use crate::chat::history::{
 };
 use crate::{
     chat::shell::{AvatarShape, AvatarShapeUi as _},
+    media::voice::{self, PlayStage, Tile},
     model::{Message, QUOTE_ATTACHMENT_PLACEHOLDER},
     preferences::{Density, Reading},
 };
 
-pub struct Options {
+pub struct Options<'a> {
     pub width: f32,
     pub reading: Reading,
     pub bubble_color: Color,
     pub joined: bool,
-    pub voice_stage: Option<crate::media::voice::PlayStage>,
+    pub voices: &'a [(usize, Tile)],
 }
 
 pub fn show(
     ui: &mut Ui<'_>,
-    opts: Options,
+    opts: Options<'_>,
     avatar: Option<Bitmap>,
     photo: Option<Photo<'_>>,
     mut actions: Actions<'_>,
@@ -36,7 +37,7 @@ pub fn show(
         reading,
         bubble_color,
         joined,
-        voice_stage,
+        voices,
     } = opts;
     let msg = actions.message;
     if msg.hidden || (msg.system && !msg.recalled()) {
@@ -156,15 +157,7 @@ pub fn show(
                         if !joined {
                             header(ui, &mut actions, cap);
                         }
-                        bubble(
-                            ui,
-                            &mut actions,
-                            cap,
-                            reading,
-                            bubble_color,
-                            voice_stage,
-                            photo,
-                        );
+                        bubble(ui, &mut actions, cap, reading, bubble_color, voices, photo);
                         if !msg.system {
                             reactions_bar(ui, &mut actions, cap);
                         }
@@ -374,7 +367,7 @@ fn bubble(
     cap: f32,
     reading: Reading,
     color: Color,
-    voice_stage: Option<crate::media::voice::PlayStage>,
+    voices: &[(usize, Tile)],
     mut photo: Option<Photo<'_>>,
 ) {
     let msg = actions.message;
@@ -439,7 +432,7 @@ fn bubble(
                     }
                 }
                 if !msg.downloads.is_empty() {
-                    attachments_card(ui, actions, voice_stage, reading);
+                    attachments_card(ui, actions, voices, reading);
                 } else if let Some(file) = &msg.file {
                     ui.row().items_center().gap(8).children(|ui| {
                         ui.icon(IconName::File).size(22).text_color(theme.accent);
@@ -630,7 +623,7 @@ fn quote_parts<'a>(author: Option<&'a str>, quote: &'a str) -> (Option<&'a str>,
 fn attachments_card(
     ui: &mut Ui<'_>,
     actions: &mut Actions<'_>,
-    voice_stage: Option<crate::media::voice::PlayStage>,
+    voices: &[(usize, Tile)],
     reading: Reading,
 ) {
     let msg = actions.message;
@@ -639,38 +632,20 @@ fn attachments_card(
         let kind = dl.file_type.to_ascii_lowercase();
         let name = dl.name.as_deref().unwrap_or("附件");
         let lower_name = name.to_ascii_lowercase();
-        let is_audio = kind.starts_with("audio/")
-            || kind == "record"
-            || kind == "audio"
-            || [".amr", ".silk", ".mp3", ".wav", ".ogg", ".flac", ".m4a"]
-                .iter()
-                .any(|ext| lower_name.ends_with(ext));
         let is_video = kind.starts_with("video/")
             || kind == "video"
             || [".mp4", ".mov", ".mkv", ".webm", ".avi", ".flv"]
                 .iter()
                 .any(|ext| lower_name.ends_with(ext));
 
-        if is_audio {
-            let (btn_label, icon) = match voice_stage {
-                Some(crate::media::voice::PlayStage::Loading) => ("加载中…", IconName::Loader),
-                Some(crate::media::voice::PlayStage::Playing) => ("暂停语音", IconName::Pause),
-                Some(crate::media::voice::PlayStage::Paused) => ("继续播放", IconName::Play),
-                _ => ("播放语音", IconName::Play),
-            };
-            ui.row()
-                .w_fill()
-                .p(6)
-                .gap(8)
-                .rounded(8)
-                .bg(theme.muted)
-                .items_center()
-                .children(|ui| {
-                    if ui.button(btn_label).icon(icon).outline().small().clicked() {
-                        actions.pending = Some(Action::PlayVoice(dl.url.clone()));
-                    }
-                    ui.text(name).text_sm().muted().truncate();
-                });
+        if voice::is_audio(dl) {
+            let tile = voices
+                .iter()
+                .find(|(index, _)| *index == slot)
+                .map(|(_, tile)| tile);
+            if voice_card(ui, tile) {
+                actions.pending = Some(Action::PlayVoice(slot));
+            }
             continue;
         }
 
@@ -770,6 +745,68 @@ fn reactions_bar(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
             });
         }
     });
+}
+
+fn voice_card(ui: &mut Ui<'_>, tile: Option<&Tile>) -> bool {
+    let theme = ui.theme();
+    let stage = tile.and_then(|tile| tile.stage);
+    let duration = tile.and_then(|tile| tile.duration);
+    let position = tile.map_or_default(|tile| tile.position);
+    let (label, icon) = match stage {
+        Some(PlayStage::Loading) => ("取消加载", IconName::Loader),
+        Some(PlayStage::Playing) => ("暂停语音", IconName::Pause),
+        Some(PlayStage::Paused) => ("继续播放", IconName::Play),
+        Some(PlayStage::Failed) => ("重试语音", IconName::Play),
+        _ => ("播放语音", IconName::Play),
+    };
+    if matches!(stage, Some(PlayStage::Loading | PlayStage::Playing)) {
+        ui.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    let mut clicked = false;
+    ui.column()
+        .w_fill()
+        .p(6)
+        .gap(4)
+        .rounded(8)
+        .bg(theme.muted)
+        .children(|ui| {
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                clicked = ui.button(label).icon(icon).outline().small().clicked();
+                let time = match duration {
+                    Some(total) if stage.is_some() => format!(
+                        "{} / {}",
+                        voice::clock(position, stage == Some(PlayStage::Finished)),
+                        voice::clock(total, true)
+                    ),
+                    Some(total) => voice::clock(total, true),
+                    None if stage == Some(PlayStage::Loading) => "正在加载语音…".into(),
+                    None => "时长待读取".into(),
+                };
+                ui.text(time).text_sm().muted();
+            });
+            if let Some(total) = duration.filter(|total| !total.is_zero()) {
+                let width = ui.available_width().clamp(1.0, 220.0);
+                let fraction = (position.as_secs_f32() / total.as_secs_f32()).clamp(0.0, 1.0);
+                ui.row()
+                    .w(width)
+                    .h(3)
+                    .rounded(2)
+                    .bg(theme.border)
+                    .children(|ui| {
+                        if fraction > 0.0 {
+                            ui.row()
+                                .w(width * fraction)
+                                .h(3)
+                                .rounded(2)
+                                .bg(theme.accent);
+                        }
+                    });
+            }
+            if let Some(error) = tile.and_then(|tile| tile.error.as_deref()) {
+                ui.text(error).text_sm().text_color(theme.danger);
+            }
+        });
+    clicked
 }
 
 fn game_badge(msg: &Message) -> Option<String> {

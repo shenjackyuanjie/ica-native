@@ -353,7 +353,7 @@ pub fn preview(
                 },
                 bubble_color: if mine { colors.sent } else { colors.received },
                 joined,
-                voice_stage: None,
+                voices: &[],
             },
             avatar,
             None,
@@ -430,14 +430,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             // 话题入口只读当前会话的已加载消息，无话题时不占位。
             crate::chat::topic::entry(ui, room);
             let history = &mut chat.history;
-            let active_voice = chat.voice.playback.as_ref().and_then(|pb| match pb.target {
-                crate::media::voice::PlayTarget::Message(acc, rid, mid)
-                    if acc == room.account && rid == room.id =>
-                {
-                    Some((mid, pb.stage))
-                }
-                _ => None,
-            });
+            let voice = &mut chat.voice;
+            let voice_bridge = chat
+                .bridge
+                .as_ref()
+                .and_then(|bridge| bridge.http_url(room.account));
             let pos = history.positions.entry(room.id).or_default();
             pos.ensure_opening(room);
             pos.page_starts.insert(room.messages[0].id);
@@ -488,8 +485,25 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         && message.sender_id > 1
                         && !message.role.eq_ignore_ascii_case("owner")
                         && member_ranks.get(&message.sender_id).copied().unwrap_or(0) < 2;
-                    let voice_stage =
-                        active_voice.and_then(|(mid, stage)| (mid == message.id).then_some(stage));
+                    let voices: Vec<_> = if message.hidden || message.system {
+                        Vec::new()
+                    } else {
+                        message
+                            .downloads
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, file)| crate::media::voice::is_audio(file))
+                            .map(|(slot, file)| {
+                                let target = crate::media::voice::PlayTarget::Message(
+                                    room.account,
+                                    room.id,
+                                    message.id,
+                                    slot,
+                                );
+                                (slot, voice.tile(ui, target, &file.url, voice_bridge))
+                            })
+                            .collect()
+                    };
                     let page_start = pos.page_starts.contains(&message.id);
                     let gap_before = index > 0 && room.lookup.gap_before(message.id);
                     let joined = reading.merge
@@ -553,7 +567,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                         colors.received
                                     },
                                     joined,
-                                    voice_stage,
+                                    voices: &voices,
                                 },
                                 avatar,
                                 Some(media::Photo {

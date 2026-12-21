@@ -21,6 +21,7 @@ pub enum SourceData {
 
 pub enum Update {
     Playing(Arc<rodio::Player>, Duration),
+    Metadata(Duration),
     Finished,
     Recording(Duration),
     Encoding,
@@ -34,6 +35,19 @@ pub struct Task {
 }
 
 impl Task {
+    pub fn probe(url: reqwest::Url, wake: impl FnOnce() + Send + 'static) -> Result<Self, String> {
+        Self::spawn(
+            move |tx, cancel| {
+                let decoded = decode(load(SourceData::Url(url), cancel, false)?)?;
+                if let Some(duration) = decoded.total_duration() {
+                    let _ = tx.send(Update::Metadata(duration));
+                }
+                Ok(())
+            },
+            wake,
+        )
+    }
+
     pub fn start(source: SourceData, volume: u8) -> Result<Self, String> {
         Self::spawn(move |tx, cancel| play(source, volume, tx, cancel), || {})
     }
@@ -88,22 +102,7 @@ fn play(
     tx: &mpsc::Sender<Update>,
     cancel: &mut oneshot::Receiver<()>,
 ) -> Result<(), String> {
-    let bytes = match source {
-        SourceData::Preview(bytes) => bytes,
-        SourceData::Url(url) => tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| {
-                tracing::error!(error = %error, "无法启动语音下载运行时");
-                "无法启动语音下载任务"
-            })?
-            .block_on(async {
-                tokio::select! {
-                    _ = &mut *cancel => Err("已取消语音下载".to_string()),
-                    result = download(url) => result,
-                }
-            })?,
-    };
+    let bytes = load(source, cancel, true)?;
     if !cancel.is_empty() {
         return Ok(());
     }
@@ -174,6 +173,29 @@ fn play(
     }
 }
 
+fn load(
+    source: SourceData,
+    cancel: &mut oneshot::Receiver<()>,
+    follow_redirects: bool,
+) -> Result<Arc<[u8]>, String> {
+    match source {
+        SourceData::Preview(bytes) => Ok(bytes),
+        SourceData::Url(url) => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| {
+                tracing::error!(error = %error, "无法启动语音下载运行时");
+                "无法启动语音下载任务"
+            })?
+            .block_on(async {
+                tokio::select! {
+                    _ = &mut *cancel => Err("已取消语音下载".to_string()),
+                    result = download(url, follow_redirects) => result,
+                }
+            }),
+    }
+}
+
 pub fn decode(bytes: Arc<[u8]>) -> Result<rodio::buffer::SamplesBuffer, String> {
     let decoder = rodio::Decoder::try_from(Cursor::new(bytes)).map_err(|_| {
         "无法解码语音；支持 WAV、OGG/Vorbis、MP3、FLAC，请等待 Bridge 完成转换".to_string()
@@ -197,17 +219,21 @@ pub fn decode(bytes: Arc<[u8]>) -> Result<rodio::buffer::SamplesBuffer, String> 
 
 #[cfg(test)]
 #[allow(clippy::unused_async)] // 与联网实现保持同一签名，调用点无需区分测试与正式构建。
-async fn download(_: reqwest::Url) -> Result<Arc<[u8]>, String> {
+async fn download(_: reqwest::Url, _: bool) -> Result<Arc<[u8]>, String> {
     crate::media::voice::wav::encode(&vec![0.1; 24_000], 24_000).map(Arc::from)
 }
 
 #[cfg(not(test))]
-async fn download(parsed: reqwest::Url) -> Result<Arc<[u8]>, String> {
+async fn download(parsed: reqwest::Url, follow_redirects: bool) -> Result<Arc<[u8]>, String> {
     let host = parsed.host_str().unwrap_or("unknown").to_owned();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::limited(3))
+        .redirect(if follow_redirects {
+            reqwest::redirect::Policy::limited(3)
+        } else {
+            reqwest::redirect::Policy::none()
+        })
         .build()
         .map_err(|error| {
             tracing::error!(
