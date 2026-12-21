@@ -155,6 +155,33 @@ async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
 const CLASSIC: &str =
     "https://gchat.qpic.cn/gchatpic_new/11/22-33-0123456789abcdef0123456789abcdef/0";
 
+#[test]
+fn nt_cache_identity_survives_refresh_without_crossing_accounts_rooms_or_quality() {
+    let old = Remote::parse(URL).unwrap();
+    let current =
+        Remote::parse("https://gchat.qpic.cn/download?appid=1407&fileid=demo%2Bfile&rkey=new")
+            .unwrap();
+    let key = old.cache_keys(1, -2, Quality::Preview);
+    assert_eq!(
+        key.stable,
+        current.cache_keys(1, -2, Quality::Preview).stable
+    );
+    assert_ne!(
+        key.legacy,
+        current.cache_keys(1, -2, Quality::Preview).legacy
+    );
+    for changed in [
+        current.cache_keys(2, -2, Quality::Preview),
+        current.cache_keys(1, -3, Quality::Preview),
+        current.cache_keys(1, -2, Quality::Original),
+        Remote::parse(&URL.replace("demo", "other"))
+            .unwrap()
+            .cache_keys(1, -2, Quality::Preview),
+    ] {
+        assert_ne!(key.stable, changed.stable);
+    }
+}
+
 #[tokio::test]
 async fn recover_preserves_signed_queries_and_only_refreshes_the_original_once() {
     // 经典图源：允许全零模板和大写摘要，预览缺失时按原查询串取原图，不发送 NT 刷新命令。

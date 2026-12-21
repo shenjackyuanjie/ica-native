@@ -31,6 +31,29 @@ enum Encoded {
 }
 
 #[derive(Clone, Copy)]
+struct CacheKeys {
+    stable: cache::Key,
+    legacy: Option<cache::Key>,
+}
+
+impl CacheKeys {
+    fn read(self, limit: usize) -> Option<Arc<[u8]>> {
+        for key in std::iter::once(self.stable).chain(self.legacy) {
+            if let Some(bytes) = cache::get(key, limit) {
+                if let Ok(bytes) = validate(bytes) {
+                    if key != self.stable {
+                        cache::promote(key, self.stable);
+                    }
+                    return Some(bytes);
+                }
+                cache::remove(key);
+            }
+        }
+        None
+    }
+}
+
+#[derive(Clone, Copy)]
 struct DownloadLimit {
     bytes: usize,
     exceeded: LoadError,
@@ -452,6 +475,32 @@ impl Remote {
         url
     }
 
+    fn cache_keys(&self, account: i64, room: i64, quality: Quality) -> CacheKeys {
+        let mut digest = Sha256::new();
+        digest.update(account.to_le_bytes());
+        digest.update(room.to_le_bytes());
+        digest.update([u8::from(quality == Quality::Original)]);
+        let mut legacy = digest.clone();
+        legacy.update(self.url(quality).as_str());
+        let legacy = cache::Key::from(legacy.finalize());
+        if let Some(nt) = &self.0.nt {
+            // 访问凭据和 CDN 可更新，文件身份以及账号、会话和规格隔离保持不变。
+            digest.update(b"\0nt-image\0");
+            digest.update(nt.app.as_bytes());
+            digest.update(b"\0");
+            digest.update(nt.file.as_bytes());
+            CacheKeys {
+                stable: digest.finalize().into(),
+                legacy: Some(legacy),
+            }
+        } else {
+            CacheKeys {
+                stable: legacy,
+                legacy: None,
+            }
+        }
+    }
+
     pub async fn load(
         &self,
         handle: BridgeHandle,
@@ -472,15 +521,10 @@ impl Remote {
             _ => chat_limit.map_or(DownloadLimit::LEGACY, DownloadLimit::chat),
         };
         let keys = scope.owner.filter(|_| !self.0.external).map(|account| {
-            let key = |quality| {
-                let mut digest = Sha256::new();
-                digest.update(account.to_le_bytes());
-                digest.update(room.to_le_bytes());
-                digest.update([u8::from(quality == Quality::Original)]);
-                digest.update(self.url(quality).as_str());
-                <cache::Key>::from(digest.finalize())
-            };
-            (key(Quality::Original), key(Quality::Preview))
+            (
+                self.cache_keys(account, room, Quality::Original),
+                self.cache_keys(account, room, Quality::Preview),
+            )
         });
         if let Some((original, preview)) = keys {
             let permit = VALIDATION.acquire().await.map_err(|_| "图片解码不可用")?;
@@ -494,11 +538,8 @@ impl Remote {
                     if quality == Quality::Original && actual != quality {
                         continue;
                     }
-                    if let Some(bytes) = cache::get(key, limit.bytes) {
-                        if let Ok(bytes) = validate(bytes) {
-                            return Some((bytes, actual));
-                        }
-                        cache::remove(key);
+                    if let Some(bytes) = key.read(limit.bytes) {
+                        return Some((bytes, actual));
                     }
                 }
                 None
@@ -589,7 +630,7 @@ impl Remote {
                         && let Ok(bytes) = validate(bytes)
                     {
                         if let Some((original, _)) = keys {
-                            cache::put(original, &bytes);
+                            cache::put(original.stable, &bytes);
                         }
                         return Ok(LoadedImage::Inline(bytes, Quality::Original));
                     }
@@ -605,9 +646,9 @@ impl Remote {
                     if let Some((original, preview)) = keys {
                         cache::put(
                             if actual == Quality::Original {
-                                original
+                                original.stable
                             } else {
-                                preview
+                                preview.stable
                             },
                             &data,
                         );
@@ -931,7 +972,21 @@ pub async fn image_response(
             return Err(LoadError::DownloadFailed);
         }
     };
+    let nt = response.status() == StatusCode::BAD_REQUEST
+        && Remote::parse(response.url().as_str()).is_some_and(|remote| remote.0.nt.is_some());
+    check_image_response(response, nt).await
+}
+
+async fn check_image_response(
+    mut response: reqwest::Response,
+    nt: bool,
+) -> Result<Option<reqwest::Response>, LoadError> {
     let status = response.status();
+    let host = response.url().host_str().unwrap_or("unknown").to_owned();
+    if status == StatusCode::BAD_REQUEST && nt && nt_key_expired(&mut response).await {
+        tracing::debug!(%host, "QQ NT 图片链接已过期");
+        return Err(LoadError::ExpiredImageKey);
+    }
     match status {
         StatusCode::OK => {}
         StatusCode::FORBIDDEN
@@ -948,20 +1003,6 @@ pub async fn image_response(
     }
     Ok(Some(response))
 }
-    let nt = response.status() == StatusCode::BAD_REQUEST
-        && Remote::parse(response.url().as_str()).is_some_and(|remote| remote.0.nt.is_some());
-    check_image_response(response, nt).await
-}
-
-async fn check_image_response(
-    mut response: reqwest::Response,
-    nt: bool,
-) -> Result<Option<reqwest::Response>, LoadError> {
-    let host = response.url().host_str().unwrap_or("unknown").to_owned();
-    if status == StatusCode::BAD_REQUEST && nt && nt_key_expired(&mut response).await {
-        tracing::debug!(%host, "QQ NT 图片链接已过期");
-        return Err(LoadError::ExpiredImageKey);
-    }
 
 async fn nt_key_expired(response: &mut reqwest::Response) -> bool {
     if response

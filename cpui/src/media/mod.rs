@@ -25,7 +25,7 @@ use tokio::{
     task::AbortHandle,
 };
 
-pub use cache::demo as demo_cache;
+pub use cache::{demo as demo_cache, set_retention as set_cache_retention};
 pub use nt::{Remote, Stamp, download as download_image, roaming_preview_url};
 pub use thumbnails::Thumbnails;
 

@@ -271,6 +271,9 @@ pub struct Reading {
     /// 普通聊天单张图片的编码文件下载上限，不改变解码内存预算。
     #[serde(skip_serializing_if = "is_default_chat_image_limit")]
     pub chat_image_limit_mib: i64,
+    /// 聊天图片磁盘缓存的闲置保留天数。
+    #[serde(skip_serializing_if = "is_default_chat_image_cache_days")]
+    pub chat_image_cache_days: i64,
     /// 普通聊天原图进入独立的大图磁盘缓存；默认不自动落盘。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub archive_large_chat_images: bool,
@@ -322,6 +325,8 @@ impl Reading {
     /// 此上限只用于普通聊天图片；外链图片、表情和 GIF 沿用各自原限制，内置预览另有限制。
     pub const CHAT_IMAGE_LIMIT_MIB: std::ops::RangeInclusive<i64> = 8..=1024;
     const DEFAULT_CHAT_IMAGE_LIMIT_MIB: i64 = 32;
+    pub const CHAT_IMAGE_CACHE_DAYS: std::ops::RangeInclusive<i64> = 1..=30;
+    pub const DEFAULT_CHAT_IMAGE_CACHE_DAYS: i64 = 7;
 
     fn normalized_chat_image_limit_mib(self) -> i64 {
         self.chat_image_limit_mib.clamp(
@@ -346,6 +351,10 @@ impl Reading {
         Self {
             notify_level: normalize_notify_level(self.notify_level),
             chat_image_limit_mib: self.normalized_chat_image_limit_mib(),
+            chat_image_cache_days: self.chat_image_cache_days.clamp(
+                *Self::CHAT_IMAGE_CACHE_DAYS.start(),
+                *Self::CHAT_IMAGE_CACHE_DAYS.end(),
+            ),
             ..self
         }
     }
@@ -368,6 +377,7 @@ impl Default for Reading {
             manual_images: false,
             original_images: false,
             chat_image_limit_mib: Self::DEFAULT_CHAT_IMAGE_LIMIT_MIB,
+            chat_image_cache_days: Self::DEFAULT_CHAT_IMAGE_CACHE_DAYS,
             archive_large_chat_images: false,
             single_image: false,
             loop_images: false,
@@ -398,6 +408,10 @@ impl Default for Reading {
 // 默认值不写入文件，便于未更改该设置的用户继续用旧版。
 fn is_default_chat_image_limit(value: &i64) -> bool {
     *value == Reading::DEFAULT_CHAT_IMAGE_LIMIT_MIB
+}
+
+fn is_default_chat_image_cache_days(value: &i64) -> bool {
+    *value == Reading::DEFAULT_CHAT_IMAGE_CACHE_DAYS
 }
 
 /// 通知级别只有 1–5；旧文件或手工编辑越界时按最近的有效档位读回。

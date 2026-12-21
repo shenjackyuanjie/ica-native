@@ -96,3 +96,19 @@ fn legacy_chat_image_limit_defaults_to_32_mib_and_hand_edits_are_bounded() {
     assert_eq!(bridge.reading.chat_image_limit_mib, 1024);
     assert_eq!(bridge.reading.chat_image_limit_bytes(), 1 << 30);
 }
+
+#[test]
+fn chat_image_cache_days_default_for_old_configs_and_bound_hand_edits() {
+    let cfg: IcaCfg = toml::from_str(
+        "[cpui.demo.reading]\noriginal_images = true\n[cpui.bridge.reading]\nchat_image_cache_days = 0",
+    )
+    .unwrap();
+    assert_eq!(
+        cfg.cpui.get(false).unwrap().reading.chat_image_cache_days,
+        7
+    );
+    let mut reading = cfg.cpui.bridge.unwrap().reading;
+    assert_eq!(reading.normalized().chat_image_cache_days, 1);
+    reading.chat_image_cache_days = 45;
+    assert_eq!(reading.normalized().chat_image_cache_days, 30);
+}

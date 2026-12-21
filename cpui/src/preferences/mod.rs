@@ -199,6 +199,7 @@ impl SettingsExt for Settings {
         p.display = self.display;
         chat.send_key = self.send_key;
         p.reading = self.reading.normalized();
+        crate::media::set_cache_retention(p.reading.chat_image_cache_days);
         p.hide_previews = self.hide_previews;
         p.hide_images = self.hide_images;
         p.hide_avatars = self.hide_avatars;

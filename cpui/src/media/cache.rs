@@ -6,9 +6,13 @@ mod tests;
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicI64, Ordering},
+    },
 };
 
+use ica_config::cpui::Reading;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
@@ -18,6 +22,16 @@ pub type Key = [u8; 32];
 const DISK_BYTES: i64 = 1024 * 1024 * 1024;
 const DISK_ENTRIES: i64 = 4096;
 static CACHE: OnceLock<Option<Mutex<Cache>>> = OnceLock::new();
+static RETENTION_DAYS: AtomicI64 = AtomicI64::new(Reading::DEFAULT_CHAT_IMAGE_CACHE_DAYS);
+
+pub fn set_retention(days: i64) {
+    RETENTION_DAYS.store(days, Ordering::Relaxed);
+}
+
+fn cutoff() -> i64 {
+    const DAY_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
+    now() - RETENTION_DAYS.load(Ordering::Relaxed) * DAY_MICROS
+}
 
 struct Cache {
     db: Connection,
@@ -41,14 +55,15 @@ impl Cache {
         })
     }
 
-    fn get(&self, key: Key, limit: usize) -> rusqlite::Result<Option<Vec<u8>>> {
+    fn get(&self, key: Key, limit: usize, cutoff: i64) -> rusqlite::Result<Option<Vec<u8>>> {
         let bytes = self
             .db
             .query_row(
-                "SELECT bytes FROM image WHERE key = ?1 AND length(bytes) BETWEEN 1 AND ?2",
+                "SELECT bytes FROM image WHERE key = ?1 AND length(bytes) BETWEEN 1 AND ?2 AND touched >= ?3",
                 params![
                     key.as_slice(),
-                    i64::try_from(limit.min(MAX_IMAGE_BYTES)).unwrap()
+                    i64::try_from(limit.min(MAX_IMAGE_BYTES)).unwrap(),
+                    cutoff,
                 ],
                 |row| row.get(0),
             )
@@ -68,13 +83,21 @@ impl Cache {
             .execute("DELETE FROM image WHERE key = ?1", [key.as_slice()]);
     }
 
-    fn put(&mut self, key: Key, bytes: &[u8]) -> rusqlite::Result<()> {
+    fn promote(&self, old: Key, stable: Key) {
+        let _ = self.db.execute(
+            "UPDATE OR IGNORE image SET key = ?2 WHERE key = ?1",
+            params![old.as_slice(), stable.as_slice()],
+        );
+    }
+
+    fn put(&mut self, key: Key, bytes: &[u8], cutoff: i64) -> rusqlite::Result<()> {
         if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
             return Ok(());
         }
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM image WHERE touched < ?1", [cutoff])?;
         // 按实际编码字节和条数同时记账；回收的 SQLite 页供后续缓存复用。
         tx.execute(
             "INSERT OR REPLACE INTO image VALUES (?1, ?2, ?3)",
@@ -121,25 +144,32 @@ fn with<T>(f: impl FnOnce(&mut Cache) -> T) -> Option<T> {
             let data = ica_config::paths::DataPaths::current();
             let dir = data.root()?.join("cache");
             std::fs::create_dir_all(&dir).ok()?;
-            Cache::open(&dir.join("chat-images.sqlite3"), DISK_BYTES, DISK_ENTRIES)
-                .ok()
-                .map(Mutex::new)
+            let cache =
+                Cache::open(&dir.join("chat-images.sqlite3"), DISK_BYTES, DISK_ENTRIES).ok()?;
+            let _ = cache
+                .db
+                .execute("DELETE FROM image WHERE touched < ?1", [cutoff()]);
+            Some(Mutex::new(cache))
         })
         .as_ref()?;
     cache.lock().ok().map(|mut cache| f(&mut cache))
 }
 
 pub fn get(key: Key, limit: usize) -> Option<Vec<u8>> {
-    with(|cache| cache.get(key, limit).ok().flatten()).flatten()
+    with(|cache| cache.get(key, limit, cutoff()).ok().flatten()).flatten()
 }
 
 pub fn remove(key: Key) {
     with(|cache| cache.remove(key));
 }
 
+pub fn promote(old: Key, stable: Key) {
+    with(|cache| cache.promote(old, stable));
+}
+
 pub fn put(key: Key, bytes: &[u8]) {
     with(|cache| {
-        let _ = cache.put(key, bytes);
+        let _ = cache.put(key, bytes, cutoff());
     });
 }
 
@@ -155,12 +185,12 @@ fn get_demo(root: &Path, room: i64, sample: &[u8]) -> Option<Vec<u8>> {
     digest.update(room.to_le_bytes());
     digest.update(sample);
     let key = Key::from(digest.finalize());
-    if let Some(bytes) = cache.get(key, MAX_IMAGE_BYTES).ok().flatten()
+    if let Some(bytes) = cache.get(key, MAX_IMAGE_BYTES, i64::MIN).ok().flatten()
         && bytes == sample
     {
         return Some(bytes);
     }
-    let _ = cache.put(key, sample);
+    let _ = cache.put(key, sample, i64::MIN);
     None
 }
 

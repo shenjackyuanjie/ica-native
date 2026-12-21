@@ -182,6 +182,21 @@ impl Editor {
         ui.text(tr.preferences_chat_image_limit_hint)
             .muted()
             .text_sm();
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.text(tr.preferences_chat_image_cache_days)
+                .font_medium()
+                .w_fill();
+            ui.number_input(
+                &mut s.reading.chat_image_cache_days,
+                ica_config::cpui::Reading::CHAT_IMAGE_CACHE_DAYS,
+            )
+            .w(112)
+            .aria_label(tr.preferences_chat_image_cache_days)
+            .aria_description(tr.preferences_chat_image_cache_days_hint);
+        });
+        ui.text(tr.preferences_chat_image_cache_days_hint)
+            .muted()
+            .text_sm();
         Self::toggle(
             ui,
             &mut s.reading.archive_large_chat_images,
