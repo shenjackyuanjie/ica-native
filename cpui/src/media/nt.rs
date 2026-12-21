@@ -192,7 +192,7 @@ fn ftn_image_path(url: &Url) -> bool {
                     && (32..=512).contains(&value.len())
                     && value.bytes().all(|b| b.is_ascii_hexdigit()) =>
             {
-                key = true
+                key = true;
             }
             _ => return false,
         }

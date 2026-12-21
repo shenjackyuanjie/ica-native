@@ -299,7 +299,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: &Response) -
         align: Align::Start,
     };
     let fresh = state.focus_search;
-    let (_, panel) = ui
+    let ((), panel) = ui
         .overlay_for(editor, place)
         .w(width)
         .p(8)
