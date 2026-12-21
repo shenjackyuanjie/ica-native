@@ -174,6 +174,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     ui.text(name.as_ref()).font_semibold().truncate();
                     ui.text(subtitle).text_sm().muted().truncate();
                 });
+                shell::header_notice(ui, chat);
                 lookup::button(ui, chat);
                 shell::options(ui, chat, index);
                 if ui
@@ -187,14 +188,6 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     ui.close_window();
                 }
             });
-        if chat.bridge.is_some() {
-            ui.row()
-                .w_fill()
-                .muted()
-                .gap(8)
-                .px(16)
-                .children(|ui| shell::status_line(ui, chat, index));
-        }
         conversation(ui, chat, index);
     });
 }

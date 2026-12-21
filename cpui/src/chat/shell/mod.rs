@@ -440,25 +440,40 @@ fn navigate(ui: &mut Ui<'_>, chat: &mut Chat) {
     actions::apply(ui, chat, target, Action::Open);
 }
 
-pub fn status_line(ui: &mut Ui<'_>, chat: &Chat, index: usize) {
-    if let Some(bridge) = &chat.bridge {
-        let account = chat.rooms[index].account;
-        let identity = bridge.account_label(account);
-        let state = bridge.connection(account);
-        let label = if identity.is_empty() {
-            state.to_owned()
-        } else {
-            format!("{identity} · {state}")
-        };
-        ui.text(&label).text_sm().truncate().tooltip(&label);
-    }
-    if let Some(notice) = crate::chat::history::auto_fetch::notice(chat) {
-        ui.text(&notice).text_sm().truncate().tooltip(&notice);
-    }
-    if !chat.status.is_empty() {
-        ui.text(&chat.status)
-            .text_sm()
-            .truncate()
-            .tooltip(&chat.status);
+/// 保留实际操作、故障与非静默历史补拉信息，不恢复横条或用自动提示遮住菜单。
+pub fn header_notice(ui: &mut Ui<'_>, chat: &Chat) {
+    let status = chat.status.as_str();
+    let message = status
+        .strip_prefix("账号 ")
+        .and_then(|status| status.split_once(" · "))
+        .map_or(status, |(_, message)| message);
+    let routine = status.starts_with("只读历史库 · ")
+        || matches!(
+            message,
+            "" | "离线演示"
+                | "正在连接…"
+                | "连接中"
+                | "等待认证"
+                | "认证成功"
+                | "已连接"
+                | "在线"
+                | "离线"
+        );
+    let progress = crate::chat::history::auto_fetch::notice(chat);
+    let notice = match (routine, progress) {
+        (true, None) => return,
+        (true, Some(progress)) => progress,
+        (false, None) => status.to_owned(),
+        (false, Some(progress)) => format!("{status}\n{progress}"),
+    };
+    if ui
+        .button(&notice)
+        .icon(IconName::Info)
+        .icon_only()
+        .ghost()
+        .tooltip(&notice)
+        .clicked()
+    {
+        ui.toast(&notice);
     }
 }

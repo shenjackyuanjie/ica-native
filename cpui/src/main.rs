@@ -106,7 +106,7 @@ impl cpui::App for App {
                             *chat = Chat::new(Some(bridge));
                             chat.preferences.updater = updater;
                             preferences::load_connected(chat, store, source, true);
-                            // Noticer 配置/端口错误只显示在状态行，不阻止连接与聊天。
+                            // Noticer 配置/端口错误作为诊断提示，不阻止连接与聊天。
                             if let Some(bridge) = &chat.bridge
                                 && let crate::bridge::noticer::NoticerStatus::InvalidConfig(message)
                                 | crate::bridge::noticer::NoticerStatus::Failed(message) =

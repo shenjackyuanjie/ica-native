@@ -4,7 +4,7 @@ use cpui::{IconName, Ui};
 
 use crate::chat::groups;
 use crate::chat::shell::actions::{self, Action, options};
-use crate::chat::shell::{demo_guide, room_avatar, status_line};
+use crate::chat::shell::{demo_guide, header_notice, room_avatar};
 use crate::model::Chat;
 use crate::{app::windows, chat::lookup, directory};
 
@@ -43,6 +43,7 @@ pub fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
                 ui.text(subtitle).text_sm().muted().truncate();
             });
             ui.row().gap(2).children(|ui| {
+                header_notice(ui, chat);
                 if !windows::detached(ui, chat) {
                     lookup::button(ui, chat);
                     if ui
@@ -64,19 +65,6 @@ pub fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
             });
         });
     ui.row().w_fill().h(1).bg(t.border);
-    if chat.bridge.is_some() || chat.status != "离线演示" {
-        ui.row()
-            .w_fill()
-            .px(20)
-            .py(6)
-            .gap(6)
-            .bg(t.muted)
-            .muted()
-            .children(|ui| {
-                ui.icon(IconName::Info).size(14);
-                status_line(ui, chat, chat.selected);
-            });
-    }
 }
 
 fn demo_menu(ui: &mut Ui<'_>, chat: &mut Chat) {
