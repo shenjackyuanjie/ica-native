@@ -72,6 +72,19 @@ fn cpui_sections_are_independent_and_keep_current_values() {
 }
 
 #[test]
+fn room_list_density_preserves_old_layout_and_accepts_an_independent_override() {
+    let cfg: IcaCfg = toml::from_str(
+        "[cpui.demo.reading]\n density = \"Qq2008\"\n[cpui.bridge.reading]\n density = \"Plain\"\n room_list_density = \"Comfortable\"",
+    )
+    .unwrap();
+    let old = cfg.cpui.demo.unwrap().reading;
+    assert_eq!(old.room_list_density(), RoomListDensity::Compact);
+    let separate = cfg.cpui.bridge.unwrap().reading;
+    assert_eq!(separate.density, Density::Plain);
+    assert_eq!(separate.room_list_density(), RoomListDensity::Comfortable);
+}
+
+#[test]
 fn legacy_chat_image_limit_defaults_to_32_mib_and_hand_edits_are_bounded() {
     let mut cfg: IcaCfg = toml::from_str(
         "[cpui.demo.reading]\noriginal_images = true\n[cpui.bridge.reading]\nchat_image_limit_mib = -1",

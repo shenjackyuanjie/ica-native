@@ -2,7 +2,7 @@
 
 use crate::chat::shell::AvatarShape;
 use crate::preferences::dialog::Editor;
-use crate::preferences::{Density, Display, Font, FontUi};
+use crate::preferences::{Density, Display, Font, FontUi, RoomListDensity};
 use cpui::{Align, IconName, Ui};
 
 impl Editor {
@@ -183,6 +183,8 @@ impl Editor {
         ui.text(tr.preferences_font_hint).w_fill().text_sm().muted();
         ui.row().w_fill().h(1).bg(border);
         ui.text(tr.preferences_density).font_semibold();
+        let old_density = r.density;
+        let old_list_density = r.room_list_density();
         let choices = [
             (Density::Comfortable, tr.preferences_density_comfortable),
             (Density::Compact, tr.preferences_density_compact),
@@ -206,6 +208,41 @@ impl Editor {
                 });
         }
         ui.text(tr.preferences_density_tip)
+            .w_fill()
+            .text_sm()
+            .muted();
+        // 旧配置缺列表密度时，首次调整消息排版前先固化旧列表观感。
+        if r.density != old_density {
+            r.room_list_density.get_or_insert(old_list_density);
+        }
+        ui.text(tr.preferences_room_list_density).font_semibold();
+        let mut list_density = r.room_list_density();
+        let choices = [
+            (
+                RoomListDensity::Comfortable,
+                tr.preferences_room_list_comfortable,
+            ),
+            (RoomListDensity::Compact, tr.preferences_room_list_compact),
+        ];
+        if narrow {
+            ui.select(&mut list_density, &choices)
+                .w_fill()
+                .aria_label(tr.preferences_room_list_density)
+                .aria_description(tr.preferences_room_list_density_tip);
+        } else {
+            ui.segmented(&mut list_density)
+                .w_fill()
+                .aria_label(tr.preferences_room_list_density)
+                .children(|g| {
+                    for (density, name) in choices {
+                        g.item(density, name);
+                    }
+                });
+        }
+        if list_density != old_list_density {
+            r.room_list_density = Some(list_density);
+        }
+        ui.text(tr.preferences_room_list_density_tip)
             .w_fill()
             .text_sm()
             .muted();

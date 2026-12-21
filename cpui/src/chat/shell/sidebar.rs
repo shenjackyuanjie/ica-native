@@ -200,11 +200,7 @@ pub fn sidebar(
         return;
     }
     let mut pending = submit.then_some((visible[0], actions::Action::Open));
-    let height = if chat.preferences.reading().density.compact() {
-        54.
-    } else {
-        66.
-    };
+    let height = room_row::height(chat.preferences.reading().room_list_density());
     let list = ui
         .list(visible.len())
         .fill()
@@ -213,7 +209,7 @@ pub fn sidebar(
         .show(|ui, row| {
             let index = visible[row];
             let room = &chat.rooms[index];
-            let hit = room_row::room_row(ui, chat, index, height, assistant::is_assistant(room));
+            let hit = room_row::room_row(ui, chat, index, assistant::is_assistant(room));
             if hit.double_clicked() {
                 pending = Some((index, actions::Action::Detached));
             } else if hit.clicked() {

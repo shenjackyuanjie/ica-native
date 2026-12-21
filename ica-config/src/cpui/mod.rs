@@ -151,6 +151,14 @@ impl Density {
     }
 }
 
+/// 左侧会话列表只有两种行高，与聊天气泡或纯文本布局独立。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoomListDensity {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
 /// 发送图片的压图档位：只影响本次上传的副本，已接收的图与本地原件都不动。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImageQuality {
@@ -255,6 +263,9 @@ impl AvatarShape {
 #[serde(default, deny_unknown_fields)]
 pub struct Reading {
     pub density: Density,
+    /// 未保存过列表密度时，按旧版本的消息密度恢复原有列表观感。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room_list_density: Option<RoomListDensity>,
     pub avatar_shape: AvatarShape,
     pub merge: bool,
     pub compact_avatars: bool,
@@ -352,6 +363,14 @@ impl Reading {
         !self.density.compact() || self.compact_avatars
     }
 
+    pub fn room_list_density(self) -> RoomListDensity {
+        self.room_list_density.unwrap_or(if self.density.compact() {
+            RoomListDensity::Compact
+        } else {
+            RoomListDensity::Comfortable
+        })
+    }
+
     /// 返回数值归一化后的副本，供界面与持久化前收口。
     pub fn normalized(self) -> Self {
         Self {
@@ -370,6 +389,7 @@ impl Default for Reading {
     fn default() -> Self {
         Self {
             density: Density::default(),
+            room_list_density: None,
             avatar_shape: AvatarShape::default(),
             merge: true,
             compact_avatars: false,

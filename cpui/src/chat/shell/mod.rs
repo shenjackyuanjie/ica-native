@@ -27,7 +27,6 @@ use crate::model::Chat;
 use crate::{app::windows, directory, preferences};
 use actions::Action;
 use header::header;
-use room_row::room_row;
 use sidebar::sidebar;
 
 pub use actions::{event, mark_read, options};
@@ -35,6 +34,7 @@ pub use avatar::{
     AvatarShape, AvatarShapeUi, contact_avatar, room_avatar, room_avatar_with_speaker,
 };
 pub use palette::{ChatColors, high_contrast_theme, ica_theme, theme};
+pub use room_row::list_preview as room_list_preview;
 
 #[derive(Default)]
 pub struct Shell {

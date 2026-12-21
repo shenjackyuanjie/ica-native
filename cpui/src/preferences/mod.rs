@@ -20,8 +20,8 @@ use crate::{
 pub use dialog::{open, show, show_window, window};
 pub use ica_config::RelationNetworkSetting;
 pub use ica_config::cpui::{
-    Alerts, Density, Display, Font, ImageQuality, Language, OptimizeMethod, Reading, SendKey,
-    Settings, StickerPanelLayout, StickerSort, Zoom,
+    Alerts, Density, Display, Font, ImageQuality, Language, OptimizeMethod, Reading,
+    RoomListDensity, SendKey, Settings, StickerPanelLayout, StickerSort, Zoom,
 };
 pub use storage::{load, load_connected};
 

@@ -3,7 +3,7 @@ use std::{fs, path::Path};
 use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
 
-use super::super::{Density, Display, Font, Reading, SendKey, Settings, storage};
+use super::super::{Density, Display, Font, Reading, RoomListDensity, SendKey, Settings, storage};
 use super::{config_dir, config_text};
 use crate::{
     App,
@@ -47,17 +47,23 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     h.click(Role::RadioButton, "深色");
     h.click(Role::RadioButton, "紧凑");
     h.settle();
-    // 说明改为常驻后，小窗口需要向下滚动才能点到头像开关。
-    let density = h.get(Role::RadioButton, "紧凑").center();
-    h.scroll_at(density, 0.0, 150.0);
+    // 从滚动区顶部开始，越过两组密度设置，保证头像开关的点击位置未被底栏覆盖。
+    let theme = h.get(Role::Label, "主题").center();
+    h.scroll_at(theme, 0.0, 240.0);
     h.settle();
     h.click(Role::Switch, "紧凑、纯文本和 QQ 2008 显示小头像");
+    assert!(h.app.chat.preferences.reading().compact_avatars);
     h.click(Role::Button, "消息");
     h.click(Role::RadioButton, "Ctrl+Enter");
     h.click(Role::Button, "完成");
     let mut restarted = start(false);
     assert!(restarted.ctx.theme().is_dark());
     assert!(restarted.app.chat.preferences.reading().density.compact());
+    assert_eq!(
+        restarted.app.chat.preferences.reading().room_list_density(),
+        RoomListDensity::Comfortable,
+        "只调整消息密度不能更改未设置过的会话列表观感"
+    );
     assert!(restarted.app.chat.preferences.reading().compact_avatars);
     assert!(restarted.app.chat.groups.count_messages);
     restarted.click(Role::MultilineTextInput, "消息输入框");
@@ -73,6 +79,67 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     restarted.click(Role::Button, "恢复默认");
     restarted.click(Role::Button, "完成");
     assert_eq!(start(false).app.chat.send_key, SendKey::Enter);
+}
+
+#[test]
+fn room_list_density_updates_its_own_preview_and_applies_separately() {
+    let config = config_dir("room-list-density");
+    let dir = config.path();
+    let mut app = App::default();
+    storage::bind(&mut app.chat, Some(dir.to_path_buf()), false);
+    let mut h = Harness::with(Setup::new().size(680, 900), app);
+    h.shortcut(Shortcut::command(','));
+    h.settle();
+    let pop = h.click(Role::Button, "在独立窗口中打开").open_windows[0].0;
+    let both = [Window::MAIN, pop];
+    h.ctx.set_windows(Window::MAIN, &both);
+    h.settle();
+    h.ctx.set_windows(pop, &both);
+    h.settle();
+    h.click(Role::Button, "外观");
+    h.settle();
+    let first = h.get(Role::Label, "周末小组").rect();
+    let second = h.get(Role::Label, "小林").rect();
+    let messages = h.get(Role::Label, "消息预览").rect();
+    assert!(first.x < messages.x, "宽窗应并排展示两种预览");
+    h.click(Role::RadioButton, "紧凑间距");
+    h.settle();
+    let short = h.get(Role::Label, "小林").rect().y - h.get(Role::Label, "周末小组").rect().y;
+    assert!(short < second.y - first.y, "只改变列表行的间距");
+    assert_eq!(h.get(Role::Label, "消息预览").rect().y, messages.y);
+    assert_eq!(
+        h.app
+            .chat
+            .preferences
+            .committed_reading()
+            .room_list_density(),
+        RoomListDensity::Comfortable,
+        "应用前只临时预览，不变更保存值"
+    );
+    h.click(Role::Button, "应用");
+    let saved: ica_config::IcaCfg = toml::from_str(&config_text(dir)).unwrap();
+    let applied = saved.cpui.demo.unwrap().reading;
+    assert_eq!(applied.density, Density::Comfortable);
+    assert_eq!(applied.room_list_density(), RoomListDensity::Compact);
+    h.click(Role::RadioButton, "舒适间距");
+    h.settle();
+    assert_eq!(
+        h.app.chat.preferences.reading().room_list_density(),
+        RoomListDensity::Comfortable,
+        "运行界面继续遵循临时外观草稿"
+    );
+    h.resize(380, 620);
+    h.settle();
+    h.click(Role::Button, "会话列表预览");
+    h.get(Role::Label, "周末小组");
+    h.click(Role::Button, "消息预览");
+    h.get(Role::Label, "消息预览");
+    h.click(Role::Button, "取消");
+    assert_eq!(
+        h.app.chat.preferences.reading().room_list_density(),
+        RoomListDensity::Compact,
+        "取消未应用的列表密度修改"
+    );
 }
 
 #[test]

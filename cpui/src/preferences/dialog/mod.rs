@@ -26,6 +26,13 @@ enum Page {
     About,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum PreviewPage {
+    #[default]
+    Messages,
+    RoomList,
+}
+
 /// 偏好在独立窗口里的身份：同名窗口反复打开只会聚焦已开的那份。
 pub fn window() -> Window {
     Window::named(DIALOG)
@@ -98,6 +105,7 @@ pub fn open(ui: &mut Ui<'_>) {
 #[derive(Default)]
 pub struct Editor {
     page: Page,
+    preview_page: PreviewPage,
     cache_overview: cache_overview::Panel,
     pub draft: Settings,
     pub connected: bool,
@@ -443,7 +451,45 @@ impl Editor {
         })
     }
 
-    fn preview(&self, ui: &mut Ui<'_>, height: Option<u32>, include_reply: bool) {
+    fn preview(&mut self, ui: &mut Ui<'_>, height: Option<u32>, include_reply: bool) {
+        let tr = crate::app::i18n::text(ui);
+        let available = ui.available_width();
+        if available >= 520.0 {
+            let list_width = (available * 0.37).min(225.0);
+            ui.row().w_fill().gap(8).children(|ui| {
+                ui.column().w(list_width).children(|ui| {
+                    self.preview_card(ui, height, PreviewPage::RoomList, include_reply);
+                });
+                ui.column().w_fill().children(|ui| {
+                    self.preview_card(ui, height, PreviewPage::Messages, include_reply);
+                });
+            });
+            return;
+        }
+        ui.flow().w_fill().gap(4).children(|ui| {
+            for (page, label) in [
+                (PreviewPage::Messages, tr.preferences_preview),
+                (PreviewPage::RoomList, tr.preferences_room_list_preview),
+            ] {
+                let button = ui.button(label).small();
+                if button
+                    .when(self.preview_page == page, |button| button.primary())
+                    .clicked()
+                {
+                    self.preview_page = page;
+                }
+            }
+        });
+        self.preview_card(ui, height, self.preview_page, include_reply);
+    }
+
+    fn preview_card(
+        &self,
+        ui: &mut Ui<'_>,
+        height: Option<u32>,
+        page: PreviewPage,
+        include_reply: bool,
+    ) {
         let tr = crate::app::i18n::text(ui);
         let t = ui.theme();
         let colors = crate::chat::shell::ChatColors::for_display(t, self.draft.display);
@@ -455,21 +501,36 @@ impl Editor {
             .rounded(10)
             .py(8)
             .children(|ui| {
-                ui.row().w_fill().px(12).items_center().children(|ui| {
-                    ui.text(tr.preferences_preview).muted().text_sm();
-                    ui.spacer();
-                    ui.text(format!("{} px", Font::pixels(ui)))
-                        .muted()
-                        .text_sm();
-                });
-                let example = |ui: &mut Ui<'_>| {
-                    crate::chat::history::preview(
+                ui.row()
+                    .w_fill()
+                    .px(12)
+                    .items_center()
+                    .children(|ui| match page {
+                        PreviewPage::Messages => {
+                            ui.text(tr.preferences_preview).muted().text_sm();
+                            ui.spacer();
+                            ui.text(format!("{} px", Font::pixels(ui)))
+                                .muted()
+                                .text_sm();
+                        }
+                        PreviewPage::RoomList => {
+                            ui.text(tr.preferences_room_list_preview).muted().text_sm();
+                        }
+                    });
+                let example = |ui: &mut Ui<'_>| match page {
+                    PreviewPage::Messages => crate::chat::history::preview(
                         ui,
                         self.draft.reading,
                         colors,
                         !self.draft.hide_avatars,
                         include_reply,
-                    );
+                    ),
+                    PreviewPage::RoomList => crate::chat::shell::room_list_preview(
+                        ui,
+                        self.draft.reading,
+                        self.draft.hide_previews,
+                        &colors,
+                    ),
                 };
                 // 调整字号和组间距时，固定示例区域，避免滑条在指针下移动。
                 if height.is_some() {
