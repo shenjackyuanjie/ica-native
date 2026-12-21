@@ -7,6 +7,7 @@ use cpui_test::{Harness, Role, Setup};
 use crate::App;
 use crate::model::Room;
 
+mod appearance;
 mod apply;
 mod cache_overview;
 mod cursor;

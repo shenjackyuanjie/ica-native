@@ -9,21 +9,12 @@ const CHANGELOG_URL: &str = "https://github.com/shenjackyuanjie/ica-native/blob/
 const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
 
 /// 只展示未发布与最近一个版本，完整记录交给浏览器。
-fn recent(text: &str) -> String {
-    let mut sections = 0;
-    let mut out: Vec<&str> = Vec::new();
-    for line in text.lines() {
-        if line.starts_with("## ") {
-            sections += 1;
-            if sections > 2 {
-                break;
-            }
-        }
-        if sections >= 1 {
-            out.push(line);
-        }
-    }
-    out.join("\n")
+fn recent(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.split("\n## ")
+        .skip(1)
+        .take(2)
+        .filter_map(|section| section.split_once('\n'))
+        .map(|(version, body)| (version.trim_end(), body))
 }
 
 /// 关于页按纯文本渲染摘要：去掉条目标题里的 Markdown 粗体标记，完整格式留给仓库与浏览器。
@@ -112,19 +103,26 @@ impl Editor {
             .rounded(8)
             .px(10)
             .py(8)
-            .gap(3)
+            .gap(6)
             .children(|ui| {
-                for line in recent(CHANGELOG).lines() {
-                    if let Some(heading) = line.strip_prefix("## ") {
-                        ui.text(heading).font_semibold();
-                    } else if let Some(heading) = line.strip_prefix("### ") {
-                        ui.text(heading).text_sm().muted();
-                    } else if let Some(heading) = line.strip_prefix("#### ") {
-                        // 主题小标题帮助在摘要里快速定位；缩进子项只属于完整更新日志。
-                        ui.text(heading).text_sm().font_semibold();
-                    } else if let Some(item) = line.strip_prefix("- ") {
-                        ui.text(format!("· {}", plain(item))).text_sm();
-                    }
+                for (index, (version, body)) in recent(CHANGELOG).enumerate() {
+                    ui.key(version, |ui| {
+                        ui.collapsible(version)
+                            .default_open(index == 0)
+                            .children(|ui| {
+                                ui.column().w_fill().gap(4).children(|ui| {
+                                    for line in body.lines() {
+                                        if let Some(heading) = line.strip_prefix("### ") {
+                                            ui.heading(heading);
+                                        } else if let Some(heading) = line.strip_prefix("#### ") {
+                                            ui.text(heading).font_semibold();
+                                        } else if let Some(item) = line.strip_prefix("- ") {
+                                            ui.text(format!("· {}", plain(item))).text_sm();
+                                        }
+                                    }
+                                });
+                            });
+                    });
                 }
             });
     }

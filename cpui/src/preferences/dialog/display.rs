@@ -3,7 +3,7 @@
 use crate::chat::shell::AvatarShape;
 use crate::preferences::dialog::Editor;
 use crate::preferences::{Density, Display, Font, FontUi};
-use cpui::{IconName, Ui};
+use cpui::{Align, IconName, Ui};
 
 impl Editor {
     fn theme(ui: &mut Ui<'_>, d: &mut Display) {
@@ -42,19 +42,29 @@ impl Editor {
         });
         ui.row().w_fill().children(|ui| {
             let width = ui.available_width();
+            let modes = [
+                (None, tr.preferences_theme_system),
+                (Some(true), tr.preferences_theme_dark),
+                (Some(false), tr.preferences_theme_light),
+            ];
+            let previous = d.dark;
+            let mut segments = None;
             ui.segmented(&mut d.dark)
                 .w_fill()
                 .aria_label(tr.preferences_theme)
                 .children(|g| {
-                    g.item(None, tr.preferences_theme_system)
-                        .aria_description(tr.preferences_theme_tip);
-                    g.item(Some(true), tr.preferences_theme_dark)
-                        .aria_description(tr.preferences_theme_tip);
-                    g.item(Some(false), tr.preferences_theme_light)
-                        .aria_description(tr.preferences_theme_tip);
+                    segments = Some(modes.map(|(mode, label)| {
+                        g.item(mode, label)
+                            .aria_description(tr.preferences_theme_tip)
+                            .response()
+                    }));
                 });
             // 配色按钮独立于分段选择。系统项沿用当前生效的明暗，不写死模式。
-            for (index, mode) in [None, Some(true), Some(false)].into_iter().enumerate() {
+            for (index, ((mode, _), segment)) in modes
+                .into_iter()
+                .zip(segments.expect("已声明三个主题分段"))
+                .enumerate()
+            {
                 if mode.is_none() && d.dark.is_some() {
                     continue;
                 }
@@ -82,7 +92,23 @@ impl Editor {
                                 .tooltip(format!("{} · {}", name, tr.preferences_palette_tip))
                                 .response()
                         });
-                    ui.dropdown_menu(&trigger).children(|ui| {
+                    // 两个点击区共用一个配色菜单；切换入口时旧浮层不再声明。
+                    let use_segment = ui.local_mut(
+                        "segment-trigger",
+                        || false,
+                        |active| {
+                            if trigger.pressed() || trigger.clicked() {
+                                *active = false;
+                            } else if previous == mode && (segment.pressed() || segment.clicked()) {
+                                *active = true;
+                            } else if previous != mode {
+                                *active = false;
+                            }
+                            *active
+                        },
+                    );
+                    let anchor = if use_segment { &segment } else { &trigger };
+                    ui.dropdown_menu(anchor).align(Align::End).children(|ui| {
                         ui.menu_label(label);
                         for (use_ica, title) in [(false, standard), (true, ica)] {
                             if ui
