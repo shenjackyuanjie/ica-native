@@ -1632,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "ica-native"
-version = "0.2.10-rc.10"
+version = "0.2.10-rc.11"
 dependencies = [
  "anyhow",
  "axum",
