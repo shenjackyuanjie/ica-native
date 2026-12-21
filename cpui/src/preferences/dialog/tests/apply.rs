@@ -50,7 +50,15 @@ fn apply_persists_and_keeps_editing_while_cancel_only_drops_unapplied_changes() 
     h.settle();
     h.click(Role::Button, "媒体");
     h.click(Role::Switch, "隐藏聊天图片");
+    h.click(Role::Switch, "允许同时打开多个看图窗口");
     assert!(!h.app.chat.preferences.hide_images, "未应用前只保留草稿");
+    assert!(
+        h.app
+            .chat
+            .preferences
+            .committed_reading()
+            .allow_multiple_image_windows
+    );
     assert!(saved(&dir).cpui.demo.is_none());
 
     h.click(Role::Button, "应用");
@@ -61,6 +69,14 @@ fn apply_persists_and_keeps_editing_while_cancel_only_drops_unapplied_changes() 
     let stored = saved(&dir);
     let demo = stored.cpui.demo.as_ref().expect("应用后写入配置");
     assert!(demo.hide_images);
+    assert!(!demo.reading.allow_multiple_image_windows);
+    assert!(
+        !h.app
+            .chat
+            .preferences
+            .committed_reading()
+            .allow_multiple_image_windows
+    );
     assert!(!demo.hide_previews);
 
     h.click(Role::Button, "常用");

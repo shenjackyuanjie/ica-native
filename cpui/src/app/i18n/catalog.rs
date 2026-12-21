@@ -111,6 +111,8 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     preferences_disable_super_face: ["关闭超级表情", "關閉超級表情", "Disable super emoji", "スーパー絵文字を無効にする", "슈퍼 이모지 끄기"],
     preferences_fetch_history_open: ["切换会话时自动获取历史消息", "切換聊天時自動取得歷史訊息", "Fetch history when switching chats", "チャット切替時に履歴を自動取得", "채팅을 바꿀 때 기록 자동 불러오기"],
     preferences_system_viewer: ["使用系统图片查看器", "使用系統圖片查看器", "Open images in the system viewer", "システムの画像ビューアーで開く", "시스템 이미지 뷰어로 열기"],
+    preferences_multiple_image_windows: ["允许同时打开多个看图窗口", "允許同時開啟多個圖片檢視視窗", "Allow multiple image viewer windows", "複数の画像ビューアーを同時に開く", "여러 이미지 뷰어 창 열기"],
+    preferences_multiple_image_windows_hint: ["关闭后，点新图会在现有内置窗口中换图；系统查看器不受影响。", "關閉後，點開新圖片會在現有內建視窗中換圖；不影響系統檢視器。", "When off, clicking another image reuses a built-in viewer window. Does not affect the system viewer.", "オフの場合、別の画像をクリックすると内蔵ビューアーの既存のウィンドウを再利用します。システムのビューアーには影響しません。", "끄면 다른 이미지를 클릭할 때 기존 내장 뷰어 창을 재사용합니다. 시스템 뷰어에는 영향이 없습니다."],
     preferences_system_viewer_hint: ["点击聊天图片时用系统默认查看器打开，不弹出内置大图窗口。", "點擊聊天圖片時用系統預設檢視器開啟，不彈出內建大圖視窗。", "Open clicked chat images with the system default viewer instead of the built-in window.", "チャット画像をクリックすると、内蔵ビューアーではなく OS 既定のビューアーで開きます。", "채팅 이미지를 클릭하면 내장 창 대신 시스템 기본 뷰어로 엽니다."],
     preferences_disable_super_face_hint: ["不解析也不渲染超级表情，按普通表情显示。", "不解析也不渲染超級表情，按普通表情顯示。", "Super emoji are neither parsed nor rendered and show as ordinary emoji.", "スーパー絵文字は解析も描画もせず、通常の絵文字として表示します。", "슈퍼 이모지를 해석하거나 렌더링하지 않고 일반 이모지로 표시합니다."],
     preferences_select_marks_read: ["打开会话即标为已读", "開啟聊天即標為已讀", "Mark chats read when opened", "チャットを開いたら既読にする", "채팅을 열면 읽음으로 표시"],

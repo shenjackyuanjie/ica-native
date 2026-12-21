@@ -53,10 +53,12 @@ impl Editor {
             Some(tr.preferences_gestures_tip),
         );
         s.reading.disable_gestures = !gestures;
-        // 预留：默认可多开内置独立图片窗的开关（配置模型由「多图窗口」分支提供，
-        // `Reading::allow_multiple_image_windows`，默认 true）接在此处：
-        // 与同会话多图切换、循环翻页和手势同属内置看图窗口组，位于系统图片查看器之前。
-        // 本分支只预留位置，不修改媒体实现或引用尚不在主线的字段。
+        Self::toggle(
+            ui,
+            &mut s.reading.allow_multiple_image_windows,
+            tr.preferences_multiple_image_windows,
+            Some(tr.preferences_multiple_image_windows_hint),
+        );
         Self::toggle(
             ui,
             &mut s.reading.system_image_viewer,
