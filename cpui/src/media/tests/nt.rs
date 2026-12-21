@@ -78,6 +78,12 @@ fn automatic_https_images_keep_qq_priority_and_reject_nonpublic_connections() {
     );
     assert!(cover.0.public && cover.0.pinned && cover.0.nt.is_none());
     assert!(!cover.stream_save_allowed());
+    assert_eq!(
+        Remote::parse("http://p6.music.126.net/sample/cover.jpg")
+            .unwrap()
+            .source_url(),
+        "https://p6.music.126.net/sample/cover.jpg"
+    );
     assert!(
         Remote::parse("http://imgsrc.baidu.com/sample.jpg")
             .unwrap()
@@ -94,6 +100,7 @@ fn automatic_https_images_keep_qq_priority_and_reject_nonpublic_connections() {
     assert!(Remote::parse(URL).unwrap().0.nt.is_some());
     for rejected in [
         "http://images.example.org/sample.png",
+        "http://c.hiphotos.baidu.com/sample.png",
         "https://images.example.org:8443/sample.png",
         "https://user@images.example.org/sample.png",
         "https://127.0.0.1/sample.png",

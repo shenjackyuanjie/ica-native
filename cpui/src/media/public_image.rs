@@ -13,10 +13,17 @@ pub fn parse(raw: &str) -> Option<Url> {
             host,
             "p1.music.126.net"
                 | "p2.music.126.net"
+                | "p3.music.126.net"
+                | "p4.music.126.net"
                 | "p5.music.126.net"
+                | "p6.music.126.net"
                 | "imgsrc.baidu.com"
                 | "tiebapic.baidu.com"
+                | "pics3.baidu.com"
+                | "t15.baidu.com"
+                | "gamecenter.baidu.com"
                 | "imge.kugou.com"
+                | "singerimg.kugou.com"
                 | "mmbiz.qpic.cn"
                 | "mmbiz.qlogo.cn"
         ) {
