@@ -175,6 +175,31 @@ fn ftn_host(host: &str) -> bool {
         })
 }
 
+fn ftn_image_path(url: &Url) -> bool {
+    if url.path().starts_with("/ftn_handler/") {
+        return true;
+    }
+    if url.path() != "/" {
+        return false;
+    }
+    // QQ 私聊文件型图片也会返回根路径的 v2 签名地址；不接受其他根路径参数。
+    let (mut version, mut key) = (false, false);
+    for (name, value) in url.query_pairs() {
+        match name.as_ref() {
+            "ver" if !version && value == "2" => version = true,
+            "rkey"
+                if !key
+                    && (32..=512).contains(&value.len())
+                    && value.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                key = true
+            }
+            _ => return false,
+        }
+    }
+    version && key
+}
+
 fn trusted_media_host(host: &str) -> bool {
     matches!(
         host,
@@ -221,7 +246,7 @@ fn official_image(raw: &str) -> Option<Url> {
     {
         return None;
     }
-    if ftn_host(host) && !url.path().starts_with("/ftn_handler/") {
+    if ftn_host(host) && !ftn_image_path(&url) {
         return None;
     }
     Some(url)
@@ -242,7 +267,7 @@ pub fn roaming_preview_url(raw: &str) -> Option<Url> {
         || !url.username().is_empty()
         || url.password().is_some()
         || !url.host_str().is_some_and(trusted_media_host)
-        || url.host_str().is_some_and(ftn_host) && !url.path().starts_with("/ftn_handler/")
+        || url.host_str().is_some_and(ftn_host) && !ftn_image_path(&url)
     {
         return None;
     }

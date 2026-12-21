@@ -48,6 +48,14 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
         );
     }
     assert!(Remote::parse("https://gzc-download.ftn.qq.com/other/abc").is_none());
+    let signed_root = format!(
+        "https://tjc-download.ftn.qq.com/?ver=2&rkey={}",
+        "ab".repeat(64)
+    );
+    assert!(Remote::parse(&signed_root).is_some());
+    assert!(Remote::parse(&signed_root.replace("ver=2", "ver=1")).is_none());
+    assert!(Remote::parse(&format!("{signed_root}&redirect=other")).is_none());
+    assert!(Remote::parse(&signed_root.replace("qq.com", "qq.com.invalid")).is_none());
 
     // 第三方外链只在用户二次确认后解析：确认后允许任意 HTTP(S) 地址，仍拒绝非 HTTP(S) 与非法文本。
     let external = "https://p1.music.126.net/demo/cover.jpg?imageView=1&type=webp";
