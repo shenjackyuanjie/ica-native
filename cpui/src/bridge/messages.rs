@@ -336,7 +336,8 @@ pub fn restore_from_wire(
         return false;
     };
     let id = room.messages[index].id;
-    let restored = convert(wire, mine, id, remote, blocked);
+    let mut restored = convert(wire, mine, id, remote, blocked);
+    restored.content_version = room.messages[index].content_version.wrapping_add(1);
     room.messages[index] = restored;
     prune_snapshot(room);
     revised(room, index);
@@ -941,6 +942,7 @@ fn merge_page(
             {
                 let mut updated = convert(wire, mine, old.id, remote, blocked);
                 if updated.has_payload() {
+                    updated.content_version = old.content_version.wrapping_add(1);
                     if updated.recall_info.is_none() {
                         updated.recall_info = old.recall_info.take();
                     }
@@ -1044,6 +1046,7 @@ pub fn push(
             }
         }
         // 同一个稳定行键可能被更新成另一组图，必须清除其旧缩略图和原图。
+        updated.content_version = old.content_version.wrapping_add(1);
         let removed_image = !room.messages[index].images.is_empty();
         room.messages[index] = updated;
         prune_snapshot(room);

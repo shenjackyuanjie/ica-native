@@ -5,6 +5,7 @@
 mod tests;
 
 use std::cmp::Reverse;
+use std::io;
 
 use chrono::Local;
 use cpui::Ui;
@@ -18,6 +19,51 @@ use crate::chat::message_ops::dialogs::{
 };
 use crate::ica::{IcaCommand, types::message::Message as WireMessage};
 use crate::model::{Chat, Message, Room};
+
+const MAX_FORWARD_BYTES: usize = 48 * 1024 * 1024;
+const MAX_FORWARD_COMMANDS: usize = 64;
+const MAX_MERGED_MESSAGES: usize = 100;
+
+struct Remaining(usize);
+
+impl io::Write for Remaining {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(bytes.len())
+            .ok_or_else(|| io::Error::other("转发内容超限"))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// 在派发任何命令前计入所有目标的副本，并在构造下一条消息前检查剩余预算。
+fn collect_payloads(
+    messages: impl IntoIterator<Item = Value>,
+    targets: usize,
+    budget: usize,
+) -> Option<Vec<Value>> {
+    let mut remaining = Remaining(budget.checked_div(targets)?);
+    messages
+        .into_iter()
+        .map(|message| {
+            remaining.write_all_for_value(&message)?;
+            Some(message)
+        })
+        .collect()
+}
+
+impl Remaining {
+    fn write_all_for_value(&mut self, value: &Value) -> Option<()> {
+        serde_json::to_writer(&mut *self, value).ok()?;
+        // 包含数组的元素分隔符。
+        self.0 = self.0.checked_sub(1)?;
+        Some(())
+    }
+}
 
 /// 本次转发同步入队的结果；只报告是否交给命令通道，不代表 Bridge 或 QQ 已送达。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +177,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let mut close = false;
     let height = (ui.window_size().1 - 150.0).clamp(240.0, 500.0);
     ui.dialog(FORWARD_DIALOG)
-        .title(format!("转发 {} 条消息", dlg.ids.len()))
+        .title(format!("转发 {} 条消息", dlg.messages.len()))
         .children(|ui| {
             ui.column().w_fill().h(height).gap(10).children(|ui| {
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
@@ -203,8 +249,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
             });
         });
 
-    if submit {
-        execute(ui, chat, index, &dlg);
+    if submit && execute(ui, chat, index, &dlg) {
         chat.rooms[index].selection.ids.clear();
         ui.close_dialog(FORWARD_DIALOG);
         return;
@@ -216,16 +261,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     chat.rooms[index].selection.forward = Some(dlg);
 }
 
-fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardDialog) {
+fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardDialog) -> bool {
     // 只读历史库没有发送通道：整条转发（逐条/合并）都直接拒绝，不走演示的本地假发送。
     if chat.is_read_only() {
         ui.toast("只读历史库不能转发消息").warning();
-        return;
+        return false;
     }
     let source_remote = chat.rooms[source_index].remote_id;
     let source_group = chat.rooms[source_index].group;
     let source_account = chat.rooms[source_index].account;
-    let messages: Vec<Message> = chat.rooms[source_index]
+    let messages: Vec<&Message> = chat.rooms[source_index]
         .messages
         .iter()
         .filter(|m| {
@@ -234,13 +279,13 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
                 && !m.visibility.flash
                 && !m.visibility.deleted
                 && !m.visibility.hide
-                && dlg.ids.contains(&m.id)
+                && dlg.messages.get(&m.id) == Some(&m.content_version)
         })
-        .cloned()
         .collect();
-    if messages.is_empty() {
-        ui.toast("所选消息已不可用").warning();
-        return;
+    if messages.is_empty() || messages.len() != dlg.messages.len() {
+        ui.toast("部分来源消息已变化或不可用，请重新选择后转发")
+            .warning();
+        return false;
     }
     let targets: Vec<usize> = chat
         .rooms
@@ -253,34 +298,50 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
         .collect();
     if targets.is_empty() {
         notify(ui, dlg.merged, ForwardOutcome::NoTargets);
-        return;
+        return false;
+    }
+    let commands = if dlg.merged {
+        targets.len()
+    } else {
+        messages.len().saturating_mul(targets.len())
+    };
+    if commands > MAX_FORWARD_COMMANDS || (dlg.merged && messages.len() > MAX_MERGED_MESSAGES) {
+        ui.toast("本批转发条数或目标过多，请减少目标或分批转发")
+            .warning();
+        return false;
     }
 
     if !dlg.merged {
         let mut sent = 0usize;
         let online = chat.bridge.is_some();
-        let payloads: Vec<_> = if online {
-            messages
-                .iter()
-                .map(|m| Value::Array(elements(m, false)))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        for &target_idx in &targets {
-            for (pos, msg) in messages.iter().enumerate() {
-                if online {
-                    let target_remote = chat.rooms[target_idx].remote_id;
+        if online {
+            let Some(payloads) = collect_payloads(
+                messages.iter().map(|m| Value::Array(elements(m, false))),
+                targets.len(),
+                MAX_FORWARD_BYTES,
+            ) else {
+                ui.toast("本批转发内容过大，请减少图片、消息或目标后再试")
+                    .warning();
+                return false;
+            };
+            for &target_idx in &targets {
+                let target_remote = chat.rooms[target_idx].remote_id;
+                for payload in &payloads {
                     if chat.submit_to_room(
                         target_idx,
                         IcaCommand::SendRawMessage {
                             room_id: target_remote,
-                            content: payloads[pos].clone(),
+                            content: payload.clone(),
                         },
                     ) {
                         sent += 1;
                     }
-                } else {
+                }
+            }
+        } else {
+            let messages: Vec<_> = messages.into_iter().cloned().collect();
+            for &target_idx in &targets {
+                for msg in &messages {
                     let mut cloned = msg.clone();
                     cloned.id = 0;
                     cloned.remote_id.clear();
@@ -296,19 +357,22 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
                 }
             }
         }
-        notify(
-            ui,
-            false,
-            ForwardOutcome::classify(sent, targets.len() * messages.len()),
-        );
-        return;
+        notify(ui, false, ForwardOutcome::classify(sent, commands));
+        return true;
     }
 
     if chat.bridge.is_some() {
-        let nodes: Vec<Value> = messages
-            .iter()
-            .map(|m| build_forward_node(m, dlg.hide_sender))
-            .collect();
+        let Some(nodes) = collect_payloads(
+            messages
+                .iter()
+                .map(|m| build_forward_node(m, dlg.hide_sender)),
+            targets.len(),
+            MAX_FORWARD_BYTES,
+        ) else {
+            ui.toast("本批转发内容过大，请减少图片、消息或目标后再试")
+                .warning();
+            return false;
+        };
         let origin = (source_group && !dlg.hide_sender).then(|| source_remote.saturating_abs());
         let mut sent_targets = 0usize;
         for &target_idx in &targets {
@@ -394,4 +458,5 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
         ui.toast(format!("已向 {} 个会话发送合并转发", targets.len()))
             .success();
     }
+    true
 }

@@ -132,6 +132,8 @@ impl Visibility {
 #[derive(Clone, Default)]
 pub struct Message {
     pub id: u64,
+    /// 只跟踪可转发内容的变更；下载原图、反应或布局变化不影响待办。
+    pub content_version: u64,
     pub remote_id: String,
     pub timestamp_ms: i64,
     pub sender_id: i64,

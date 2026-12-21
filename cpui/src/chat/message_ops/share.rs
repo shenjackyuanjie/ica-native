@@ -23,8 +23,14 @@ fn open_forward_with_mode(
     if let Some(room) = chat.rooms.get_mut(index)
         && !ids.is_empty()
     {
+        let messages = room
+            .messages
+            .iter()
+            .filter(|message| ids.contains(&message.id))
+            .map(|message| (message.id, message.content_version))
+            .collect();
         room.selection.forward = Some(dialogs::ForwardDialog {
-            ids,
+            messages,
             merged,
             hide_sender,
             sort: dialogs::ForwardSort::Recent,

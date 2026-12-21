@@ -58,6 +58,7 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
             .find(|m| m.id == editing.local_id)
         {
             msg.text = content;
+            msg.content_version = msg.content_version.wrapping_add(1);
             if !parts.images.is_empty() {
                 msg.images.extend(parts.images);
             }

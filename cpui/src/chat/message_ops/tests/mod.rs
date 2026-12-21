@@ -320,6 +320,94 @@ fn plus_one_does_not_clear_an_applied_limit_or_send_an_older_cached_original() {
 }
 
 #[test]
+fn renewal_never_forwards_a_replaced_chain_or_a_cleared_attachment() {
+    let (mut app, mut commands) = repeat_chat();
+    let apply = |app: &mut App, event, payload| {
+        app.chat
+            .bridge
+            .as_ref()
+            .unwrap()
+            .inject(BridgeEvent::from_protocol("1", event, payload));
+        cpui::doctest::update(|control| cpui::App::update(app, control));
+    };
+    let old_image = "https://gchat.qpic.cn/download?fileid=old";
+    let file = json!({"type":"image/png", "url":old_image});
+    apply(
+        &mut app,
+        "addMessage",
+        json!([{"roomId":-99,"message":{
+            "_id":"renew-test","senderId":10002,"username":"演练者","content":"旧文", "time":1700000001,
+            "files":[file.clone()], "file":file,
+            "message":[{"type":"text","data":{"text":"旧文"}},{"type":"image","data":{"url":old_image}}]
+        }}]),
+    );
+    let source = app.chat.room().messages.last().unwrap();
+    let (id, version) = (source.id, source.content_version);
+    assert!(source.raw_msg.is_some() && !source.images.is_empty());
+    apply(
+        &mut app,
+        "renewMessage",
+        json!({"roomId":-99,"messageId":"renew-test",
+        "message":{"content":"更新的正文","files":[]}}),
+    );
+    let row = app
+        .chat
+        .room()
+        .messages
+        .iter()
+        .find(|msg| msg.id == id)
+        .unwrap()
+        .clone();
+    assert_ne!(row.content_version, version);
+    assert_eq!(
+        dialogs::build_forward_node(&row, false)["message"],
+        json!([{"type":"text","data":{"text":"更新的正文"}}])
+    );
+    assert_eq!(super::repeat::submit(&mut app.chat, 0, row), Ok(true));
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command, IcaCommand::SendMessage(wire) if wire.content == "更新的正文"
+        ))
+    );
+}
+
+#[test]
+fn plus_one_checks_attachments_before_replaying_a_raw_chain() {
+    let (mut app, mut commands) = repeat_chat();
+    let mut message = Message {
+        text: "合成图文".into(),
+        raw_msg: Some(json!([
+            {"type":"text","data":{"text":"合成图文"}},
+            {"type":"record","data":{"file":"未验证的语音标记"}}
+        ])),
+        ..Default::default()
+    };
+    assert!(super::repeat::submit(&mut app.chat, 0, message.clone()).is_err());
+    assert!(
+        !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command,
+            IcaCommand::SendRawMessage { .. } | IcaCommand::SendMessage(_)
+        ))
+    );
+
+    let image = "https://gchat.qpic.cn/download?fileid=demo";
+    message.raw_msg = Some(json!([
+        {"type":"text","data":{"text":"合成图文"}},
+        {"type":"image","data":{"url":image,"unused":"原始链未校验字段"}}
+    ]));
+    assert_eq!(super::repeat::submit(&mut app.chat, 0, message), Ok(true));
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command, IcaCommand::SendRawMessage { room_id: -99, content }
+            if content == json!([
+                {"type":"text","data":{"text":"合成图文"}},
+                {"type":"image","data":{"file":image,"type":"image"}}
+            ])
+        ))
+    );
+}
+
+#[test]
 fn card_plus_one_uses_source_instead_of_sending_its_preview() {
     let (mut app, mut cmds) = repeat_chat();
     let card = r#"{"app":"com.tencent.structmsg","prompt":"演示卡片"}"#;

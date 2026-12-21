@@ -34,6 +34,21 @@ fn forward_targets_only_use_source_account_and_sort_by_activity_or_remote_number
 }
 
 #[test]
+fn forwarding_checks_total_payload_across_all_targets_before_dispatch() {
+    let fixture = || {
+        [
+            json!({"text": "a".repeat(120)}),
+            json!({"text": "b".repeat(120)}),
+        ]
+    };
+    assert!(collect_payloads(fixture(), 1, 400).is_some());
+    assert!(
+        collect_payloads(fixture(), 2, 400).is_none(),
+        "必须把重复目标的副本计入预算"
+    );
+}
+
+#[test]
 fn confirmation_dispatches_in_room_order_and_only_through_the_source_account() {
     let (bridge, mut channels) = Bridge::simulated(2);
     let mut app = App {

@@ -239,9 +239,34 @@ pub fn apply_renewal(
     if message.protocol_system || message.hidden || message.visibility.flash {
         return EventEffect::Continue;
     }
+    let content_changed = patch
+        .content
+        .as_ref()
+        .is_some_and(|text| text != &message.text);
+    let chain_changed = patch.contains("message");
+    let files_changed = patch.files.is_some();
+    let code_changed = patch.contains("code");
+    let payload_changed =
+        content_changed || chain_changed || files_changed || code_changed || patch.reply_present;
+    if payload_changed {
+        message.content_version = message.content_version.wrapping_add(1);
+        message.raw_msg = patch
+            .get("message")
+            .filter(|raw| match raw {
+                Value::Array(items) => !items.is_empty(),
+                Value::Object(object) => object.get("type").is_some_and(Value::is_string),
+                _ => false,
+            })
+            .cloned();
+    }
+    if content_changed || code_changed {
+        message.forward = None;
+        if !code_changed {
+            message.code = None;
+        }
+    }
     if let Some(content) = &patch.content {
         message.set_content(content.clone());
-        message.forward = None;
     }
     if let Some(files) = &patch.files {
         messages::apply_files(message, files.clone());
@@ -260,6 +285,16 @@ pub fn apply_renewal(
     if let Some(wire) = message.wire.as_mut() {
         let value = std::sync::Arc::make_mut(wire);
         if let Some(object) = value.as_object_mut() {
+            if files_changed {
+                object.remove("file");
+                object.remove("files");
+            }
+            if payload_changed {
+                object.remove("message");
+            }
+            if content_changed && !code_changed {
+                object.remove("code");
+            }
             for (key, field) in &patch.fields {
                 object.insert(key.clone(), field.clone());
             }

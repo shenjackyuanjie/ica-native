@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     app::demo::images,
+    chat::message_ops::dialogs::{checked_image, checked_nonmedia, checked_voice},
     ica::{IcaCommand, types::files::MessageFile},
     media::{self, Quality, Request, Stamp},
     model::{Chat, Message, Picture, Room},
@@ -71,6 +72,7 @@ pub fn submit(chat: &mut Chat, index: usize, mut msg: Message) -> Result<bool, &
             || !msg.downloads.is_empty()
             || msg.code.is_some()
             || msg.forward.is_some()
+            || msg.raw_msg.is_some()
         {
             return Err("缺少可重发的原始内容，未发送 +1");
         }
@@ -136,7 +138,33 @@ fn raw_chain(msg: &Message) -> Option<Value> {
             return None;
         }
     }
-    Some(Value::Array(items.to_vec()))
+    let mut pictures = msg.images.iter();
+    items
+        .iter()
+        .zip(kinds)
+        .map(|(item, kind)| {
+            let data = item.get("data").unwrap_or(item);
+            match kind {
+                "image" => checked_image(
+                    &[data["url"].as_str(), data["file"].as_str()],
+                    pictures.next(),
+                ),
+                "record" => checked_voice(&[data["file"].as_str(), data["url"].as_str()]),
+                "at" => {
+                    let qq = &data["qq"];
+                    (qq.is_number() || qq.is_string())
+                        .then(|| json!({"type":"at", "data":{"qq":qq}}))
+                }
+                "reply" => {
+                    let id = &data["id"];
+                    (id.is_number() || id.is_string())
+                        .then(|| json!({"type":"reply", "data":{"id":id}}))
+                }
+                _ => checked_nonmedia(kind, data),
+            }
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(Value::Array)
 }
 
 fn card_chain(msg: &Message) -> Option<Value> {
@@ -183,6 +211,7 @@ struct Slot {
 
 pub struct Pending {
     message: u64,
+    content_version: u64,
     remote_id: String,
     text: String,
     files: Vec<MessageFile>,
@@ -190,7 +219,7 @@ pub struct Pending {
 }
 
 pub struct Batch {
-    ids: VecDeque<u64>,
+    ids: VecDeque<(u64, u64)>,
     sent: usize,
     skipped: usize,
     next: Instant,
@@ -213,9 +242,19 @@ pub fn begin_batch(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, ids: Vec<u64>
     if chat.is_read_only() || chat.rooms[index].selection.repeating_batch() || ids.is_empty() {
         return;
     }
-    let selection = &mut chat.rooms[index].selection;
+    let room = &mut chat.rooms[index];
+    let ids = ids
+        .into_iter()
+        .filter_map(|id| {
+            room.messages
+                .iter()
+                .find(|message| message.id == id)
+                .map(|message| (id, message.content_version))
+        })
+        .collect();
+    let selection = &mut room.selection;
     selection.repeat_batch = Some(Batch {
-        ids: ids.into(),
+        ids,
         sent: 0,
         skipped: 0,
         next: Instant::now(),
@@ -292,6 +331,7 @@ fn start(chat: &mut Chat, index: usize, msg: &Message) -> Result<bool, &'static 
         .collect::<Result<Vec<_>, _>>()?;
     let pending = Pending {
         message: msg.id,
+        content_version: msg.content_version,
         remote_id: msg.remote_id.clone(),
         text: msg.text.clone(),
         files: msg.reply_files.clone(),
@@ -311,6 +351,7 @@ fn advance(
         .iter()
         .find(|msg| {
             msg.id == pending.message
+                && msg.content_version == pending.content_version
                 && msg.remote_id == pending.remote_id
                 && !msg.hidden
                 && !msg.system
@@ -447,11 +488,11 @@ fn poll_batch(chat: &mut Chat, index: usize) {
     let result = if let Some(pending) = chat.rooms[index].selection.repeat_picture.take() {
         Some(advance_at(chat, index, pending))
     } else if batch.next <= now {
-        batch.ids.pop_front().map(|id| {
+        batch.ids.pop_front().map(|(id, version)| {
             let message = chat.rooms[index]
                 .messages
                 .iter()
-                .find(|msg| msg.id == id && can_batch(msg))
+                .find(|msg| msg.id == id && msg.content_version == version && can_batch(msg))
                 .cloned();
             message
                 .ok_or("消息已失效或不支持批量 +1")

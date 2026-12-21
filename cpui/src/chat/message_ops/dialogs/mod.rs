@@ -6,13 +6,13 @@ mod forward;
 mod forward_payload;
 mod inspect;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cpui::Ui;
 
 use crate::model::Chat;
 
-pub use forward_payload::build_forward_node;
+pub use forward_payload::{build_forward_node, checked_image, checked_nonmedia, checked_voice};
 
 #[cfg(test)]
 pub use forward::ForwardOutcome;
@@ -38,7 +38,7 @@ pub struct ConfirmDialog {
 }
 
 pub struct ForwardDialog {
-    pub ids: Vec<u64>,
+    pub messages: HashMap<u64, u64>,
     pub merged: bool,
     pub hide_sender: bool,
     pub sort: ForwardSort,

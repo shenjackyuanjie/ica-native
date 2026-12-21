@@ -89,7 +89,7 @@ fn trusted_image_url(source: &str) -> Option<String> {
     roaming_preview_url(remote.source_url()).map(|url| url.to_string())
 }
 
-fn picture(sources: &[Option<&str>], pic: Option<&Picture>) -> Value {
+pub fn checked_image(sources: &[Option<&str>], pic: Option<&Picture>) -> Option<Value> {
     pic.and_then(|p| p.bytes.as_deref())
         .and_then(image_bytes)
         .or_else(|| {
@@ -107,34 +107,57 @@ fn picture(sources: &[Option<&str>], pic: Option<&Picture>) -> Value {
                 .find_map(trusted_image_url)
                 .map(|url| media_element("image", &url))
         })
-        .unwrap_or_else(|| text(UNAVAILABLE_IMAGE))
+}
+
+fn picture(sources: &[Option<&str>], pic: Option<&Picture>) -> Value {
+    checked_image(sources, pic).unwrap_or_else(|| text(UNAVAILABLE_IMAGE))
+}
+
+pub fn checked_voice(sources: &[Option<&str>]) -> Option<Value> {
+    const MAX_VOICE_BYTES: usize = 1024 * 1024;
+    // 多个适配器将裸 file（包括名字看似缓存标识的值）解释为文件路径，而不是协议资源 ID。
+    // 只发送不需要打开文件或访问网络的内嵌 SILK/AMR；播放用 URL 和 fids 没有跨适配器信任证明。
+    sources.iter().flatten().find_map(|source| {
+        let bytes = inline_bytes(source, "audio/", MAX_VOICE_BYTES)?;
+        let header_len = [
+            b"\x02#!SILK_V3".as_slice(),
+            b"#!SILK_V3",
+            b"#!AMR\n",
+            b"#!AMR-WB\n",
+        ]
+        .into_iter()
+        .find(|header| bytes.starts_with(header))?
+        .len();
+        (bytes.len() > header_len)
+            .then(|| media_element("record", &format!("base64://{}", STANDARD.encode(bytes))))
+    })
 }
 
 fn voice(sources: &[Option<&str>], merged: bool) -> Value {
-    const MAX_VOICE_BYTES: usize = 1024 * 1024;
     if merged {
-        return text(MERGED_VOICE);
+        text(MERGED_VOICE)
+    } else {
+        checked_voice(sources).unwrap_or_else(|| text(UNSUPPORTED))
     }
-    // 多个适配器将裸 file（包括名字看似缓存标识的值）解释为文件路径，而不是协议资源 ID。
-    // 只发送不需要打开文件或访问网络的内嵌 SILK/AMR；播放用 URL 和 fids 没有跨适配器信任证明。
-    sources
-        .iter()
-        .flatten()
-        .find_map(|source| {
-            let bytes = inline_bytes(source, "audio/", MAX_VOICE_BYTES)?;
-            let header_len = [
-                b"\x02#!SILK_V3".as_slice(),
-                b"#!SILK_V3",
-                b"#!AMR\n",
-                b"#!AMR-WB\n",
-            ]
-            .into_iter()
-            .find(|header| bytes.starts_with(header))?
-            .len();
-            (bytes.len() > header_len)
-                .then(|| media_element("record", &format!("base64://{}", STANDARD.encode(bytes))))
-        })
-        .unwrap_or_else(|| text(UNSUPPORTED))
+}
+
+pub fn checked_nonmedia(kind: &str, data: &Value) -> Option<Value> {
+    Some(match kind {
+        "text" => text(data["text"].as_str()?),
+        "json" | "xml" => json!({"type":kind, "data":{"data":data["data"].as_str()?}}),
+        "forward" => json!({"type":"forward", "data":{"id":data["id"].as_str()?}}),
+        "face" | "rps" | "dice" | "poke" | "shake" => {
+            // 只复用已知纯属性，未知字段可能是由下游解释的资源地址。
+            let mut fields = serde_json::Map::new();
+            for key in ["id", "type", "qlottie", "extra"] {
+                if data[key].is_string() || data[key].is_number() {
+                    fields.insert(key.to_owned(), data[key].clone());
+                }
+            }
+            json!({"type":kind, "data":fields})
+        }
+        _ => return None,
+    })
 }
 
 fn card(msg: &Message) -> Option<Value> {
@@ -217,20 +240,7 @@ fn raw_chain(msg: &Message, merged: bool) -> Option<Vec<Value>> {
                 result
             }
             "record" => voice(&[data["file"].as_str(), data["url"].as_str()], merged),
-            "text" => text(data["text"].as_str()?),
-            "json" | "xml" => json!({"type":kind, "data":{"data":data["data"].as_str()?}}),
-            "forward" => json!({"type":"forward", "data":{"id":data["id"].as_str()?}}),
-            "face" | "rps" | "dice" | "poke" | "shake" => {
-                // 只复用已知纯属性，未知类型或附加的媒体字段不透传。
-                let mut fields = serde_json::Map::new();
-                for key in ["id", "type", "qlottie", "extra"] {
-                    if data[key].is_string() || data[key].is_number() {
-                        fields.insert(key.to_owned(), data[key].clone());
-                    }
-                }
-                json!({"type":kind, "data":fields})
-            }
-            _ => text(UNSUPPORTED),
+            _ => checked_nonmedia(kind, data).unwrap_or_else(|| text(UNSUPPORTED)),
         });
     }
     (!chain.is_empty()).then_some(chain)
