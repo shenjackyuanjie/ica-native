@@ -10,6 +10,7 @@ pub mod large_preview;
 pub mod motion;
 mod nt;
 pub mod original_save;
+mod public_image;
 #[cfg(test)]
 mod tests;
 mod thumbnails;

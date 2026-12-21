@@ -34,7 +34,7 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
     let long_ugc = format!("https://qq.ugcimg.cn/v1/{}/preview", "a".repeat(666));
     assert!(Remote::parse(&long_ugc).is_some());
     assert!(Remote::parse(&long_ugc.replace(&"a".repeat(666), &"a".repeat(1025))).is_none());
-    // 官方图片/文件 CDN 与静态资源允许 HTTPS，第三方套图与外部域名仍拒绝。
+    // QQ 已知图源保持原有官方加载规则。
     for url in [
         "https://qqbot.ugcimg.cn/102076836/adbfbd43/adbfbd43",
         "https://pic.ugcimg.cn/cfd628b62aa309183649c875391e9cec/jpg1",
@@ -42,13 +42,8 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
         "https://gzc-download.ftn.qq.com/ftn_handler/abc/?fname=cover.png",
         "https://year.gamecenter.qq.com/xgame/hb2027/collection/biz/4466820/card/5/ark_ask.png?_bid=6098",
         "https://q.qlogo.cn/qqapp/102013125/adbfbd43/100",
-        "https://tvax4.sinaimg.cn/crop.0.0.1018.1018.180/demo.jpg",
     ] {
-        assert_eq!(
-            Remote::parse(url).is_some(),
-            !url.contains("sinaimg"),
-            "{url}"
-        );
+        assert!(!Remote::parse(url).unwrap().0.public, "{url}");
     }
     assert!(Remote::parse("https://gzc-download.ftn.qq.com/other/abc").is_none());
     let signed_root = format!(
@@ -60,7 +55,7 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
     assert!(Remote::parse(&format!("{signed_root}&redirect=other")).is_none());
     assert!(Remote::parse(&signed_root.replace("qq.com", "qq.com.invalid")).is_none());
 
-    // 第三方外链只在用户二次确认后解析：确认后允许任意 HTTP(S) 地址，仍拒绝非 HTTP(S) 与非法文本。
+    // 不符合自动策略的外链仍可走既有的手动确认通道。
     let external = "https://p1.music.126.net/demo/cover.jpg?imageView=1&type=webp";
     assert!(Remote::parse_external(external).is_some());
     assert!(Remote::parse_external(&external.replace("https:", "http:")).is_some());
@@ -71,6 +66,54 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
     assert!(Remote::parse_external("https://example.com:8443/a.png").is_some());
     assert!(Remote::parse_external("file:///C:/a.png").is_none());
     assert!(Remote::parse_external("https://example.com/a b.png").is_none());
+}
+
+#[test]
+fn automatic_https_images_keep_qq_priority_and_reject_nonpublic_connections() {
+    let redacted = "http://p1.music.126.net/sample/cover.jpg?imageView=1&type=webp";
+    let cover = Remote::parse(redacted).unwrap();
+    assert_eq!(
+        cover.source_url(),
+        "https://p1.music.126.net/sample/cover.jpg?imageView=1&type=webp"
+    );
+    assert!(cover.0.public && cover.0.pinned && cover.0.nt.is_none());
+    assert!(!cover.stream_save_allowed());
+    assert!(
+        Remote::parse("http://imgsrc.baidu.com/sample.jpg")
+            .unwrap()
+            .0
+            .public
+    );
+    assert!(Remote::parse("https://mmbiz.qpic.cn/sample").is_some());
+    assert!(
+        Remote::parse("https://images.example.org/sample.png")
+            .unwrap()
+            .0
+            .public
+    );
+    assert!(Remote::parse(URL).unwrap().0.nt.is_some());
+    for rejected in [
+        "http://images.example.org/sample.png",
+        "https://images.example.org:8443/sample.png",
+        "https://user@images.example.org/sample.png",
+        "https://127.0.0.1/sample.png",
+        "https://[::1]/sample.png",
+        "https://private.internal/sample.png",
+    ] {
+        assert!(Remote::parse(rejected).is_none());
+    }
+    for ip in [
+        "127.0.0.1",
+        "192.168.1.1",
+        "100.64.0.1",
+        "169.254.1.1",
+        "::ffff:127.0.0.1",
+        "fc00::1",
+    ] {
+        assert!(!public_image::public_ip(ip.parse().unwrap()));
+    }
+    assert!(public_image::public_ip("8.8.8.8".parse().unwrap()));
+    assert!(public_image::public_ip("2606:4700::1".parse().unwrap()));
 }
 
 #[test]

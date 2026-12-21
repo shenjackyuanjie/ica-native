@@ -1,4 +1,4 @@
-//! 只自动加载已知官方图源；NT 可按原图片身份刷新。
+//! 优先解析 QQ 专用图源；公网 HTTPS 图片不使用 QQ 图片身份和凭据。
 
 #[cfg(test)]
 #[path = "tests/nt.rs"]
@@ -9,6 +9,7 @@ use crate::media::{
     ArchiveReady, CHAT_IMAGE_BUFFER_BYTES, ChatImageLimit, LoadError, LoadPolicy, LoadScope,
     Loaded, LoadedImage, Quality, REPEAT_SEND_LIMIT, archive, cache,
     original_save::{Error as SaveError, stream},
+    public_image,
 };
 use crate::model::MAX_IMAGE_BYTES;
 use reqwest::{Client, StatusCode, Url, redirect};
@@ -100,6 +101,8 @@ struct Source {
     pinned: bool,
     /// 仅由用户右键显式加载的第三方外链；允许其使用 HTTP，不参与刷新。
     external: bool,
+    /// 默认加载的公网外链使用独立 DNS 筛选，不符合 QQ 原图流式下载规则。
+    public: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -384,6 +387,7 @@ impl Remote {
             nt: None,
             pinned: true,
             external: false,
+            public: false,
         }))
     }
 
@@ -410,6 +414,7 @@ impl Remote {
             nt: None,
             pinned: true,
             external: true,
+            public: false,
         })))
     }
 
@@ -440,6 +445,7 @@ impl Remote {
                 nt: None,
                 pinned: false,
                 external: false,
+                public: false,
             })));
         }
         if let Some(url) = market_face(raw) {
@@ -448,6 +454,7 @@ impl Remote {
                 nt: None,
                 pinned: true,
                 external: false,
+                public: false,
             })));
         }
         if let Some(url) = ugc_image(raw) {
@@ -456,6 +463,7 @@ impl Remote {
                 nt: None,
                 pinned: true,
                 external: false,
+                public: false,
             })));
         }
         if let Some(url) = official_image(raw) {
@@ -464,6 +472,20 @@ impl Remote {
                 nt: None,
                 pinned: true,
                 external: false,
+                public: false,
+            })));
+        }
+        // 对已知官方域名，不能用公网兜底绕过路径、签名和规格校验。
+        if Url::parse(raw).ok()?.host_str().is_some_and(|host| {
+            !trusted_media_host(host.trim_end_matches('.'))
+                || matches!(host, "mmbiz.qpic.cn" | "mmbiz.qlogo.cn") && raw.starts_with("http://")
+        }) {
+            return Some(Self(Arc::new(Source {
+                url: public_image::parse(raw)?,
+                nt: None,
+                pinned: true,
+                external: false,
+                public: true,
             })));
         }
         let (origin, query) = raw.split_once("/download?")?;
@@ -510,6 +532,7 @@ impl Remote {
             nt: Some(NtIdentity { file, app }),
             pinned: false,
             external: false,
+            public: false,
         })))
     }
 
@@ -644,7 +667,7 @@ impl Remote {
         let archive_scope = scope
             .owner
             .zip(scope.policy.archive_limit())
-            .filter(|_| !self.0.external);
+            .filter(|_| !self.0.external && !self.0.public);
         // 用户主动缓存过的原图不因关闭自动归档或正常下载限额较低而重新请求。
         if (manual || chat_limit.is_some())
             && let Some(uid) = scope.owner
@@ -678,6 +701,11 @@ impl Remote {
             .redirect(redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(4));
+        let client = if self.0.public {
+            client.dns_resolver(Arc::new(public_image::PublicDns))
+        } else {
+            client
+        };
         let client = if archive_scope.is_some() {
             client.read_timeout(Duration::from_secs(10))
         } else {
@@ -889,7 +917,7 @@ impl Remote {
     }
 
     pub fn stream_save_allowed(&self) -> bool {
-        !self.0.external && self.demo_id().is_none()
+        !self.0.external && !self.0.public && self.demo_id().is_none()
     }
 
     pub fn is_ftn_signed_file(&self) -> bool {

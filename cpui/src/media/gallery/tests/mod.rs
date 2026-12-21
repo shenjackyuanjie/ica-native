@@ -171,7 +171,7 @@ fn gallery_filters_categories_months_and_jumps_to_loaded_message() {
 }
 
 #[test]
-fn remote_page_loads_only_trusted_slots_without_chat_history_and_uses_negotiated_cursor() {
+fn remote_page_loads_automatic_slots_without_chat_history_and_uses_negotiated_cursor() {
     use crate::ica::{BridgeEvent, IcaCommand};
     use serde_json::json;
     use std::{sync::Arc, time::Duration};
@@ -210,7 +210,8 @@ fn remote_page_loads_only_trusted_slots_without_chat_history_and_uses_negotiated
     let page = json!([[{"_id":"m","username":"甲","content":"","time":1000,"files":[
         {"type":"application/pdf","url":""},
         {"type":"image/png","url":"https://gchat.qpic.cn/download?fileid=demo"},
-        {"type":"image/png","url":"https://example.org/untrusted.png"}]},
+        {"type":"image/png","url":"https://example.org/public.png"},
+        {"type":"image/png","url":"http://example.org/manual.png"}]},
         {},{"_id":7,"username":"乙","content":"","time":999,"deleted":1}]]);
     let ack = |chat: &mut Chat, id| {
         super::on_event(
@@ -237,8 +238,9 @@ fn remote_page_loads_only_trusted_slots_without_chat_history_and_uses_negotiated
     h.frame();
     h.get(Role::Button, "外链图片");
     let pending = &mut h.app.chat.gallery.loader.pending;
-    assert_eq!(pending.len(), 1);
+    assert_eq!(pending.len(), 2);
     assert_eq!(pending[0].target.index, 0);
+    assert_eq!(pending[1].target.index, 1);
     let (tx, rx) = tokio::sync::oneshot::channel();
     pending[0].result = rx;
     let bytes: Arc<[u8]> = Arc::from(include_bytes!("../../../app/demo/city.png").as_slice());
