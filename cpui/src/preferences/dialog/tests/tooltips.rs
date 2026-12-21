@@ -2,63 +2,67 @@ use std::time::Duration;
 
 use cpui_test::{Harness, Role, Setup};
 
-use crate::App;
-
-use super::{app_with_config, cleanup, isolated_dir};
-
-fn labels_named(h: &Harness<App>, text: &str) -> usize {
-    h.all(Role::Label)
-        .iter()
-        .filter(|label| label.name() == Some(text))
-        .count()
-}
+use super::{app_with_config, cleanup, close_popped, isolated_dir, open_popped};
+use crate::preferences::OptimizeMethod;
 
 #[test]
-fn preference_switches_only_show_tooltips_that_add_information() {
-    let dir = isolated_dir("tooltips");
-    let mut h = Harness::with(Setup::new().size(1200, 1000), app_with_config(&dir));
-    h.click(Role::Button, "偏好设置");
+fn inline_hints_stay_visible_and_history_mode_remains_editable() {
+    let dir = isolated_dir("inline-hints");
+    let mut h = Harness::with(Setup::new().size(920, 680), app_with_config(&dir));
+    let pop = open_popped(&mut h);
+    h.resize(380, 620);
     h.settle();
 
-    // 最后发言人开关必须说明叠加位置与隐藏条件，而不是复读标签。
-    let speaker = "在群头像上显示最后发言人";
-    h.hover(Role::Switch, speaker);
+    // 不依赖悬停或鼠标：窄窗下说明在标签下面，开关仍可点按。
+    let rail = "显示聊天分组栏";
+    let explanation = h
+        .get(Role::Switch, rail)
+        .node
+        .description()
+        .unwrap()
+        .to_owned();
+    assert_ne!(explanation, rail);
+    let hint = h.get(Role::Label, &explanation).rect();
+    assert!(hint.y > h.get(Role::Label, rail).rect().y);
+    assert!(hint.x + hint.w <= 380.0);
+    h.hover(Role::Switch, rail);
     h.advance(Duration::from_secs(1));
-    let speaker_tip =
-        "在会话列表的群头像右下角叠加最后发言人的小头像；隐藏头像或会话预览时不显示。";
+    let count = |text: &str| {
+        h.all(Role::Label)
+            .iter()
+            .filter(|l| l.name() == Some(text))
+            .count()
+    };
+    assert_eq!(count(&explanation), 1, "悬停时不应再弹出同样的解释");
+    h.click(Role::Switch, rail);
     assert!(
-        h.find(Role::Label, speaker_tip).is_some(),
-        "悬停最后发言人开关应显示它的实际行为"
+        h.app
+            .chat
+            .preferences
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .hide_rail
     );
-    h.leave();
 
-    // 已经常驻在标签下的说明只关联给辅助技术，不再复制成第二个同名气泡。
-    let preview = "隐藏会话预览";
-    let preview_hint = "会话列表不显示消息和草稿正文。";
-    assert_eq!(labels_named(&h, preview_hint), 1);
+    h.resize(600, 920);
+    h.click(Role::RadioButton, "消息");
+    h.settle();
+    h.scroll_at((300.0, 450.0), 0.0, 8_000.0);
+    h.settle();
+    h.click(Role::RadioButton, "关闭（不推荐）");
+    h.settle();
+    h.get(Role::Label, "关闭自动加载更早消息，只显示已加载的消息");
     assert_eq!(
-        h.get(Role::Switch, preview).node.description(),
-        Some(preview_hint),
-        "常驻说明仍应作为开关的辅助技术说明"
+        h.app.chat.preferences.committed_reading().optimize_method,
+        OptimizeMethod::Scroll
     );
-    h.hover(Role::Switch, preview);
-    h.advance(Duration::from_secs(1));
+    h.click(Role::Button, "应用");
     assert_eq!(
-        labels_named(&h, preview_hint),
-        1,
-        "常驻说明不应在悬停时再重复弹出"
+        h.app.chat.preferences.committed_reading().optimize_method,
+        OptimizeMethod::None
     );
-    h.leave();
-
-    // 离线时头像开关没有补充信息；意义自明的标签不应退回用标签本身充当提示。
-    let avatars = "加载可见头像";
-    assert_eq!(labels_named(&h, avatars), 1);
-    h.hover(Role::Switch, avatars);
-    h.advance(Duration::from_secs(1));
-    assert_eq!(
-        labels_named(&h, avatars),
-        1,
-        "没有补充信息的开关不应弹出复读标签的气泡"
-    );
+    close_popped(&mut h, pop);
     cleanup(&dir);
 }

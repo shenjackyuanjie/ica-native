@@ -46,11 +46,11 @@ impl Editor {
                 .aria_label(tr.preferences_theme)
                 .children(|g| {
                     g.item(None, tr.preferences_theme_system)
-                        .tooltip(tr.preferences_theme_tip);
+                        .aria_description(tr.preferences_theme_tip);
                     g.item(Some(true), tr.preferences_theme_dark)
-                        .tooltip(tr.preferences_theme_tip);
+                        .aria_description(tr.preferences_theme_tip);
                     g.item(Some(false), tr.preferences_theme_light)
-                        .tooltip(tr.preferences_theme_tip);
+                        .aria_description(tr.preferences_theme_tip);
                 });
             // 配色按钮独立于分段选择。系统项沿用当前生效的明暗，不写死模式。
             for (index, mode) in [None, Some(true), Some(false)].into_iter().enumerate() {
@@ -107,17 +107,17 @@ impl Editor {
         let tr = crate::app::i18n::text(ui);
         let d = &mut self.draft.display;
         Self::theme(ui, d);
+        ui.text(tr.preferences_theme_tip).w_fill().text_sm().muted();
         let narrow = ui.available_width() < 24.0 * ui.theme().font_size;
         let mut px = Font::pixels(ui);
         ui.text(tr.preferences_reading).font_semibold();
         let mut system = d.font == Font::System;
         let was_system = system;
-        Self::toggle_with_tip(
+        Self::toggle_with(
             ui,
             &mut system,
             tr.preferences_system,
-            None,
-            tr.preferences_system_font_tip,
+            Some(tr.preferences_system_font_tip),
             |ui| {
                 if !narrow {
                     Self::font_input(ui, &mut d.font, px);
@@ -141,13 +141,14 @@ impl Editor {
                 .w_fill()
                 .step(1)
                 .aria_label(tr.preferences_font)
-                .tooltip(tr.preferences_font_hint)
+                .aria_description(tr.preferences_font_hint)
                 .changed()
             {
                 d.font = Font::Pixels(px);
             }
             ui.text(Font::MAX.to_string()).muted().text_sm();
         });
+        ui.text(tr.preferences_font_hint).w_fill().text_sm().muted();
         let border = ui.theme().border;
         ui.row().w_fill().h(1).bg(border);
         let r = &mut self.draft.reading;
@@ -162,17 +163,22 @@ impl Editor {
             ui.select(&mut r.density, &choices)
                 .w_fill()
                 .aria_label(tr.preferences_density)
-                .tooltip(tr.preferences_density_tip);
+                .aria_description(tr.preferences_density_tip);
         } else {
             ui.segmented(&mut r.density)
                 .w_fill()
                 .aria_label(tr.preferences_density)
                 .children(|g| {
                     for (density, name) in choices {
-                        g.item(density, name).tooltip(tr.preferences_density_tip);
+                        g.item(density, name)
+                            .aria_description(tr.preferences_density_tip);
                     }
                 });
         }
+        ui.text(tr.preferences_density_tip)
+            .w_fill()
+            .text_sm()
+            .muted();
         Self::toggle(
             ui,
             &mut r.merge,
@@ -196,7 +202,7 @@ impl Editor {
                 .steppers_around()
                 .w(64)
                 .aria_label(tr.preferences_gap)
-                .tooltip(tr.preferences_gap_tip);
+                .aria_description(tr.preferences_gap_tip);
         });
         ui.row().w_fill().items_center().gap(10).children(|ui| {
             ui.text("0").text_sm().muted();
@@ -204,22 +210,23 @@ impl Editor {
                 .step(1)
                 .w_fill()
                 .aria_label(tr.preferences_gap)
-                .tooltip(tr.preferences_gap_tip);
+                .aria_description(tr.preferences_gap_tip);
             ui.text("24").text_sm().muted();
         });
-        Self::toggle_tip(
+        ui.text(tr.preferences_gap_tip).w_fill().text_sm().muted();
+        Self::toggle(
             ui,
             &mut d.reduce_motion,
             tr.preferences_reduce_motion,
-            tr.preferences_reduce_motion_tip,
+            Some(tr.preferences_reduce_motion_tip),
         );
         // 高对比度与深浅正交：勾上后仍按当前明暗取对应的高对比配色。
         // 放在页面末尾，前面既有控件的位置不变。
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut d.high_contrast,
             tr.preferences_high_contrast,
-            tr.preferences_high_contrast_tip,
+            Some(tr.preferences_high_contrast_tip),
         );
     }
 }

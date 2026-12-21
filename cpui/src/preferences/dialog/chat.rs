@@ -19,11 +19,11 @@ impl Editor {
             .aria_label(tr.send_shortcut)
             .children(|g| {
                 g.item(SendKey::Enter, "Enter")
-                    .tooltip(tr.preferences_send_shortcut_tip);
+                    .aria_description(tr.preferences_send_shortcut_tip);
                 g.item(SendKey::CtrlEnter, "Ctrl+Enter")
-                    .tooltip(tr.preferences_send_shortcut_tip);
+                    .aria_description(tr.preferences_send_shortcut_tip);
                 g.item(SendKey::ShiftEnter, "Shift+Enter")
-                    .tooltip(tr.preferences_send_shortcut_tip);
+                    .aria_description(tr.preferences_send_shortcut_tip);
             });
         ui.text(if s.send_key == SendKey::Enter {
             tr.preferences_send_hint_shift_enter
@@ -72,18 +72,18 @@ impl Editor {
             );
         }
         let mut links = !s.reading.disable_links;
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut links,
             tr.preferences_links,
-            tr.preferences_links_tip,
+            Some(tr.preferences_links_tip),
         );
         s.reading.disable_links = !links;
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut s.reading.pangu_spacing,
             tr.preferences_pangu,
-            tr.preferences_pangu_tip,
+            Some(tr.preferences_pangu_tip),
         );
         Self::toggle(
             ui,
@@ -98,11 +98,11 @@ impl Editor {
             Some(tr.preferences_carry_draft_hint),
         );
         let mut detect = !s.reading.disable_type_detection;
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut detect,
             tr.preferences_type_detection,
-            tr.preferences_type_detection_tip,
+            Some(tr.preferences_type_detection_tip),
         );
         s.reading.disable_type_detection = !detect;
         ui.text(tr.preferences_alerts).font_medium();
@@ -111,12 +111,16 @@ impl Editor {
             .aria_label(tr.preferences_alerts)
             .children(|g| {
                 g.item(Alerts::Off, tr.preferences_alerts_off)
-                    .tooltip(tr.preferences_alerts_tip);
+                    .aria_description(tr.preferences_alerts_tip);
                 g.item(Alerts::Direct, tr.preferences_alerts_direct)
-                    .tooltip(tr.preferences_alerts_tip);
+                    .aria_description(tr.preferences_alerts_tip);
                 g.item(Alerts::All, tr.preferences_alerts_all)
-                    .tooltip(tr.preferences_alerts_tip);
+                    .aria_description(tr.preferences_alerts_tip);
             });
+        ui.text(tr.preferences_alerts_tip)
+            .w_fill()
+            .text_sm()
+            .muted();
         if s.alerts != Alerts::Off {
             Self::toggle(
                 ui,
@@ -147,11 +151,11 @@ impl Editor {
         );
         s.reading.mute_all = !count_all;
         let mut automatic = !s.reading.manual_images;
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut automatic,
             tr.preferences_auto_images,
-            tr.preferences_auto_images_tip,
+            Some(tr.preferences_auto_images_tip),
         );
         s.reading.manual_images = !automatic;
         let mut thumbnails = !s.reading.original_images;
@@ -185,25 +189,25 @@ impl Editor {
             Some(tr.chat_archive_large_hint),
         );
         let mut paging = !s.reading.single_image;
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut paging,
             tr.preferences_paging,
-            tr.preferences_paging_tip,
+            Some(tr.preferences_paging_tip),
         );
         s.reading.single_image = !paging;
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut s.reading.loop_images,
             tr.preferences_loop_images,
-            tr.preferences_loop_images_tip,
+            Some(tr.preferences_loop_images_tip),
         );
         let mut gestures = !s.reading.disable_gestures;
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut gestures,
             tr.preferences_gestures,
-            tr.preferences_gestures_tip,
+            Some(tr.preferences_gestures_tip),
         );
         s.reading.disable_gestures = !gestures;
         Self::toggle(
@@ -242,11 +246,11 @@ impl Editor {
                 .aria_description(tr.preferences_sticker_panel_hint);
             });
         ui.text(tr.preferences_sticker_panel_hint).muted().text_sm();
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut s.reading.hide_videos,
             tr.preferences_hide_videos,
-            tr.preferences_hide_videos_tip,
+            Some(tr.preferences_hide_videos_tip),
         );
         Self::toggle(
             ui,
@@ -263,9 +267,9 @@ impl Editor {
                     OptimizeMethod::Scroll,
                     tr.preferences_history_loading_scroll,
                 )
-                .tooltip(tr.preferences_history_loading_scroll_hint);
+                .aria_description(tr.preferences_history_loading_scroll_hint);
                 g.item(OptimizeMethod::None, tr.preferences_history_loading_none)
-                    .tooltip(tr.preferences_history_loading_none_hint);
+                    .aria_description(tr.preferences_history_loading_none_hint);
             });
         let loading_hint = match s.reading.optimize_method {
             OptimizeMethod::Scroll => tr.preferences_history_loading_scroll_hint,

@@ -342,15 +342,10 @@ impl Editor {
     }
 
     fn toggle(ui: &mut Ui<'_>, on: &mut bool, label: &str, hint: Option<&str>) {
-        Self::toggle_row(ui, on, label, hint, None, |_| {});
+        Self::toggle_with(ui, on, label, hint, |_| {});
     }
 
-    /// 不显示常驻说明、只用 hover tooltip 补充信息的开关。
-    fn toggle_tip(ui: &mut Ui<'_>, on: &mut bool, label: &str, tip: &str) {
-        Self::toggle_row(ui, on, label, None, Some(tip), |_| {});
-    }
-
-    /// 一行开关：标签与说明在左，开关在右；可在开关左侧附带下拉框、数字框等控件。
+    /// 标签和常驻说明共用左栏，开关与可选的附加控件放在右边。
     fn toggle_with(
         ui: &mut Ui<'_>,
         on: &mut bool,
@@ -358,29 +353,6 @@ impl Editor {
         hint: Option<&str>,
         controls: impl FnOnce(&mut Ui<'_>),
     ) {
-        Self::toggle_row(ui, on, label, hint, None, controls);
-    }
-
-    fn toggle_with_tip(
-        ui: &mut Ui<'_>,
-        on: &mut bool,
-        label: &str,
-        hint: Option<&str>,
-        tip: &str,
-        controls: impl FnOnce(&mut Ui<'_>),
-    ) {
-        Self::toggle_row(ui, on, label, hint, Some(tip), controls);
-    }
-
-    fn toggle_row(
-        ui: &mut Ui<'_>,
-        on: &mut bool,
-        label: &str,
-        hint: Option<&str>,
-        tip: Option<&str>,
-        controls: impl FnOnce(&mut Ui<'_>),
-    ) {
-        // 只有显式传入的补充提示才挂 tooltip；标签和已经可见的常驻说明都不再复制成气泡。
         let ((), row) = ui
             .row()
             .w_fill()
@@ -388,21 +360,14 @@ impl Editor {
             .items_center()
             .children_with_response(|ui| {
                 ui.column().w_fill().gap(2).children(|ui| {
-                    if let Some(tip) = tip {
-                        ui.text(label).tooltip(tip);
-                    } else {
-                        ui.text(label);
-                    }
+                    ui.text(label);
                     if let Some(hint) = hint {
-                        ui.text(hint).text_sm().muted();
+                        ui.text(hint).w_fill().text_sm().muted();
                     }
                 });
                 controls(ui);
                 let switch = ui.switch(on, "").aria_label(label);
-                if let Some(tip) = tip {
-                    switch.tooltip(tip);
-                } else if let Some(hint) = hint {
-                    // 常驻说明已经显示在标签下方；关联给辅助技术，但不再重复弹出同样的文字。
+                if let Some(hint) = hint {
                     switch.aria_description(hint);
                 }
             });
@@ -422,7 +387,7 @@ impl Editor {
             .steppers_around()
             .w(64)
             .aria_label(label)
-            .tooltip(tr.preferences_font_hint)
+            .aria_description(tr.preferences_font_hint)
             .changed()
         {
             *font = Font::Pixels(px);

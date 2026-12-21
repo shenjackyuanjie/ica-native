@@ -46,6 +46,10 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     h.click(Role::RadioButton, "深色");
     h.click(Role::RadioButton, "紧凑");
     h.settle();
+    // 说明改为常驻后，小窗口需要向下滚动才能点到头像开关。
+    let density = h.get(Role::RadioButton, "紧凑").center();
+    h.scroll_at(density, 0.0, 150.0);
+    h.settle();
     h.click(Role::Switch, "紧凑、纯文本和 QQ 2008 显示小头像");
     h.click(Role::RadioButton, "消息");
     h.click(Role::RadioButton, "Ctrl+Enter");

@@ -26,8 +26,12 @@ impl Editor {
             )
             .w(156)
             .aria_label(tr.preferences_language_aria)
-            .tooltip(tr.preferences_language_hint);
+            .aria_description(tr.preferences_language_hint);
         });
+        ui.text(tr.preferences_language_hint)
+            .w_fill()
+            .text_sm()
+            .muted();
         ui.text(tr.preferences_zoom).font_medium();
         ui.segmented(&mut s.display.zoom)
             .w_fill()
@@ -35,23 +39,24 @@ impl Editor {
             .children(|g| {
                 for zoom in Zoom::ALL {
                     g.item(zoom, format!("{}%", zoom.percent()))
-                        .tooltip(tr.preferences_zoom_tip);
+                        .aria_description(tr.preferences_zoom_tip);
                 }
             });
+        ui.text(tr.preferences_zoom_tip).w_fill().text_sm().muted();
         let mut rail = !s.hide_rail;
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut rail,
             tr.preferences_show_rail,
-            tr.preferences_show_rail_tip,
+            Some(tr.preferences_show_rail_tip),
         );
         s.hide_rail = !rail;
         let mut badges = !s.hide_badges;
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut badges,
             tr.preferences_show_badges,
-            tr.preferences_show_badges_tip,
+            Some(tr.preferences_show_badges_tip),
         );
         s.hide_badges = !badges;
         if badges {
@@ -61,11 +66,15 @@ impl Editor {
                 .children(|group| {
                     group
                         .item(false, tr.preferences_badge_rooms)
-                        .tooltip(tr.preferences_badge_unit_tip);
+                        .aria_description(tr.preferences_badge_unit_tip);
                     group
                         .item(true, tr.preferences_badge_messages)
-                        .tooltip(tr.preferences_badge_unit_tip);
+                        .aria_description(tr.preferences_badge_unit_tip);
                 });
+            ui.text(tr.preferences_badge_unit_tip)
+                .w_fill()
+                .text_sm()
+                .muted();
         }
         Self::toggle(
             ui,
@@ -73,11 +82,11 @@ impl Editor {
             tr.preferences_hide_previews,
             Some(tr.preferences_hide_previews_hint),
         );
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut s.hide_images,
             tr.preferences_hide_images,
-            tr.preferences_hide_images_tip,
+            Some(tr.preferences_hide_images_tip),
         );
         let mut avatars = !s.hide_avatars;
         Self::toggle_with(
@@ -95,47 +104,56 @@ impl Editor {
                 )
                 .w(144)
                 .aria_label(tr.preferences_avatar_shape)
-                .tooltip(tr.preferences_avatar_shape_tip);
+                .aria_description(tr.preferences_avatar_shape_tip);
             },
         );
+        ui.text(tr.preferences_avatar_shape_tip)
+            .w_fill()
+            .text_sm()
+            .muted();
         s.hide_avatars = !avatars;
         let mut speaker = !s.reading.hide_speaker_avatar;
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut speaker,
             tr.preferences_speaker,
-            tr.preferences_speaker_tip,
+            Some(tr.preferences_speaker_tip),
         );
         s.reading.hide_speaker_avatar = !speaker;
         if connected && cfg!(windows) {
             let mut tray = !s.reading.quit_on_close;
-            Self::toggle_tip(ui, &mut tray, tr.preferences_tray, tr.preferences_tray_tip);
+            Self::toggle(
+                ui,
+                &mut tray,
+                tr.preferences_tray,
+                Some(tr.preferences_tray_tip),
+            );
             s.reading.quit_on_close = !tray;
         }
         // 会话列表与托盘的新选项放在页面末尾，既有控件的位置保持不变。
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut s.reading.show_unread_badge,
             tr.preferences_show_unread_badge,
-            tr.preferences_show_unread_badge_tip,
+            Some(tr.preferences_show_unread_badge_tip),
         );
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut s.reading.select_marks_read,
             tr.preferences_select_marks_read,
-            tr.preferences_select_marks_read_tip,
+            Some(tr.preferences_select_marks_read_tip),
         );
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut s.reading.sort_priority,
             tr.preferences_sort_priority,
-            tr.preferences_sort_priority_tip,
+            Some(tr.preferences_sort_priority_tip),
         );
-        Self::toggle_tip(
+        Self::toggle(
             ui,
             &mut s.reading.clean_group_names,
             tr.preferences_clean_group_names,
-            tr.preferences_clean_group_names_tip,
+            Some(tr.preferences_clean_group_names_tip),
         );
     }
 }
