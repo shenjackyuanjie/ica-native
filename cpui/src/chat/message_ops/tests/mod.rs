@@ -148,6 +148,47 @@ fn mixed_plus_one_waits_for_all_originals_and_only_sends_once() {
 }
 
 #[test]
+fn plus_one_does_not_clear_an_applied_limit_or_send_an_older_cached_original() {
+    let (mut app, mut commands) = repeat_chat();
+    let chat = &mut app.chat;
+    chat.preferences.reading.chat_image_limit_mib = 8;
+    chat.preferences.reading.archive_large_chat_images = true;
+    let limit = chat
+        .preferences
+        .committed_reading()
+        .chat_image_limit_bytes();
+    let limited = crate::media::ChatImageLimit::Configured(limit);
+    chat.room_mut().messages.push(Message {
+        id: 7,
+        text: "合成图文".into(),
+        images: vec![crate::model::Picture {
+            remote: crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo"),
+            image_limit: Some(limited),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    while commands.try_recv().is_ok() {}
+    let msg = chat.room().messages[0].clone();
+    assert_eq!(
+        super::repeat::submit(chat, 0, msg),
+        Err(crate::media::REPEAT_DOWNLOAD_LIMIT)
+    );
+    let picture = &mut chat.room_mut().messages[0].images[0];
+    assert_eq!(picture.image_limit, Some(limited));
+    assert!(!picture.loading);
+    // 原图在调低限额前已经下载，仍不能作为本次 +1 的载荷。
+    picture.image_limit = None;
+    picture.bytes = Some(vec![0; limit as usize + 1].into());
+    let msg = chat.room().messages[0].clone();
+    assert_eq!(
+        super::repeat::submit(chat, 0, msg),
+        Err(crate::media::REPEAT_DOWNLOAD_LIMIT)
+    );
+    assert!(commands.try_recv().is_err());
+}
+
+#[test]
 fn card_plus_one_uses_source_instead_of_sending_its_preview() {
     let (mut app, mut cmds) = repeat_chat();
     let card = r#"{"app":"com.tencent.structmsg","prompt":"演示卡片"}"#;

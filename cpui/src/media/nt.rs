@@ -6,8 +6,8 @@ mod tests;
 
 use crate::ica::{BridgeHandle, IcaCommand};
 use crate::media::{
-    ArchiveReady, CHAT_IMAGE_BUFFER_BYTES, ChatImageLimit, LoadError, LoadScope, Loaded,
-    LoadedImage, Quality, archive, cache,
+    ArchiveReady, CHAT_IMAGE_BUFFER_BYTES, ChatImageLimit, LoadError, LoadPolicy, LoadScope,
+    Loaded, LoadedImage, Quality, REPEAT_SEND_LIMIT, archive, cache,
     original_save::{Error as SaveError, stream},
 };
 use crate::model::MAX_IMAGE_BYTES;
@@ -39,6 +39,17 @@ impl DownloadLimit {
         bytes: MAX_IMAGE_BYTES,
         exceeded: LoadError::Legacy("图片过大"),
     };
+
+    fn repeat(committed: u64) -> Self {
+        if committed <= MAX_IMAGE_BYTES as u64 {
+            Self::chat(committed)
+        } else {
+            Self {
+                bytes: MAX_IMAGE_BYTES,
+                exceeded: LoadError::Legacy(REPEAT_SEND_LIMIT),
+            }
+        }
+    }
 
     fn chat(bytes: u64) -> Self {
         if bytes < CHAT_IMAGE_BUFFER_BYTES as u64 {
@@ -450,8 +461,14 @@ impl Remote {
         if cfg!(test) {
             return Err("离线测试不访问图片服务".into());
         }
-        let chat_limit = scope.chat_limit.filter(|_| !self.0.external);
-        let limit = chat_limit.map_or(DownloadLimit::LEGACY, DownloadLimit::chat);
+        let chat_limit = match scope.policy {
+            LoadPolicy::Chat { limit, .. } if !self.0.external => Some(limit),
+            _ => None,
+        };
+        let limit = match scope.policy {
+            LoadPolicy::Repeat { limit } => DownloadLimit::repeat(limit),
+            _ => chat_limit.map_or(DownloadLimit::LEGACY, DownloadLimit::chat),
+        };
         let keys = scope.owner.filter(|_| !self.0.external).map(|account| {
             let key = |quality| {
                 let mut digest = Sha256::new();
@@ -491,7 +508,10 @@ impl Remote {
                 return Ok(LoadedImage::Inline(hit.0, hit.1));
             }
         }
-        let archive_scope = scope.owner.zip(chat_limit).filter(|_| scope.archive);
+        let archive_scope = scope
+            .owner
+            .zip(scope.policy.archive_limit())
+            .filter(|_| !self.0.external);
         let host = self.host().to_owned();
         let client = Client::builder()
             .https_only(!self.0.external)
@@ -528,6 +548,9 @@ impl Remote {
             })
             .await
             .inspect_err(|error| {
+                if matches!(error, LoadError::ArchiveFailed) {
+                    return;
+                }
                 tracing::warn!(
                     host = %host,
                     quality = ?quality,
@@ -616,24 +639,12 @@ impl Remote {
         };
         let lookup = directory.clone();
         let lookup_key = key.clone();
-        let (hit, guard) = tokio::task::spawn_blocking(move || {
-            let hit = archive::find(&lookup, &lookup_key, limit);
-            let guard = hit
-                .is_none()
-                .then(|| archive::Guard::open(directory))
-                .flatten();
-            (hit, guard)
-        })
-        .await
-        .map_err(|_| LoadError::DownloadFailed)?;
+        let hit = tokio::task::spawn_blocking(move || archive::find(&lookup, &lookup_key, limit))
+            .await
+            .map_err(|_| LoadError::DownloadFailed)?;
         if let Some(path) = hit {
             return Ok(Some(Encoded::Cached(path)));
         }
-        let Some(guard) = guard else {
-            return Ok(download_limited(client, url, DownloadLimit::chat(limit))
-                .await?
-                .map(Encoded::Inline));
-        };
         let Some(response) = image_response(client, url).await? else {
             return Ok(None);
         };
@@ -648,20 +659,39 @@ impl Remote {
                 .map(Encoded::Inline));
         }
         let budget = declared.unwrap_or(limit);
+        let guard = match archive::Guard::acquire(directory).await {
+            Ok(guard) => guard,
+            Err(error) => {
+                error.log();
+                return archive_fallback(response, limit).await;
+            }
+        };
         let guard =
             tokio::task::spawn_blocking(move || archive::reserve(&guard, budget).map(|()| guard))
-                .await
-                .map_err(|_| LoadError::ArchiveFailed)?;
-        let Some(guard) = guard else {
-            return Ok(download_body(response, DownloadLimit::chat(limit))
-                .await?
-                .map(Encoded::Inline));
+                .await;
+        let guard = match guard {
+            Ok(Ok(guard)) => guard,
+            Ok(Err(error)) => {
+                error.log();
+                return archive_fallback(response, limit).await;
+            }
+            Err(_) => {
+                archive::Failure::Worker.log();
+                return archive_fallback(response, limit).await;
+            }
         };
         let staged = stream::stage(response, &guard.directory, budget)
             .await
             .map_err(|error| match error {
                 SaveError::Limit => LoadError::Limit(ChatImageLimit::Configured(limit)),
-                SaveError::Disk => LoadError::ArchiveFailed,
+                SaveError::Disk => {
+                    tracing::warn!(
+                        stage = "写入临时文件",
+                        reason = "磁盘操作失败",
+                        "大图原图缓存失败"
+                    );
+                    LoadError::ArchiveFailed
+                }
                 SaveError::Network | SaveError::Unavailable => LoadError::DownloadFailed,
             })?;
         Ok(staged.map(|staged| {
@@ -763,6 +793,20 @@ impl Remote {
                 LoadError::RefreshedUnavailable
             })
     }
+}
+
+async fn archive_fallback(
+    response: reqwest::Response,
+    committed: u64,
+) -> Result<Option<Encoded>, LoadError> {
+    // 归档暂不可用不代表原图永远无法加载；内存预算仍不放开，用户可重试或显式另存。
+    let mut limit = DownloadLimit::chat(committed);
+    if limit.bytes as u64 == committed {
+        limit.exceeded = LoadError::Limit(ChatImageLimit::Configured(committed));
+    } else if limit.exceeded == LoadError::Limit(ChatImageLimit::PreviewMemory) {
+        limit.exceeded = LoadError::ArchiveFailed;
+    }
+    Ok(download_body(response, limit).await?.map(Encoded::Inline))
 }
 
 fn validate(bytes: Vec<u8>) -> Result<Arc<[u8]>, &'static str> {

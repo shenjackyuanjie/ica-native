@@ -670,7 +670,16 @@ impl Bridge {
     }
 
     pub fn load_picture(&mut self, room: &mut Room, request: Request) -> Outcome {
-        self.load_picture_with_limit(room, request, None)
+        self.load_scoped_picture(room, request, crate::media::LoadPolicy::Legacy)
+    }
+
+    pub fn load_repeat_picture(
+        &mut self,
+        room: &mut Room,
+        request: Request,
+        limit: u64,
+    ) -> Outcome {
+        self.load_scoped_picture(room, request, crate::media::LoadPolicy::Repeat { limit })
     }
 
     pub fn load_picture_with_limit(
@@ -679,16 +688,27 @@ impl Bridge {
         request: Request,
         reading: Option<ica_config::cpui::Reading>,
     ) -> Outcome {
+        let policy = reading.map_or(crate::media::LoadPolicy::Legacy, |reading| {
+            crate::media::LoadPolicy::Chat {
+                limit: reading.chat_image_limit_bytes(),
+                archive: reading.archive_large_chat_images,
+            }
+        });
+        self.load_scoped_picture(room, request, policy)
+    }
+
+    fn load_scoped_picture(
+        &mut self,
+        room: &mut Room,
+        request: Request,
+        policy: crate::media::LoadPolicy,
+    ) -> Outcome {
         let owner = self.account_uid(room.account);
         let (handle, _, _) = target(&mut self.sessions, room)?;
         self.loader.request_with_scope(
             &self.runtime,
             handle.clone(),
-            crate::media::LoadScope {
-                owner,
-                chat_limit: reading.map(ica_config::cpui::Reading::chat_image_limit_bytes),
-                archive: reading.is_some_and(|r| r.archive_large_chat_images),
-            },
+            crate::media::LoadScope { owner, policy },
             self.wake.clone(),
             room,
             request,

@@ -10,12 +10,33 @@ fn old_cache_entries_are_reclaimed_when_reopened_and_lock_is_exclusive() {
     fs::write(&orphan, [0; 5]).unwrap();
     let guard = Guard::open(directory.clone()).unwrap();
     assert!(!orphan.exists());
-    assert!(Guard::open(directory.clone()).is_none());
+    assert!(matches!(Guard::open(directory.clone()), Err(Failure::Busy)));
     assert_eq!(find(&directory, &key(1, 7, "demo"), 8), Some(old));
     assert!(find(&directory, &key(2, 7, "demo"), 8).is_none());
     assert!(find(&directory, &key(1, 8, "demo"), 8).is_none());
     drop(guard);
-    assert!(Guard::open(directory).is_some());
+    assert!(Guard::open(directory).is_ok());
+}
+
+#[test]
+fn a_second_local_archive_waits_for_the_first_to_release_its_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let first = Guard::acquire(dir.path().to_owned()).await.unwrap();
+        let next = Guard::acquire(dir.path().to_owned());
+        tokio::pin!(next);
+        tokio::select! {
+            biased;
+            _ = &mut next => panic!("同进程任务不得绕开仍在使用的归档仓库"),
+            () = tokio::task::yield_now() => {}
+        }
+        drop(first);
+        assert!(next.await.is_ok());
+    });
 }
 
 #[test]

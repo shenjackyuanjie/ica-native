@@ -36,6 +36,15 @@ impl Error {
             Self::Unavailable => tr.chat_original_unavailable,
         }
     }
+
+    fn log(self, stage: &'static str) {
+        match self {
+            Self::Limit => tracing::debug!(stage, reason = "下载限额", "未另存原图"),
+            Self::Unavailable => tracing::debug!(stage, reason = "来源不可用", "未另存原图"),
+            Self::Network => tracing::warn!(stage, reason = "下载或刷新失败", "原图另存失败"),
+            Self::Disk => tracing::warn!(stage, reason = "磁盘操作失败", "原图另存失败"),
+        }
+    }
 }
 
 pub fn eligible(picture: &Picture) -> bool {
@@ -129,12 +138,20 @@ pub fn spawn(
     let (tx, result) = oneshot::channel();
     let abort = runtime
         .spawn(async move {
-            let outcome = tokio::time::timeout(
+            let outcome = if let Ok(result) = tokio::time::timeout(
                 DEADLINE,
                 fetch(remote, handle, directory, limit, cached_key),
             )
             .await
-            .unwrap_or(Err(Error::Network));
+            {
+                if let Err(error) = result {
+                    error.log("下载或暂存");
+                }
+                result
+            } else {
+                tracing::warn!(stage = "下载或暂存", reason = "任务超时", "原图另存失败");
+                Err(Error::Network)
+            };
             if tx.send(outcome).is_ok() {
                 wake();
             }
@@ -261,7 +278,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 }
             }
         }
-        Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
+        Some(FileDialogOutcome::Cancelled) => {
+            tracing::debug!(stage = "选择目录", reason = "用户取消", "未另存原图");
+            chat.original_save.state = None;
+        }
+        Some(FileDialogOutcome::Unavailable) => {
+            tracing::warn!(
+                stage = "选择目录",
+                reason = "系统对话框不可用",
+                "原图另存失败"
+            );
             chat.original_save.state = None;
         }
         _ => {}
@@ -277,10 +303,16 @@ pub fn update(chat: &mut Chat, windows: &[Window]) {
         State::Choosing(origin, _) | State::Saving(origin, _) => origin,
     };
     if !windows.contains(&origin.window) {
+        tracing::debug!(stage = "校验来源", reason = "窗口已关闭", "已取消另存原图");
         return;
     }
     let window = origin.window;
     if origin.room_index(chat).is_none() {
+        tracing::debug!(
+            stage = "校验来源",
+            reason = "账号、会话或原图片已变更",
+            "已取消另存原图"
+        );
         chat.original_save.notice = Some((window, Err(Error::Unavailable)));
         return;
     }
@@ -293,10 +325,28 @@ pub fn update(chat: &mut Chat, windows: &[Window]) {
         .committed_reading()
         .chat_image_limit_bytes();
     let result = match job.result.try_recv() {
-        Ok(Ok(staged)) if staged.bytes <= limit => staged.publish(),
-        Ok(Ok(_)) => Err(Error::Limit),
+        Ok(Ok(staged)) if staged.bytes <= limit => {
+            staged.publish().inspect_err(|error| error.log("发布"))
+        }
+        Ok(Ok(staged)) => {
+            tracing::debug!(
+                stage = "发布",
+                reason = "当前下载限额",
+                bytes = staged.bytes,
+                limit,
+                "未另存原图"
+            );
+            Err(Error::Limit)
+        }
         Ok(Err(error)) => Err(error),
-        Err(oneshot::error::TryRecvError::Closed) => Err(Error::Network),
+        Err(oneshot::error::TryRecvError::Closed) => {
+            tracing::warn!(
+                stage = "收取后台结果",
+                reason = "任务无回执",
+                "原图另存失败"
+            );
+            Err(Error::Network)
+        }
         Err(oneshot::error::TryRecvError::Empty) => {
             // 等待时保留窗口与代际；已完成的结果不需要下一张图打开才能收尾。
             chat.original_save.state = Some(State::Saving(origin, job));

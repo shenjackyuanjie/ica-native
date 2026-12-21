@@ -17,8 +17,20 @@ pub fn capture(
     tx: &mpsc::Sender<Update>,
     cancel: &mut oneshot::Receiver<()>,
 ) -> Result<(), String> {
-    if !cancel.is_empty() {
-        return Err("录音在麦克风就绪前已停止，请重新录制".into());
+    match cancel.try_recv() {
+        Ok(()) => {
+            tracing::debug!(
+                task = "录音",
+                stage = "初始化麦克风",
+                "录音在麦克风就绪前已停止"
+            );
+            let _ = tx.send(Update::Failed(
+                "录音在麦克风就绪前已停止，请重新录制".into(),
+            ));
+            return Ok(());
+        }
+        Err(oneshot::error::TryRecvError::Closed) => return Ok(()),
+        Err(oneshot::error::TryRecvError::Empty) => {}
     }
     let device = cpal::default_host()
         .default_input_device()

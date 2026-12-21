@@ -38,6 +38,8 @@ const TIMEOUT: Duration = Duration::from_secs(35);
 // 命中缓存上限而释放的图片。留着这条标记，自动加载就不会立即把它再下回来。
 const EVICTED: &str = "图片已移出缓存";
 pub const BUSY: &str = "图片加载繁忙，请稍后重试";
+pub const REPEAT_SEND_LIMIT: &str = "原图超过图片发送上限，未发送 +1";
+pub const REPEAT_DOWNLOAD_LIMIT: &str = "原图超过已应用的下载上限，未发送 +1";
 /// 自动和手工预览都不把超过此预算的原始响应读入内存。
 pub const CHAT_IMAGE_BUFFER_BYTES: usize = 32 * 1024 * 1024;
 
@@ -71,6 +73,25 @@ impl ChatImageLimit {
             Self::ArchivedOriginal => tr.chat_copy_cached_original,
         }
     }
+
+    pub fn repeat_rejection(self, download_limit: u64) -> Option<&'static str> {
+        match self {
+            Self::Configured(previous)
+                if download_limit.min(crate::model::MAX_IMAGE_BYTES as u64) <= previous =>
+            {
+                Some(if download_limit <= previous {
+                    REPEAT_DOWNLOAD_LIMIT
+                } else {
+                    REPEAT_SEND_LIMIT
+                })
+            }
+            Self::Configured(_) => None,
+            Self::PreviewMemory => Some(REPEAT_SEND_LIMIT),
+            Self::LocalPreview | Self::ArchivedOriginal | Self::OriginalNotPreviewable => {
+                Some("原图仅可另存，未发送 +1")
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +115,8 @@ impl LoadError {
             Self::RefreshFailed => "图片地址刷新失败",
             Self::RefreshTimeout => "图片地址刷新超时",
             Self::RefreshedUnavailable => "图片仍不可用",
-            Self::Limit(_) | Self::ArchiveFailed => return None,
+            Self::ArchiveFailed => "大图原图未能写入缓存，可以重试或另存原图",
+            Self::Limit(_) => return None,
         })
     }
 }
@@ -108,8 +130,26 @@ impl From<&'static str> for LoadError {
 #[derive(Clone, Copy)]
 pub struct LoadScope {
     pub owner: Option<i64>,
-    pub chat_limit: Option<u64>,
-    pub archive: bool,
+    pub policy: LoadPolicy,
+}
+
+#[derive(Clone, Copy)]
+pub enum LoadPolicy {
+    Legacy,
+    Chat { limit: u64, archive: bool },
+    Repeat { limit: u64 },
+}
+
+impl LoadPolicy {
+    fn archive_limit(self) -> Option<u64> {
+        match self {
+            Self::Chat {
+                limit,
+                archive: true,
+            } => Some(limit),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -242,8 +282,7 @@ impl Loader {
             handle,
             LoadScope {
                 owner,
-                chat_limit: None,
-                archive: false,
+                policy: LoadPolicy::Legacy,
             },
             wake,
             room,
@@ -270,9 +309,9 @@ impl Loader {
             return Err("图片来源账号不匹配");
         }
         let pic = picture(room, message_id, index).ok_or("消息图片已失效")?;
-        let scope = if pic.sticker || pic.gif {
+        let scope = if (pic.sticker || pic.gif) && matches!(scope.policy, LoadPolicy::Chat { .. }) {
             LoadScope {
-                chat_limit: None,
+                policy: LoadPolicy::Legacy,
                 ..scope
             }
         } else {
@@ -284,10 +323,16 @@ impl Loader {
         } else {
             quality
         };
-        if let Some(limit) = scope.chat_limit
-            && pic.image_limit.is_some_and(|failure| failure.blocks(limit))
-        {
-            return Ok(());
+        if let Some(failure) = pic.image_limit {
+            match scope.policy {
+                LoadPolicy::Chat { limit, .. } if failure.blocks(limit) => return Ok(()),
+                LoadPolicy::Repeat { limit } => {
+                    if let Some(reason) = failure.repeat_rejection(limit) {
+                        return Err(reason);
+                    }
+                }
+                _ => {}
+            }
         }
         if pic.loading
             || pic.bytes.is_some()
@@ -317,7 +362,7 @@ impl Loader {
         let stalled = self.stalled_timeout;
         let job = runtime.spawn(async move {
             let transfer = remote.load(handle, slot, quality, scope, remote_room);
-            let deadline = if scope.archive && scope.chat_limit.is_some() && scope.owner.is_some() {
+            let deadline = if scope.policy.archive_limit().is_some() && scope.owner.is_some() {
                 Duration::from_secs(180)
             } else {
                 TIMEOUT
@@ -399,9 +444,6 @@ impl Loader {
                     }
                 }
                 Err(LoadError::Limit(limit)) => pic.image_limit = Some(limit),
-                Err(LoadError::ArchiveFailed) => {
-                    pic.image_limit = Some(ChatImageLimit::OriginalNotPreviewable);
-                }
                 Err(error) => pic.error = error.message(),
             }
             changed = true;
@@ -442,21 +484,50 @@ impl Loader {
         let limit = reading.chat_image_limit_bytes();
         for (target, ready) in self.archives.drain(..) {
             if uid(target.account) != Some(ready.uid) || !reading.archive_large_chat_images {
+                tracing::debug!(
+                    stage = "发布",
+                    reason = "账号或设置已变更",
+                    "已取消缓存大图原图"
+                );
                 continue;
             }
             let Some(pic) = target.find(rooms) else {
+                tracing::debug!(
+                    stage = "发布",
+                    reason = "原图片已变更",
+                    "已取消缓存大图原图"
+                );
                 continue;
             };
             if ready.staged.bytes > limit {
+                tracing::debug!(
+                    stage = "发布",
+                    bytes = ready.staged.bytes,
+                    limit,
+                    "大图原图超过当前下载上限，未写缓存"
+                );
                 pic.image_limit = Some(ChatImageLimit::Configured(limit));
                 changed = true;
                 continue;
             }
-            if archive::publish(ready.staged, &ready.key, &ready.guard).is_some()
-                && pic.image_limit == Some(ChatImageLimit::OriginalNotPreviewable)
-            {
-                pic.image_limit = Some(ChatImageLimit::ArchivedOriginal);
-                changed = true;
+            let bytes = ready.staged.bytes;
+            match archive::publish(ready.staged, &ready.key, &ready.guard) {
+                Ok(()) if pic.image_limit == Some(ChatImageLimit::OriginalNotPreviewable) => {
+                    pic.image_limit = Some(ChatImageLimit::ArchivedOriginal);
+                    changed = true;
+                }
+                Ok(()) => {}
+                Err(_) => {
+                    tracing::warn!(
+                        stage = "发布",
+                        reason = "无法原子写入缓存",
+                        bytes,
+                        "大图原图缓存失败"
+                    );
+                    pic.image_limit = None;
+                    pic.error = LoadError::ArchiveFailed.message();
+                    changed = true;
+                }
             }
         }
         changed
@@ -490,7 +561,8 @@ pub fn reopen(room: &mut Room) {
         .iter_mut()
         .flat_map(|message| &mut message.images)
     {
-        if picture.error == Some(EVICTED) && picture.external.is_none() {
+        if matches!(picture.error, Some(EVICTED | REPEAT_SEND_LIMIT)) && picture.external.is_none()
+        {
             picture.error = None;
         }
     }

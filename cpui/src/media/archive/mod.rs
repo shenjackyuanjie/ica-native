@@ -5,48 +5,126 @@ mod tests;
 
 use std::{
     fs,
+    fs::TryLockError,
+    io,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use sha2::{Digest, Sha256};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use super::original_save::stream::Staged;
 
 pub const LARGE_BYTES: u64 = 16 << 20;
 const CAPACITY: u64 = 2 << 30;
 const ENTRIES: usize = 32;
+static WRITER: Semaphore = Semaphore::const_new(1);
+
+#[derive(Debug)]
+pub enum Failure {
+    Busy,
+    Disk {
+        stage: &'static str,
+        kind: io::ErrorKind,
+    },
+    Quota,
+    Worker,
+}
+
+impl Failure {
+    fn disk(stage: &'static str, error: &io::Error) -> Self {
+        Self::Disk {
+            stage,
+            kind: error.kind(),
+        }
+    }
+
+    pub fn log(&self) {
+        match self {
+            Self::Busy => tracing::debug!(
+                stage = "取锁",
+                reason = "其他进程占用",
+                "大图原图磁盘缓存暂忙"
+            ),
+            Self::Disk { stage, kind } => {
+                tracing::warn!(stage, reason = "磁盘操作失败", error_kind = ?kind, "大图原图缓存失败");
+            }
+            Self::Quota => tracing::debug!(
+                stage = "预留配额",
+                reason = "超过仓库容量",
+                "大图原图未写缓存"
+            ),
+            Self::Worker => tracing::warn!(
+                stage = "准备缓存",
+                reason = "后台任务中断",
+                "大图原图缓存失败"
+            ),
+        }
+    }
+}
+
 pub struct Guard {
     pub directory: PathBuf,
     _lock: fs::File,
+    _writer: Option<SemaphorePermit<'static>>,
 }
 
 impl Guard {
-    pub fn open(directory: PathBuf) -> Option<Self> {
-        fs::create_dir_all(&directory).ok()?;
+    /// 同进程原图写入串行；跨进程仍使用文件锁，短暂竞争有限重试，不再发第二次 HTTP 请求。
+    /// 进程内等待沿用加载任务的总截止时间，许可随临时文件保留到发布或取消。
+    pub async fn acquire(directory: PathBuf) -> Result<Self, Failure> {
+        let writer = WRITER.acquire().await.map_err(|_| Failure::Worker)?;
+        for attempt in 0..=3 {
+            let directory = directory.clone();
+            match tokio::task::spawn_blocking(move || Self::open(directory)).await {
+                Ok(Ok(guard)) => {
+                    return Ok(Self {
+                        _writer: Some(writer),
+                        ..guard
+                    });
+                }
+                Ok(Err(Failure::Busy)) if attempt < 3 => {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                Ok(Err(error)) => return Err(error),
+                Err(_) => return Err(Failure::Worker),
+            }
+        }
+        Err(Failure::Busy)
+    }
+
+    pub fn open(directory: PathBuf) -> Result<Self, Failure> {
+        fs::create_dir_all(&directory).map_err(|error| Failure::disk("建立目录", &error))?;
         let lock = fs::File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(directory.join(".quota-lock"))
-            .ok()?;
-        lock.try_lock().ok()?;
+            .map_err(|error| Failure::disk("打开锁文件", &error))?;
+        lock.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => Failure::Busy,
+            TryLockError::Error(error) => Failure::disk("取锁", &error),
+        })?;
         // 只有持有仓库独占锁时才能清理由崩溃留下的临时文件。
-        for entry in fs::read_dir(&directory).ok()? {
-            let entry = entry.ok()?;
+        let cleanup = |error| Failure::disk("清理残留临时文件", &error);
+        for entry in fs::read_dir(&directory).map_err(cleanup)? {
+            let entry = entry.map_err(cleanup)?;
             if entry
                 .file_name()
                 .to_string_lossy()
                 .starts_with(".ica-original-")
-                && entry.file_type().ok()?.is_file()
+                && entry.file_type().map_err(cleanup)?.is_file()
             {
-                fs::remove_file(entry.path()).ok()?;
+                fs::remove_file(entry.path()).map_err(cleanup)?;
             }
         }
-        Some(Self {
+        Ok(Self {
             directory,
             _lock: lock,
+            _writer: None,
         })
     }
 }
@@ -89,24 +167,29 @@ pub fn find(directory: &Path, key: &str, limit: u64) -> Option<PathBuf> {
     })
 }
 
-pub fn publish(staged: Staged, key: &str, guard: &Guard) -> Option<()> {
+pub fn publish(
+    staged: Staged,
+    key: &str,
+    guard: &Guard,
+) -> Result<(), super::original_save::Error> {
     let destination = guard
         .directory
         .join(format!("{key}.{}", staged.extension()));
-    staged.persist(destination).ok()
+    staged.persist(destination)
 }
 
-pub fn reserve(guard: &Guard, bytes: u64) -> Option<()> {
+pub fn reserve(guard: &Guard, bytes: u64) -> Result<(), Failure> {
     make_room(&guard.directory, bytes, CAPACITY, ENTRIES)
 }
 
-fn make_room(directory: &Path, bytes: u64, capacity: u64, entries: usize) -> Option<()> {
-    let remaining = capacity.checked_sub(bytes)?;
+fn make_room(directory: &Path, bytes: u64, capacity: u64, entries: usize) -> Result<(), Failure> {
+    let remaining = capacity.checked_sub(bytes).ok_or(Failure::Quota)?;
+    let scan = |error| Failure::disk("检查缓存配额", &error);
     let mut files = Vec::new();
-    for entry in fs::read_dir(directory).ok()? {
-        let path = entry.ok()?.path();
+    for entry in fs::read_dir(directory).map_err(scan)? {
+        let path = entry.map_err(scan)?.path();
         if managed(&path) {
-            let meta = path.symlink_metadata().ok()?;
+            let meta = path.symlink_metadata().map_err(scan)?;
             if meta.is_file() {
                 files.push((meta.modified().ok(), path, meta.len()));
             }
@@ -121,11 +204,15 @@ fn make_room(directory: &Path, bytes: u64, capacity: u64, entries: usize) -> Opt
         if total <= remaining && count < entries {
             break;
         }
-        fs::remove_file(path).ok()?;
+        fs::remove_file(path).map_err(|error| Failure::disk("淘汰旧缓存", &error))?;
         total -= size;
         count -= 1;
     }
-    (total <= remaining && count < entries).then_some(())
+    if total <= remaining && count < entries {
+        Ok(())
+    } else {
+        Err(Failure::Quota)
+    }
 }
 
 /// 先用真实文件长度、随后用有界读取限制压缩输入。仅对解码预算内的静态图降采样。

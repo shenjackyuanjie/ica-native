@@ -224,6 +224,7 @@ fn start(chat: &mut Chat, index: usize, msg: &Message) -> Result<bool, &'static 
 fn advance(
     room: &mut Room,
     mut pending: Pending,
+    download_limit: u64,
     mut load: impl FnMut(&mut Room, Request) -> Result<(), &'static str>,
 ) -> Result<Option<Message>, &'static str> {
     let msg = room
@@ -257,6 +258,12 @@ fn advance(
             return Err("原图片已变更");
         }
         if let Some(bytes) = &pic.bytes {
+            if pic.remote.is_some() && bytes.len() as u64 > download_limit {
+                return Err(media::REPEAT_DOWNLOAD_LIMIT);
+            }
+            if bytes.len() > crate::model::MAX_IMAGE_BYTES {
+                return Err(media::REPEAT_SEND_LIMIT);
+            }
             images.push(Picture {
                 bytes: Some(bytes.clone()),
                 sticker: pic.sticker,
@@ -264,6 +271,12 @@ fn advance(
                 ..Default::default()
             });
         } else if !pic.loading {
+            if let Some(reason) = pic
+                .image_limit
+                .and_then(|failure| failure.repeat_rejection(download_limit))
+            {
+                return Err(reason);
+            }
             if slot.requested {
                 return Err(pic.error.unwrap_or("原图不可用"));
             }
@@ -298,21 +311,21 @@ fn advance(
 
 fn advance_at(chat: &mut Chat, index: usize, pending: Pending) -> Result<bool, &'static str> {
     let demo = chat.is_demo();
+    let limit = chat
+        .preferences
+        .committed_reading()
+        .chat_image_limit_bytes();
     let room = &mut chat.rooms[index];
     if let Some(bridge) = &mut chat.bridge {
-        let msg = advance(room, pending, |room, request| {
-            bridge.load_picture(room, request)
+        let msg = advance(room, pending, limit, |room, request| {
+            bridge.load_repeat_picture(room, request, limit)
         })?;
         if let Some(msg) = msg {
             bridge.submit(room, &msg, true)?;
             return Ok(true);
         }
     } else if demo {
-        let limit = chat
-            .preferences
-            .committed_reading()
-            .chat_image_limit_bytes();
-        let msg = advance(room, pending, |room, request| {
+        let msg = advance(room, pending, limit, |room, request| {
             images::load(room, request, limit).ok_or("演示原图不可用")?;
             Ok(())
         })?;

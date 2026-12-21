@@ -116,6 +116,8 @@ async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
         for response in [
             b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 20\r\n\r\n12345678901234567890".as_slice(),
             b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n12345\r\n5\r\n67890\r\n0\r\n\r\n".as_slice(),
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 9437184\r\n\r\n".as_slice(),
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 20971520\r\n\r\n".as_slice(),
         ] {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0u8; 1024];
@@ -132,6 +134,21 @@ async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
         let result = download_limited(&client, endpoint.clone(), DownloadLimit::chat(8)).await;
         assert_eq!(result, Err(LoadError::Limit(ChatImageLimit::Configured(8))));
     }
+    // 服务先后声明 9 MiB 和 20 MiB；+1 在读取响应正文前分别触发配置限额和发送上限。
+    let config_limit = 8 << 20;
+    assert_eq!(
+        download_limited(
+            &client,
+            endpoint.clone(),
+            DownloadLimit::repeat(config_limit)
+        )
+        .await,
+        Err(LoadError::Limit(ChatImageLimit::Configured(config_limit)))
+    );
+    assert_eq!(
+        download_limited(&client, endpoint, DownloadLimit::repeat(64 << 20)).await,
+        Err(LoadError::Legacy(REPEAT_SEND_LIMIT))
+    );
     serve.await.unwrap();
 }
 

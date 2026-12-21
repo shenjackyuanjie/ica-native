@@ -483,7 +483,7 @@ pub fn toggle_message_voice(
                 duration: Duration::ZERO,
                 error: Some(error),
                 player: None,
-            })
+            });
         }
     }
 }

@@ -37,7 +37,7 @@ pub fn voice_url(value: &str, bridge: Option<&str>) -> Result<Url, &'static str>
     base.set_query(None);
     base.set_fragment(None);
     base.path_segments_mut()
-        .map_err(|_| "无法定位 Bridge 语音目录")?
+        .map_err(|()| "无法定位 Bridge 语音目录")?
         .pop_if_empty()
         .push("records")
         .push(value);
