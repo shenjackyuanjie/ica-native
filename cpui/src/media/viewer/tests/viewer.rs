@@ -541,6 +541,67 @@ fn opening_an_already_limited_preview_keeps_the_reason_without_starting_a_load()
 }
 
 #[test]
+fn cached_large_jpeg_opens_at_full_resolution_without_replacing_the_chat_preview() {
+    struct Cached {
+        inner: Preview,
+        source: Option<std::path::PathBuf>,
+    }
+    impl App for Cached {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            if let Some((window, _)) = self.inner.0.viewer.latest() {
+                let view = self.inner.0.viewer.get_mut(window).unwrap();
+                if std::mem::take(&mut view.request_original)
+                    && let Some(path) = self.source.take()
+                {
+                    view.archived.load(ui, path);
+                }
+            }
+            self.inner.ui(ui);
+        }
+    }
+
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("synthetic-original.jpg");
+    let (width, height) = (3616, 5425);
+    image::GrayImage::from_pixel(width, height, image::Luma([190]))
+        .save(&source)
+        .unwrap();
+    assert!(matches!(
+        super::decode_checked(&std::fs::read(&source).unwrap()),
+        Err(super::DecodeFailure::Budget),
+    ));
+
+    let mut inner = gallery().app;
+    let pic = &mut inner.0.room_mut().messages[0].images[0];
+    pic.preview = pic.bytes.take();
+    let thumbnail = pic.preview.clone().unwrap();
+    pic.remote = crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo");
+    pic.image_limit = Some(crate::media::ChatImageLimit::LocalPreview);
+    let mut h = Harness::with(
+        Setup::new().size(900, 680),
+        Cached {
+            inner,
+            source: Some(source),
+        },
+    );
+    h.click(Role::Image, "消息图片");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while h.find(Role::Label, "原图").is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        h.frame();
+    }
+    h.get(Role::Label, "原图");
+    h.get(Role::Label, "3616 × 5425");
+    h.get(Role::Button, "用系统查看器打开原图");
+    let picture = &h.app.inner.0.room().messages[0].images[0];
+    assert!(picture.bytes.is_none(), "独立看图的原图不能塞进聊天缓存");
+    assert!(std::sync::Arc::ptr_eq(
+        picture.preview.as_ref().unwrap(),
+        &thumbnail
+    ));
+}
+
+#[test]
 fn preview_waits_for_its_original_before_enabling_copy_and_save() {
     let mut h = gallery();
     let pic = &mut h.app.0.room_mut().messages[0].images[0];

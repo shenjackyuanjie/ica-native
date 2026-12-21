@@ -161,6 +161,7 @@ impl Viewer {
         if let Some(image) = self.get_mut(window) {
             image.closing = true;
             image.opened = None;
+            image.archived = Default::default();
             if let Some(geometry) = image.take_geometry() {
                 self.save_geometry(geometry, preferences);
             }
@@ -211,6 +212,7 @@ impl Viewer {
                         .is_some_and(|opened| !opened.refresh(rooms)))
             {
                 image.opened = None;
+                image.archived = Default::default();
                 image.closing = true;
                 app.close_window(*window);
             }

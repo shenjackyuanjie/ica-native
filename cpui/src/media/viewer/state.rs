@@ -7,6 +7,7 @@ use cpui::{
 };
 
 use crate::media::motion::Motion;
+use crate::media::viewer::archived;
 use crate::media::viewer::opened::{Opened, Swipe};
 use crate::media::viewer::{
     BAR, Origin, Source, button,
@@ -31,7 +32,9 @@ pub struct ImageWindow {
     pending_save: bool,
     save_sequence: u64,
     pub request_original: bool,
+    pub request_archived_system: bool,
     pub request_save_original: bool,
+    pub archived: archived::View,
     // 定位要改动会话与历史锚点，只在这里记意图，交给持有 Chat 的调用方执行。
     pub locate: bool,
     // 独立窗口的正常尺寸与最大化状态；换图或翻页时保留，关闭后留给下次打开。
@@ -106,6 +109,10 @@ impl ImageWindow {
             ui.close_window();
             return;
         }
+        if self.archived.poll() {
+            self.zoom.fit();
+            self.shift = (0.0, 0.0);
+        }
         let Some(opened) = &self.opened else {
             ui.column().fill().center().gap(16).children(|ui| {
                 ui.text("图片已损坏、格式不受支持或超过大小限制");
@@ -145,7 +152,11 @@ impl ImageWindow {
             }
             Some(bitmap)
         });
-        let bitmap = animated.as_ref().unwrap_or(&opened.bitmap);
+        let bitmap = self
+            .archived
+            .bitmap()
+            .or(animated.as_ref())
+            .unwrap_or(&opened.bitmap);
         let mut switch = None;
         let mut swipe = 0.0;
         let (iw, ih) = bitmap.size();
@@ -261,8 +272,18 @@ impl ImageWindow {
                     }
                     ui.spacer();
                     if let Some(preview) = &opened.preview {
-                        if preview.controls(ui, download_limit) {
+                        let cached = self.source.uses_chat() && preview.cached();
+                        let requested = if cached {
+                            self.archived.controls(ui)
+                        } else {
+                            preview.controls(ui, download_limit)
+                        };
+                        if requested {
                             self.request_original = true;
+                        }
+                        if cached && button(ui, "用系统查看器打开原图", IconName::ExternalLink)
+                        {
+                            self.request_archived_system = true;
                         }
                         if self.source.uses_chat()
                             && preview.can_save_original()

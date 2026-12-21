@@ -183,6 +183,8 @@ impl Photo<'_> {
                                             if let Some(failure) = limit_reason {
                                                 let reason = failure.message(ui);
                                                 let theme = ui.theme();
+                                                let local_preview = failure
+                                                    == crate::media::ChatImageLimit::LocalPreview;
                                                 ui.row()
                                                     .absolute()
                                                     .right(4)
@@ -191,11 +193,19 @@ impl Photo<'_> {
                                                     .rounded_md()
                                                     .bg(theme.background)
                                                     .children(|ui| {
-                                                        ui.icon(IconName::Warning)
-                                                            .size(14)
-                                                            .text_color(theme.danger)
-                                                            .aria_label(reason)
-                                                            .tooltip(reason);
+                                                        ui.icon(if local_preview {
+                                                            IconName::Info
+                                                        } else {
+                                                            IconName::Warning
+                                                        })
+                                                        .size(14)
+                                                        .text_color(if local_preview {
+                                                            theme.muted_foreground
+                                                        } else {
+                                                            theme.danger
+                                                        })
+                                                        .aria_label(reason)
+                                                        .tooltip(reason);
                                                     });
                                             }
                                         });

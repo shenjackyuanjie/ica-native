@@ -1,5 +1,6 @@
 //! 内置图片查看器：每个独立窗口保留自己的图片与交互状态。
 
+mod archived;
 mod opened;
 mod original;
 mod placement;
@@ -84,17 +85,19 @@ pub fn decode_checked(bytes: &[u8]) -> Result<DynamicImage, DecodeFailure> {
     if bytes.len() > CHAT_IMAGE_BUFFER_BYTES {
         return Err(DecodeFailure::Budget);
     }
-    decode_within(bytes, 16384, 16 * 1024 * 1024)
+    decode_within(bytes, 16_384, 16 << 20, 64 << 20, false)
 }
 
 pub fn bounded_decode(bytes: &[u8], side: u32, pixels_limit: u64) -> Option<DynamicImage> {
-    decode_within(bytes, side, pixels_limit).ok()
+    decode_within(bytes, side, pixels_limit, 64 << 20, false).ok()
 }
 
 fn decode_within(
     bytes: &[u8],
     side: u32,
     pixels_limit: u64,
+    decoded_limit: u64,
+    orient: bool,
 ) -> Result<DynamicImage, DecodeFailure> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -104,16 +107,25 @@ fn decode_within(
     limits.max_image_height = Some(side);
     limits.max_alloc = Some((pixels_limit * 8).min(96 * 1024 * 1024));
     reader.limits(limits);
-    let decoder = reader.into_decoder()?;
+    let mut decoder = reader.into_decoder()?;
     let (w, h) = decoder.dimensions();
     let pixels = u64::from(w) * u64::from(h);
     if pixels == 0 {
         return Err(DecodeFailure::Invalid);
     }
-    if pixels > pixels_limit || decoder.total_bytes() > 64 * 1024 * 1024 {
+    if pixels > pixels_limit || decoder.total_bytes() > decoded_limit {
         return Err(DecodeFailure::Budget);
     }
-    Ok(DynamicImage::from_decoder(decoder)?)
+    let orientation = if orient {
+        decoder.orientation().ok()
+    } else {
+        None
+    };
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    if let Some(orientation) = orientation {
+        image.apply_orientation(orientation);
+    }
+    Ok(image)
 }
 
 /// 不用数组下标或当前选中会话识别已打开图片：窗口存续期间列表可重排。
@@ -242,6 +254,10 @@ pub fn stage_image_file_in(bytes: &[u8], dir: &Path) -> Result<PathBuf, &'static
 /// 用系统默认程序打开图片副本。
 pub fn open_in_system_viewer(bytes: &[u8]) -> Result<(), &'static str> {
     let path = stage_image_file(bytes)?;
+    open_image_path(&path)
+}
+
+fn open_image_path(path: &Path) -> Result<(), &'static str> {
     let app = if cfg!(windows) {
         "explorer.exe"
     } else if cfg!(target_os = "macos") {
@@ -250,10 +266,26 @@ pub fn open_in_system_viewer(bytes: &[u8]) -> Result<(), &'static str> {
         "xdg-open"
     };
     std::process::Command::new(app)
-        .arg(&path)
+        .arg(path)
         .spawn()
         .map(|_| ())
         .map_err(|_| "无法启动系统图片查看器")
+}
+
+/// 按当前账号、远端会话和同一张图的来源定位原图缓存。
+fn cached_original(chat: &Chat, origin: Origin, slot: usize) -> Option<PathBuf> {
+    let room = origin.room(&chat.rooms)?;
+    let pic = origin.find(&chat.rooms)?.images.get(slot)?;
+    if !crate::media::original_save::eligible(pic) {
+        return None;
+    }
+    let uid = chat.account_uid(origin.account)?;
+    let key = pic.remote.as_ref()?.archive_key(uid, room.remote_id);
+    crate::media::archive::find(
+        &crate::media::archive::folder()?,
+        &key,
+        crate::media::large_preview::MAX_BYTES,
+    )
 }
 
 /// 点击聊天图片且偏好为系统查看器时的入口。
@@ -342,6 +374,18 @@ pub fn service_system_open(ui: &mut Ui<'_>, chat: &mut Chat) {
     }
     if loading {
         ui.request_repaint_after(std::time::Duration::from_millis(120));
+        return;
+    }
+    let origin = Origin {
+        account: target.account,
+        room: target.room,
+        message: target.message,
+    };
+    if limit.is_some_and(archived::cached_limit)
+        && let Some(path) = cached_original(chat, origin, target.slot)
+    {
+        chat.viewer.system_open = None;
+        report_system_open(ui, open_image_path(&path));
         return;
     }
     if let Some(failure) = limit.filter(|failure| failure.blocks(download_limit)) {

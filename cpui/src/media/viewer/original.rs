@@ -1,6 +1,8 @@
 //! 打开预览才升级原图；左右翻页只浏览缓存，避免扫过相册触发整批下载。
 
-use crate::media::viewer::{Origin, Source, opened::Opened};
+use crate::media::viewer::{
+    Origin, Source, archived, cached_original, open_image_path, opened::Opened,
+};
 use crate::{
     media::{Quality, Request, Stamp},
     model::{Chat, Picture},
@@ -45,6 +47,10 @@ impl Preview {
                         | crate::media::ChatImageLimit::LocalPreview
                 )
             )
+    }
+
+    pub fn cached(&self) -> bool {
+        self.stream_save_allowed && self.image_limit.is_some_and(archived::cached_limit)
     }
 
     pub fn controls(&self, ui: &mut Ui<'_>, download_limit: u64) -> bool {
@@ -170,10 +176,38 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, window: Window) {
         return;
     }
     let request_original = std::mem::take(&mut view.request_original);
+    let request_system = std::mem::take(&mut view.request_archived_system);
     let save_original = std::mem::take(&mut view.request_save_original);
     let locate_requested = std::mem::take(&mut view.locate);
-    if request_original {
-        if let Err(error) = request(chat, window) {
+    if request_original || request_system {
+        let cache_target = view.opened.as_ref().and_then(|opened| {
+            let preview = opened
+                .preview
+                .as_ref()
+                .filter(|p| source.uses_chat() && p.cached())?;
+            let pic = opened.origin.find(&chat.rooms)?.images.get(opened.slot)?;
+            preview.matches(pic).then_some((opened.origin, opened.slot))
+        });
+        if let Some((origin, slot)) = cache_target {
+            match (request_system, cached_original(chat, origin, slot)) {
+                (true, Some(path)) => {
+                    if let Err(error) = open_image_path(&path) {
+                        ui.toast(error).warning();
+                    }
+                }
+                (false, Some(path)) => {
+                    if let Some(view) = chat.viewer.get_mut(window) {
+                        view.archived.load(ui, path);
+                    }
+                }
+                (_, None) => {
+                    if let Some(view) = chat.viewer.get_mut(window) {
+                        view.archived = archived::View::Unavailable;
+                    }
+                    ui.toast("原图已不在缓存，可另存时重新下载").warning();
+                }
+            }
+        } else if request_original && let Err(error) = request(chat, window) {
             ui.toast(error).warning();
         }
         ui.request_repaint();
