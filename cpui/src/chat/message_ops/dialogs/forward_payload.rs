@@ -9,9 +9,11 @@ use serde_json::{Value, json};
 
 use crate::chat::history::{self, Part};
 use crate::ica::types::files::MessageFile;
-use crate::model::{Message, Picture};
+use crate::media::{Remote, roaming_preview_url};
+use crate::model::{MAX_IMAGE_BYTES, Message, Picture};
 
 const UNSUPPORTED: &str = "该文件不支持转发";
+const UNAVAILABLE_IMAGE: &str = "[图片不可用]";
 const MERGED_VOICE: &str = "[语音] 语音无法合并转发";
 const ANONYMOUS_NAME: &str = "匿名成员";
 
@@ -44,31 +46,95 @@ fn append_text(chain: &mut Vec<Value>, value: &str, msg: &Message) {
     }
 }
 
-fn image(file: &str) -> Value {
-    if file.starts_with("data:image/")
-        && let Some((_, encoded)) = file.split_once(";base64,")
-    {
-        return json!({"type":"image", "data":{"file":format!("base64://{encoded}"), "type":"image"}});
+fn inline_bytes(source: &str, mime_prefix: &str, limit: usize) -> Option<Vec<u8>> {
+    let encoded = source.strip_prefix("base64://").or_else(|| {
+        let (mime, encoded) = source.strip_prefix("data:")?.split_once(";base64,")?;
+        mime.starts_with(mime_prefix).then_some(encoded)
+    })?;
+    if encoded.len() > limit.div_ceil(3) * 4 {
+        return None;
     }
-    json!({"type":"image", "data":{"file":file, "type":"image"}})
+    let bytes = STANDARD.decode(encoded).ok()?;
+    (1..=limit).contains(&bytes.len()).then_some(bytes)
 }
 
-fn picture(file: Option<&MessageFile>, pic: Option<&Picture>) -> Value {
-    if let Some(file) = file.filter(|f| !f.url.is_empty()) {
-        return image(&file.url);
+fn media_element(kind: &str, file: &str) -> Value {
+    if kind == "image" {
+        json!({"type":"image", "data":{"file":file, "type":"image"}})
+    } else {
+        json!({"type":kind, "data":{"file":file}})
     }
-    if let Some(bytes) = pic.and_then(|p| p.bytes.as_ref()) {
-        return image(&format!("base64://{}", STANDARD.encode(bytes)));
+}
+
+fn image_bytes(bytes: &[u8]) -> Option<Value> {
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+    if bytes.len() > MAX_IMAGE_BYTES
+        || !matches!(image::guess_format(bytes), Ok(Png | Jpeg | Gif | WebP))
+    {
+        return None;
     }
-    if let Some(url) = pic.and_then(|p| {
-        p.remote
-            .as_ref()
-            .map(|r| r.source_url())
-            .or(p.external.as_deref())
-    }) {
-        return image(url);
+    Some(media_element(
+        "image",
+        &format!("base64://{}", STANDARD.encode(bytes)),
+    ))
+}
+
+fn trusted_image_url(source: &str) -> Option<String> {
+    // Remote 同时接收独立的公网图片路径，而 Bridge 不受本地公网 DNS/重定向策略保护。
+    // 两个现有判定取交集，仅传已经规范化的 QQ 媒体 HTTPS 地址。
+    if !source.starts_with("https://") {
+        return None;
     }
-    text("[图片不可用]")
+    let remote = Remote::parse(source)?;
+    roaming_preview_url(remote.source_url()).map(|url| url.to_string())
+}
+
+fn picture(sources: &[Option<&str>], pic: Option<&Picture>) -> Value {
+    pic.and_then(|p| p.bytes.as_deref())
+        .and_then(image_bytes)
+        .or_else(|| {
+            sources
+                .iter()
+                .flatten()
+                .find_map(|s| image_bytes(&inline_bytes(s, "image/", MAX_IMAGE_BYTES)?))
+        })
+        .or_else(|| {
+            sources
+                .iter()
+                .copied()
+                .flatten()
+                .chain(pic.and_then(|p| p.remote.as_ref()).map(Remote::source_url))
+                .find_map(trusted_image_url)
+                .map(|url| media_element("image", &url))
+        })
+        .unwrap_or_else(|| text(UNAVAILABLE_IMAGE))
+}
+
+fn voice(sources: &[Option<&str>], merged: bool) -> Value {
+    const MAX_VOICE_BYTES: usize = 1024 * 1024;
+    if merged {
+        return text(MERGED_VOICE);
+    }
+    // 多个适配器将裸 file（包括名字看似缓存标识的值）解释为文件路径，而不是协议资源 ID。
+    // 只发送不需要打开文件或访问网络的内嵌 SILK/AMR；播放用 URL 和 fids 没有跨适配器信任证明。
+    sources
+        .iter()
+        .flatten()
+        .find_map(|source| {
+            let bytes = inline_bytes(source, "audio/", MAX_VOICE_BYTES)?;
+            let header_len = [
+                b"\x02#!SILK_V3".as_slice(),
+                b"#!SILK_V3",
+                b"#!AMR\n",
+                b"#!AMR-WB\n",
+            ]
+            .into_iter()
+            .find(|header| bytes.starts_with(header))?
+            .len();
+            (bytes.len() > header_len)
+                .then(|| media_element("record", &format!("base64://{}", STANDARD.encode(bytes))))
+        })
+        .unwrap_or_else(|| text(UNSUPPORTED))
 }
 
 fn card(msg: &Message) -> Option<Value> {
@@ -120,6 +186,7 @@ fn raw_chain(msg: &Message, merged: bool) -> Option<Vec<Value>> {
         return None;
     }
     let mut chain = Vec::new();
+    let mut image_slot = 0;
     for item in source {
         let kind = item.get("type")?.as_str()?.trim();
         let data = item.get("data").unwrap_or(item);
@@ -142,20 +209,28 @@ fn raw_chain(msg: &Message, merged: bool) -> Option<Vec<Value>> {
                 }))
             }
             "image" => {
-                if let Some(url) = data["url"].as_str().filter(|s| !s.is_empty()) {
-                    image(url)
-                } else {
-                    item.clone()
+                let result = picture(
+                    &[data["url"].as_str(), data["file"].as_str()],
+                    msg.images.get(image_slot),
+                );
+                image_slot += 1;
+                result
+            }
+            "record" => voice(&[data["file"].as_str(), data["url"].as_str()], merged),
+            "text" => text(data["text"].as_str()?),
+            "json" | "xml" => json!({"type":kind, "data":{"data":data["data"].as_str()?}}),
+            "forward" => json!({"type":"forward", "data":{"id":data["id"].as_str()?}}),
+            "face" | "rps" | "dice" | "poke" | "shake" => {
+                // 只复用已知纯属性，未知类型或附加的媒体字段不透传。
+                let mut fields = serde_json::Map::new();
+                for key in ["id", "type", "qlottie", "extra"] {
+                    if data[key].is_string() || data[key].is_number() {
+                        fields.insert(key.to_owned(), data[key].clone());
+                    }
                 }
+                json!({"type":kind, "data":fields})
             }
-            "record" if merged => text(MERGED_VOICE),
-            "file" | "video" => text(UNSUPPORTED),
-            _ if item.get("data").is_none() => {
-                let mut data = item.as_object()?.clone();
-                data.remove("type");
-                json!({"type":kind, "data":data})
-            }
-            _ => item.clone(),
+            _ => text(UNSUPPORTED),
         });
     }
     (!chain.is_empty()).then_some(chain)
@@ -179,8 +254,7 @@ pub fn elements(msg: &Message, merged: bool) -> Vec<Value> {
         .wire
         .as_ref()
         .and_then(|wire| wire.as_object())
-        .map(MessageFile::decode_list)
-        .unwrap_or_default();
+        .map_or_else(Vec::new, MessageFile::decode_list);
     let image_files: Vec<_> = files.iter().filter(|f| f.is_image()).collect();
     let image_files: Vec<_> = if image_files.is_empty() {
         msg.reply_files.iter().filter(|f| f.is_image()).collect()
@@ -188,7 +262,12 @@ pub fn elements(msg: &Message, merged: bool) -> Vec<Value> {
         image_files
     };
     let mut chain = Vec::new();
-    let pic = |slot| picture(image_files.get(slot).copied(), msg.images.get(slot));
+    let pic = |slot: usize| {
+        picture(
+            &[image_files.get(slot).map(|file| file.url.as_str())],
+            msg.images.get(slot),
+        )
+    };
     if let Some(positions) =
         history::image_positions(msg).filter(|positions| positions.len() >= image_files.len())
     {
@@ -214,13 +293,7 @@ pub fn elements(msg: &Message, merged: bool) -> Vec<Value> {
     for file in downloads {
         chain.push(
             if file.file_type.to_ascii_lowercase().starts_with("audio/") {
-                if merged {
-                    text(MERGED_VOICE)
-                } else if let Some(fid) = file.fid.as_deref().filter(|s| !s.is_empty()) {
-                    json!({"type":"record", "data":{"file":fid}})
-                } else {
-                    text(UNSUPPORTED)
-                }
+                voice(&[file.fid.as_deref(), Some(&file.url)], merged)
             } else {
                 text(UNSUPPORTED)
             },
