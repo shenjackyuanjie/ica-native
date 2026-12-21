@@ -83,7 +83,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) -> bool {
     let actions = [
         (BatchAction::Forward, "逐条转发", can_send),
         (BatchAction::Merge, "合并转发", can_send),
-        (BatchAction::Recall, "批量撤回", can_send),
+        // 即使没有可撤回的消息，也可打开窗口查看实际数量与不可用提示。
+        (BatchAction::Recall, "批量撤回", writable),
         (BatchAction::Delete, "批量删除", can_send),
         (BatchAction::Save, "批量存图", can_save),
         (BatchAction::Repeat, "+1", can_repeat),

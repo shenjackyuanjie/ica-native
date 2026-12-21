@@ -1,5 +1,6 @@
 //! 卡片只记录操作；列表结束后再按触发窗口与消息处理，避免编辑错会话。
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crate::chat::history::{content, media};
@@ -11,9 +12,87 @@ use crate::{
     directory,
     media::transfers,
     media::voice,
-    model::{Chat, Message},
+    model::{Chat, Message, Mode, Room},
 };
 use cpui::{Color, FileDialog, IconName, Response, Ui};
+
+/// 单条与批量撤回共用当前会话、账号和群角色的本地门禁。撤回时限仍由服务端判定。
+pub struct RecallPermission {
+    mode: Mode,
+    uid: Option<i64>,
+    group_admin: bool,
+    owners: HashSet<i64>,
+}
+
+impl RecallPermission {
+    pub fn new(chat: &Chat, room: &Room) -> Self {
+        let mode = chat.mode();
+        let uid = if mode == Mode::Live
+            && !chat
+                .bridge
+                .as_ref()
+                .is_some_and(|bridge| bridge.can_dispatch(room))
+        {
+            None
+        } else {
+            chat.account_uid(room.account)
+        };
+        let mut permission = Self {
+            mode,
+            uid,
+            group_admin: false,
+            owners: HashSet::new(),
+        };
+        if room.group
+            && mode != Mode::ReadOnly
+            && let Some(uid) = uid
+        {
+            let view = directory::roster_view(chat, directory::Key::of(room));
+            if view.state == directory::RosterState::Loaded
+                && view
+                    .rows
+                    .iter()
+                    .any(|member| member.id == uid && member.role_rank() > 0)
+            {
+                permission.group_admin = true;
+                permission.owners.extend(
+                    view.rows
+                        .iter()
+                        .filter(|member| member.role_rank() == 2)
+                        .map(|member| member.id),
+                );
+            }
+        }
+        permission
+    }
+
+    pub fn check(&self, message: &Message) -> Result<(), &'static str> {
+        if self.mode == Mode::ReadOnly {
+            return Err("只读历史库不能撤回消息");
+        }
+        if !message_ops::Selection::selectable(message) {
+            return Err("该消息已不可撤回");
+        }
+        if self.mode == Mode::Live {
+            if self.uid.is_none() {
+                return Err("账号或会话不可用，未提交撤回请求");
+            }
+            if message.remote_id.is_empty() {
+                return Err("该消息缺少远端 ID，无法撤回");
+            }
+        }
+        if (message.mine && (self.mode == Mode::Demo || self.uid == Some(message.sender_id)))
+            || (self.group_admin
+                && message.sender_id > 1
+                && !message.role.eq_ignore_ascii_case("owner")
+                && !self.owners.contains(&message.sender_id))
+        {
+            Ok(())
+        } else {
+            Err("当前会话没有撤回该消息的权限")
+        }
+    }
+}
 
 pub enum Action {
     Reply,
@@ -58,8 +137,7 @@ pub struct Actions<'a> {
     pub preview: bool,
     pub reply_author: Color,
     pub reply_text: Color,
-    /// 群主/管理员可撤回非群主成员的群消息。
-    pub can_recall_other: bool,
+    pub can_recall: bool,
     /// 消息菜单展开且缺少群成员角色时置位，由历史页在布局结束后单次加载。
     pub request_members: &'a mut bool,
     /// 菜单与列表共享悬浮祖先，菜单打开时不能用滚轮触发背景翻页。
@@ -293,14 +371,7 @@ impl Actions<'_> {
         if ui.menu_item("隐藏消息").icon(IconName::EyeOff).clicked() {
             self.pending = Some(Action::Hide);
         }
-        let own_recall = msg.mine && !msg.visibility.deleted && !msg.remote_id.is_empty();
-        let group_recall = !msg.mine
-            && self.can_recall_other
-            && !msg.visibility.deleted
-            && !msg.system
-            && msg.sender_id > 1
-            && !msg.remote_id.is_empty();
-        if (own_recall || group_recall)
+        if self.can_recall
             && ui
                 .menu_item("撤回消息")
                 .icon(IconName::Undo)
@@ -309,7 +380,7 @@ impl Actions<'_> {
         {
             self.pending = Some(Action::Recall);
         }
-        if own_recall {
+        if self.can_recall && msg.mine {
             ui.submenu("延时撤回").icon(IconName::Timer).children(|ui| {
                 for (secs, label) in [
                     (10, "10 秒后撤回"),

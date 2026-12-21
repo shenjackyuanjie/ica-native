@@ -1,69 +1,126 @@
 //! 撤回、删除与隐藏：本地多选批量与延时撤回都从这里发命令。
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use cpui::Ui;
 use serde_json::json;
 
+use crate::chat::history::RecallPermission;
 use crate::chat::message_ops::{Action, DelayedRecall, dialogs, events};
 use crate::ica::{IcaCommand, types::message::DeleteMessage};
 use crate::model::Chat;
 
+#[cfg(test)]
+#[path = "tests/recall.rs"]
+mod tests;
+
 pub fn recall_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64) {
-    let Some(msg) = chat.rooms[index]
+    let room = &chat.rooms[index];
+    let permission = room
         .messages
         .iter()
-        .find(|m| m.id == message_id && !m.system)
-        .filter(|m| !m.visibility.deleted)
-        .cloned()
-    else {
-        return;
-    };
-    if chat.is_read_only() {
-        ui.toast("只读历史库不能撤回消息").warning();
+        .find(|message| message.id == message_id)
+        .ok_or("该消息已不可用")
+        .and_then(|message| RecallPermission::new(chat, room).check(message));
+    if let Err(error) = permission.and_then(|()| submit_recall(chat, index, message_id)) {
+        ui.toast(error).warning();
         return;
     }
+    ui.toast(if chat.is_demo() {
+        "离线演示：已在本地撤回消息"
+    } else {
+        "已提交撤回请求"
+    });
+}
+
+fn batch_ids(chat: &Chat, index: usize) -> impl Iterator<Item = u64> + '_ {
+    let room = &chat.rooms[index];
+    let permission = RecallPermission::new(chat, room);
+    room.messages
+        .iter()
+        .filter(move |message| {
+            room.selection.selected(message.id) && permission.check(message).is_ok()
+        })
+        .map(|message| message.id)
+}
+
+pub fn batch_count(chat: &Chat, index: usize) -> usize {
+    batch_ids(chat, index).count()
+}
+
+pub fn recall_batch(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
+    // 确认时按当前选择、消息状态和角色重新取交集，不复用窗口显示时的计划。
+    let ids: Vec<_> = batch_ids(chat, index).collect();
+    if ids.is_empty() {
+        ui.toast("当前没有可撤回的所选消息，未执行撤回").warning();
+        return;
+    }
+    let skipped = chat.rooms[index].selection.ids.len() - ids.len();
+    let mut submitted = 0;
+    for id in &ids {
+        if submit_recall(chat, index, *id).is_ok() {
+            submitted += 1;
+        }
+    }
+    let failed = ids.len() - submitted;
+    let mut result = if chat.is_demo() {
+        format!("离线演示：已在本地撤回 {submitted} 条消息")
+    } else if submitted == 0 {
+        "未提交任何撤回请求".to_owned()
+    } else {
+        format!("已提交 {submitted} 条撤回请求，结果以服务端为准")
+    };
+    if skipped > 0 {
+        let _ = write!(result, "，{skipped} 条不可撤回");
+    }
+    if failed > 0 {
+        let _ = write!(result, "，{failed} 条未能提交");
+        ui.toast(result).warning();
+    } else {
+        ui.toast(result);
+    }
+    chat.rooms[index].selection.ids.clear();
+}
+
+fn submit_recall(chat: &mut Chat, index: usize, message_id: u64) -> Result<(), &'static str> {
     if chat.is_demo() {
-        if let Some(m) = chat.rooms[index]
+        let room = &mut chat.rooms[index];
+        let message = room
             .messages
             .iter_mut()
             .find(|m| m.id == message_id)
-        {
-            m.mark_recalled(Some(crate::ica::types::message::RecallInfo {
-                time: Some(chrono::Utc::now().timestamp_millis()),
-                operator: "我".into(),
-            }));
-        }
-        chat.rooms[index].lookup.invalidate();
-        ui.toast("已撤回消息");
-        return;
+            .ok_or("该消息已不可用")?;
+        message.mark_recalled(Some(crate::ica::types::message::RecallInfo {
+            time: Some(chrono::Utc::now().timestamp_millis()),
+            operator: "我".into(),
+        }));
+        room.lookup.invalidate();
+        return Ok(());
     }
-    if msg.remote_id.is_empty() {
-        ui.toast("该消息缺少远端 ID，无法撤回").warning();
-        return;
-    }
-    let remote_room = chat.rooms[index].remote_id;
-    let remote_msg = msg.remote_id.clone();
-    if chat.submit_to_room(
-        index,
-        IcaCommand::DeleteMessage(DeleteMessage::new(remote_room, remote_msg.clone())),
-    ) {
-        chat.rooms[index].selection.extra.pending.insert(
-            remote_msg,
-            events::Pending {
-                local: msg.id,
-                action: Action::Recall,
-                edit: String::new(),
-                rollback: None,
-                needs_fetch: false,
-                fetching: false,
-            },
-        );
-        ui.toast("已提交撤回请求");
-    } else {
-        ui.toast("撤回请求发送失败").warning();
-    }
+    let remote_msg = chat.rooms[index]
+        .messages
+        .iter()
+        .find(|message| message.id == message_id)
+        .ok_or("该消息已不可用")?
+        .remote_id
+        .clone();
+    chat.dispatch(index, |room_id| {
+        IcaCommand::DeleteMessage(DeleteMessage::new(room_id, remote_msg.clone()))
+    })?;
+    chat.rooms[index].selection.extra.pending.insert(
+        remote_msg,
+        events::Pending {
+            local: message_id,
+            action: Action::Recall,
+            edit: String::new(),
+            rollback: None,
+            needs_fetch: false,
+            fetching: false,
+        },
+    );
+    Ok(())
 }
 
 pub fn schedule_recall(

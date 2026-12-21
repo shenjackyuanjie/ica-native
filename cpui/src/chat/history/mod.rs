@@ -11,6 +11,7 @@ mod media;
 mod tests;
 
 // 会话列表的单行摘要与正文共用同一套 @ 标记解析；发送端复用同一套链接与排版判定。
+pub use actions::RecallPermission;
 pub use body::launch as launch_browser;
 pub use body::show as show_body;
 pub use card::image_positions;
@@ -381,7 +382,7 @@ pub fn preview(
                 preview: true,
                 reply_author: colors.reply_author,
                 reply_text: colors.reply_text,
-                can_recall_other: false,
+                can_recall: false,
                 request_members: &mut preview_members,
                 menu_open: &mut false,
                 pending: None,
@@ -395,20 +396,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let Some(room_index) = windows::index(chat, ui.window()) else {
         return;
     };
-    let (self_rank, member_ranks) = {
-        let room = &chat.rooms[room_index];
-        let view = crate::directory::roster_view(chat, crate::directory::Key::of(room));
-        let ranks: HashMap<i64, u8> = view
-            .rows
-            .iter()
-            .map(|member| (member.id, member.role_rank()))
-            .collect();
-        let self_rank = chat
-            .account_uid(room.account)
-            .and_then(|uid| ranks.get(&uid).copied())
-            .unwrap_or(0);
-        (self_rank, ranks)
-    };
+    let recall = RecallPermission::new(chat, &chat.rooms[room_index]);
     let room_id = chat.rooms[room_index].id;
     let opening = !chat
         .history
@@ -499,10 +487,6 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     .filter(|&&source| source != index)
                                     .map(|&source| &room.messages[source])
                             });
-                    let can_recall_other = self_rank > 0
-                        && message.sender_id > 1
-                        && !message.role.eq_ignore_ascii_case("owner")
-                        && member_ranks.get(&message.sender_id).copied().unwrap_or(0) < 2;
                     let voices: Vec<_> = if message.hidden || message.system {
                         Vec::new()
                     } else {
@@ -617,7 +601,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     hide_images: chat.preferences.hide_images,
                                     reply_author: colors.reply_author,
                                     reply_text: colors.reply_text,
-                                    can_recall_other,
+                                    can_recall: recall.check(message).is_ok(),
                                     request_members: &mut request_members,
                                     menu_open: &mut menu_open,
                                     pending: None,
