@@ -82,6 +82,49 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
 }
 
 #[test]
+fn opening_a_search_result_respects_the_committed_global_preference() {
+    let config = config_dir("chat-list-search");
+    let start = |connected| {
+        let mut app = App::default();
+        storage::bind(&mut app.chat, Some(config.path().to_path_buf()), connected);
+        Harness::with(Setup::new().size(960, 680), app)
+    };
+    let mut h = start(false);
+    let search = |h: &mut Harness<App>| {
+        h.click(Role::TextInput, "搜索会话");
+        h.type_text("邮局");
+        assert!(h.find(Role::Button, "周末散步社").is_none());
+    };
+    let toggle = |h: &mut Harness<App>, button| {
+        h.click(Role::Button, "偏好设置");
+        h.settle();
+        h.click(Role::Button, "消息");
+        h.click(Role::Switch, "打开会话后清除聊天列表搜索");
+        h.click(Role::Button, button);
+        h.settle();
+    };
+
+    toggle(&mut h, "取消");
+    search(&mut h);
+    h.click(Role::Button, "邮局·大厅");
+    assert_eq!(h.app.chat.room().name, "邮局·大厅");
+    assert!(
+        h.find(Role::Button, "周末散步社").is_some(),
+        "旧配置缺字段时开启"
+    );
+
+    toggle(&mut h, "完成");
+    let mut h = start(true);
+    search(&mut h);
+    h.key(Key::Enter);
+    assert!(h.app.chat.room().name.starts_with("邮局"));
+    assert!(
+        h.find(Role::Button, "周末散步社").is_none(),
+        "关闭后重启及切换模式仍保留搜索词"
+    );
+}
+
+#[test]
 fn room_list_density_updates_its_own_preview_and_applies_separately() {
     let config = config_dir("room-list-density");
     let dir = config.path();

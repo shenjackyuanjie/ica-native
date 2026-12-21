@@ -8,6 +8,14 @@ impl Editor {
     pub fn chat(&mut self, ui: &mut Ui<'_>) {
         let tr = crate::app::i18n::text(ui);
         let s = &mut self.draft;
+        let mut clear_search = !s.keep_chat_list_search_on_open;
+        Self::toggle(
+            ui,
+            &mut clear_search,
+            tr.preferences_clear_chat_list_search,
+            None,
+        );
+        s.keep_chat_list_search_on_open = !clear_search;
         ui.text(tr.send_shortcut).font_medium();
         ui.segmented(&mut s.send_key)
             .w_fill()

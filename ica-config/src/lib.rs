@@ -26,6 +26,9 @@ pub use store::{ConfigPaths, ConfigStore, default_config_path};
 pub struct IcaCfg {
     /// CPUI 控件语言；原版保存共享配置时保留此项。
     pub lang: Option<String>,
+    /// 打开聊天列表搜索结果后保留关键字；连接与演示模式共享。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_chat_list_search_on_open: bool,
     /// bridge 列表
     #[serde(default)]
     pub bridges: Vec<IcaBridge>,
@@ -53,6 +56,7 @@ impl Default for IcaCfg {
     fn default() -> Self {
         Self {
             lang: None,
+            keep_chat_list_search_on_open: false,
             bridges: Vec::new(),
             screen: None,
             noticer: NoticerConfig::default(),

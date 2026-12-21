@@ -32,6 +32,7 @@ pub struct Preferences {
     pub hide_images: bool,
     pub hide_avatars: bool,
     pub reading: Reading,
+    pub keep_chat_list_search_on_open: bool,
     /// QQ 关系网渲染与布局设置，关系网打开时读取。
     pub relation_network: RelationNetworkSetting,
     pub download_dir: String,
@@ -58,6 +59,7 @@ impl Default for Preferences {
             hide_images: false,
             hide_avatars: false,
             reading: Reading::default(),
+            keep_chat_list_search_on_open: false,
             relation_network: RelationNetworkSetting::default(),
             download_dir: String::new(),
             lang: Language::Config,
@@ -179,6 +181,7 @@ impl SettingsExt for Settings {
             display: p.display,
             send_key: chat.send_key,
             reading: p.reading.normalized(),
+            keep_chat_list_search_on_open: p.keep_chat_list_search_on_open,
             hide_previews: p.hide_previews,
             hide_images: p.hide_images,
             hide_avatars: p.hide_avatars,
@@ -199,6 +202,7 @@ impl SettingsExt for Settings {
         p.display = self.display;
         chat.send_key = self.send_key;
         p.reading = self.reading.normalized();
+        p.keep_chat_list_search_on_open = self.keep_chat_list_search_on_open;
         crate::media::set_cache_retention(p.reading.chat_image_cache_days);
         p.hide_previews = self.hide_previews;
         p.hide_images = self.hide_images;

@@ -237,7 +237,14 @@ pub fn sidebar(
     }
     if let Some((index, action)) = pending {
         ui.take_key(Key::Enter);
-        actions::apply(ui, chat, index, action);
+        if actions::apply(ui, chat, index, action)
+            && matches!(action, actions::Action::Open | actions::Action::Detached)
+            && !chat.preferences.keep_chat_list_search_on_open
+            && !chat.shell.query.trim().is_empty()
+        {
+            chat.shell.query.clear();
+            ui.set_top_row(&list, 0, 0);
+        }
     }
 }
 

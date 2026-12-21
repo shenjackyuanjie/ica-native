@@ -470,11 +470,13 @@ fn menu_inner(
     result
 }
 
-pub fn apply(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, action: Action) {
-    if let Err(error) = execute(ui, chat, index, action) {
+pub fn apply(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, action: Action) -> bool {
+    let result = execute(ui, chat, index, action);
+    if let Err(error) = result {
         ui.toast(error).warning();
     }
     ui.request_repaint();
+    result.is_ok()
 }
 
 fn execute(

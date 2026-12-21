@@ -159,6 +159,7 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     preferences_pangu_send: ["手动发送时中英文间补空格", "手動傳送時中英文間補空格", "Add spaces when sending", "送信時に中国語と英数字の間へ空白を挿入", "보낼 때 한중일 문자와 영문 사이에 공백 추가"],
     preferences_pangu_send_hint: ["仅整理手动发送的正文，不影响『+1』复读。", "僅整理手動傳送的內文，不影響『+1』複讀。", "Only the text you send by hand is spaced; +1 repeats are untouched.", "手動送信した本文だけを整え、『+1』の復唱には影響しません。", "직접 보낸 본문만 정리하며 『+1』 복창에는 영향을 주지 않습니다."],
     preferences_carry_draft: ["切换会话时平移草稿", "切換聊天時平移草稿", "Carry drafts between chats", "チャット切替時に草稿を持ち越す", "채팅 전환 시 임시글 이어가기"],
+    preferences_clear_chat_list_search: ["打开会话后清除聊天列表搜索", "開啟會話後清除聊天列表搜尋", "Clear chat list search after opening a chat", "チャットを開いたらチャット一覧の検索をクリア", "채팅을 열면 채팅 목록 검색 지우기"],
     preferences_carry_draft_hint: ["与原版一致：输入区的正文和附件会带到新会话，不再固定留在原对话；关闭后每个会话各自保存草稿。", "與原版一致：輸入區的正文和附件會帶到新聊天，不再固定留在原對話；關閉後每個聊天各自儲存草稿。", "Like the original app: the composer text and attachments follow you to the new chat instead of staying in the old one; turn off to keep drafts per chat.", "オリジナルと同じく、入力欄の本文と添付ファイルを新しいチャットへ持ち越します。オフにするとチャットごとに草稿を保存します。", "원본처럼 입력창의 본문과 첨부 파일이 새 채팅으로 따라갑니다. 끄면 채팅별로 임시글을 저장합니다."],
     preferences_notify_level: ["提醒最低优先级", "提醒最低優先級", "Minimum alert priority", "通知の最低優先度", "알림 최소 우선순위"],
     preferences_notify_level_hint: ["达到所选级别才提醒。免打扰与提醒范围仍然生效。", "達到所選級別才提醒。勿擾與提醒範圍仍然生效。", "Alerts fire only at or above the chosen level. Quiet hours and the alert scope still apply.", "選んだ段階以上でのみ通知します。サイレント時間と通知範囲は引き続き適用されます。", "선택한 단계 이상일 때만 알립니다. 방해 금지와 알림 범위는 그대로 적용됩니다."],

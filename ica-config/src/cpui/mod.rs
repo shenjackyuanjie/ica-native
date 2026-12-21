@@ -83,6 +83,9 @@ pub struct Settings {
     pub display: Display,
     pub send_key: SendKey,
     pub reading: Reading,
+    /// 偏好草稿中的全局开关：实际存储在 `IcaCfg`，不写入模式段。
+    #[serde(skip)]
+    pub keep_chat_list_search_on_open: bool,
     pub hide_previews: bool,
     pub hide_images: bool,
     #[serde(default)]

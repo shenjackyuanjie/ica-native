@@ -126,8 +126,12 @@ fn bind_loaded(
     if let Some(source) = &source {
         chat.preferences.window_geometry = crate::bridge::config::window_geometry(source);
     }
-    let saved = cfg.cpui.get(connected).cloned();
-    let settings = saved.clone().unwrap_or_default();
+    let mut saved = cfg.cpui.get(connected).cloned();
+    if let Some(settings) = &mut saved {
+        settings.keep_chat_list_search_on_open = cfg.keep_chat_list_search_on_open;
+    }
+    let mut settings = saved.clone().unwrap_or_default();
+    settings.keep_chat_list_search_on_open = cfg.keep_chat_list_search_on_open;
     let display_changed = settings.display != chat.preferences.display;
     settings.apply(chat);
     chat.viewer.restore_window(viewer);
@@ -232,6 +236,7 @@ impl Store {
             return Err("下载目录路径过长，偏好未能保存");
         }
         let mut updated = config.snapshot();
+        updated.keep_chat_list_search_on_open = settings.keep_chat_list_search_on_open;
         updated.cpui.set(self.connected, settings.clone());
         let source = commit_config(config, self.source.as_deref(), updated)?;
         self.source = Some(source);
