@@ -551,6 +551,13 @@ impl Remote {
                 if matches!(error, LoadError::ArchiveFailed) {
                     return;
                 }
+                if matches!(
+                    error,
+                    LoadError::Limit(_) | LoadError::Legacy(REPEAT_SEND_LIMIT)
+                ) {
+                    tracing::debug!(quality = ?quality, reason = ?error, "图片超出加载或发送限额");
+                    return;
+                }
                 tracing::warn!(
                     host = %host,
                     quality = ?quality,
@@ -841,7 +848,7 @@ async fn download_body(
         .content_length()
         .is_some_and(|n| n > limit.bytes as u64)
     {
-        tracing::warn!(
+        tracing::debug!(
             host = %host,
             bytes = response.content_length().unwrap_or_default(),
             limit = limit.bytes,
@@ -854,7 +861,7 @@ async fn download_body(
         match response.chunk().await {
             Ok(Some(chunk)) => {
                 if chunk.len() > limit.bytes - body.len() {
-                    tracing::warn!(
+                    tracing::debug!(
                         host = %host,
                         bytes = body.len(),
                         limit = limit.bytes,

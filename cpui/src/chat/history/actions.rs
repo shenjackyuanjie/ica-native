@@ -62,6 +62,8 @@ pub struct Actions<'a> {
     pub can_recall_other: bool,
     /// 消息菜单展开且缺少群成员角色时置位，由历史页在布局结束后单次加载。
     pub request_members: &'a mut bool,
+    /// 菜单与列表共享悬浮祖先，菜单打开时不能用滚轮触发背景翻页。
+    pub menu_open: &'a mut bool,
     pub pending: Option<Action>,
 }
 
@@ -100,6 +102,7 @@ impl Actions<'_> {
     }
 
     fn member_items(&mut self, ui: &mut Ui<'_>) {
+        *self.menu_open = true;
         let msg = self.message;
         if ui.menu_item("成员资料").clicked() {
             self.pending = Some(Action::Profile(msg.sender_id));
@@ -129,6 +132,7 @@ impl Actions<'_> {
     }
 
     fn menu(&mut self, ui: &mut Ui<'_>, slot: Option<usize>) {
+        *self.menu_open = true;
         let msg = self.message;
         if self.group && !msg.mine && !msg.system {
             *self.request_members = true;

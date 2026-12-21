@@ -99,9 +99,9 @@ pub fn send_rps(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, choice: u8) {
                 content: json!([{"type": "rps", "data": {"id": choice}}]),
             },
         ) {
-            ui.toast("已发送猜拳");
+            ui.toast("已请求发送猜拳");
         } else {
-            ui.toast("猜拳发送失败").warning();
+            ui.toast("猜拳请求未提交").warning();
         }
     } else if chat.is_demo() {
         let label = match choice {
@@ -117,6 +117,8 @@ pub fn send_rps(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, choice: u8) {
                 ..Default::default()
             },
         );
+    } else {
+        ui.toast("只读历史库不能发送消息").warning();
     }
 }
 
@@ -131,9 +133,9 @@ pub fn send_dice(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, value: u8) {
                 content: json!([{"type": "dice", "data": {"id": value}}]),
             },
         ) {
-            ui.toast("已掷骰子");
+            ui.toast("已请求掷骰子");
         } else {
-            ui.toast("骰子发送失败").warning();
+            ui.toast("骰子请求未提交").warning();
         }
     } else if chat.is_demo() {
         chat.send_at(
@@ -160,9 +162,9 @@ pub fn send_shake(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
             },
         ) {
             chat.desktop.trigger_shake();
-            ui.toast("已发送窗口抖动");
+            ui.toast("已请求发送窗口抖动");
         } else {
-            ui.toast("窗口抖动发送失败").warning();
+            ui.toast("窗口抖动请求未提交").warning();
         }
     } else if chat.is_demo() {
         chat.send_at(
@@ -210,8 +212,8 @@ pub fn send_poke(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, target_id: i64,
         )
     };
     if ok {
-        ui.toast(format!("已戳一戳 {name}"));
+        ui.toast(format!("已请求戳一戳 {name}"));
     } else {
-        ui.toast("戳一戳发送失败").warning();
+        ui.toast("戳一戳请求未提交").warning();
     }
 }

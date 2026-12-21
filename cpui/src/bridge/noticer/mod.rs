@@ -1038,7 +1038,7 @@ async fn run_service(
         Ok(listener) => listener,
         Err(error) => {
             let message = format!("Noticer 无法监听 {}:{}: {error}", config.host, config.port);
-            tracing::error!(error = %message, "Noticer HTTP 服务启动失败");
+            tracing::error!(port = config.port, error_kind = ?error.kind(), "Noticer HTTP 服务启动失败");
             set_status(&status, NoticerStatus::Failed(message));
             return;
         }
@@ -1053,7 +1053,7 @@ async fn run_service(
             port: actual_port,
         },
     );
-    tracing::info!(host = %config.host, port = actual_port, "Noticer HTTP 服务已启动");
+    tracing::info!(port = actual_port, "Noticer HTTP 服务已启动");
 
     // 端口绑定成功后才接入入站旁路，避免绑定失败时堆积无人消费的消息。
     let inbound_rx = gateway.attach_inbound();
@@ -1069,7 +1069,7 @@ async fn run_service(
     let result = axum::serve(listener, router(state)).await;
     if let Err(error) = result {
         let message = format!("Noticer HTTP 服务异常停止: {error}");
-        tracing::error!(error = %message, "Noticer HTTP 服务异常停止");
+        tracing::error!(error_kind = ?error.kind(), "Noticer HTTP 服务异常停止");
         set_status(&status, NoticerStatus::Failed(message));
     }
     // server 提前结束时中止所有后台任务，避免遗留 worker 持有队列或 SSE 状态。

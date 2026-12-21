@@ -754,7 +754,13 @@ impl Bridge {
                 before_time: first.timestamp_ms,
                 before_id: first.remote_id.clone(),
             };
-            // 原始分页接口只在 ACK 到达时通知 UI。请求编号避免迟到的超时清空新请求。
+        }
+        let paginating = matches!(command, IcaCommand::FetchOlderMessages { .. });
+        handle
+            .send(command)
+            .map_err(|_| "连接已关闭，无法加载消息")?;
+        // 只为已进入命令通道的分页登记超时；旧超时不能清空新请求。
+        if paginating {
             self.next_request += 1;
             let request = self.next_request;
             let key = handle.bridge_key().to_owned();
@@ -771,9 +777,6 @@ impl Bridge {
             });
             state.request = Some(request);
         }
-        handle
-            .send(command)
-            .map_err(|_| "连接已关闭，无法加载消息")?;
         room.loading = true;
         Ok(())
     }

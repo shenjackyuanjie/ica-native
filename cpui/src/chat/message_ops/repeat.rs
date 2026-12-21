@@ -96,6 +96,13 @@ fn raw_chain(msg: &Message) -> Option<Value> {
         })
         .collect::<Option<_>>()?;
     let count = |kind| kinds.iter().filter(|&&item| item == kind).count();
+    // 有正文的图文若只保留了图片段，直发这条链会丢字。改按原图和正文整条还原。
+    if !msg.text.trim().is_empty()
+        && kinds.iter().all(|kind| *kind == "image")
+        && supports_images(msg)
+    {
+        return None;
+    }
     if count("image") < msg.images.len()
         || (msg.code.is_some() || msg.forward.is_some())
             && !["json", "xml", "forward"]

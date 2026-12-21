@@ -92,22 +92,13 @@ impl cpui::App for App {
             // 只读取一次源文本：完整配置、账号快照与偏好存储来自同一份内容。
             match app::startup::read_config(path.clone()) {
                 Ok(loaded) => {
-                    let config_name = path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned();
                     let bridge_count = loaded.bridges.len();
                     let snapshot = app::account::Snapshot::from_source(&loaded.source);
                     let store = loaded.store.clone();
                     let source = loaded.source.clone();
                     match Bridge::connect_loaded(&loaded, move || waker.wake()) {
                         Ok(bridge) => {
-                            tracing::info!(
-                                config = %config_name,
-                                bridges = bridge_count,
-                                "Bridge 配置加载成功，开始连接"
-                            );
+                            tracing::info!(bridges = bridge_count, "Bridge 配置加载成功，开始连接");
                             // 绑定发生在偏好迁移/保存之前，后续同文件写入不影响注销。
                             self.account.bind_snapshot(path.clone(), snapshot);
                             self.connect = None;
@@ -121,7 +112,6 @@ impl cpui::App for App {
                                 | crate::bridge::noticer::NoticerStatus::Failed(message) =
                                     bridge.noticer_status()
                             {
-                                tracing::warn!(reason = %message, "Noticer 服务未启动");
                                 chat.status = format!("Noticer 未启动：{message}");
                             }
                             // 只有真实连接才把 Bridge 数据镜像进本地历史库；失败只提示，不影响聊天。
@@ -132,7 +122,7 @@ impl cpui::App for App {
                         }
                         Err(error) => {
                             tracing::error!(
-                                config = %config_name,
+                                stage = "connect",
                                 error = %error,
                                 "Bridge 连接初始化失败"
                             );
@@ -144,7 +134,7 @@ impl cpui::App for App {
                 Err(issue) => {
                     if let Startup::Failed(_, error) = &issue {
                         tracing::error!(
-                            config = %path.file_name().unwrap_or_default().to_string_lossy(),
+                            stage = "load_config",
                             error = %error,
                             "Bridge 配置加载失败"
                         );
@@ -452,7 +442,6 @@ fn main() -> anyhow::Result<()> {
         profile,
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
-        log_dir = %app::logging::log_dir().display(),
         "ica-native 启动"
     );
     let args: Vec<_> = std::env::args_os().skip(1).collect();

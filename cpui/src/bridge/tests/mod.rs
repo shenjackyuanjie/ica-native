@@ -443,6 +443,24 @@ fn same_room_and_message_ids_stay_separate_across_accounts_and_page_overlap() {
         matches!(f.second.try_recv(), Ok(IcaCommand::FetchOlderMessages {room_id:-7,before_time:1_700_000_001_000,before_id}) if before_id=="甲")
     );
     assert!(f.second.try_recv().is_err());
+    // 提交失败不等于空页；允许再次上翻，旧请求的超时不能结算新页。
+    f.emit(
+        2,
+        "commandFailed",
+        json!({"roomId": -7, "kind": "fetchOlderMessages"}),
+    );
+    assert!(!f.chat.room().loading && f.chat.room().has_older);
+    f.chat.load_older();
+    assert!(matches!(
+        f.second.try_recv(),
+        Ok(IcaCommand::FetchOlderMessages { .. })
+    ));
+    f.emit(
+        2,
+        "commandFailed",
+        json!({"roomId": -7, "kind": "olderTimeout", "request": 1}),
+    );
+    assert!(f.chat.room().loading);
     // 其他设备同步的首屏不能消费本地尚在等待中的前插请求。
     f.emit(
         2,

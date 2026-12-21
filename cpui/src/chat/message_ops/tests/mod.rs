@@ -71,6 +71,11 @@ fn mixed_plus_one_waits_for_all_originals_and_only_sends_once() {
         remote_id: "合成图".into(),
         author: "甲".into(),
         text: caption.into(),
+        // 链里只有图片，无法还原插在图片前后的正文。
+        raw_msg: Some(json!([
+            {"type":"image","data":{"file":"first"}},
+            {"type":"image","data":{"file":"second"}}
+        ])),
         images: ["first", "second"]
             .map(|id| crate::model::Picture {
                 preview: Some(std::sync::Arc::from(

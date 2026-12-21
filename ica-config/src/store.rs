@@ -281,7 +281,7 @@ fn replace_config_on_windows(path: &Path, temporary: &Path) -> Result<()> {
         return Err(error).with_context(|| format!("提交配置文件失败: {}", path.display()));
     }
     if let Err(error) = std::fs::remove_file(&backup) {
-        tracing::warn!("清理配置备份 {} 失败: {error}", backup.display());
+        tracing::warn!(error_kind = ?error.kind(), "清理配置备份失败");
     }
     Ok(())
 }

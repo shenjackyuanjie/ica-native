@@ -281,6 +281,10 @@ fn recalled_message_keeps_sender_and_shows_recall_details() {
     h.get(Role::Label, "已撤回 · 已手动显示");
     h.get(Role::Label, "原引用");
     h.get(Role::Label, "仍然可读的回复正文");
+    h.app.0.preferences.reading.density = crate::preferences::Density::Plain;
+    h.settle();
+    h.get(Role::Label, "已撤回 · 已手动显示");
+    h.get(Role::Label, "仍然可读的回复正文");
 }
 
 #[test]
@@ -523,9 +527,19 @@ fn preloading_older_accepts_top_scroll_and_keeps_the_manual_button() {
     };
     go_to_top(&mut h);
     let before = h.app.0.room().messages.len();
+    let text = h.app.0.room().messages[0].text.clone();
+    let y = h.get(Role::Label, &text).rect().y;
+    h.secondary_click(Role::Label, &text);
+    let menu = h.get(Role::MenuItem, "复制文本").center();
+    h.scroll_at(menu, 0.0, -40.0);
+    h.settle();
+    assert_eq!(h.app.0.room().messages.len(), before, "菜单滚轮不穿透");
+    h.key(cpui::Key::Escape);
+    h.settle();
     h.app.0.room_mut().loading = true;
     h.frame();
-    h.get(Role::Button, "正在加载更早消息…");
+    let busy = h.get(Role::Button, "正在加载更早消息…").center();
+    h.click_at(busy);
     h.scroll_at((240.0, 260.0), 0.0, -40.0);
     assert_eq!(h.app.0.room().messages.len(), before);
 
@@ -535,6 +549,7 @@ fn preloading_older_accepts_top_scroll_and_keeps_the_manual_button() {
     h.settle();
     let after = h.app.0.room().messages.len();
     assert!(after > before, "已贴顶再上滚时也能加载");
+    assert!((h.get(Role::Label, &text).rect().y - y).abs() <= 1.0);
 
     go_to_top(&mut h);
     h.click(Role::Button, "加载更早消息");

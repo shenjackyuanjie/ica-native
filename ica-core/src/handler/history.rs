@@ -153,7 +153,7 @@ pub async fn fetch_messages(
             tokio::spawn(async move {
                 tokio::time::sleep(timeout).await;
                 if !ack_received.load(Ordering::SeqCst) {
-                    tracing::warn!(bridge = %bridge_id, "fetchMessages timeout");
+                    tracing::warn!(bridge = %bridge_id, stage = "fetchMessages", category = "timeout", "加载近期消息超时");
                     emit_ui_event(
                         &tx,
                         &bridge_id,
@@ -167,8 +167,13 @@ pub async fn fetch_messages(
                 }
             });
         }
-        Err(e) => {
-            tracing::warn!(bridge = bridge_key, error = %e, "发送 fetchMessages 请求失败");
+        Err(_) => {
+            tracing::warn!(
+                bridge = bridge_key,
+                stage = "fetchMessages",
+                category = "emit_failed",
+                "加载近期消息请求未发出"
+            );
             emit_ui_event(
                 event_tx,
                 bridge_key,
@@ -176,7 +181,7 @@ pub async fn fetch_messages(
                 json!({
                     "kind": "fetchMessages",
                     "roomId": room_id,
-                    "message": e.to_string(),
+                    "message": "加载近期消息请求未发出",
                 }),
             );
         }
@@ -185,8 +190,8 @@ pub async fn fetch_messages(
 
 /// 按 `before_time` / `before_id` 向前分页拉取更早的消息。
 ///
-/// 结果以 `appendOlderMessages` 前插；即使请求失败也发空列表，让界面重置
-/// “加载中”状态。
+/// 仅在收到 ACK 后用 `appendOlderMessages` 前插；空页代表已到最早消息，
+/// 提交失败必须另报 `commandFailed`，保留手动重试入口。
 pub async fn fetch_older_messages(
     client: &Client,
     event_tx: &Option<UnboundedSender<BridgeEvent>>,
@@ -229,19 +234,22 @@ pub async fn fetch_older_messages(
         )
         .await;
 
-    if let Err(e) = result {
-        tracing::warn!(bridge = bridge_key, error = %e, "发送 fetchOlderMessages 请求失败");
-        // 通知 UI 加载完成（即使失败也要重置加载状态）
+    if result.is_err() {
+        tracing::warn!(
+            bridge = bridge_key,
+            stage = "fetchOlderMessages",
+            category = "emit_failed",
+            "加载更早消息请求未发出"
+        );
         emit_ui_event(
             event_tx,
             bridge_key,
-            "appendOlderMessages",
-            json!([
-                {
-                    "roomId": room_id,
-                    "messages": [],
-                }
-            ]),
+            "commandFailed",
+            json!({
+                "kind": "fetchOlderMessages",
+                "roomId": room_id,
+                "message": "加载更早消息请求未发出",
+            }),
         );
     }
 }

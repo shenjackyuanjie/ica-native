@@ -248,12 +248,13 @@ impl NoticerConfig {
         let mut tokens = HashSet::new();
         let mut bridge_keys = HashSet::new();
         let mut participants = 0_usize;
-        for bridge in bridges.iter().filter(|bridge| bridge.enable) {
-            let account = bridge.key();
+        for (index, bridge) in bridges.iter().filter(|bridge| bridge.enable).enumerate() {
+            // 展示名为空时 key 是完整的 Bridge URL；校验错误会记录到日志，只用内部序号。
+            let account = index + 1;
             // 稳定账号标识必须唯一，否则 Noticer 无法把令牌可靠地绑定到启用条目。
             anyhow::ensure!(
-                bridge_keys.insert(account),
-                "启用的 bridge 标识重复: {account}"
+                bridge_keys.insert(bridge.key()),
+                "第 {account} 个启用的 Bridge 标识重复"
             );
             let raw_token = &bridge.noticer.token;
             let token = raw_token.trim();
@@ -280,7 +281,7 @@ impl NoticerConfig {
                 );
                 anyhow::ensure!(
                     room.room_id != 0,
-                    "noticer 账号 {account} 的房间 {name} 的 room_id 不能为 0"
+                    "noticer 账号 {account} 的房间配置中 room_id 不能为 0"
                 );
             }
         }

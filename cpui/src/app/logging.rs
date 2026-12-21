@@ -8,7 +8,7 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
 
 /// 日志目录：`ICA_NATIVE_DATA_DIR` 或平台数据根下的 `logs/`，没有数据根时退回临时目录。
-pub fn log_dir() -> PathBuf {
+fn log_dir() -> PathBuf {
     ica_config::paths::DataPaths::current().root().map_or_else(
         || std::env::temp_dir().join("ica-native-logs"),
         |root| root.join("logs"),
@@ -49,10 +49,7 @@ pub fn init() -> LogGuard {
             LogGuard(None)
         }
         Err(error) => {
-            eprintln!(
-                "无法创建日志文件（{}）：{error}，改用标准错误输出",
-                directory.display()
-            );
+            eprintln!("无法创建日志文件（{:?}），改用标准错误输出", error.kind());
             install_stderr();
             LogGuard(None)
         }

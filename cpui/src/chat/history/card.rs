@@ -262,6 +262,21 @@ fn sender(
     }
 }
 
+fn revealed_recall(msg: &Message) -> bool {
+    msg.visibility.deleted && msg.visibility.reveal && !msg.hidden
+}
+
+fn recall_marker(ui: &mut Ui<'_>, msg: &Message) {
+    let ink = ui.theme().muted_foreground;
+    ui.row().items_center().gap(5).children(|ui| {
+        ui.icon(IconName::Ban).size(13).text_color(ink);
+        ui.text("已撤回 · 已手动显示")
+            .text_sm()
+            .text_color(ink)
+            .tooltip(recall_label(msg));
+    });
+}
+
 pub fn recall_label(msg: &Message) -> String {
     let Some(info) = &msg.recall_info else {
         return "消息已撤回".into();
@@ -374,7 +389,7 @@ fn bubble(
     let theme = ui.theme();
     let compact = reading.density.compact();
     let padding = if compact { 10.0 } else { 13.0 };
-    let revealed_recall = msg.visibility.deleted && msg.visibility.reveal && !msg.hidden;
+    let revealed_recall = revealed_recall(msg);
     let ((), card) = ui
         .column()
         .max_w(cap)
@@ -394,14 +409,7 @@ fn bubble(
         .children_with_response(|ui| {
             let mut mixed = false;
             if revealed_recall {
-                let ink = theme.muted_foreground;
-                ui.row().items_center().gap(5).children(|ui| {
-                    ui.icon(IconName::Ban).size(13).text_color(ink);
-                    ui.text("已撤回 · 已手动显示")
-                        .text_sm()
-                        .text_color(ink)
-                        .tooltip(recall_label(msg));
-                });
+                recall_marker(ui, msg);
             }
             if !msg.recalled() {
                 if let Some(quote) = &msg.quote {

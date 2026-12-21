@@ -49,6 +49,7 @@ fn 调试摘要不包含字段值() {
     let values = vec![json!({
         "_id": "敏感消息标识",
         "content": "敏感正文",
+        "敏感扩展键": true,
         "file": { "url": "https://example.com/?rkey=敏感令牌" },
         "senderId": 123456
     })];
@@ -59,6 +60,7 @@ fn 调试摘要不包含字段值() {
     assert!(summary.contains("content"));
     assert!(!summary.contains("敏感消息标识"));
     assert!(!summary.contains("敏感正文"));
+    assert!(!summary.contains("敏感扩展键"));
     assert!(!summary.contains("敏感令牌"));
     assert!(!summary.contains("123456"));
 }

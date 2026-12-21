@@ -83,15 +83,16 @@ fn forward_values_summary(values: &[JsonValue]) -> String {
         .take(MAX_ITEMS)
         .map(|value| match value {
             JsonValue::Object(object) => {
-                let keys = object.keys().map(String::as_str).collect::<Vec<_>>();
+                // 非标准字段的键也可能含用户数据；只看协议字段类型和总数。
+                let content = object.get("content").map(json_value_kind).unwrap_or("缺失");
                 let id_kind = object.get("_id").map(json_value_kind).unwrap_or("缺失");
                 let sender_id_kind = object
                     .get("senderId")
                     .map(json_value_kind)
                     .unwrap_or("缺失");
                 format!(
-                    "对象(字段=[{}], _id={id_kind}, senderId={sender_id_kind})",
-                    keys.join(",")
+                    "对象(字段数={}, _id={id_kind}, senderId={sender_id_kind}, content={content})",
+                    object.len()
                 )
             }
             JsonValue::Array(items) => format!("数组(元素数={})", items.len()),
@@ -228,7 +229,7 @@ pub async fn fetch_forward_messages(
                                 target: "ica_native::forward",
                                 bridge = %bridge_id,
                                 request_id,
-                                error = %error,
+                                category = "emit_failed",
                                 "发送 getForwardMsg 回退请求失败"
                             );
                             ack_received.store(true, Ordering::SeqCst);
@@ -266,7 +267,7 @@ pub async fn fetch_forward_messages(
             target: "ica_native::forward",
             bridge = bridge_key,
             request_id,
-            error = %error,
+            category = "emit_failed",
             "发送 getForwardMsg 请求失败"
         );
         emit_ui_event(

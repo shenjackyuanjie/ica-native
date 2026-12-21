@@ -16,6 +16,30 @@ fn ack_list_accepts_flat_and_nested_socket_payloads() {
     );
 }
 
+#[tokio::test]
+async fn disconnected_older_request_reports_failure_instead_of_end_of_history() {
+    use crate::socketio_fixture::accept_socket;
+    use rust_socketio::{TransportType, asynchronous::ClientBuilder};
+    use std::time::Duration;
+    use tokio::{net::TcpListener, sync::mpsc};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("ws://{}", listener.local_addr().unwrap());
+    let connect = ClientBuilder::new(address)
+        .transport_type(TransportType::Websocket)
+        .reconnect(false)
+        .connect_confirmed(Duration::from_secs(2));
+    let (client, _peer) = tokio::join!(connect, accept_socket(&listener));
+    let client = client.unwrap();
+    client.disconnect().await.unwrap();
+    let (tx, mut events) = mpsc::unbounded_channel();
+    super::fetch_older_messages(&client, &Some(tx), "1", -7, 1, "first".into()).await;
+    let event = events.try_recv().unwrap();
+    assert_eq!(event.name(), "commandFailed");
+    assert_eq!(event.payload()["kind"], "fetchOlderMessages");
+    assert_eq!(event.payload()["roomId"], -7);
+}
+
 #[test]
 fn global_search_keeps_filter_positions_when_falling_back_to_offset() {
     let mut request = SearchRequest {

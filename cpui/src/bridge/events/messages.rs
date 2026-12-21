@@ -303,8 +303,22 @@ pub fn apply_command_failed(
         return EventEffect::RouteOnly;
     };
     match data["kind"].as_str() {
-        Some("olderTimeout") if state.request != data["request"].as_u64() => {}
-        Some("fetchMessages" | "olderTimeout") => {
+        Some("fetchMessages") if state.request.is_none() => {
+            room.loading = false;
+            notice("加载失败，请重试");
+        }
+        Some(kind @ ("fetchOlderMessages" | "olderTimeout")) if state.request.is_some() => {
+            if kind == "olderTimeout" {
+                if state.request != data["request"].as_u64() {
+                    return EventEffect::Ignore;
+                }
+                tracing::warn!(
+                    bridge = room.account,
+                    stage = "fetchOlderMessages",
+                    category = "timeout",
+                    "加载更早消息超时"
+                );
+            }
             state.request = None;
             room.loading = false;
             notice("加载失败，请重试");

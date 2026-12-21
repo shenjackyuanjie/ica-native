@@ -76,9 +76,15 @@ fn noticer_rooms_require_valid_id_name_and_an_owning_token() {
         .unwrap();
 
     // room_id 不能为 0，房间名不能带首尾空白。
-    let mut zero_room = bridge("main", "token-main");
-    zero_room.noticer.rooms.insert("zero".to_string(), room(0));
-    assert!(enabled().validate(&[zero_room]).is_err());
+    // 无显示名时账号键回退到地址，校验错误不得把地址或房间名写入启动日志。
+    let mut zero_room = bridge("", "token-main");
+    zero_room.url = "https://example.invalid/secret".into();
+    zero_room
+        .noticer
+        .rooms
+        .insert("private-room".into(), room(0));
+    let error = enabled().validate(&[zero_room]).unwrap_err().to_string();
+    assert!(!error.contains("secret") && !error.contains("private-room"));
     let mut padded_name = bridge("main", "token-main");
     padded_name
         .noticer

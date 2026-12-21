@@ -120,12 +120,17 @@ fn classic_header(ui: &mut Ui<'_>, msg: &crate::model::Message, right: bool) {
 fn body(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading, right: bool, fill: bool) {
     let msg = actions.message;
     let tr = crate::app::i18n::text(ui);
+    let revealed = super::revealed_recall(msg);
     let ((), row) = ui
         .column()
         .gap(2)
+        .when(revealed, |c| c.muted())
         .when(fill, |c| c.w_fill())
         .when(right, |c| c.items_end())
         .children_with_response(|ui| {
+            if revealed {
+                super::recall_marker(ui, msg);
+            }
             if let Some(quote) = &msg.quote {
                 let target = ui
                     .text(format_args!("↳ {}", content::readable(quote)))

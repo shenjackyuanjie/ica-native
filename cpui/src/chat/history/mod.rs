@@ -248,15 +248,12 @@ impl Position {
             .offset
             .replace(metrics.offset)
             .is_some_and(|previous| metrics.offset < previous);
-        let pointer = ui.input().pointer;
         if !enabled
+            || !list.hovered()
             || !ui.window_focused()
             || ui.input().command
             || ui.input().pressed
             || ui.input().scroll > 0.0
-            || !pointer
-                .zip(ui.scroll_viewport(list))
-                .is_some_and(|((x, y), view)| view.contains(x, y))
         {
             self.scroll_up_until = None;
             return false;
@@ -386,6 +383,7 @@ pub fn preview(
                 reply_text: colors.reply_text,
                 can_recall_other: false,
                 request_members: &mut preview_members,
+                menu_open: &mut false,
                 pending: None,
             },
         );
@@ -431,6 +429,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let mut load = false;
     let mut mark_read = false;
     let mut request_members = false;
+    let mut menu_open = false;
     let mut command = None;
     let mut requests = media::Requests::default();
     let quoted_sources = OnceCell::new();
@@ -621,6 +620,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     reply_text: colors.reply_text,
                                     can_recall_other,
                                     request_members: &mut request_members,
+                                    menu_open: &mut menu_open,
                                     pending: None,
                                 },
                             ) {
@@ -631,7 +631,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 
             let jumping = pos.jump.is_some();
             mark_read = pos.after_layout(ui, &list, room);
-            let auto_page = can_page && !pagination_busy && !jumping && pos.jump.is_none() && !load;
+            let auto_page = can_page
+                && !pagination_busy
+                && !menu_open
+                && !jumping
+                && pos.jump.is_none()
+                && !load;
             load |= pos.preload(ui, &list, auto_page);
             chat.viewer.finish_list(ui, &list);
         });
