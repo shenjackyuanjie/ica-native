@@ -73,10 +73,16 @@ fn offline_large_image_saves_bundled_original_only_after_directory_selection() {
     assert!(fs::read_dir(target.path()).unwrap().next().is_none());
     h.ctx.input.file_dialog = Some((dialog, vec![target.path().to_owned()]));
     h.settle();
-    assert_eq!(
-        fs::read(target.path().join("image.png")).unwrap(),
-        Sample::LargeBlank.original()
-    );
+    let path = fs::read_dir(target.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let stem = path.file_stem().unwrap().to_str().unwrap();
+    let suffix = stem.strip_prefix("image-").unwrap();
+    assert!(chrono::NaiveDateTime::parse_from_str(suffix, "%Y%m%d-%H%M%S").is_ok());
+    assert_eq!(fs::read(path).unwrap(), Sample::LargeBlank.original());
 }
 
 #[tokio::test]

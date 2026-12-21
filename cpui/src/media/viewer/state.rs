@@ -31,6 +31,7 @@ pub struct ImageWindow {
     drag: Option<(f32, f32)>,
     pending_save: bool,
     save_sequence: u64,
+    pub request_save: Option<&'static str>,
     pub request_original: bool,
     pub request_archived_system: bool,
     pub request_save_original: bool,
@@ -81,6 +82,18 @@ impl ImageWindow {
 
     pub fn take_geometry(&mut self) -> Option<ViewerWindow> {
         std::mem::take(&mut self.window_observed).then_some(self.window_state)
+    }
+
+    pub fn choose_save(&mut self, ui: &mut Ui<'_>, filename: String) {
+        self.pending_save = true;
+        // 切图前的文件对话框结果不得被下一张图消费。
+        self.save_sequence = self.save_sequence.wrapping_add(1);
+        ui.show_file_dialog(
+            ("viewer-save-image", self.save_sequence),
+            FileDialog::save_file()
+                .title("保存图片")
+                .file_name(filename),
+        );
     }
 
     pub fn replace(&mut self, source: Source, opened: Option<Opened>) {
@@ -315,15 +328,7 @@ impl ImageWindow {
                                     image::ImageFormat::WebP => "webp",
                                     _ => "png",
                                 });
-                            self.pending_save = true;
-                            // 切图前的文件对话框结果不得被下一张图消费。
-                            self.save_sequence += 1;
-                            ui.show_file_dialog(
-                                ("viewer-save-image", self.save_sequence),
-                                FileDialog::save_file()
-                                    .title("保存图片")
-                                    .file_name(format!("ica-image.{ext}")),
-                            );
+                            self.request_save = Some(ext);
                         }
                     }
                     if button(ui, "复制图片链接", IconName::Link) {

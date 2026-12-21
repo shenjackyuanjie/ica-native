@@ -47,7 +47,9 @@ fn save_selected(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, folder: &Path) 
         .into_iter()
         .filter(|entry| entry.matches(category, month.as_deref()))
         .collect();
-    match save_gallery_images(folder, &filtered) {
+    match save_gallery_images(folder, &filtered, |base| {
+        crate::preferences::image_filename_stem(chat, base)
+    }) {
         Ok(0) => {
             ui.toast("没有可保存的原图，请先点开大图加载").warning();
         }

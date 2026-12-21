@@ -585,7 +585,11 @@ fn apply_page(chat: &mut Chat, account: usize, room: i64, items: &[Value]) {
     gallery.remote_has_more = true;
 }
 
-pub fn save_gallery_images(folder: &Path, entries: &[Entry]) -> Result<usize, &'static str> {
+pub fn save_gallery_images(
+    folder: &Path,
+    entries: &[Entry],
+    name: impl Fn(&str) -> String,
+) -> Result<usize, &'static str> {
     let mut saved = 0usize;
     for (idx, entry) in entries.iter().enumerate() {
         let Some(bytes) = entry.picture.as_ref().and_then(|p| p.bytes.as_deref()) else {
@@ -597,15 +601,11 @@ pub fn save_gallery_images(folder: &Path, entries: &[Entry]) -> Result<usize, &'
             Ok(image::ImageFormat::WebP) => "webp",
             _ => "jpg",
         };
-        let base = format!("ica-{}-{}.{}", entry.timestamp_ms.max(0), idx + 1, ext);
-        let mut target = folder.join(&base);
+        let stem = name(&format!("ica-{}-{}", entry.timestamp_ms.max(0), idx + 1));
+        let mut target = folder.join(format!("{stem}.{ext}"));
         let mut serial = 1usize;
         while target.exists() && serial < 1000 {
-            target = folder.join(format!(
-                "ica-{}-{}-{serial}.{ext}",
-                entry.timestamp_ms.max(0),
-                idx + 1
-            ));
+            target = folder.join(format!("{stem}-{serial}.{ext}"));
             serial += 1;
         }
         let mut file = OpenOptions::new()

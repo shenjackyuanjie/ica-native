@@ -53,6 +53,7 @@ impl Staged {
             .map_err(|_| Error::Disk)
     }
 
+    #[cfg(test)]
     pub fn publish(self) -> Result<(), Error> {
         self.publish_named("image")
     }

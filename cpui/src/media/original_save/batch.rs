@@ -115,7 +115,6 @@ impl Flight {
 
 struct Running {
     directory: PathBuf,
-    stem: String,
     wake: Waker,
     flight: Option<(Image, Flight)>,
 }
@@ -213,7 +212,6 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             };
             let running = Running {
                 directory: directory.clone(),
-                stem: "ica-image".to_owned(),
                 wake: ui.waker(),
                 flight: None,
             };
@@ -318,7 +316,9 @@ pub fn update(chat: &mut Chat, windows: &[Window]) {
             && image
                 .find(&chat.rooms[index])
                 .is_some_and(|pic| pic.remote.is_none() || result.bytes <= limit(chat))
-            && result.publish_named(&run.stem).is_ok()
+            && result
+                .publish_named(&crate::preferences::image_filename_stem(chat, "ica-image"))
+                .is_ok()
         {
             batch.saved += 1;
         } else {

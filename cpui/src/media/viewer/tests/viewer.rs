@@ -73,6 +73,26 @@ fn show_window(h: &mut Harness<Multi>, window: Window, open: &[Window]) {
 }
 
 #[test]
+fn saving_from_viewer_suggests_a_timestamp_but_respects_the_chosen_filename() {
+    let mut h = Harness::with(Setup::new().size(800, 760), Multi(gallery().app.0));
+    let window = h.click(Role::Image, "消息图片").open_windows[0].0;
+    show_window(&mut h, window, &[Window::MAIN, window]);
+    let (id, dialog) = h.click(Role::Button, "保存图片").file_dialog.unwrap();
+    let name = dialog.file_name.unwrap();
+    let time = name
+        .strip_prefix("ica-image-")
+        .unwrap()
+        .strip_suffix(".png")
+        .unwrap();
+    assert!(chrono::NaiveDateTime::parse_from_str(time, "%Y%m%d-%H%M%S").is_ok());
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("自选图片.png");
+    h.ctx.input.file_dialog = Some((id, vec![path.clone()]));
+    h.settle();
+    assert_eq!(std::fs::read(path).unwrap(), LAKE);
+}
+
+#[test]
 fn opening_and_closing_independent_windows_preserves_the_other_viewers_page_and_zoom() {
     let mut chat = gallery().app.0;
     chat.room_mut().messages[0]

@@ -104,19 +104,36 @@ fn batch_save_uses_unloaded_originals_and_preserves_existing_files() {
     assert_eq!(fs::read_dir(target.path()).unwrap().count(), 1);
     h.ctx.input.file_dialog = Some((dialog, vec![target.path().to_owned()]));
     h.settle();
-    let finished = target.path().join("ica-image (2).png");
+    let saved = || {
+        let mut images: Vec<_> = fs::read_dir(target.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "png") && *path != existing)
+            .collect();
+        images.sort_by_key(|path| path.file_stem().unwrap().to_os_string());
+        images
+    };
+    let mut images = saved();
     let deadline = Instant::now() + Duration::from_secs(3);
-    while !finished.exists() && Instant::now() < deadline {
+    while images.len() < 2 && Instant::now() < deadline {
         crate::media::original_save::update(&mut h.app.chat, &[cpui::Window::MAIN]);
         std::thread::sleep(Duration::from_millis(10));
         h.settle();
+        images = saved();
+    }
+    assert_eq!(images.len(), 2);
+    for path in &images {
+        let stem = path.file_stem().unwrap().to_str().unwrap();
+        let timestamp = stem.strip_prefix("ica-image-").unwrap();
+        let (timestamp, _) = timestamp.split_once(" (").unwrap_or((timestamp, ""));
+        assert!(chrono::NaiveDateTime::parse_from_str(timestamp, "%Y%m%d-%H%M%S").is_ok());
     }
     assert_eq!(fs::read(existing).unwrap(), b"existing");
     assert_eq!(
-        fs::read(target.path().join("ica-image (1).png")).unwrap(),
+        fs::read(&images[0]).unwrap(),
         Sample::RepeatBridge.original()
     );
-    assert_eq!(fs::read(finished).unwrap(), Sample::RepeatLake.original());
+    assert_eq!(fs::read(&images[1]).unwrap(), Sample::RepeatLake.original());
     assert!(!h.app.chat.room().selection.active());
 }
 

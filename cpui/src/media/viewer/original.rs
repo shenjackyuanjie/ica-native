@@ -179,6 +179,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, window: Window) {
     let request_system = std::mem::take(&mut view.request_archived_system);
     let save_original = std::mem::take(&mut view.request_save_original);
     let locate_requested = std::mem::take(&mut view.locate);
+    let save = view.request_save.take();
     if request_original || request_system {
         let cache_target = view.opened.as_ref().and_then(|opened| {
             let preview = opened
@@ -211,6 +212,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, window: Window) {
             ui.toast(error).warning();
         }
         ui.request_repaint();
+    }
+    if let Some(ext) = save {
+        let stem = crate::preferences::image_filename_stem(chat, "ica-image");
+        if let Some(view) = chat.viewer.get_mut(window) {
+            view.choose_save(ui, format!("{stem}.{ext}"));
+        }
     }
     let Some(opened) = chat
         .viewer

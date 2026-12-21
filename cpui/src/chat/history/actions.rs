@@ -402,12 +402,14 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
                     _ => "jpg",
                 };
                 let rid = chat.rooms[index].id;
+                let stem =
+                    crate::preferences::image_filename_stem(chat, &format!("ica-{}", msg.id));
                 chat.rooms[index].selection.save_image = Some((msg.id, slot));
                 ui.show_file_dialog(
                     ("msg-ops-save-single", rid),
                     FileDialog::save_file()
                         .title("保存图片")
-                        .file_name(format!("ica-{}.{ext}", msg.id)),
+                        .file_name(format!("{stem}.{ext}")),
                 );
             }
         }

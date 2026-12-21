@@ -5,6 +5,7 @@ mod cache_overview;
 mod chat;
 mod display;
 mod general;
+mod image_filename;
 mod media;
 mod notifications;
 mod storage;
@@ -106,6 +107,7 @@ pub fn open(ui: &mut Ui<'_>) {
 pub struct Editor {
     page: Page,
     preview_page: PreviewPage,
+    editing_custom_image_filename: bool,
     cache_overview: cache_overview::Panel,
     pub draft: Settings,
     pub connected: bool,
@@ -144,6 +146,16 @@ fn settle(ui: &mut Ui<'_>, chat: &mut Chat, choice: Choice) -> bool {
     match choice {
         Choice::Apply | Choice::Done => {
             if let Some(settings) = chat.preferences.editor.as_ref().map(|e| e.draft.clone()) {
+                if super::image_filename::format_timestamp(
+                    &chrono::Local::now(),
+                    &settings.image_filename.format,
+                )
+                .is_none()
+                {
+                    ui.toast(crate::app::i18n::text(ui).preferences_image_filename_invalid)
+                        .warning();
+                    return false;
+                }
                 apply(ui, chat, settings);
             }
             let done = choice == Choice::Done;
@@ -421,6 +433,7 @@ impl Editor {
                     .clicked()
                 {
                     self.draft = Settings::default();
+                    self.editing_custom_image_filename = false;
                 }
                 ui.spacer();
                 if ui

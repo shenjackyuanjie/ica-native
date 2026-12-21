@@ -118,5 +118,7 @@ impl Editor {
                 .aria_description(tr.preferences_sticker_panel_hint);
             });
         ui.text(tr.preferences_sticker_panel_hint).muted().text_sm();
+        ui.row().w_fill().h(1).bg(border);
+        self.image_filename(ui);
     }
 }

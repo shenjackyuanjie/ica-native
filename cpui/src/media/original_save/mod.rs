@@ -62,6 +62,7 @@ struct Origin {
     window: Window,
     target: Target,
     uid: i64,
+    stem: String,
 }
 
 impl Origin {
@@ -72,6 +73,7 @@ impl Origin {
         message: u64,
         slot: usize,
     ) -> Option<Self> {
+        let stem = crate::preferences::image_filename_stem(chat, "image");
         let room = chat.rooms.get_mut(index)?;
         let (account, room_id, remote_room) = (room.account, room.id, room.remote_id);
         let pic = picture(room, message, slot).filter(|p| eligible(p))?;
@@ -79,6 +81,7 @@ impl Origin {
         Some(Self {
             window,
             uid: chat.account_uid(account)?,
+            stem,
             target: Target {
                 account,
                 room: room_id,
@@ -226,7 +229,7 @@ fn start(chat: &mut Chat, origin: &Origin, directory: PathBuf) -> Result<Option<
     if demo {
         let sample =
             crate::app::demo::images::Sample::for_save(&remote).ok_or(Error::Unavailable)?;
-        stream::stage_bytes(sample, &directory)?.publish()?;
+        stream::stage_bytes(sample, &directory)?.publish_named(&origin.stem)?;
         return Ok(None);
     }
     let bridge = chat.bridge.as_mut().ok_or(Error::Unavailable)?;
@@ -329,9 +332,9 @@ pub fn update(chat: &mut Chat, windows: &[Window]) {
         .committed_reading()
         .chat_image_limit_bytes();
     let result = match job.result.try_recv() {
-        Ok(Ok(staged)) if staged.bytes <= limit => {
-            staged.publish().inspect_err(|error| error.log("发布"))
-        }
+        Ok(Ok(staged)) if staged.bytes <= limit => staged
+            .publish_named(&origin.stem)
+            .inspect_err(|error| error.log("发布")),
         Ok(Ok(staged)) => {
             tracing::debug!(
                 stage = "发布",

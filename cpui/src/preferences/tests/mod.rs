@@ -1,3 +1,4 @@
+mod image_filename;
 mod interaction;
 mod notifications;
 mod persistence;

@@ -83,6 +83,8 @@ pub struct Settings {
     pub display: Display,
     pub send_key: SendKey,
     pub reading: Reading,
+    #[serde(skip_serializing_if = "ImageFilename::is_default")]
+    pub image_filename: ImageFilename,
     /// 偏好草稿中的全局开关：实际存储在 `IcaCfg`，不写入模式段。
     #[serde(skip)]
     pub keep_chat_list_search_on_open: bool,
@@ -113,6 +115,31 @@ impl Settings {
     pub fn normalized(mut self) -> Self {
         self.normalize();
         self
+    }
+}
+
+/// 保存图片时的默认文件名；扩展名与重名处理由保存入口决定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ImageFilename {
+    pub timestamp: bool,
+    pub format: String,
+}
+
+impl ImageFilename {
+    pub const DEFAULT_FORMAT: &str = "%Y%m%d-%H%M%S";
+
+    fn is_default(&self) -> bool {
+        self.timestamp && self.format == Self::DEFAULT_FORMAT
+    }
+}
+
+impl Default for ImageFilename {
+    fn default() -> Self {
+        Self {
+            timestamp: true,
+            format: Self::DEFAULT_FORMAT.to_owned(),
+        }
     }
 }
 
