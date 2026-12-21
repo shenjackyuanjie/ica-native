@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 /// 构造一条带多张图片的消息。
 ///
-/// 图片按传入顺序追加（`add_img`），`reply_to` 与 `mentions` 一并写入；
+/// 图片按传入顺序追加，若每张图都有位置则一并写入 UTF-16 偏移；
 /// 返回的消息尚未发送，调用方决定走 socket 还是 HTTP 通道。
 pub fn build_multi_image_message(
     room_id: i64,
@@ -25,11 +25,17 @@ pub fn build_multi_image_message(
     reply_to: Option<&ReplyMessage>,
     mentions: &[Mention],
     images: &[(String, Arc<[u8]>)],
+    orders: Option<&[u32]>,
 ) -> SendMessage {
     let mut message = SendMessage::new(content.to_string(), room_id, reply_to.cloned());
     message.set_mentions(mentions);
     for (file_type, bytes) in images {
         message.add_img(bytes, file_type);
+    }
+    if let Some(orders) = orders.filter(|orders| orders.len() == images.len()) {
+        for (media, &order) in message.media.iter_mut().zip(orders) {
+            media.order = Some(order as usize);
+        }
     }
     message
 }

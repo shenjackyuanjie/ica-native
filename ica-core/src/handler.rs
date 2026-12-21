@@ -211,10 +211,12 @@ pub async fn handle_command(
             mentions,
             image_type,
             image_data,
+            order,
             as_sticker,
         } => {
             message_commands::send_image_message(
-                ctx, room_id, content, reply_to, mentions, image_type, image_data, as_sticker,
+                ctx, room_id, content, reply_to, mentions, image_type, image_data, order,
+                as_sticker,
             )
             .await
         }
@@ -224,9 +226,10 @@ pub async fn handle_command(
             reply_to,
             mentions,
             images,
+            orders,
         } => {
             message_commands::send_multi_image_message(
-                ctx, room_id, content, reply_to, mentions, images,
+                ctx, room_id, content, reply_to, mentions, images, orders,
             )
             .await
         }

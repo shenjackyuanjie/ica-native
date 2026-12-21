@@ -291,11 +291,13 @@ pub enum IcaCommand {
         image_type: String,
         /// 图片原始字节。
         image_data: std::sync::Arc<[u8]>,
+        /// 图片在正文中的 UTF-16 偏移；缺失时放到正文后。
+        order: Option<u32>,
         /// 是否经 QQ 的 as_sticker 通道按表情发送：客户端把这张图显示成表情，
         /// 而不是普通图片。只有单图发送会带上它。
         as_sticker: bool,
     },
-    /// 在后台将多张图片编码为 raw 消息链后一次发送，避免阻塞 GUI 线程。
+    /// 在后台编码多个图片附件后一次发送，避免阻塞 GUI 线程。
     SendMultiImageMessage {
         /// 目标会话。
         room_id: RoomId,
@@ -307,6 +309,8 @@ pub enum IcaCommand {
         mentions: Vec<Mention>,
         /// 多张图片的 `(MIME, 字节)`。
         images: Vec<(String, std::sync::Arc<[u8]>)>,
+        /// 与图片一一对应的 UTF-16 偏移；缺失时按附件顺序放到正文后。
+        orders: Option<Vec<u32>>,
     },
     /// 由内建 Noticer 发起并等待本地 Bridge 提交结果的发送请求。
     SendNoticerMessage {

@@ -1,12 +1,160 @@
-//! Bridge 未保留消息链时，纯图 +1 先取原图，全部可用才向来源会话提交一次。
+//! 在来源会话重发完整消息：优先原始消息链；缺链时按卡片、图片或正文还原。
 
 use std::sync::{Arc, Weak};
 
+use cpui::Ui;
+use serde_json::{Value, json};
+
 use crate::{
     app::demo::images,
+    ica::{IcaCommand, types::files::MessageFile},
     media::{self, Quality, Request, Stamp},
     model::{Chat, Message, Picture, Room},
 };
+
+pub fn plus_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64) {
+    let Some(msg) = chat.rooms[index]
+        .messages
+        .iter()
+        .find(|m| m.id == message_id && !m.system && !m.hidden && !m.visibility.deleted)
+        .cloned()
+    else {
+        return;
+    };
+    match submit(chat, index, msg) {
+        Ok(true) => {
+            ui.toast(if chat.is_demo() {
+                "已在本地 +1"
+            } else {
+                "已提交 +1"
+            });
+        }
+        Ok(false) => {
+            ui.toast("原图加载完成后将 +1");
+            ui.request_repaint();
+        }
+        Err(reason) => {
+            ui.toast(reason).warning();
+        }
+    }
+}
+
+pub fn submit(chat: &mut Chat, index: usize, mut msg: Message) -> Result<bool, &'static str> {
+    if chat.is_read_only() {
+        return Err("只读历史库不能发送消息");
+    }
+    let online = chat.bridge.is_some();
+    if online && let Some(content) = raw_chain(&msg).or_else(|| card_chain(&msg)) {
+        chat.dispatch(index, |room_id| IcaCommand::SendRawMessage {
+            room_id,
+            content,
+        })?;
+        return Ok(true);
+    }
+    let demo_images = chat.is_demo() && msg.images.iter().all(images::Sample::repeat);
+    if (online || demo_images) && supports_images(&msg) {
+        return start(chat, index, &msg);
+    }
+    if online {
+        // 摘要不能冒充卡片、文件、视频或语音；闪照缺链也不能按普通图重发。
+        if msg.visibility.flash
+            || !msg.images.is_empty()
+            || msg.file.is_some()
+            || !msg.downloads.is_empty()
+            || msg.code.is_some()
+            || msg.forward.is_some()
+        {
+            return Err("缺少可重发的原始内容，未发送 +1");
+        }
+        msg.mentions.clear();
+        let room = &chat.rooms[index];
+        chat.bridge.as_mut().unwrap().submit(room, &msg, true)?;
+    } else {
+        msg.id = 0;
+        msg.remote_id.clear();
+        msg.quote = None;
+        msg.quote_author = None;
+        msg.quote_id = None;
+        local_send(chat, index, msg)?;
+    }
+    Ok(true)
+}
+
+fn raw_chain(msg: &Message) -> Option<Value> {
+    let raw = msg.raw_msg.as_ref()?;
+    let items = match raw {
+        Value::Array(items) if !items.is_empty() => items.as_slice(),
+        Value::Object(_) => std::slice::from_ref(raw),
+        _ => return None,
+    };
+    let kinds: Vec<_> = items
+        .iter()
+        .map(|item| {
+            item.get("type")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        })
+        .collect::<Option<_>>()?;
+    let count = |kind| kinds.iter().filter(|&&item| item == kind).count();
+    if count("image") < msg.images.len()
+        || (msg.code.is_some() || msg.forward.is_some())
+            && !["json", "xml", "forward"]
+                .iter()
+                .any(|kind| kinds.contains(kind))
+    {
+        return None;
+    }
+    // 有下载附件时只复用包含对应消息段的链，不把只剩正文或占位的链当成完整原消息。
+    for (mime, kind) in [("audio/", "record"), ("video/", "video"), ("", "file")] {
+        let needed = msg
+            .downloads
+            .iter()
+            .filter(|file| {
+                if mime.is_empty() {
+                    !file.file_type.starts_with("audio/") && !file.file_type.starts_with("video/")
+                } else {
+                    file.file_type.starts_with(mime)
+                }
+            })
+            .count();
+        if count(kind) < needed {
+            return None;
+        }
+    }
+    Some(Value::Array(items.to_vec()))
+}
+
+fn card_chain(msg: &Message) -> Option<Value> {
+    if msg.visibility.flash
+        || !msg.images.is_empty()
+        || msg.file.is_some()
+        || !msg.downloads.is_empty()
+    {
+        return None;
+    }
+    let code = msg.code.as_ref()?;
+    let (kind, source) = match code {
+        Value::Object(_) | Value::Array(_) => ("json", code.to_string()),
+        Value::String(source)
+            if serde_json::from_str::<Value>(source)
+                .is_ok_and(|v| v.is_object() || v.is_array()) =>
+        {
+            ("json", source.clone())
+        }
+        Value::String(source) if roxmltree::Document::parse(source).is_ok() => {
+            ("xml", source.clone())
+        }
+        _ => return None,
+    };
+    Some(json!([{"type": kind, "data": {"data": source}}]))
+}
+
+fn local_send(chat: &mut Chat, index: usize, msg: Message) -> Result<(), &'static str> {
+    let reply = chat.rooms[index].reply.take();
+    let sent = chat.send_at(index, msg);
+    chat.rooms[index].reply = reply;
+    sent.then_some(()).ok_or("演示消息未发送")
+}
 
 enum Source {
     Remote(Stamp),
@@ -21,23 +169,23 @@ struct Slot {
 pub struct Pending {
     message: u64,
     remote_id: String,
+    text: String,
+    files: Vec<MessageFile>,
     slots: Vec<Slot>,
 }
 
-pub fn is_pure_picture(msg: &Message) -> bool {
-    msg.text.trim().is_empty()
-        && !msg.images.is_empty()
+fn supports_images(msg: &Message) -> bool {
+    !msg.images.is_empty()
         && !msg.visibility.flash
+        && !msg.visibility.deleted
         && msg.file.is_none()
+        && msg.downloads.is_empty()
         && msg.code.is_none()
         && msg.forward.is_none()
-        && msg
-            .reply_files
-            .iter()
-            .all(crate::ica::types::files::MessageFile::is_image)
+        && msg.reply_files.iter().all(MessageFile::is_image)
 }
 
-pub fn start(chat: &mut Chat, index: usize, msg: &Message) -> Result<bool, &'static str> {
+fn start(chat: &mut Chat, index: usize, msg: &Message) -> Result<bool, &'static str> {
     let room = &mut chat.rooms[index];
     if room.selection.repeat_picture.is_some() {
         return Err("当前会话已有一条图片 +1 在等待原图");
@@ -66,6 +214,8 @@ pub fn start(chat: &mut Chat, index: usize, msg: &Message) -> Result<bool, &'sta
     let pending = Pending {
         message: msg.id,
         remote_id: msg.remote_id.clone(),
+        text: msg.text.clone(),
+        files: msg.reply_files.clone(),
         slots,
     };
     advance_at(chat, index, pending)
@@ -84,8 +234,9 @@ fn advance(
                 && msg.remote_id == pending.remote_id
                 && !msg.hidden
                 && !msg.system
-                && !msg.visibility.deleted
-                && is_pure_picture(msg)
+                && supports_images(msg)
+                && msg.text == pending.text
+                && msg.reply_files == pending.files
                 && msg.images.len() == pending.slots.len()
         })
         .ok_or("原消息已变更")?;
@@ -102,7 +253,7 @@ fn advance(
                 .as_ref()
                 .is_some_and(|bytes| source.ptr_eq(&Arc::downgrade(bytes))),
         };
-        if !same {
+        if !same || pic.external.is_some() {
             return Err("原图片已变更");
         }
         if let Some(bytes) = &pic.bytes {
@@ -121,6 +272,8 @@ fn advance(
     }
     if images.len() == pending.slots.len() {
         return Ok(Some(Message {
+            text: pending.text,
+            reply_files: pending.files,
             images,
             ..Default::default()
         }));
@@ -164,10 +317,8 @@ fn advance_at(chat: &mut Chat, index: usize, pending: Pending) -> Result<bool, &
             Ok(())
         })?;
         if let Some(msg) = msg {
-            let reply = chat.rooms[index].reply.take();
-            let sent = chat.send_at(index, msg);
-            chat.rooms[index].reply = reply;
-            return sent.then_some(true).ok_or("演示消息未发送");
+            local_send(chat, index, msg)?;
+            return Ok(true);
         }
     } else {
         return Err("账号未连接");

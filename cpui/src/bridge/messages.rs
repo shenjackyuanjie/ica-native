@@ -533,6 +533,16 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
         total += data.len();
         images.push((image_type, data));
     }
+    // 绘制和发送采用相同的整条回退规则；Bridge 接收原始 UTF-16 偏移，而非绘制用字节位置。
+    let orders = if crate::chat::history::image_positions(message).is_some() {
+        message
+            .reply_files
+            .iter()
+            .map(|file| file.order)
+            .collect::<Option<Vec<_>>>()
+    } else {
+        None
+    };
     if images.len() == 1 {
         let (image_type, image_data) = images.remove(0);
         Ok(IcaCommand::SendImageMessage {
@@ -542,6 +552,7 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
             mentions,
             image_type,
             image_data,
+            order: orders.as_ref().and_then(|orders| orders.first().copied()),
             as_sticker,
         })
     } else {
@@ -551,6 +562,7 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
             reply_to,
             mentions,
             images,
+            orders,
         })
     }
 }

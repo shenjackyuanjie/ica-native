@@ -63,36 +63,39 @@ fn copy_rechecks_visible_messages_in_room_order_and_cancel_preserves_drafts() {
 }
 
 #[test]
-fn pure_picture_plus_one_waits_for_its_original_and_only_sends_once() {
-    let (bridge, mut cmds) = Bridge::simulated(1);
-    bridge.inject(BridgeEvent::from_protocol(
-        "1",
-        "onlineData",
-        json!([{"uin":10001,"online":true}]),
-    ));
-    bridge.inject(BridgeEvent::from_protocol("1", "setAllRooms", json!([[{"roomId":-99,"roomName":"图片验收","index":0,"unreadCount":0,"priority":3,"utime":1,"lastMessage":{}}]])));
-    let mut app = App {
-        chat: Chat::new(Some(bridge)),
-        ..Default::default()
-    };
-    cpui::doctest::update(|ctrl| cpui::App::update(&mut app, ctrl));
-    app.chat.room_mut().messages.push(Message {
+fn mixed_plus_one_waits_for_all_originals_and_only_sends_once() {
+    let (mut app, mut cmds) = repeat_chat();
+    let caption = "开头😀中间结束";
+    let msg = Message {
         id: 7,
         remote_id: "合成图".into(),
         author: "甲".into(),
-        images: vec![crate::model::Picture {
-            preview: Some(std::sync::Arc::from(
-                &include_bytes!("../../../app/demo/lake.png")[..],
-            )),
-            remote: crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo"),
-            ..Default::default()
-        }],
+        text: caption.into(),
+        images: ["first", "second"]
+            .map(|id| crate::model::Picture {
+                preview: Some(std::sync::Arc::from(
+                    &include_bytes!("../../../app/demo/lake.png")[..],
+                )),
+                remote: crate::media::Remote::parse(&format!(
+                    "https://gchat.qpic.cn/download?fileid={id}"
+                )),
+                ..Default::default()
+            })
+            .into(),
+        reply_files: [4, 6]
+            .into_iter()
+            .map(|order| crate::ica::types::files::MessageFile {
+                file_type: "image/png".into(),
+                order: Some(order),
+                ..Default::default()
+            })
+            .collect(),
         ..Default::default()
-    });
-    let mut h = Harness::with(Setup::new().size(960, 760), app);
-    h.secondary_click(Role::Image, "消息图片");
-    h.click(Role::MenuItem, "+1");
-    assert!(h.app.chat.room().messages[0].images[0].loading);
+    };
+    app.chat.room_mut().reply = Some(msg.as_reference());
+    app.chat.room_mut().messages.push(msg.clone());
+    assert_eq!(super::repeat::submit(&mut app.chat, 0, msg), Ok(false));
+    assert!(app.chat.room().messages[0].images.iter().all(|p| p.loading));
     let take_sends = |cmds: &mut tokio::sync::mpsc::UnboundedReceiver<IcaCommand>| {
         std::iter::from_fn(|| cmds.try_recv().ok())
             .filter(|command| {
@@ -106,28 +109,84 @@ fn pure_picture_plus_one_waits_for_its_original_and_only_sends_once() {
             })
             .collect::<Vec<_>>()
     };
-    assert!(
-        take_sends(&mut cmds[0]).is_empty(),
-        "缩略图不能作为原图发送"
-    );
-    let original = &include_bytes!("../../../app/demo/summit.png")[..];
-    let photo = &mut h.app.chat.room_mut().messages[0].images[0];
-    photo.bytes = Some(std::sync::Arc::from(original));
-    photo.loading = false;
-    cpui::doctest::update(|ctrl| cpui::App::update(&mut h.app, ctrl));
-    match take_sends(&mut cmds[0]).as_slice() {
+    assert!(take_sends(&mut cmds).is_empty(), "缩略图不能作为原图发送");
+    for (index, original) in [
+        &include_bytes!("../../../app/demo/city.png")[..],
+        &include_bytes!("../../../app/demo/summit.png")[..],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let photo = &mut app.chat.room_mut().messages[0].images[index];
+        photo.bytes = Some(std::sync::Arc::from(original));
+        photo.loading = false;
+        super::poll_repeats(&mut app.chat);
+        if index == 0 {
+            assert!(take_sends(&mut cmds).is_empty(), "还缺一张原图");
+        }
+    }
+    match take_sends(&mut cmds).as_slice() {
         [
-            IcaCommand::SendImageMessage {
+            IcaCommand::SendMultiImageMessage {
                 room_id: -99,
                 content,
                 reply_to: None,
+                images,
+                orders,
                 ..
             },
-        ] => assert!(content.is_empty()),
-        _ => panic!("应只在来源会话提交一条纯图片"),
+        ] => {
+            assert_eq!(content, caption);
+            assert_eq!(images.len(), 2);
+            assert_eq!(orders.as_deref(), Some([4, 6].as_slice()));
+        }
+        _ => panic!("应只在来源会话提交一条完整图文"),
     }
-    cpui::doctest::update(|ctrl| cpui::App::update(&mut h.app, ctrl));
-    assert!(take_sends(&mut cmds[0]).is_empty());
+    assert!(app.chat.room().reply.is_some());
+    super::poll_repeats(&mut app.chat);
+    assert!(take_sends(&mut cmds).is_empty());
+}
+
+#[test]
+fn card_plus_one_uses_source_instead_of_sending_its_preview() {
+    let (mut app, mut cmds) = repeat_chat();
+    let card = r#"{"app":"com.tencent.structmsg","prompt":"演示卡片"}"#;
+    let msg = Message {
+        code: Some(json!(card)),
+        text: "[卡片占位]".into(),
+        raw_msg: Some(json!([{"type":"text","data":{"text":"[卡片占位]"}}])),
+        ..Default::default()
+    };
+    assert_eq!(
+        super::repeat::submit(&mut app.chat, 0, msg.clone()),
+        Ok(true)
+    );
+    assert!(std::iter::from_fn(|| cmds.try_recv().ok()).any(|command| {
+        matches!(command, IcaCommand::SendRawMessage { room_id: -99, content }
+            if content == json!([{"type":"json","data":{"data":card}}]))
+    }));
+    let unsupported = Message {
+        code: Some(json!("损坏的卡片源码")),
+        ..msg
+    };
+    assert!(super::repeat::submit(&mut app.chat, 0, unsupported).is_err());
+    assert!(cmds.try_recv().is_err(), "不能退化成卡片的文字占位");
+}
+
+fn repeat_chat() -> (App, tokio::sync::mpsc::UnboundedReceiver<IcaCommand>) {
+    let (bridge, mut cmds) = Bridge::simulated(1);
+    bridge.inject(BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        json!([{"uin":10001,"online":true}]),
+    ));
+    bridge.inject(BridgeEvent::from_protocol("1", "setAllRooms", json!([[{"roomId":-99,"roomName":"图片验收","index":0,"unreadCount":0,"priority":3,"utime":1,"lastMessage":{}}]])));
+    let mut app = App {
+        chat: Chat::new(Some(bridge)),
+        ..Default::default()
+    };
+    cpui::doctest::update(|ctrl| cpui::App::update(&mut app, ctrl));
+    (app, cmds.remove(0))
 }
 
 #[test]

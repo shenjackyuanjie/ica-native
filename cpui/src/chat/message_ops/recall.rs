@@ -1,4 +1,4 @@
-//! 撤回、删除、隐藏与加一：本地多选批量与延时撤回都从这里发命令。
+//! 撤回、删除与隐藏：本地多选批量与延时撤回都从这里发命令。
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -9,72 +9,6 @@ use serde_json::json;
 use crate::chat::message_ops::{Action, DelayedRecall, dialogs, events};
 use crate::ica::{IcaCommand, types::message::DeleteMessage};
 use crate::model::Chat;
-
-pub fn plus_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64) {
-    let Some(msg) = chat.rooms[index]
-        .messages
-        .iter()
-        .find(|m| m.id == message_id && !m.system && !m.hidden)
-        .cloned()
-    else {
-        return;
-    };
-    if chat.bridge.is_some()
-        && let Some(raw) = &msg.raw_msg
-    {
-        let content = match raw {
-            serde_json::Value::Array(_) => raw.clone(),
-            serde_json::Value::Object(_) => json!([raw]),
-            _ => serde_json::Value::Null,
-        };
-        if !content.is_null() {
-            let remote_id = chat.rooms[index].remote_id;
-            if chat.submit_to_room(
-                index,
-                IcaCommand::SendRawMessage {
-                    room_id: remote_id,
-                    content,
-                },
-            ) {
-                ui.toast("已 +1");
-                return;
-            }
-        }
-    }
-    let demo_repeat = chat.is_demo()
-        && msg
-            .images
-            .iter()
-            .all(crate::app::demo::images::Sample::repeat);
-    if (chat.bridge.is_some() || demo_repeat) && super::repeat::is_pure_picture(&msg) {
-        match super::repeat::start(chat, index, &msg) {
-            Ok(true) => {
-                ui.toast("已提交图片 +1");
-            }
-            Ok(false) => {
-                ui.toast("原图加载完成后将 +1");
-                ui.request_repaint();
-            }
-            Err(error) => {
-                ui.toast(error).warning();
-            }
-        }
-        return;
-    }
-    let mut clone = msg;
-    clone.id = 0;
-    clone.remote_id.clear();
-    clone.quote = None;
-    clone.quote_author = None;
-    clone.quote_id = None;
-    let saved_reply = chat.rooms[index].reply.take();
-    if chat.send_at(index, clone) {
-        ui.toast("已 +1");
-    } else {
-        ui.toast("该消息暂不支持 +1").warning();
-    }
-    chat.rooms[index].reply = saved_reply;
-}
 
 pub fn recall_one(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message_id: u64) {
     let Some(msg) = chat.rooms[index]

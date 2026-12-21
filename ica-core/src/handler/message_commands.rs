@@ -103,6 +103,7 @@ pub async fn send_image_message(
     mentions: Vec<Mention>,
     image_type: String,
     image_data: std::sync::Arc<[u8]>,
+    order: Option<u32>,
     as_sticker: bool,
 ) {
     let CommandContext {
@@ -117,6 +118,7 @@ pub async fn send_image_message(
         let mut message = SendMessage::new(content, room_id, reply_to);
         message.set_mentions(&mentions);
         message.set_img(image_data.as_ref(), &image_type, as_sticker);
+        message.media[0].order = order.map(|order| order as usize);
         message
     })
     .await;
@@ -145,6 +147,7 @@ pub async fn send_multi_image_message(
     reply_to: Option<ReplyMessage>,
     mentions: Vec<Mention>,
     images: Vec<(String, std::sync::Arc<[u8]>)>,
+    orders: Option<Vec<u32>>,
 ) {
     let CommandContext {
         client,
@@ -155,7 +158,14 @@ pub async fn send_multi_image_message(
         ..
     } = ctx;
     let encoded_message = tokio::task::spawn_blocking(move || {
-        build_multi_image_message(room_id, &content, reply_to.as_ref(), &mentions, &images)
+        build_multi_image_message(
+            room_id,
+            &content,
+            reply_to.as_ref(),
+            &mentions,
+            &images,
+            orders.as_deref(),
+        )
     })
     .await;
     match encoded_message {

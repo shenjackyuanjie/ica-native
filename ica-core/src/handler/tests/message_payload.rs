@@ -4,7 +4,7 @@ use super::*;
 fn multi_image_payload_uses_media_array_and_preserves_mentions() {
     let payload = build_multi_image_message(
         -123,
-        "文字[Face: 14] @测试用户 ",
+        "😀文字[Face: 14] @测试用户 ",
         None,
         &[Mention {
             user_id: 456,
@@ -14,15 +14,18 @@ fn multi_image_payload_uses_media_array_and_preserves_mentions() {
             ("image/png".to_string(), Arc::from([1_u8, 2, 3])),
             ("image/jpeg".to_string(), Arc::from([4_u8, 5, 6])),
         ],
+        Some(&[2, 0]),
     );
     let value = payload.as_value();
-    assert_eq!(value["content"], "文字[Face: 14] @测试用户 ");
+    assert_eq!(value["content"], "😀文字[Face: 14] @测试用户 ");
     assert_eq!(value["at"][0]["id"], 456);
     assert_eq!(value["at"][0]["text"], "@测试用户");
     assert_eq!(value["media"].as_array().map(Vec::len), Some(2));
     assert_eq!(value["media"][0]["b64"], "data:image/png;base64,AQID");
     assert_eq!(value["media"][0]["type"], "image/png");
+    assert_eq!(value["media"][0]["order"], 2);
     assert_eq!(value["media"][1]["b64"], "data:image/jpeg;base64,BAUG");
+    assert_eq!(value["media"][1]["order"], 0);
 }
 
 fn recording_wav() -> Vec<u8> {

@@ -17,10 +17,10 @@ pub use edit::{begin_edit, begin_edit_room, submit_edit};
 pub use interact::{open_reaction, send_dice, send_poke, send_rps, send_shake, toggle_reaction};
 pub use menu::show;
 pub use recall::{
-    execute_delete_ids, mark_unread, plus_one, recall_one, request_delete_one, request_recall_one,
+    execute_delete_ids, mark_unread, recall_one, request_delete_one, request_recall_one,
     reveal_recalled, schedule_recall, set_hidden,
 };
-pub use repeat::poll as poll_repeats;
+pub use repeat::{plus_one, poll as poll_repeats};
 pub use share::{open_forward, open_raw_card, open_source};
 
 use std::collections::HashSet;

@@ -578,7 +578,7 @@ pub struct ImageAttachment {
     /// 文件 ID。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fid: Option<String>,
-    /// 多图顺序。
+    /// 图片插入正文的位置（UTF-16 偏移）；缺失时按附件顺序追加。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<usize>,
 }
