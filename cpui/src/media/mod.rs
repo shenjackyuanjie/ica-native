@@ -5,6 +5,7 @@ mod archive;
 pub mod avatars;
 mod cache;
 pub mod gallery;
+pub mod large_preview;
 pub mod motion;
 mod nt;
 pub mod original_save;
@@ -105,6 +106,7 @@ pub enum LoadError {
     RefreshedUnavailable,
     ArchiveFailed,
     Limit(ChatImageLimit),
+    SizedLimit(ChatImageLimit, u64),
 }
 
 impl LoadError {
@@ -118,7 +120,7 @@ impl LoadError {
             Self::RefreshTimeout => "图片地址刷新超时",
             Self::RefreshedUnavailable => "图片仍不可用",
             Self::ArchiveFailed => "大图原图未能写入缓存，可以重试或另存原图",
-            Self::Limit(_) => return None,
+            Self::Limit(_) | Self::SizedLimit(_, _) => return None,
         })
     }
 }
@@ -140,6 +142,7 @@ pub enum LoadPolicy {
     Legacy,
     Chat { limit: u64, archive: bool },
     Repeat { limit: u64 },
+    ForcePreview,
 }
 
 impl LoadPolicy {
@@ -149,6 +152,7 @@ impl LoadPolicy {
                 limit,
                 archive: true,
             } => Some(limit),
+            Self::ForcePreview => Some(large_preview::MAX_BYTES),
             _ => None,
         }
     }
@@ -179,6 +183,7 @@ pub enum LoadedImage {
 pub struct ArchiveReady {
     pub key: String,
     pub uid: i64,
+    pub manual: bool,
     pub staged: original_save::stream::Staged,
     // Temp 同样占用自动落盘名额，直到 UI 核对账号和代际。
     pub guard: archive::Guard,
@@ -311,6 +316,9 @@ impl Loader {
             return Err("图片来源账号不匹配");
         }
         let pic = picture(room, message_id, index).ok_or("消息图片已失效")?;
+        if matches!(scope.policy, LoadPolicy::ForcePreview) && !original_save::eligible(pic) {
+            return Err("当前图片不支持强制预览");
+        }
         let scope = if (pic.sticker || pic.gif) && matches!(scope.policy, LoadPolicy::Chat { .. }) {
             LoadScope {
                 policy: LoadPolicy::Legacy,
@@ -427,6 +435,7 @@ impl Loader {
                 Ok(LoadedImage::Archived { preview, staged }) => {
                     let found_cached = staged.is_none();
                     if let Some(staged) = staged {
+                        pic.original_size.get_or_insert(staged.staged.bytes);
                         self.archives.push((job.target.clone(), staged));
                     }
                     if pic.preview.is_none()
@@ -446,6 +455,10 @@ impl Loader {
                     }
                 }
                 Err(LoadError::Limit(limit)) => pic.image_limit = Some(limit),
+                Err(LoadError::SizedLimit(limit, bytes)) => {
+                    pic.original_size.get_or_insert(bytes);
+                    pic.image_limit = Some(limit);
+                }
                 Err(error) => pic.error = error.message(),
             }
             changed = true;
@@ -483,9 +496,10 @@ impl Loader {
         uid: impl Fn(usize) -> Option<i64>,
     ) -> bool {
         let mut changed = false;
-        let limit = reading.chat_image_limit_bytes();
         for (target, ready) in self.archives.drain(..) {
-            if uid(target.account) != Some(ready.uid) || !reading.archive_large_chat_images {
+            if uid(target.account) != Some(ready.uid)
+                || (!ready.manual && !reading.archive_large_chat_images)
+            {
                 tracing::debug!(
                     stage = "发布",
                     reason = "账号或设置已变更",
@@ -500,6 +514,11 @@ impl Loader {
                     "已取消缓存大图原图"
                 );
                 continue;
+            };
+            let limit = if ready.manual {
+                large_preview::MAX_BYTES
+            } else {
+                reading.chat_image_limit_bytes()
             };
             if ready.staged.bytes > limit {
                 tracing::debug!(

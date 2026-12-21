@@ -138,9 +138,12 @@ async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
         .timeout(Duration::from_secs(3))
         .build()
         .unwrap();
-    for _ in 0..2 {
+    for expected in [
+        LoadError::SizedLimit(ChatImageLimit::Configured(8), 20),
+        LoadError::Limit(ChatImageLimit::Configured(8)),
+    ] {
         let result = download_limited(&client, endpoint.clone(), DownloadLimit::chat(8)).await;
-        assert_eq!(result, Err(LoadError::Limit(ChatImageLimit::Configured(8))));
+        assert_eq!(result, Err(expected));
     }
     // 服务先后声明 9 MiB 和 20 MiB；+1 在读取响应正文前分别触发配置限额和发送上限。
     let config_limit = 8 << 20;
@@ -151,7 +154,10 @@ async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
             DownloadLimit::repeat(config_limit)
         )
         .await,
-        Err(LoadError::Limit(ChatImageLimit::Configured(config_limit)))
+        Err(LoadError::SizedLimit(
+            ChatImageLimit::Configured(config_limit),
+            9 << 20
+        ))
     );
     assert_eq!(
         download_limited(&client, endpoint, DownloadLimit::repeat(64 << 20)).await,

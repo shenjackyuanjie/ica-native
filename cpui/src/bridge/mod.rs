@@ -697,6 +697,10 @@ impl Bridge {
         self.load_scoped_picture(room, request, policy)
     }
 
+    pub fn force_picture_preview(&mut self, room: &mut Room, request: Request) -> Outcome {
+        self.load_scoped_picture(room, request, crate::media::LoadPolicy::ForcePreview)
+    }
+
     fn load_scoped_picture(
         &mut self,
         room: &mut Room,

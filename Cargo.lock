@@ -1646,6 +1646,7 @@ dependencies = [
  "ica-config",
  "ica-core",
  "image",
+ "jpeg-decoder",
  "libc",
  "linkify",
  "rand 0.10.5",
@@ -1943,6 +1944,12 @@ dependencies = [
  "getrandom 0.4.4",
  "libc",
 ]
+
+[[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
 name = "js-sys"

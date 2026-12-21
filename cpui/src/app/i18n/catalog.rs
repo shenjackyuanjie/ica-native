@@ -62,6 +62,8 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     chat_image_download_limit: ["图片超过下载上限，可在偏好设置 → 消息中调整。", "圖片超過下載上限，可在偏好設定 → 訊息中調整。", "Image exceeds the download limit. Adjust it in Preferences → Messages.", "画像がダウンロード上限を超えています。環境設定 → メッセージで変更できます。", "이미지가 다운로드 한도를 초과했습니다. 환경설정 → 메시지에서 조정할 수 있습니다."],
     chat_image_preview_limit: ["图片超过内置预览的下载上限。", "圖片超過內建預覽的下載上限。", "Image exceeds the built-in preview download limit.", "画像が内蔵プレビューのダウンロード上限を超えています。", "이미지가 내장 미리 보기 다운로드 한도를 초과했습니다."],
     chat_original_save_as: ["另存原图", "另存原圖", "Save original as…", "原画を別名で保存…", "원본 다른 이름으로 저장…"],
+    chat_force_preview: ["强制显示", "強制顯示", "Preview anyway", "この画像を表示", "이미지 강제 표시"],
+    chat_force_preview_hint: ["最多下载 128 MiB，原图留在大图缓存，不改变全局设置。", "最多下載 128 MiB，原圖留在大圖快取，不變更全域設定。", "Download up to 128 MiB and keep the original in the large-image cache. Does not change your settings.", "最大 128 MiB を取得し、原画をキャッシュに保持します。設定は変更しません。", "최대 128 MiB를 내려받아 원본을 대용량 이미지 캐시에 보관합니다. 설정은 변경하지 않습니다."],
     chat_original_choose: ["选择原图保存文件夹", "選擇原圖儲存資料夾", "Choose a folder for the original image", "原画の保存フォルダーを選択", "원본 이미지 저장 폴더 선택"],
     chat_original_busy: ["已有原图另存任务，请等待它结束。", "已有原圖另存工作，請等待完成。", "An original image is already being saved. Wait for it to finish.", "原画の保存中です。完了までお待ちください。", "원본 이미지를 저장하는 중입니다. 완료될 때까지 기다려 주세요."],
     chat_original_saving: ["正在下载并保存原图…", "正在下載並儲存原圖…", "Downloading and saving the original…", "原画をダウンロードして保存中…", "원본 다운로드 및 저장 중…"],

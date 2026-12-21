@@ -38,6 +38,7 @@ unicode-normalization = "0.1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 cpal = "0.18"
 rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac"] }
+jpeg-decoder = { version = "0.3", default-features = false }
 
 # 系统托盘只用已缓存的 windows-sys，与 ica-native 同版本。
 [target.'cfg(windows)'.dependencies]

@@ -392,6 +392,7 @@ fn an_old_message_generation_or_changed_account_cannot_publish_a_large_original(
         ArchiveReady {
             key: key.clone(),
             uid: 22,
+            manual: false,
             staged: original_save::stream::Staged::fixture(temp.path(), b"demo"),
             guard,
         }
@@ -413,6 +414,19 @@ fn an_old_message_generation_or_changed_account_cannot_publish_a_large_original(
     };
     assert!(!loader.publish_archives(&mut rooms, off, |_| Some(22)));
     assert_eq!(before(&rooms), Some(ChatImageLimit::OriginalNotPreviewable));
+
+    // 单次显式加载不打开自动归档，也不受普通下载限额限制；已下载原图正常发布。
+    let mut explicit = stage();
+    explicit.manual = true;
+    explicit.staged.bytes = 48 << 20;
+    loader.archives.push((target.clone(), explicit));
+    assert!(loader.publish_archives(&mut rooms, off, |_| Some(22)));
+    assert_eq!(
+        std::fs::read(archive::find(temp.path(), &key, 32).unwrap()).unwrap(),
+        b"demo"
+    );
+    std::fs::remove_file(archive::find(temp.path(), &key, 32).unwrap()).unwrap();
+    set_fallback(&mut rooms);
 
     let mut too_large = stage();
     too_large.staged.bytes = 33 << 20;

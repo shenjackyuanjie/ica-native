@@ -16,6 +16,7 @@ use crate::model::{Chat, Message, Picture};
 pub struct Requests {
     pub clicked: Option<(u64, usize)>,
     pub save_original: Option<(u64, usize)>,
+    pub force_preview: Option<(u64, usize)>,
     pub auto: Vec<(u64, usize)>,
 }
 
@@ -207,7 +208,15 @@ impl Photo<'_> {
                                 });
                             } else {
                                 let (action, target) = tile(ui, w, h, |ui| {
-                                    placeholder(ui, pic, w, slot, count, limit_reason)
+                                    placeholder(
+                                        ui,
+                                        pic,
+                                        w,
+                                        slot,
+                                        count,
+                                        limit_reason,
+                                        self.download_limit,
+                                    )
                                 });
                                 match action {
                                     Some(PlaceholderAction::Load) => {
@@ -215,6 +224,9 @@ impl Photo<'_> {
                                     }
                                     Some(PlaceholderAction::Save) => {
                                         self.requests.save_original = Some((message.id, slot));
+                                    }
+                                    Some(PlaceholderAction::Force) => {
+                                        self.requests.force_preview = Some((message.id, slot));
                                     }
                                     None if self.auto && auto_ready(pic) => {
                                         self.requests.auto.push((message.id, slot));
@@ -339,6 +351,7 @@ fn tile<R>(
 enum PlaceholderAction {
     Load,
     Save,
+    Force,
 }
 
 fn placeholder(
@@ -348,7 +361,20 @@ fn placeholder(
     slot: usize,
     count: usize,
     limit_reason: Option<crate::media::ChatImageLimit>,
+    download_limit: u64,
 ) -> Option<PlaceholderAction> {
+    use crate::media::{CHAT_IMAGE_BUFFER_BYTES, ChatImageLimit, large_preview};
+    let known_large = pic
+        .original_size
+        .is_some_and(|bytes| bytes > download_limit.min(CHAT_IMAGE_BUFFER_BYTES as u64));
+    if let Some(bytes) = pic
+        .original_size
+        .filter(|_| known_large || limit_reason.is_some())
+    {
+        ui.text(format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0)))
+            .text_sm()
+            .muted();
+    }
     if pic.loading {
         ui.spinner();
         ui.text("加载中").text_sm().muted();
@@ -362,12 +388,36 @@ fn placeholder(
             .line_clamp(2);
         return None;
     }
+    let can_force = (known_large
+        || matches!(
+            limit_reason,
+            Some(ChatImageLimit::Configured(_) | ChatImageLimit::PreviewMemory)
+        ))
+        && !matches!(
+            limit_reason,
+            Some(
+                ChatImageLimit::OriginalNotPreviewable
+                    | ChatImageLimit::LocalPreview
+                    | ChatImageLimit::ArchivedOriginal
+            )
+        )
+        && pic
+            .original_size
+            .is_none_or(|n| n <= large_preview::MAX_BYTES)
+        && crate::media::original_save::eligible(pic)
+        && pic
+            .remote
+            .as_ref()
+            .is_some_and(crate::media::Remote::stream_save_allowed);
     if let Some(failure) = limit_reason {
         let reason = failure.message(ui);
         ui.icon(IconName::Warning)
             .aria_label(reason)
             .tooltip(reason);
         ui.text(reason).text_sm().muted().line_clamp(3);
+        if can_force && force_button(ui) {
+            return Some(PlaceholderAction::Force);
+        }
         if matches!(
             failure,
             crate::media::ChatImageLimit::PreviewMemory
@@ -395,6 +445,9 @@ fn placeholder(
     } else {
         ("加载图片", IconName::Download)
     };
+    if can_force && force_button(ui) {
+        return Some(PlaceholderAction::Force);
+    }
     let button = ui
         .button(name)
         .small()
@@ -406,6 +459,15 @@ fn placeholder(
         button
     };
     button.clicked().then_some(PlaceholderAction::Load)
+}
+
+fn force_button(ui: &mut Ui<'_>) -> bool {
+    let tr = crate::app::i18n::text(ui);
+    ui.button(tr.chat_force_preview)
+        .small()
+        .outline()
+        .tooltip(tr.chat_force_preview_hint)
+        .clicked()
 }
 
 fn fitted(image: &Bitmap, width: f32, height: f32) -> (f32, f32) {

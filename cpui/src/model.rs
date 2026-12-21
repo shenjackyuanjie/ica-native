@@ -39,6 +39,8 @@ pub struct Picture {
     pub external: Option<String>,
     pub loading: bool,
     pub error: Option<&'static str>,
+    /// 原图大小优先用附件声明值，缺失时记录下载响应给出的大小。
+    pub original_size: Option<u64>,
     /// 上次命中用户配置的下载上限；只有提高后才给同一张图新的下载机会。
     pub image_limit: Option<crate::media::ChatImageLimit>,
 }

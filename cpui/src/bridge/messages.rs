@@ -751,6 +751,10 @@ pub fn apply_extras(message: &mut Message, fields: &serde_json::Map<String, Valu
 
 pub fn file_picture(file: &MessageFile, remaining: &mut usize) -> Picture {
     let mut pic = picture(&file.url, remaining);
+    pic.original_size = file
+        .size
+        .and_then(|n| u64::try_from(n).ok())
+        .filter(|&n| n > 0);
     pic.sticker = crate::media::visual::sticker(file);
     pic.gif = file.file_type.eq_ignore_ascii_case("image/gif")
         || file

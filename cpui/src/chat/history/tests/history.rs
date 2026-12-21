@@ -443,7 +443,7 @@ fn visible_pictures_load_without_a_click_and_stop_auto_retrying_after_a_failure(
 }
 
 #[test]
-fn oversized_chat_image_only_offers_reload_after_the_limit_increases() {
+fn oversized_chat_image_shows_size_and_only_allows_an_explicit_force_preview() {
     let mut chat = connected_chat();
     let remote = crate::media::Remote::parse("https://gchat.qpic.cn/download?fileid=demo").unwrap();
     chat.preferences.config_lang = Some("en".into());
@@ -452,6 +452,7 @@ fn oversized_chat_image_only_offers_reload_after_the_limit_increases() {
         images: vec![Picture {
             remote: Some(remote),
             image_limit: Some(crate::media::ChatImageLimit::Configured(8 << 20)),
+            original_size: Some(48 << 20),
             ..Default::default()
         }],
         ..message(1)
@@ -467,6 +468,9 @@ fn oversized_chat_image_only_offers_reload_after_the_limit_increases() {
     );
     assert!(h.find(Role::Button, "重试加载").is_none());
     assert!(h.find(Role::Button, "Load with new limit").is_none());
+    assert!(h.find(Role::Label, "48.0 MiB").is_some());
+    assert!(h.find(Role::Button, "Preview anyway").is_some());
+    assert!(!h.app.0.room().messages[0].images[0].loading);
 
     h.app.0.room_mut().messages[0].images[0].image_limit =
         Some(crate::media::ChatImageLimit::PreviewMemory);
@@ -484,6 +488,7 @@ fn oversized_chat_image_only_offers_reload_after_the_limit_increases() {
     pic.external = Some("https://example.invalid/image.png".into());
     h.frame();
     assert!(h.find(Role::Button, "Save original as…").is_none());
+    assert!(h.find(Role::Button, "Preview anyway").is_none());
     h.app.0.room_mut().messages[0].images[0].external = None;
     h.frame();
     assert!(

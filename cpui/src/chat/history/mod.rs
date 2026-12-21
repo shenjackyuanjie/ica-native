@@ -672,6 +672,19 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if let Some((message_id, slot)) = requests.save_original {
         crate::media::original_save::choose(ui, chat, room_index, message_id, slot);
     }
+    if let Some((message, index)) = requests.force_preview
+        && let (Some(bridge), Some(room)) = (&mut chat.bridge, chat.rooms.get_mut(room_index))
+        && let Err(error) = bridge.force_picture_preview(
+            room,
+            crate::media::Request {
+                message,
+                index,
+                quality: crate::media::Quality::Original,
+            },
+        )
+    {
+        ui.toast(error).warning();
+    }
     if !requests.auto.is_empty() {
         // 同一行在一次布局里可能被测量多次，先归并再提交。
         requests.auto.sort_unstable();

@@ -26,7 +26,6 @@ const NT_ERROR_BODY_LIMIT: usize = 4096;
 
 enum Encoded {
     Inline(Vec<u8>),
-    Cached(std::path::PathBuf),
     Staged(ArchiveReady),
 }
 
@@ -537,6 +536,10 @@ impl Remote {
         if cfg!(test) {
             return Err("离线测试不访问图片服务".into());
         }
+        let manual = matches!(scope.policy, LoadPolicy::ForcePreview);
+        if manual && (scope.owner.is_none() || !self.stream_save_allowed()) {
+            return Err(LoadError::Unavailable);
+        }
         let chat_limit = match scope.policy {
             LoadPolicy::Chat { limit, .. } if !self.0.external => Some(limit),
             _ => None,
@@ -580,6 +583,32 @@ impl Remote {
             .owner
             .zip(scope.policy.archive_limit())
             .filter(|_| !self.0.external);
+        // 用户主动缓存过的原图不因关闭自动归档或正常下载限额较低而重新请求。
+        if (manual || chat_limit.is_some())
+            && let Some(uid) = scope.owner
+            && let Some(directory) = archive::folder()
+        {
+            let key = self.archive_key(uid, room);
+            let lookup_limit = crate::media::large_preview::MAX_BYTES.max(chat_limit.unwrap_or(0));
+            let hit =
+                tokio::task::spawn_blocking(move || archive::find(&directory, &key, lookup_limit))
+                    .await
+                    .ok()
+                    .flatten();
+            if let Some(path) = hit {
+                let permit = VALIDATION.acquire().await.map_err(|_| "图片解码不可用")?;
+                let preview = tokio::task::spawn_blocking(move || {
+                    let (_permit, _slot) = (permit, slot);
+                    crate::media::large_preview::decode(&path, path.extension()?.to_str()?)
+                })
+                .await
+                .map_err(|_| "图片解码失败")?;
+                return Ok(LoadedImage::Archived {
+                    preview,
+                    staged: None,
+                });
+            }
+        }
         let host = self.host().to_owned();
         let client = Client::builder()
             .https_only(!self.0.external)
@@ -607,7 +636,9 @@ impl Remote {
                     if actual == Quality::Original
                         && let Some((uid, limit)) = archive_scope
                     {
-                        return self.load_for_archive(client, url, uid, room, limit).await;
+                        return self
+                            .load_for_archive(client, url, uid, room, limit, manual)
+                            .await;
                     }
                     Ok(download_limited(client, url, limit)
                         .await?
@@ -621,7 +652,9 @@ impl Remote {
                 }
                 if matches!(
                     error,
-                    LoadError::Limit(_) | LoadError::Legacy(REPEAT_SEND_LIMIT)
+                    LoadError::Limit(_)
+                        | LoadError::SizedLimit(_, _)
+                        | LoadError::Legacy(REPEAT_SEND_LIMIT)
                 ) {
                     tracing::debug!(quality = ?quality, reason = ?error, "图片超出加载或发送限额");
                     return;
@@ -642,14 +675,9 @@ impl Remote {
             let _slot = slot;
             let bytes = match encoded {
                 Encoded::Inline(bytes) => bytes,
-                Encoded::Cached(path) => {
-                    return Ok(LoadedImage::Archived {
-                        preview: archive::preview(&path, decode_limit),
-                        staged: None,
-                    });
-                }
                 Encoded::Staged(staged) => {
-                    if staged.staged.bytes <= archive::LARGE_BYTES
+                    if !manual
+                        && staged.staged.bytes <= archive::LARGE_BYTES
                         && let Some(bytes) =
                             archive::read_bounded(staged.staged.path(), decode_limit)
                         && let Ok(bytes) = validate(bytes)
@@ -659,8 +687,14 @@ impl Remote {
                         }
                         return Ok(LoadedImage::Inline(bytes, Quality::Original));
                     }
+                    let path = staged.staged.path();
+                    let preview = if manual {
+                        crate::media::large_preview::decode(path, staged.staged.extension())
+                    } else {
+                        archive::preview(path, decode_limit)
+                    };
                     return Ok(LoadedImage::Archived {
-                        preview: archive::preview(staged.staged.path(), decode_limit),
+                        preview,
                         staged: Some(staged),
                     });
                 }
@@ -705,30 +739,29 @@ impl Remote {
         uid: i64,
         room: i64,
         limit: u64,
+        manual: bool,
     ) -> Result<Option<Encoded>, LoadError> {
         let key = self.archive_key(uid, room);
         let Some(directory) = archive::folder() else {
+            if manual {
+                return Err(LoadError::ArchiveFailed);
+            }
             return Ok(download_limited(client, url, DownloadLimit::chat(limit))
                 .await?
                 .map(Encoded::Inline));
         };
-        let lookup = directory.clone();
-        let lookup_key = key.clone();
-        let hit = tokio::task::spawn_blocking(move || archive::find(&lookup, &lookup_key, limit))
-            .await
-            .map_err(|_| LoadError::DownloadFailed)?;
-        if let Some(path) = hit {
-            return Ok(Some(Encoded::Cached(path)));
-        }
         let Some(response) = image_response(client, url).await? else {
             return Ok(None);
         };
         let declared = response.content_length();
-        if declared.is_some_and(|len| len > limit) {
-            return Err(LoadError::Limit(ChatImageLimit::Configured(limit)));
+        if let Some(len) = declared.filter(|&len| len > limit) {
+            return Err(LoadError::SizedLimit(
+                ChatImageLimit::Configured(limit),
+                len,
+            ));
         }
         // 小响应不写临时档；未知长度和大响应才进入流式路径。
-        if declared.is_some_and(|len| len <= archive::LARGE_BYTES) {
+        if !manual && declared.is_some_and(|len| len <= archive::LARGE_BYTES) {
             return Ok(download_body(response, DownloadLimit::chat(limit))
                 .await?
                 .map(Encoded::Inline));
@@ -738,6 +771,9 @@ impl Remote {
             Ok(guard) => guard,
             Err(error) => {
                 error.log();
+                if manual {
+                    return Err(LoadError::ArchiveFailed);
+                }
                 return archive_fallback(response, limit).await;
             }
         };
@@ -748,10 +784,16 @@ impl Remote {
             Ok(Ok(guard)) => guard,
             Ok(Err(error)) => {
                 error.log();
+                if manual {
+                    return Err(LoadError::ArchiveFailed);
+                }
                 return archive_fallback(response, limit).await;
             }
             Err(_) => {
                 archive::Failure::Worker.log();
+                if manual {
+                    return Err(LoadError::ArchiveFailed);
+                }
                 return archive_fallback(response, limit).await;
             }
         };
@@ -773,6 +815,7 @@ impl Remote {
             Encoded::Staged(ArchiveReady {
                 key,
                 uid,
+                manual,
                 staged,
                 guard,
             })
@@ -932,17 +975,20 @@ async fn download_body(
     limit: DownloadLimit,
 ) -> Result<Option<Vec<u8>>, LoadError> {
     let host = response.url().host_str().unwrap_or("unknown").to_owned();
-    if response
+    if let Some(bytes) = response
         .content_length()
-        .is_some_and(|n| n > limit.bytes as u64)
+        .filter(|&n| n > limit.bytes as u64)
     {
         tracing::debug!(
             host = %host,
-            bytes = response.content_length().unwrap_or_default(),
+            bytes,
             limit = limit.bytes,
             "图片响应超过大小限制"
         );
-        return Err(limit.exceeded);
+        return Err(match limit.exceeded {
+            LoadError::Limit(reason) => LoadError::SizedLimit(reason, bytes),
+            error => error,
+        });
     }
     let mut body = Vec::new();
     loop {

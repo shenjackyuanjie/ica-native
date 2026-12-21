@@ -184,9 +184,19 @@ pub async fn fetch(
         .map_err(|_| Error::Disk)?;
     crate::media::transfers::storage::local(&directory).map_err(|_| Error::Disk)?;
     if let Some(cache) = crate::media::archive::folder()
-        && let Some(path) = crate::media::archive::find(&cache, &cached_key, limit)
+        && let Some(path) = crate::media::archive::find(
+            &cache,
+            &cached_key,
+            limit.max(crate::media::large_preview::MAX_BYTES),
+        )
     {
-        return copy_local(&path, &directory, limit).await;
+        // 显式预览已缓存的原图可以直接复制，不需要再次放宽网络下载上限。
+        return copy_local(
+            &path,
+            &directory,
+            limit.max(crate::media::large_preview::MAX_BYTES),
+        )
+        .await;
     }
     let client = Client::builder()
         .https_only(true)
