@@ -10,6 +10,7 @@ use crate::media::{
     Loaded, LoadedImage, Quality, REPEAT_SEND_LIMIT, archive, cache,
     original_save::{Error as SaveError, stream},
     public_image,
+    viewer::DecodeFailure,
 };
 use crate::model::MAX_IMAGE_BYTES;
 use reqwest::{Client, StatusCode, Url, redirect};
@@ -790,6 +791,7 @@ impl Remote {
                 }
             };
             let bytes_len = bytes.len();
+            let format = image::guess_format(&bytes).ok();
             match validate(bytes) {
                 Ok(data) => {
                     if let Some((original, preview)) = keys {
@@ -808,10 +810,12 @@ impl Remote {
                     tracing::warn!(
                         host = %host,
                         bytes = bytes_len,
-                        error = %error,
+                        quality = ?actual,
+                        format = ?format,
+                        reason = ?error,
                         "图片校验失败"
                     );
-                    Err(error.into())
+                    Err(validation_error(error, scope.policy))
                 }
             }
         })
@@ -1083,9 +1087,20 @@ async fn archive_fallback(
     Ok(download_body(response, limit).await?.map(Encoded::Inline))
 }
 
-fn validate(bytes: Vec<u8>) -> Result<Arc<[u8]>, &'static str> {
-    crate::media::viewer::decode(&bytes).ok_or("图片损坏或尺寸过大")?;
+fn validate(bytes: Vec<u8>) -> Result<Arc<[u8]>, DecodeFailure> {
+    crate::media::viewer::decode_checked(&bytes)?;
     Ok(bytes.into())
+}
+
+fn validation_error(error: DecodeFailure, policy: LoadPolicy) -> LoadError {
+    match error {
+        DecodeFailure::Budget if matches!(policy, LoadPolicy::Chat { .. }) => {
+            LoadError::Limit(ChatImageLimit::PreviewMemory)
+        }
+        DecodeFailure::Budget => "图片超过预览限制".into(),
+        DecodeFailure::Unsupported => "不支持此图片格式".into(),
+        DecodeFailure::Invalid => "图片无法解码，数据可能不完整或已损坏".into(),
+    }
 }
 
 // 仅可能的过期响应允许刷新一次；重定向、超限、网络错误均不自动重试。

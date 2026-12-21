@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cpui::{IconName, Ui};
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageError, ImageReader, Limits, error::LimitErrorKind};
 
 use crate::media::CHAT_IMAGE_BUFFER_BYTES;
 use crate::model::{Chat, Message, Picture, Room};
@@ -57,28 +57,63 @@ static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// 缩略图、待发送预览与大图共用同一套限制，在分配像素前同时检查边长和总量。
 pub fn decode(bytes: &[u8]) -> Option<DynamicImage> {
-    if bytes.len() > CHAT_IMAGE_BUFFER_BYTES {
-        return None;
+    decode_checked(bytes).ok()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DecodeFailure {
+    Budget,
+    Unsupported,
+    Invalid,
+}
+
+impl From<ImageError> for DecodeFailure {
+    fn from(error: ImageError) -> Self {
+        match error {
+            ImageError::Limits(limit) => match limit.kind() {
+                LimitErrorKind::DimensionError | LimitErrorKind::InsufficientMemory => Self::Budget,
+                _ => Self::Unsupported,
+            },
+            ImageError::Unsupported(_) => Self::Unsupported,
+            _ => Self::Invalid,
+        }
     }
-    bounded_decode(bytes, 16384, 16 * 1024 * 1024)
+}
+
+pub fn decode_checked(bytes: &[u8]) -> Result<DynamicImage, DecodeFailure> {
+    if bytes.len() > CHAT_IMAGE_BUFFER_BYTES {
+        return Err(DecodeFailure::Budget);
+    }
+    decode_within(bytes, 16384, 16 * 1024 * 1024)
 }
 
 pub fn bounded_decode(bytes: &[u8], side: u32, pixels_limit: u64) -> Option<DynamicImage> {
+    decode_within(bytes, side, pixels_limit).ok()
+}
+
+fn decode_within(
+    bytes: &[u8],
+    side: u32,
+    pixels_limit: u64,
+) -> Result<DynamicImage, DecodeFailure> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .ok()?;
+        .map_err(|_| DecodeFailure::Invalid)?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(side);
     limits.max_image_height = Some(side);
     limits.max_alloc = Some((pixels_limit * 8).min(96 * 1024 * 1024));
     reader.limits(limits);
-    let decoder = reader.into_decoder().ok()?;
+    let decoder = reader.into_decoder()?;
     let (w, h) = decoder.dimensions();
     let pixels = u64::from(w) * u64::from(h);
-    if !(1..=pixels_limit).contains(&pixels) || decoder.total_bytes() > 64 * 1024 * 1024 {
-        return None;
+    if pixels == 0 {
+        return Err(DecodeFailure::Invalid);
     }
-    DynamicImage::from_decoder(decoder).ok()
+    if pixels > pixels_limit || decoder.total_bytes() > 64 * 1024 * 1024 {
+        return Err(DecodeFailure::Budget);
+    }
+    Ok(DynamicImage::from_decoder(decoder)?)
 }
 
 /// 不用数组下标或当前选中会话识别已打开图片：窗口存续期间列表可重排。

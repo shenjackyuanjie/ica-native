@@ -81,7 +81,7 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     cache_overview_format: ["格式", "格式", "Format", "形式", "형식"],
     preferences_chat_image_limit_hint: ["8–1024 MiB，仅限普通聊天图片。外链、表情和 GIF 沿用原限制；内置预览另有限制。", "8–1024 MiB，僅限一般聊天圖片。外部連結、表情和 GIF 沿用原限制；內建預覽另有限制。", "8–1024 MiB for regular chat images. External images, stickers, and GIFs keep their existing limits. Built-in preview has separate limits.", "通常のチャット画像のみ 8–1024 MiB。外部画像、スタンプ、GIF の上限は従来どおりで、内蔵プレビューには別の制限があります。", "일반 채팅 이미지에만 8–1024 MiB가 적용됩니다. 외부 이미지, 스티커, GIF의 기존 한도는 유지되며 내장 미리 보기에는 별도 한도가 있습니다."],
     chat_image_download_limit: ["图片超过下载上限，可在偏好设置 → 存储中调整。", "圖片超過下載上限，可在偏好設定 → 儲存中調整。", "Image exceeds the download limit. Adjust it in Preferences → Storage.", "画像がダウンロード上限を超えています。環境設定 → ストレージで変更できます。", "이미지가 다운로드 한도를 초과했습니다. 환경설정 → 저장소에서 조정할 수 있습니다."],
-    chat_image_preview_limit: ["图片超过内置预览的下载上限。", "圖片超過內建預覽的下載上限。", "Image exceeds the built-in preview download limit.", "画像が内蔵プレビューのダウンロード上限を超えています。", "이미지가 내장 미리 보기 다운로드 한도를 초과했습니다."],
+    chat_image_preview_limit: ["图片超过内置预览限制。", "圖片超過內建預覽限制。", "Image exceeds the built-in preview limits.", "画像が内蔵プレビューの上限を超えています。", "이미지가 내장 미리 보기 한도를 초과했습니다."],
     chat_original_save_as: ["另存原图", "另存原圖", "Save original as…", "原画を別名で保存…", "원본 다른 이름으로 저장…"],
     chat_force_preview: ["强制显示", "強制顯示", "Preview anyway", "この画像を表示", "이미지 강제 표시"],
     chat_force_preview_hint: ["最多下载 128 MiB，原图留在大图缓存，不改变全局设置。", "最多下載 128 MiB，原圖留在大圖快取，不變更全域設定。", "Download up to 128 MiB and keep the original in the large-image cache. Does not change your settings.", "最大 128 MiB を取得し、原画をキャッシュに保持します。設定は変更しません。", "최대 128 MiB를 내려받아 원본을 대용량 이미지 캐시에 보관합니다. 설정은 변경하지 않습니다."],

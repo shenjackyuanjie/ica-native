@@ -164,12 +164,24 @@ fn market_face_sources_reject_foreign_hosts_paths_queries_and_sizes() {
 }
 
 #[test]
-fn small_encoded_file_cannot_bypass_decoder_dimension_limits() {
+fn decode_budget_rejection_offers_the_large_image_path_without_mislabeling_damage() {
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(16_385, 1)
         .write_to(&mut bytes, image::ImageFormat::Png)
         .unwrap();
-    assert!(validate(bytes.into_inner()).is_err());
+    let policy = LoadPolicy::Chat {
+        limit: 32 << 20,
+        archive: false,
+    };
+    assert_eq!(
+        validation_error(validate(bytes.into_inner()).unwrap_err(), policy),
+        LoadError::Limit(ChatImageLimit::PreviewMemory),
+    );
+    let truncated_png = b"\x89PNG\r\n\x1a\n";
+    assert_eq!(
+        validation_error(validate(truncated_png.to_vec()).unwrap_err(), policy).message(),
+        Some("图片无法解码，数据可能不完整或已损坏"),
+    );
 }
 
 #[test]
