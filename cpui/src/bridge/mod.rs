@@ -670,7 +670,7 @@ impl Bridge {
     }
 
     pub fn load_picture(&mut self, room: &mut Room, request: Request) -> Outcome {
-        self.load_scoped_picture(room, request, crate::media::LoadPolicy::Legacy)
+        self.load_scoped_picture(room, request, crate::media::LoadPolicy::Legacy, false)
     }
 
     pub fn load_repeat_picture(
@@ -679,7 +679,12 @@ impl Bridge {
         request: Request,
         limit: u64,
     ) -> Outcome {
-        self.load_scoped_picture(room, request, crate::media::LoadPolicy::Repeat { limit })
+        self.load_scoped_picture(
+            room,
+            request,
+            crate::media::LoadPolicy::Repeat { limit },
+            false,
+        )
     }
 
     pub fn load_picture_with_limit(
@@ -687,6 +692,7 @@ impl Bridge {
         room: &mut Room,
         request: Request,
         reading: Option<ica_config::cpui::Reading>,
+        manual_file_refresh: bool,
     ) -> Outcome {
         let policy = reading.map_or(crate::media::LoadPolicy::Legacy, |reading| {
             crate::media::LoadPolicy::Chat {
@@ -694,11 +700,11 @@ impl Bridge {
                 archive: reading.archive_large_chat_images,
             }
         });
-        self.load_scoped_picture(room, request, policy)
+        self.load_scoped_picture(room, request, policy, manual_file_refresh)
     }
 
     pub fn force_picture_preview(&mut self, room: &mut Room, request: Request) -> Outcome {
-        self.load_scoped_picture(room, request, crate::media::LoadPolicy::ForcePreview)
+        self.load_scoped_picture(room, request, crate::media::LoadPolicy::ForcePreview, true)
     }
 
     fn load_scoped_picture(
@@ -706,13 +712,18 @@ impl Bridge {
         room: &mut Room,
         request: Request,
         policy: crate::media::LoadPolicy,
+        manual_file_refresh: bool,
     ) -> Outcome {
         let owner = self.account_uid(room.account);
         let (handle, _, _) = target(&mut self.sessions, room)?;
         self.loader.request_with_scope(
             &self.runtime,
             handle.clone(),
-            crate::media::LoadScope { owner, policy },
+            crate::media::LoadScope {
+                owner,
+                policy,
+                manual_file_refresh,
+            },
             self.wake.clone(),
             room,
             request,

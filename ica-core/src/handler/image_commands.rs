@@ -16,13 +16,30 @@ pub async fn refresh_image_url(
     app_id: String,
     result_tx: oneshot::Sender<Result<String, String>>,
 ) {
-    let pending = ack::start(
-        ctx.client,
+    request_url(
+        ctx,
         "getNTPicURLbyFileid",
         vec![json!(file_id), json!(app_id)],
-        Duration::from_secs(12),
+        result_tx,
     )
     .await;
+}
+
+pub async fn refresh_message_file_url(
+    ctx: CommandContext<'_>,
+    message_id: String,
+    result_tx: oneshot::Sender<Result<String, String>>,
+) {
+    request_url(ctx, "getMsgNewURL", vec![json!(message_id)], result_tx).await;
+}
+
+async fn request_url(
+    ctx: CommandContext<'_>,
+    event: &'static str,
+    args: Vec<serde_json::Value>,
+    result_tx: oneshot::Sender<Result<String, String>>,
+) {
+    let pending = ack::start(ctx.client, event, args, Duration::from_secs(12)).await;
     tokio::spawn(async move {
         let result = match pending {
             Ok(pending) => pending
@@ -30,7 +47,7 @@ pub async fn refresh_image_url(
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|payload| {
-                    ack::nonempty_string(&payload, "getNTPicURLbyFileid")
+                    ack::nonempty_string(&payload, event)
                         .map_err(|_| "Bridge 未能刷新图片地址".to_string())
                 }),
             Err(error) => Err(error.to_string()),

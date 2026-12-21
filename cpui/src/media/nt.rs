@@ -532,6 +532,7 @@ impl Remote {
         quality: Quality,
         scope: LoadScope,
         room: i64,
+        file_message: Option<&str>,
     ) -> Loaded {
         if cfg!(test) {
             return Err("离线测试不访问图片服务".into());
@@ -630,7 +631,7 @@ impl Remote {
             "图片服务不可用"
         })?;
         let (encoded, actual) = self
-            .recover(&handle, quality, |url, actual| {
+            .recover_with_file(&handle, quality, file_message, |url, actual| {
                 let client = &client;
                 async move {
                     if actual == Quality::Original
@@ -830,6 +831,13 @@ impl Remote {
         !self.0.external && self.demo_id().is_none()
     }
 
+    pub fn is_ftn_signed_file(&self) -> bool {
+        !self.0.external
+            && ftn_host(self.host())
+            && self.0.url.path() == "/"
+            && ftn_image_path(&self.0.url)
+    }
+
     fn host(&self) -> &str {
         self.0.url.host_str().unwrap_or("unknown")
     }
@@ -838,6 +846,20 @@ impl Remote {
         &self,
         handle: &BridgeHandle,
         quality: Quality,
+        fetch: F,
+    ) -> Result<(T, Quality), LoadError>
+    where
+        F: FnMut(Url, Quality) -> Fut,
+        Fut: Future<Output = Result<Option<T>, LoadError>>,
+    {
+        self.recover_with_file(handle, quality, None, fetch).await
+    }
+
+    async fn recover_with_file<T, F, Fut>(
+        &self,
+        handle: &BridgeHandle,
+        quality: Quality,
+        file_message: Option<&str>,
         mut fetch: F,
     ) -> Result<(T, Quality), LoadError>
     where
@@ -851,13 +873,18 @@ impl Remote {
         // 超限、重定向或传输失败仍直接返回。
         // QQ 商城表情是固定的原始地址，不套用预览/原图规格，也不能刷新成其他资源。
         if self.0.pinned {
-            return fetch(self.0.url.clone(), Quality::Original)
-                .await?
-                .map(|bytes| (bytes, Quality::Original))
-                .ok_or_else(|| {
-                    tracing::warn!(host = %self.host(), "固定图源没有可用文件");
-                    LoadError::Unavailable
-                });
+            if let Some(bytes) = fetch(self.0.url.clone(), Quality::Original).await? {
+                return Ok((bytes, Quality::Original));
+            }
+            if let Some(message_id) = file_message.filter(|_| self.is_ftn_signed_file()) {
+                let next = self.refresh_ftn_url(handle, message_id).await?;
+                return fetch(next, Quality::Original)
+                    .await?
+                    .map(|bytes| (bytes, Quality::Original))
+                    .ok_or(LoadError::RefreshedUnavailable);
+            }
+            tracing::warn!(host = %self.host(), "固定图源没有可用文件");
+            return Err(LoadError::Unavailable);
         }
         let original = self.url(Quality::Original);
         let expired = if quality == Quality::Preview {
@@ -930,6 +957,26 @@ impl Remote {
             }
             Err(error) => Err(error),
         }
+    }
+
+    async fn refresh_ftn_url(&self, handle: &BridgeHandle, id: &str) -> Result<Url, LoadError> {
+        let (result_tx, rx) = oneshot::channel();
+        handle
+            .send(IcaCommand::RefreshMessageFileUrl {
+                message_id: id.to_owned(),
+                result_tx,
+            })
+            .map_err(|_| LoadError::RefreshFailed)?;
+        let raw = tokio::time::timeout(Duration::from_secs(13), rx)
+            .await
+            .map_err(|_| LoadError::RefreshTimeout)?
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(LoadError::RefreshFailed)?;
+        let next = Self::parse(&raw)
+            .filter(|next| ftn_host(next.host()) && next.0.url != self.0.url)
+            .ok_or(LoadError::RefreshFailed)?;
+        Ok(next.0.url.clone())
     }
 }
 
@@ -1064,7 +1111,11 @@ async fn check_image_response(
         | StatusCode::NOT_FOUND
         | StatusCode::UNAUTHORIZED
         | StatusCode::GONE => {
-            tracing::debug!(host = %host, status = status.as_u16(), "图片源暂无该规格");
+            if ftn_host(&host) {
+                tracing::info!(host = %host, status = status.as_u16(), "腾讯文件链接不可用");
+            } else {
+                tracing::debug!(host = %host, status = status.as_u16(), "图片源暂无该规格");
+            }
             return Ok(None);
         }
         _ => {

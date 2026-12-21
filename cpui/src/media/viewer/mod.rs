@@ -322,6 +322,7 @@ pub fn service_system_open(ui: &mut Ui<'_>, chat: &mut Chat) {
                 quality: crate::media::Quality::Original,
             },
             Some(reading),
+            true,
         ),
         None => Err("当前不在线，无法加载原图"),
     };

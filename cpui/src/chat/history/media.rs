@@ -319,6 +319,7 @@ pub fn auto_load(chat: &mut Chat, room_index: usize, slots: &[(u64, usize)]) -> 
                 quality,
             },
             Some(reading),
+            false,
         );
     }
     false

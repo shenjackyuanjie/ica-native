@@ -106,6 +106,11 @@ pub enum IcaCommand {
         /// 结果回传通道：成功为新的图片 URL，失败为可展示的错误文本。
         result_tx: oneshot::Sender<Result<String, String>>,
     },
+    /// 从当前 Bridge 为原消息的文件附件取新地址。
+    RefreshMessageFileUrl {
+        message_id: String,
+        result_tx: oneshot::Sender<Result<String, String>>,
+    },
     /// 拉取会话已有消息（首次进入房间时的本地数据加载）。
     FetchMessages(RoomId),
     /// 从 QQ/协议端拉取指定会话的最新漫游历史，而不只是读取 bridge 本地数据库。

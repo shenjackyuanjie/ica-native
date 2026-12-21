@@ -169,6 +169,70 @@ async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
 const CLASSIC: &str =
     "https://gchat.qpic.cn/gchatpic_new/11/22-33-0123456789abcdef0123456789abcdef/0";
 
+#[tokio::test]
+async fn manual_ftn_load_renews_once_and_refuses_a_non_qq_reply() {
+    let signed = |key: &str| {
+        format!(
+            "https://tjc-download.ftn.qq.com/?ver=2&rkey={}",
+            key.repeat(64)
+        )
+    };
+    let old = signed("aa");
+    let fresh = signed("bb");
+    let remote = Remote::parse(&old).unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let handle = BridgeHandle::new("1".into(), tx);
+    assert_eq!(
+        remote
+            .recover::<(), _, _>(&handle, Quality::Preview, |_, _| ready(Ok(None)))
+            .await,
+        Err(LoadError::Unavailable)
+    );
+    assert!(rx.try_recv().is_err(), "自动加载不向 Bridge 刷新 FTN 附件");
+    let good = fresh.clone();
+    let responder = tokio::spawn(async move {
+        for reply in [good, "https://third-party.invalid/image.jpg".into()] {
+            let Some(IcaCommand::RefreshMessageFileUrl {
+                message_id,
+                result_tx,
+            }) = rx.recv().await
+            else {
+                panic!("应刷新原消息的单一文件附件");
+            };
+            assert_eq!(message_id, "synthetic-original");
+            result_tx.send(Ok(reply)).unwrap();
+        }
+    });
+    let mut paths = Vec::new();
+    let loaded = remote
+        .recover_with_file(
+            &handle,
+            Quality::Original,
+            Some("synthetic-original"),
+            |url, quality| {
+                assert_eq!(quality, Quality::Original);
+                paths.push(url.to_string());
+                ready(Ok((url.as_str() == fresh).then_some(42)))
+            },
+        )
+        .await;
+    assert_eq!(loaded, Ok((42, Quality::Original)));
+    assert_eq!(paths, [old.clone(), fresh]);
+    let rejected = remote
+        .recover_with_file::<(), _, _>(
+            &handle,
+            Quality::Original,
+            Some("synthetic-original"),
+            |url, _| {
+                assert_eq!(url.as_str(), old);
+                ready(Ok(None))
+            },
+        )
+        .await;
+    assert_eq!(rejected, Err(LoadError::RefreshFailed));
+    responder.await.unwrap();
+}
+
 #[test]
 fn nt_cache_identity_survives_refresh_without_crossing_accounts_rooms_or_quality() {
     let old = Remote::parse(URL).unwrap();

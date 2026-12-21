@@ -135,6 +135,7 @@ impl From<&'static str> for LoadError {
 pub struct LoadScope {
     pub owner: Option<i64>,
     pub policy: LoadPolicy,
+    pub manual_file_refresh: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -290,6 +291,7 @@ impl Loader {
             LoadScope {
                 owner,
                 policy: LoadPolicy::Legacy,
+                manual_file_refresh: false,
             },
             wake,
             room,
@@ -315,6 +317,9 @@ impl Loader {
         if handle.bridge_key() != account.to_string() {
             return Err("图片来源账号不匹配");
         }
+        let file_message = (scope.manual_file_refresh && scope.owner.is_some())
+            .then(|| file_refresh_message(room, message_id, index))
+            .flatten();
         let pic = picture(room, message_id, index).ok_or("消息图片已失效")?;
         if matches!(scope.policy, LoadPolicy::ForcePreview) && !original_save::eligible(pic) {
             return Err("当前图片不支持强制预览");
@@ -371,7 +376,14 @@ impl Loader {
         #[cfg(test)]
         let stalled = self.stalled_timeout;
         let job = runtime.spawn(async move {
-            let transfer = remote.load(handle, slot, quality, scope, remote_room);
+            let transfer = remote.load(
+                handle,
+                slot,
+                quality,
+                scope,
+                remote_room,
+                file_message.as_deref(),
+            );
             let deadline = if scope.policy.archive_limit().is_some() && scope.owner.is_some() {
                 Duration::from_secs(180)
             } else {
@@ -573,6 +585,30 @@ impl Loader {
             }
         }
     }
+}
+
+fn file_refresh_message(room: &Room, id: u64, index: usize) -> Option<String> {
+    // Bridge 的接口只返回一个文件地址且不接受槽位。只在原消息恰有一个图附件时使用。
+    let message = room.messages.iter().find(|message| message.id == id)?;
+    if index != 0
+        || message.images.len() != 1
+        || message.reply_files.len() != 1
+        || !message.downloads.is_empty()
+        || message.file.is_some()
+        || message.remote_id.is_empty()
+        || message.hidden
+        || message.system
+        || message.visibility.deleted
+        || message.visibility.hide
+        || message.visibility.flash
+        || !message.images[0]
+            .remote
+            .as_ref()
+            .is_some_and(Remote::is_ftn_signed_file)
+    {
+        return None;
+    }
+    Some(message.remote_id.clone())
 }
 
 /// 重进会话时允许可见图片从二级缓存恢复；不在同一帧反复补刚淘汰的图片。

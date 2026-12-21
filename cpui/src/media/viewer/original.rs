@@ -129,7 +129,7 @@ fn request(chat: &mut Chat) -> Result<(), &'static str> {
         if let Some(loader) = loader {
             bridge.load_detached_picture(loader, room, request)?;
         } else {
-            bridge.load_picture_with_limit(room, request, Some(reading))?;
+            bridge.load_picture_with_limit(room, request, Some(reading), true)?;
         }
     }
     preview.loading = picture(room).is_some_and(|(loading, _)| loading);

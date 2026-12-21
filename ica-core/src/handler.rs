@@ -150,6 +150,12 @@ pub async fn handle_command(
             app_id,
             result_tx,
         } => image_commands::refresh_image_url(ctx, file_id, app_id, result_tx).await,
+        IcaCommand::RefreshMessageFileUrl {
+            message_id,
+            result_tx,
+        } => {
+            image_commands::refresh_message_file_url(ctx, message_id, result_tx).await;
+        }
         IcaCommand::FetchMessages(room_id) => history_commands::fetch_messages(ctx, room_id).await,
         IcaCommand::FetchLatestHistory {
             room_id,
