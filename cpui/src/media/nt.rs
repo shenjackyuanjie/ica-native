@@ -1,4 +1,4 @@
-//! 只接受 NT 下载地址和 Bridge 生成的经典图源；只有 NT 可按原身份刷新。
+//! 只自动加载已知官方图源；NT 可按原图片身份刷新。
 
 #[cfg(test)]
 #[path = "tests/nt.rs"]
@@ -156,7 +156,7 @@ fn ugc_image(raw: &str) -> Option<Url> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
     };
-    if !valid(token, 16, 512) || !valid(id, 1, 128) {
+    if !valid(token, 16, 1024) || !valid(id, 1, 128) {
         return None;
     }
     let url = Url::parse(raw).ok()?;
@@ -228,8 +228,56 @@ fn trusted_media_host(host: &str) -> bool {
         || ftn_host(host)
 }
 
+/// 旧相册消息可能用 HTTP 保存地址。仅三个已验证支持 HTTPS 的官方主机可升级，
+/// 原地址的路径和查询串不得被规范化；绝不退回明文请求。
+fn legacy_album_url(raw: &str) -> Option<Url> {
+    let rest = raw.strip_prefix("http://")?;
+    let (host, tail) = rest.split_once('/')?;
+    let (path, _) = tail.split_once('?')?;
+    if !matches!(
+        host,
+        "qungz.photo.store.qq.com"
+            | "photogzmaz.photo.store.qq.com"
+            | "photonjmaz.photo.store.qq.com"
+    ) || path.is_empty()
+        || path.starts_with('/')
+    {
+        return None;
+    }
+    let url = Url::parse(&format!("https://{rest}")).ok()?;
+    (url.as_str().strip_prefix("https://") == Some(rest)).then_some(url)
+}
+
+/// 旧私聊原图在同一官方主机使用 `offpic_new/数字//标识/0`；不改原地址规格。
+fn legacy_private_original(raw: &str) -> bool {
+    let Some((path, query)) = raw
+        .strip_prefix("https://gchat.qpic.cn/offpic_new/")
+        .and_then(|tail| tail.split_once('?'))
+    else {
+        return false;
+    };
+    let Some((recipient, key)) = path
+        .strip_suffix("/0")
+        .and_then(|path| path.split_once("//"))
+    else {
+        return false;
+    };
+    (1..=20).contains(&recipient.len())
+        && recipient.bytes().all(|b| b.is_ascii_digit())
+        && (1..=128).contains(&key.len())
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && query
+            .split('&')
+            .all(|pair| pair.starts_with("term=") || pair.starts_with("is_origin="))
+        && classic_query(query)
+}
+
 fn official_image(raw: &str) -> Option<Url> {
-    let url = Url::parse(raw).ok()?;
+    let url = if raw.starts_with("http://") {
+        legacy_album_url(raw)?
+    } else {
+        Url::parse(raw).ok()?
+    };
     if url.scheme() != "https"
         || url.port().is_some()
         || url.username() != ""
@@ -238,9 +286,12 @@ fn official_image(raw: &str) -> Option<Url> {
         return None;
     }
     let host = url.host_str()?;
+    if host == "gchat.qpic.cn" {
+        return legacy_private_original(raw).then_some(url);
+    }
     if matches!(
         host,
-        "gchat.qpic.cn" | "qq.ugcimg.cn" | "gxh.vip.qq.com" | "multimedia.nt.qq.com.cn"
+        "qq.ugcimg.cn" | "gxh.vip.qq.com" | "multimedia.nt.qq.com.cn"
     ) || !trusted_media_host(host)
     {
         return None;
@@ -363,6 +414,16 @@ impl Remote {
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
+        // 旧相册 /psc 链接的片段属于浏览器，不发送给图片服务器。其他来源仍拒绝片段。
+        let raw = if raw.len() <= 8192
+            && let Some((base, fragment)) = raw.split_once('#')
+            && base.starts_with("https://m.qpic.cn/psc?")
+            && url_text_valid(fragment)
+        {
+            base
+        } else {
+            raw
+        };
         // 先校验原始路径，避免 URL 规范化吞掉用户信息、反斜线或相对路径段。
         if !url_text_valid(raw) {
             return None;

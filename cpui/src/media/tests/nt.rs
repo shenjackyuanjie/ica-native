@@ -31,6 +31,9 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
     assert!(Remote::parse(&UGC.replace("qq.ugcimg.cn", "qq.ugcimg.cn.invalid")).is_none());
     assert!(Remote::parse(&UGC.replace("/v1/", "/v1/../")).is_none());
     assert!(Remote::parse(&format!("{UGC}?sign=1")).is_none());
+    let long_ugc = format!("https://qq.ugcimg.cn/v1/{}/preview", "a".repeat(666));
+    assert!(Remote::parse(&long_ugc).is_some());
+    assert!(Remote::parse(&long_ugc.replace(&"a".repeat(666), &"a".repeat(1025))).is_none());
     // 官方图片/文件 CDN 与静态资源允许 HTTPS，第三方套图与外部域名仍拒绝。
     for url in [
         "https://qqbot.ugcimg.cn/102076836/adbfbd43/adbfbd43",
@@ -68,6 +71,33 @@ fn image_sources_reject_untrusted_destinations_and_smuggled_resources() {
     assert!(Remote::parse_external("https://example.com:8443/a.png").is_some());
     assert!(Remote::parse_external("file:///C:/a.png").is_none());
     assert!(Remote::parse_external("https://example.com/a b.png").is_none());
+}
+
+#[test]
+fn legacy_album_and_private_images_use_only_the_official_https_address() {
+    let album = "http://qungz.photo.store.qq.com/album/example/cover/640?size=1&token=demo%2Bvalue";
+    let url = Remote::parse(album).unwrap();
+    assert_eq!(url.source_url(), album.replacen("http:", "https:", 1));
+    assert_eq!(
+        url.url(Quality::Original).as_str(),
+        url.url(Quality::Preview).as_str()
+    );
+    assert!(Remote::parse(&album.replace("qq.com", "qq.com.invalid")).is_none());
+    assert!(Remote::parse(&album.replace("/album/", "/album/../")).is_none());
+    let psc = "https://m.qpic.cn/psc?bo=demo%2Bvalue#preview";
+    assert_eq!(
+        Remote::parse(psc).unwrap().source_url(),
+        "https://m.qpic.cn/psc?bo=demo%2Bvalue"
+    );
+    assert!(Remote::parse(&psc.replace("/psc", "/other")).is_none());
+    assert!(Remote::parse(&psc.replace("m.qpic.cn", "x.qpic.cn")).is_none());
+
+    let private = "https://gchat.qpic.cn/offpic_new/1234567//synthetic-image/0?term=2&is_origin=1";
+    let url = Remote::parse(private).unwrap();
+    assert_eq!(url.url(Quality::Preview).as_str(), private);
+    assert!(url.0.nt.is_none());
+    assert!(Remote::parse(&format!("{private}&redirect=elsewhere")).is_none());
+    assert!(Remote::parse(&private.replace("//synthetic", "/synthetic")).is_none());
 }
 
 #[test]
