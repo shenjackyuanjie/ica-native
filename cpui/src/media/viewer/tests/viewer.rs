@@ -532,7 +532,10 @@ fn opening_an_already_limited_preview_keeps_the_reason_without_starting_a_load()
     let Preview(chat) = &h.app.preview;
     assert!(!chat.viewer.latest().unwrap().1.request_original);
     assert!(h.find(Role::Label, "当前不在线").is_none());
-    assert!(h.find(Role::Label, "图片超过内置预览限制。").is_some());
+    assert!(
+        h.find(Role::Label, "图片文件体积超过普通预览的缓冲上限。")
+            .is_some()
+    );
     assert!(h.find(Role::Label, "正在加载原图").is_none());
     assert!(h.find(Role::Button, "重试原图").is_none());
 }

@@ -39,6 +39,7 @@ impl Preview {
                 self.image_limit,
                 Some(
                     crate::media::ChatImageLimit::PreviewMemory
+                        | crate::media::ChatImageLimit::DecodeBudget
                         | crate::media::ChatImageLimit::OriginalNotPreviewable
                         | crate::media::ChatImageLimit::ArchivedOriginal
                         | crate::media::ChatImageLimit::LocalPreview

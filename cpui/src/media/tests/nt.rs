@@ -173,13 +173,35 @@ fn decode_budget_rejection_offers_the_large_image_path_without_mislabeling_damag
         limit: 32 << 20,
         archive: false,
     };
+    let size = bytes.get_ref().len() as u64;
+    assert!(size < 1 << 20);
     assert_eq!(
-        validation_error(validate(bytes.into_inner()).unwrap_err(), policy),
-        LoadError::Limit(ChatImageLimit::PreviewMemory),
+        validation_error(
+            validate(bytes.get_ref().clone()).unwrap_err(),
+            policy,
+            Quality::Original,
+            size
+        ),
+        LoadError::SizedLimit(ChatImageLimit::DecodeBudget, size),
+    );
+    assert_eq!(
+        validation_error(
+            validate(bytes.into_inner()).unwrap_err(),
+            policy,
+            Quality::Preview,
+            size
+        ),
+        LoadError::Limit(ChatImageLimit::DecodeBudget),
     );
     let truncated_png = b"\x89PNG\r\n\x1a\n";
     assert_eq!(
-        validation_error(validate(truncated_png.to_vec()).unwrap_err(), policy).message(),
+        validation_error(
+            validate(truncated_png.to_vec()).unwrap_err(),
+            policy,
+            Quality::Original,
+            truncated_png.len() as u64
+        )
+        .message(),
         Some("图片无法解码，数据可能不完整或已损坏"),
     );
 }
@@ -215,6 +237,7 @@ async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
     let serve = tokio::spawn(async move {
         for response in [
             b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 20\r\n\r\n12345678901234567890".as_slice(),
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 20\r\n\r\n12345678901234567890".as_slice(),
             b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n12345\r\n5\r\n67890\r\n0\r\n\r\n".as_slice(),
             b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 9437184\r\n\r\n".as_slice(),
             b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 20971520\r\n\r\n".as_slice(),
@@ -230,11 +253,22 @@ async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
         .timeout(Duration::from_secs(3))
         .build()
         .unwrap();
-    for expected in [
-        LoadError::SizedLimit(ChatImageLimit::Configured(8), 20),
-        LoadError::Limit(ChatImageLimit::Configured(8)),
+    for (quality, expected) in [
+        (
+            Quality::Original,
+            LoadError::SizedLimit(ChatImageLimit::Configured(8), 20),
+        ),
+        (
+            Quality::Preview,
+            LoadError::Limit(ChatImageLimit::Configured(8)),
+        ),
+        (
+            Quality::Original,
+            LoadError::Limit(ChatImageLimit::Configured(8)),
+        ),
     ] {
-        let result = download_limited(&client, endpoint.clone(), DownloadLimit::chat(8)).await;
+        let result =
+            download_limited(&client, endpoint.clone(), DownloadLimit::chat(8), quality).await;
         assert_eq!(result, Err(expected));
     }
     // 服务先后声明 9 MiB 和 20 MiB；+1 在读取响应正文前分别触发配置限额和发送上限。
@@ -243,7 +277,8 @@ async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
         download_limited(
             &client,
             endpoint.clone(),
-            DownloadLimit::repeat(config_limit)
+            DownloadLimit::repeat(config_limit),
+            Quality::Original,
         )
         .await,
         Err(LoadError::SizedLimit(
@@ -252,10 +287,38 @@ async fn chat_download_rejects_both_declared_and_streamed_oversize_responses() {
         ))
     );
     assert_eq!(
-        download_limited(&client, endpoint, DownloadLimit::repeat(64 << 20)).await,
+        download_limited(
+            &client,
+            endpoint,
+            DownloadLimit::repeat(64 << 20),
+            Quality::Original
+        )
+        .await,
         Err(LoadError::Legacy(REPEAT_SEND_LIMIT))
     );
     serve.await.unwrap();
+}
+
+#[test]
+fn cached_archive_reports_original_file_size_not_generated_preview_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("original.png");
+    let mut original = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(1300, 12)
+        .write_to(&mut original, image::ImageFormat::Png)
+        .unwrap();
+    let original = original.into_inner();
+    std::fs::write(&path, &original).unwrap();
+    let Some(LoadedImage::Archived {
+        original_size,
+        preview: Some(preview),
+        staged: None,
+    }) = cached_archive(&path, 1 << 20)
+    else {
+        panic!("已缓存原图应能生成缩小预览");
+    };
+    assert_eq!(original_size, original.len() as u64);
+    assert_ne!(original_size, preview.len() as u64);
 }
 
 const CLASSIC: &str =

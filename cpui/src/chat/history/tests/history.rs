@@ -568,18 +568,24 @@ fn oversized_chat_image_shows_size_and_only_allows_an_explicit_force_preview() {
     );
     assert!(h.find(Role::Button, "重试加载").is_none());
     assert!(h.find(Role::Button, "Load with new limit").is_none());
-    assert!(h.find(Role::Label, "48.0 MiB").is_some());
+    assert!(h.find(Role::Label, "Original file: 48.0 MiB").is_some());
     assert!(h.find(Role::Button, "Preview anyway").is_some());
     assert!(!h.app.0.room().messages[0].images[0].loading);
 
-    h.app.0.room_mut().messages[0].images[0].image_limit =
-        Some(crate::media::ChatImageLimit::PreviewMemory);
+    let pic = &mut h.app.0.room_mut().messages[0].images[0];
+    pic.image_limit = Some(crate::media::ChatImageLimit::DecodeBudget);
+    pic.original_size = Some(6_793_320);
     h.app.0.preferences.reading.chat_image_limit_mib = 1024;
     h.settle();
     assert!(
-        h.find(Role::Label, "Image exceeds the built-in preview limits.")
-            .is_some()
+        h.find(
+            Role::Label,
+            "Image dimensions or decoding memory exceed the standard preview limit."
+        )
+        .is_some()
     );
+    assert!(h.find(Role::Label, "Original file: 6.5 MiB").is_some());
+    assert!(h.find(Role::Button, "Preview anyway").is_some());
     assert!(h.find(Role::Button, "Load with new limit").is_none());
     let pic = &mut h.app.0.room_mut().messages[0].images[0];
     pic.external = Some("https://example.invalid/image.png".into());

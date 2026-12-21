@@ -377,9 +377,13 @@ fn placeholder(
         .original_size
         .filter(|_| known_large || limit_reason.is_some())
     {
-        ui.text(format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0)))
-            .text_sm()
-            .muted();
+        let title = crate::app::i18n::text(ui).chat_image_original_file_size;
+        ui.text(format!(
+            "{title} {:.1} MiB",
+            bytes as f64 / (1024.0 * 1024.0)
+        ))
+        .text_sm()
+        .muted();
     }
     if pic.loading {
         ui.spinner();
@@ -397,7 +401,11 @@ fn placeholder(
     let can_force = (known_large
         || matches!(
             limit_reason,
-            Some(ChatImageLimit::Configured(_) | ChatImageLimit::PreviewMemory)
+            Some(
+                ChatImageLimit::Configured(_)
+                    | ChatImageLimit::PreviewMemory
+                    | ChatImageLimit::DecodeBudget
+            )
         ))
         && !matches!(
             limit_reason,
@@ -427,6 +435,7 @@ fn placeholder(
         if matches!(
             failure,
             crate::media::ChatImageLimit::PreviewMemory
+                | crate::media::ChatImageLimit::DecodeBudget
                 | crate::media::ChatImageLimit::OriginalNotPreviewable
                 | crate::media::ChatImageLimit::ArchivedOriginal
         ) && crate::media::original_save::eligible(pic)

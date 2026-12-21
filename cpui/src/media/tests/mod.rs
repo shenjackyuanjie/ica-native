@@ -201,6 +201,7 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
         .unwrap();
     let mut loader = Loader::default();
     let mut rooms = [room(1)];
+    rooms[0].messages[0].images[0].original_size = Some(3_000);
     let (tx, _) = mpsc::unbounded_channel();
     loader
         .request(
@@ -227,6 +228,7 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
     let pic = &rooms[0].messages[0].images[0];
     assert!(pic.error.is_some() && pic.bytes.is_none());
     assert_eq!(pic.preview.as_deref(), Some([7].as_slice()));
+    assert_eq!(pic.original_size, Some(3_000), "缩略图不能覆盖附件声明");
     click(&mut loader, &rt, &mut rooms[0], 0).unwrap();
     deliver(
         &mut loader.pending[0],
@@ -236,6 +238,7 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
     let pic = &rooms[0].messages[0].images[0];
     assert!(pic.error.is_none() && pic.preview.is_none());
     assert_eq!(pic.bytes.as_deref(), Some([8, 9].as_slice()));
+    assert_eq!(pic.original_size, Some(2), "完整原图应覆盖旧声明");
     assert_eq!(loader.cached.len(), 1);
     assert_eq!(loader.cached[0].1, 2);
 
@@ -268,6 +271,7 @@ fn preview_upgrades_keep_the_failure_fallback_and_detect_gif_before_fetching_ori
     assert!(loader.poll(&mut rooms));
     let pic = &rooms[0].messages[0].images[0];
     assert!(pic.gif && pic.preview.is_some() && pic.bytes.is_none());
+    assert_eq!(pic.original_size, None, "只有缩略图时原图大小应保持未知");
     // 自动补图仍按偏好传入 Preview，但已识别的 GIF 必须跳过“已有预览”并拉原图。
     loader
         .request(

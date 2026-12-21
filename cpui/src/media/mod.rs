@@ -49,7 +49,10 @@ pub const CHAT_IMAGE_BUFFER_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatImageLimit {
     Configured(u64),
+    /// 压缩后的文件超过普通预览的响应缓冲上限。
     PreviewMemory,
+    /// 文件已通过下载字节上限，但像素尺寸或解码内存超过普通预览预算。
+    DecodeBudget,
     LocalPreview,
     OriginalNotPreviewable,
     ArchivedOriginal,
@@ -60,6 +63,7 @@ impl ChatImageLimit {
         match self {
             Self::Configured(previous) => current <= previous,
             Self::PreviewMemory
+            | Self::DecodeBudget
             | Self::LocalPreview
             | Self::OriginalNotPreviewable
             | Self::ArchivedOriginal => true,
@@ -71,6 +75,7 @@ impl ChatImageLimit {
         match self {
             Self::Configured(_) => tr.chat_image_download_limit,
             Self::PreviewMemory => tr.chat_image_preview_limit,
+            Self::DecodeBudget => tr.chat_image_decode_budget,
             Self::LocalPreview => tr.chat_local_large_preview,
             Self::OriginalNotPreviewable => tr.chat_disk_only_original,
             Self::ArchivedOriginal => tr.chat_copy_cached_original,
@@ -90,6 +95,7 @@ impl ChatImageLimit {
             }
             Self::Configured(_) => None,
             Self::PreviewMemory => Some(REPEAT_SEND_LIMIT),
+            Self::DecodeBudget => Some("原图超过解码预算，未发送 +1"),
             Self::LocalPreview | Self::ArchivedOriginal | Self::OriginalNotPreviewable => {
                 Some("原图仅可另存，未发送 +1")
             }
@@ -178,6 +184,7 @@ pub type Loaded = Result<LoadedImage, LoadError>;
 pub enum LoadedImage {
     Inline(Arc<[u8]>, Quality),
     Archived {
+        original_size: u64,
         preview: Option<Arc<[u8]>>,
         staged: Option<ArchiveReady>,
     },
@@ -441,15 +448,20 @@ impl Loader {
                             pic.preview = Some(bytes);
                         }
                         Quality::Original => {
+                            pic.original_size = Some(bytes.len() as u64);
                             pic.preview = None;
                             pic.bytes = Some(bytes);
                         }
                     }
                 }
-                Ok(LoadedImage::Archived { preview, staged }) => {
+                Ok(LoadedImage::Archived {
+                    original_size,
+                    preview,
+                    staged,
+                }) => {
+                    pic.original_size = Some(original_size);
                     let found_cached = staged.is_none();
                     if let Some(staged) = staged {
-                        pic.original_size.get_or_insert(staged.staged.bytes);
                         self.archives.push((job.target.clone(), staged));
                     }
                     if pic.preview.is_none()
@@ -470,7 +482,7 @@ impl Loader {
                 }
                 Err(LoadError::Limit(limit)) => pic.image_limit = Some(limit),
                 Err(LoadError::SizedLimit(limit, bytes)) => {
-                    pic.original_size.get_or_insert(bytes);
+                    pic.original_size = Some(bytes);
                     pic.image_limit = Some(limit);
                 }
                 Err(error) => pic.error = error.message(),
