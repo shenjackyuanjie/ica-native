@@ -754,6 +754,75 @@ fn quote_picture(rgb: [u8; 3]) -> Picture {
 }
 
 #[test]
+fn quote_snapshot_faces_flow_with_small_text_and_keep_the_source_jump() {
+    let mut chat = connected_chat();
+    let mut messages: Vec<_> = (1..90).map(message).collect();
+    let reply = messages.last_mut().unwrap();
+    reply.text = "收到".into();
+    crate::bridge::messages::apply_quote(
+        reply,
+        Some(crate::ica::types::message::ReplyMessage {
+            msg_id: "source".into(),
+            content: "前[Face: 178]后[Face: 0][Face: 65535]".into(),
+            file: None,
+            files: Vec::new(),
+            sender_name: "甲".into(),
+        }),
+        chat.room().remote_id,
+        &Default::default(),
+    );
+    chat.room_mut().messages = messages;
+    let mut h = Harness::with(Setup::new().size(520, 360), Timeline(chat));
+    let first = h.get(Role::Image, "斜眼笑").rect();
+    let second = h.get(Role::Image, "惊讶").rect();
+    let before = h.get(Role::Label, "前").rect();
+    let after = h.get(Role::Label, "后").rect();
+    assert!(before.x < first.x && first.x < after.x && after.x < second.x);
+    assert!(
+        (first.h - before.h).abs() <= 1.0 && (first.y - after.y).abs() <= 1.0,
+        "{first:?} {before:?} {after:?}"
+    );
+    assert!((first.h - second.h).abs() <= 1.0 && first.h < 20.0);
+    h.get(Role::Label, "[QQ 表情]");
+    assert!(
+        h.get(Role::Label, "甲").rect().w < 200.0,
+        "短引用应按内容收缩"
+    );
+    assert!(
+        h.all(Role::Label)
+            .iter()
+            .all(|l| !l.name().is_some_and(|s| s.contains("[Face: ")))
+    );
+    h.shortcut(cpui::Shortcut::command('=').shift());
+    h.settle();
+    let enlarged = h.get(Role::Image, "斜眼笑").rect();
+    let label = h.get(Role::Label, "前").rect();
+    assert!(
+        enlarged.h > first.h && (enlarged.h - label.h).abs() <= 1.0,
+        "{enlarged:?} {label:?}"
+    );
+    let room = h.app.0.room_mut();
+    room.messages[0].remote_id = "source".into();
+    room.messages.last_mut().unwrap().quote = Some(format!("甲：{}", "[Face: 178]".repeat(80)));
+    h.resize(300, 360);
+    h.settle();
+    let faces: Vec<_> = h
+        .all(Role::Image)
+        .into_iter()
+        .filter(|i| i.name() == Some("斜眼笑"))
+        .collect();
+    let head = faces[0].rect();
+    let tail = faces.last().unwrap().rect();
+    assert!(tail.y > head.y && tail.y - head.y <= head.h + 1.0);
+    assert!(tail.x + tail.w < 300.0);
+    h.get(Role::Label, "…");
+    let target = faces[0].center();
+    h.click_at(target);
+    h.settle();
+    assert!(h.get(Role::Label, &message(1).text).rect().y < 240.0);
+}
+
+#[test]
 fn quote_photo_reuses_one_original_slot_without_stealing_the_quote_jump() {
     let mut chat = connected_chat();
     let remote = crate::media::Remote::parse(

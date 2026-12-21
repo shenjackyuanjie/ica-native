@@ -1,9 +1,10 @@
 //! 聊天记录条目：作者、时间、气泡、附件与转发卡片的排布。
 
+mod quote;
 mod transcript;
 
 use chrono::{Datelike, Local};
-use cpui::{Bitmap, Color, CursorIcon, Font, IconName, Ui};
+use cpui::{Bitmap, Color, CursorIcon, IconName, Ui};
 
 use crate::chat::history::{
     actions::{Action, Actions},
@@ -595,16 +596,7 @@ fn reply(
                 _ => None,
             };
             if !replaces_placeholder {
-                let body = content::readable(body);
-                let width = quote_body_width(ui, body.as_ref(), available);
-                let text = ui
-                    .text(body.as_ref())
-                    .text_size(12)
-                    .text_color(actions.reply_text)
-                    .line_clamp(2);
-                if let Some(width) = width {
-                    text.w(width);
-                }
+                quote::show(ui, body, available, actions.reply_text);
             }
             photo_target
         });
@@ -616,23 +608,6 @@ fn reply(
             actions.pending = Some(Action::LocateQuote);
         }
     }
-}
-
-/// CPUI 的换行文本以下限最长的不可断片段；引用正文只占气泡内的可用宽，遇到超长无空格串
-/// 时须显式收口，换行器才会按字素断开并保留正常的末尾省略号。
-/// 仅当单行自然宽超过可用宽时测量一次，短引用继续按内容收缩，不强制撑满气泡。
-fn quote_body_width(ui: &Ui<'_>, text: &str, available: f32) -> Option<f32> {
-    if available <= 0.0 || text.is_empty() {
-        return None;
-    }
-    let font = Font::ui(ui.theme().text_size(12.0));
-    let fonts = ui.font_system();
-    let natural = text
-        .split('\n')
-        .map(|line| fonts.measure(font, line.trim_end_matches([' ', '\t'])))
-        .fold(0.0_f32, f32::max)
-        .ceil();
-    (natural > available).then_some(available)
 }
 
 /// Electron 的回复卡片把被引用发言人单独放在第一行；`quote` 仍保留 `作者：正文` 供草稿与协议复用。

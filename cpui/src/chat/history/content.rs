@@ -90,11 +90,16 @@ pub fn pangu_skipping<'a>(text: &'a str, keep: &[Range<usize>]) -> Cow<'a, str> 
     }
 }
 
+/// 只解析协议标记，是否有对应素材由显示场景决定。
+pub fn face_marker(tail: &str) -> Option<(u16, usize)> {
+    let body = tail.strip_prefix(FACE_PREFIX)?;
+    let end = body.bytes().take(6).position(|b| b == b']')?;
+    let id = body[..end].parse::<u16>().ok()?;
+    Some((id, FACE_PREFIX.len() + end + 1))
+}
+
 fn marker<'a>(tail: &'a str, mentions: &[Mention]) -> Option<(Part<'a>, usize)> {
-    if let Some(body) = tail.strip_prefix(FACE_PREFIX) {
-        let end = body.bytes().take(6).position(|b| b == b']')?;
-        let id = body[..end].parse::<u16>().ok()?;
-        let len = tail.len() - body.len() + end + 1;
+    if let Some((id, len)) = face_marker(tail) {
         return face_data::has_face(id).then_some((Part::Face(id, &tail[..len]), len));
     }
     if tail.starts_with('@') {
