@@ -10,16 +10,16 @@ Icalingua 桌面客户端的 Rust 原生实现。
 
 本仓库是 Rust 2024 workspace：
 
-- `cpui/`：默认成员 `ica-native`，CPUI 桌面客户端。界面由 CPUI 0.4.0 以 CPU 软件绘制，不依赖 GPU 图形后端；程序暂时固定到带滚轮倍率接口的同版本补丁。
+- `cpui/`：默认成员 `ica-native`，CPUI 桌面客户端。界面使用 crates.io 发布的 CPUI 0.4.3 以 CPU 软件绘制，不依赖 GPU 图形后端。
 - `ica-core/`：Socket.IO 协议核心与共享 WAV 编解码。
 - `ica-config/`：`ica_native.toml` 配置模型（Bridge、Noticer、主窗几何与 CPUI 偏好）、统一数据路径与一次性数据迁移。
 - `skills/`、`docs/`：Noticer 上报技能与开发文档。
 
-功能对照见 [CPUI 与 ICA 桌面版对照](docs/cpui-parity.md)。滚轮倍率补丁和已进入上游的光标闪烁修复见 [CPUI fork 补丁记录](docs/cpui-fork.md)。
+功能对照见 [CPUI 与 ICA 桌面版对照](docs/cpui-parity.md)。旧滚轮倍率与光标修复的来历见 [CPUI fork 补丁记录](docs/cpui-fork.md)。
 
 ## 安装与构建
 
-需要 Rust 工具链（Cargo；CPUI 0.4.0 要求 Rust 1.89 或更新，Bridge 传输依赖要求 Rust 1.95 或更新；本项目验证使用 stable 1.100.1）。在仓库根目录执行：
+需要 Rust 工具链（Cargo；Bridge 传输依赖要求 Rust 1.95 或更新；本项目验证使用 stable 1.100.1）。在仓库根目录执行：
 
 ```powershell
 cargo build --release

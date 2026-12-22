@@ -1,10 +1,12 @@
 # CPUI fork 补丁记录
 
-## 当前补丁：鼠标滚轮距离
+## 当前状态：使用官方发布的 CPUI 0.4.3
 
-CPUI 0.4.0 未提供应用级滚轮倍率。应用暂时固定到同版本基线的 [滚轮补丁](https://github.com/shenjackyuanjie/cpui/commit/786fb184c54c1937c8de32bed27d12abf3b2b002)：通过 `Ui::set_wheel_scroll_multiplier` 提高各窗口滚动区的整格滚轮距离。Windows 使用 1.6 倍，更接近 Electron 的格距；其他平台仍用 1.25 倍。不修改系统设置、触控板或看图缩放。`cpui` 与 `cpui-render` 同时走该 revision，避免测试与应用解析到两套渲染类型；不恢复 vendor。上游正式版本提供等效接口后撤销补丁。
+应用和测试统一使用 crates.io 的 `cpui`、`cpui-render`、`cpui-icons` 与 `cpui-test` 0.4.3，不再使用 Git 补丁或 vendor。整格鼠标滚轮距离沿用上游的系统设置换算；应用不改系统设置。
 
-> 光标补丁归档状态（2026-12-18）：**上游已发布，vendor 已移除**。ica-native 在 0.2.10-rc.1 切回 crates.io 的 `cpui` / `cpui-test` 0.4.0，当时移除了根 `Cargo.toml` 的旧补丁和 `vendor/cpui`。上节的滚轮补丁与此历史变更相互独立。
+此前基于 CPUI 0.4.0 的 [滚轮补丁](https://github.com/shenjackyuanjie/cpui/commit/786fb184c54c1937c8de32bed27d12abf3b2b002) 给 Windows 普通滚动区使用 1.6 倍，其他平台 1.25 倍，精确像素输入与看图缩放不走额外倍率。为直接跟进正式版本，现已移除这段补丁。
+
+> 光标补丁归档状态（2026-12-18）：**上游已发布，vendor 已移除**。ica-native 在 0.2.10-rc.1 切回 crates.io 的 `cpui` / `cpui-test` 0.4.0，当时移除了根 `Cargo.toml` 的旧补丁和 `vendor/cpui`。这与后来短期使用的滚轮补丁相互独立。
 > 本文件保留 2026-12-14 至 2026-12-18 期间 `vendor/cpui` 补丁的来龙去脉、上游协作结果与撤销记录，仅供回溯，不再描述当前依赖解析。
 
 ## 光标闪烁补丁归档与上游落地结果
