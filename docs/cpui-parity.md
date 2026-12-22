@@ -208,7 +208,7 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 ### 基线后的会话与桌面进展（不回填基线分数）
 
 - **A04 / B01 / B04**：[账号菜单](../cpui/src/chat/shell/rail.rs) 支持在线状态请求，分组可按未读会话或消息数量统计；[会话摘要](../cpui/src/chat/shell/preview.rs) 解析提及、展示最后发言人；[历史](../cpui/src/chat/history/mod.rs) 在可确定首条未读时标记并允许跳转。
-- **E01 / F01 / F05**：[资源面板](../cpui/src/features/resources/mod.rs) 支持验证消息确认处理、收藏和闪传目录查询。未提供收藏编辑、闪传创建或批量下载。
+- **E01 / F01 / F05**：早期由[资源面板](../cpui/src/features/resources/mod.rs) 提供验证消息确认处理、收藏和闪传目录查询；现行独立窗口、自动刷新与批量下载见下方「候选版进展」。
 - **E02 / E09–E12**：[群快捷工具](../cpui/src/chat/shell/actions.rs) 直达群公告、文件、相册和精华。群相册在系统浏览器中打开，使用浏览器自身的 QQ 登录状态。[资料卡](../cpui/src/directory/manage.rs) 分区显示成员与管理操作。
 - **F07**：[Windows 托盘](../cpui/src/app/desktop/tray.rs) 支持连接后隐藏、原窗口恢复与彻底退出，未读会话直达和其他平台仍未覆盖。
 - [聊天图片](../cpui/src/chat/history/media.rs) 默认按可见行自动请求，可关闭；纯文本和 QQ 2008 默认自己靠右。发图的候选回显与原图核对见[发送副本](../cpui/src/bridge/outbox.rs)，不是服务端逐条 ACK。
@@ -243,3 +243,14 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 - **G02 / G05 / G06 / G09 / G12 / G13**：[偏好](../cpui/src/preferences/mod.rs) 扩展缩放八档、系统图片查看器（只交真实原图并等原图加载）、视频直接交系统播放器、贴图三档排序与底部停靠布局、启动自动拉取与静默模式、历史加载策略（滚动加载或关闭，两档）；当前 `[cpui.<mode>]` 偏好运行时只接受现行字段与取值，旧字段走[显式迁移入口](../README.md#从-01-迁移配置)。CPUI 的独立自绘窗口没有系统菜单栏/标题栏开关，作为平台差异保留。
 - **G10 语音链路**：[共享 WAV 重采样](../ica-core/src/wav.rs) 以带抗混叠低通替代线性插值，CPUI 录音与 Bridge 复用同一份实现；Bridge 对已校验的 24 kHz 单声道 PCM WAV 直喂 SILK 编码器。SILK 封装不暴露码率/采样率档位，仍未提供可选的语音画质开关。
 - **A02 仍缺失**：CPUI 不内嵌 QQ 协议栈或浏览器，无法在 Rust 侧重写登录、T544 签名与滑块/设备验证；Bridge 的 `login-*` 接口属于已登录 Electron 驱动的代理登录，登录仍由 Bridge/原版承担。
+
+### 候选版进展（不回填基线分数）
+
+- **B01 / B02 / B14**：[分组栏头像](../cpui/src/chat/shell/rail.rs) 显示当前 Bridge 账号，点击进入自己的私聊，已有会话和独立窗继续复用；打开会话后是否保留列表搜索由偏好控制。
+- **D03 / D04 / D07–D10**：[消息多选](../cpui/src/chat/message_ops/mod.rs) 的底栏提供逐条转发、合并转发、批量撤回、批量删除、批量存图和「+1」。激活时点击图片、链接或引用只点选对应消息；[框选](../cpui/src/chat/history/selection.rs) 只作用于聊天视口内可选消息，普通阅读不受影响。[转发目标](../cpui/src/chat/message_ops/dialogs/forward.rs) 支持按最近/号码排序及拼音搜索，纯文本聊天中的合并转发显示可点击摘要。
+- **D13 / D15**：[图片右键菜单](../cpui/src/chat/history/actions.rs) 直接操作被点图片；多图消息正文菜单中可逐张按编号选择，单图直接显示操作。预览可复制但不冒充原图；[原图保存](../cpui/src/media/original_save/mod.rs) 保留逐张时间戳与不覆盖规则，Windows 单张原图与批量存图用现代文件夹选择器。
+- **E01 / F01 / F02**：[资源窗口](../cpui/src/features/resources/mod.rs) 将验证请求、QQ 收藏、QQ 闪传分成三个同级入口和独立窗口。打开验证和收藏会自动读取一次，仍可手动刷新；验证按 Bridge 折叠，收藏支持搜索、类型筛选、分栏详情以及文本、链接、HTML 笔记的新建与单条删除。收藏分组、移动和修改星标不是这次新增能力。
+- **F04 / F05 / F06**：[QQ 闪传目录](../cpui/src/features/resources/view/flash.rs) 可手动打开或从官方聊天分享进入，使用原会话的 Bridge。支持详细信息／小／中／大图，`Ctrl+滚轮` 局部缩放缩略图、`Ctrl++`／`Ctrl+-` 仍调全局字号；可连看当前目录的官方缩略图，不下载原图。[下载进度](../cpui/src/media/transfers/view.rs) 显示整批及逐项状态，已入队任务关窗后继续。未提供创建上传、发送闪传或本机历史管理。
+- **G01 / G02 / G07**：[字体渲染页](../cpui/src/preferences/dialog/font_rendering.rs) 提供跟随系统、灰阶、横向／纵向 RGB/BGR，沿用全局字号，并可调会话列表标题字重和时间字号。同一组深浅底试样支持「当前草稿／已保存设置」原位对照；点遮罩或按 Esc 关闭主窗偏好时，有未应用修改才确认。未提供实时切换字族、hinting 或系统 ClearType 对比度。
+
+这些是基线后的实现证据，不改变冻结的 126 项、权重或原基线状态。聊天、多选、工具自动刷新和闪传进度主要由离屏用例验证；单个授权分享曾验证真实根目录与两张缩略图，不能外推到所有 Bridge、分享或平台。Windows 现代目录选择器已有编译及保存流程回归，未作桌面实机验证。
