@@ -3,7 +3,9 @@ use std::{fs, path::Path};
 use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
 
-use super::super::{Density, Display, Font, Reading, RoomListDensity, SendKey, Settings, storage};
+use super::super::{
+    Density, Display, Font, FontAntialias, Reading, RoomListDensity, SendKey, Settings, storage,
+};
 use super::{config_dir, config_text};
 use crate::{
     App,
@@ -353,6 +355,10 @@ fn display_theme_font_shortcuts_persist_through_restart_and_cancel() {
     h.click(Role::MenuItem, "ICA 白");
     h.settle();
     let white = h.ctx.theme().background;
+    h.click(Role::Button, "字体渲染");
+    let antialias = h.get(Role::ComboBox, "文字抗锯齿").center();
+    h.scroll_at(antialias, 0.0, 270.0);
+    h.settle();
     h.click(Role::SpinButton, "字号");
     h.key(Key::SelectAll);
     h.type_text("18");
@@ -393,6 +399,99 @@ fn display_theme_font_shortcuts_persist_through_restart_and_cancel() {
     assert_eq!(h.ctx.theme().font_size, 18.0);
     h.shortcut(Shortcut::command('0'));
     assert_eq!(start().ctx.text_scale(), cpui::TextScale::System);
+}
+
+#[test]
+fn font_rendering_compares_real_glyphs_without_saving_then_applies_across_restart() {
+    fn choose(h: &mut Harness<App>, name: &str) {
+        h.click(Role::ComboBox, "文字抗锯齿");
+        h.settle();
+        h.click(Role::ListBoxOption, name);
+        h.settle();
+    }
+
+    fn sample_uses_subpixel(h: &Harness<App>) -> bool {
+        let sample = h
+            .all(Role::Label)
+            .into_iter()
+            .find(|el| el.name() == Some("简体中文 · Il1 O0 · 09:45"))
+            .expect("试样可由辅助技术读取")
+            .rect();
+        let snapshot = h.snapshot();
+        let width = snapshot.width as usize;
+        let x = (sample.x.ceil() as usize)..((sample.x + sample.w).floor() as usize);
+        let rows = (sample.y.ceil() as usize)..((sample.y + sample.h).floor() as usize);
+        rows.into_iter().any(|row| {
+            snapshot.pixels[(row * width + x.start)..(row * width + x.end)]
+                .iter()
+                .any(|p| {
+                    let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255);
+                    r != g || g != b
+                })
+        })
+    }
+
+    let config = config_dir("font-rendering");
+    let dir = config.path();
+    let mut cfg = ica_config::IcaCfg {
+        lang: Some("zh-CN".into()),
+        ..Default::default()
+    };
+    cfg.cpui.set(
+        false,
+        Settings {
+            display: Display {
+                font_antialias: FontAntialias::Grayscale,
+                reduce_motion: true,
+                ..Display::default()
+            },
+            ..Settings::default()
+        },
+    );
+    fs::write(
+        dir.join("ica_native.toml"),
+        toml::to_string_pretty(&cfg).unwrap(),
+    )
+    .unwrap();
+    let start = || {
+        let mut app = App::default();
+        storage::bind(&mut app.chat, Some(dir.to_path_buf()), false);
+        Harness::with(Setup::new().size(920, 760), app)
+    };
+    let open_page = |h: &mut Harness<App>| {
+        h.shortcut(Shortcut::command(','));
+        h.click(Role::Button, "字体渲染");
+        h.settle();
+    };
+    let saved_config = config_text(dir);
+    let mut h = start();
+    open_page(&mut h);
+    assert!(!sample_uses_subpixel(&h));
+    choose(&mut h, "横向子像素 RGB");
+    assert!(sample_uses_subpixel(&h), "草稿立即改变样张的实际抗锯齿");
+    h.click(Role::RadioButton, "已保存设置");
+    h.settle();
+    assert!(!sample_uses_subpixel(&h));
+    h.click(Role::RadioButton, "当前草稿");
+    h.settle();
+    assert!(sample_uses_subpixel(&h));
+    h.click(Role::Button, "取消");
+    assert_eq!(config_text(dir), saved_config);
+    open_page(&mut h);
+    assert!(!sample_uses_subpixel(&h), "取消后不保留子像素草稿");
+
+    choose(&mut h, "横向子像素 RGB");
+    h.click(Role::Button, "应用");
+    h.settle();
+    h.click(Role::RadioButton, "已保存设置");
+    h.settle();
+    assert!(sample_uses_subpixel(&h), "应用后对照基线也更新");
+    let mut restarted = start();
+    open_page(&mut restarted);
+    assert!(
+        sample_uses_subpixel(&restarted),
+        "重启仍以保存的子像素模式绘制"
+    );
 }
 
 #[test]

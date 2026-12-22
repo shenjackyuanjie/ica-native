@@ -247,6 +247,7 @@ impl cpui::App for App {
             ui.quit();
             return;
         }
+        preferences::sync_font_rendering(ui, &self.chat);
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
         let main_window = ui.window() == Window::MAIN;
         // 只有实际绘制主窗应用顶栏时才下移提示条；启动、锁定、等待与空会话没有这层工具栏。

@@ -497,6 +497,12 @@ pub struct Display {
     pub ica_white: bool,
     pub zoom: Zoom,
     pub font: Font,
+    #[serde(skip_serializing_if = "FontAntialias::is_system")]
+    pub font_antialias: FontAntialias,
+    #[serde(skip_serializing_if = "RoomTitleWeight::is_default")]
+    pub room_title_weight: RoomTitleWeight,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room_time_size: Option<u8>,
     pub reduce_motion: bool,
     /// 在标准配色上再拉高对比度；与深浅模式相互独立。
     #[serde(default)]
@@ -507,6 +513,49 @@ impl Display {
     /// 当前明暗档位是否使用 ICA 配色。
     pub fn ica(self, dark: bool) -> bool {
         if dark { self.ica_black } else { self.ica_white }
+    }
+
+    pub const ROOM_TIME_MIN: u8 = 10;
+    pub const ROOM_TIME_MAX: u8 = 14;
+
+    pub fn room_time_size(self) -> u8 {
+        self.room_time_size
+            .unwrap_or(11)
+            .clamp(Self::ROOM_TIME_MIN, Self::ROOM_TIME_MAX)
+    }
+}
+
+/// 应用内文字抗锯齿；默认保留 CPUI 的系统行为。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontAntialias {
+    #[default]
+    System,
+    Grayscale,
+    Rgb,
+    Bgr,
+    VerticalRgb,
+    VerticalBgr,
+}
+
+impl FontAntialias {
+    fn is_system(&self) -> bool {
+        *self == Self::System
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoomTitleWeight {
+    Regular,
+    Semibold,
+    #[default]
+    Bold,
+}
+
+impl RoomTitleWeight {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 

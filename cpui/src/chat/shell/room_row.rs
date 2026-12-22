@@ -7,7 +7,7 @@ use crate::chat::groups;
 use crate::chat::shell::sidebar::counter;
 use crate::chat::shell::{AvatarShapeUi, ChatColors, assistant, preview, room_avatar_with_speaker};
 use crate::model::{Chat, Room};
-use crate::preferences::{Reading, RoomListDensity};
+use crate::preferences::{Display, Reading, RoomListDensity, title_weight};
 
 pub fn height(density: RoomListDensity) -> f32 {
     match density {
@@ -22,6 +22,7 @@ pub fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, mention_only: bool) 
     Row {
         room,
         selected: chat.main_room_index() == Some(index),
+        display: chat.preferences.display_preview(),
         reading: chat.preferences.reading(),
         hide_previews: chat.preferences.hide_previews,
         colors: &chat.preferences.colors(ui.theme()),
@@ -36,6 +37,7 @@ pub fn room_row(ui: &mut Ui<'_>, chat: &Chat, index: usize, mention_only: bool) 
 struct Row<'a> {
     room: &'a Room,
     selected: bool,
+    display: Display,
     reading: Reading,
     hide_previews: bool,
     colors: &'a ChatColors,
@@ -52,6 +54,7 @@ impl Row<'_> {
         let Row {
             room,
             selected,
+            display,
             reading,
             hide_previews,
             colors,
@@ -99,9 +102,9 @@ impl Row<'_> {
                             ui.row().w_fill().gap(5).children(|ui| {
                                 ui.text(name.as_ref())
                                     .truncate()
-                                    // 与原版 RoomEntry 对齐：会话名 16px 粗体。
+                                    // 基准字号与原版 RoomEntry 对齐。
                                     .text_size(16)
-                                    .font_bold()
+                                    .font_weight(title_weight(display.room_title_weight))
                                     .text_color(accent);
                                 ui.spacer();
                                 if room.pinned {
@@ -117,8 +120,7 @@ impl Row<'_> {
                                 if let Some(time) = preview::time(latest, room.activity_ms) {
                                     ui.text(time)
                                         .muted()
-                                        // 原版时间戳为 11px。
-                                        .text_size(11)
+                                        .text_size(u32::from(display.room_time_size()))
                                         .tabular_nums(true)
                                         .layout_priority(1.0);
                                 }
@@ -191,7 +193,13 @@ impl Row<'_> {
 }
 
 /// 偏好草稿中的会话行：共享实际布局与主题，不读取真实聊天或头像。
-pub fn list_preview(ui: &mut Ui<'_>, reading: Reading, hide_previews: bool, colors: &ChatColors) {
+pub fn list_preview(
+    ui: &mut Ui<'_>,
+    display: Display,
+    reading: Reading,
+    hide_previews: bool,
+    colors: &ChatColors,
+) {
     let tr = crate::app::i18n::text(ui);
     let row_height = height(reading.room_list_density()) + 4.;
     for (name, subtitle, group, selected, color) in [
@@ -223,6 +231,7 @@ pub fn list_preview(ui: &mut Ui<'_>, reading: Reading, hide_previews: bool, colo
             let _ = Row {
                 room: &room,
                 selected,
+                display,
                 reading,
                 hide_previews,
                 colors,

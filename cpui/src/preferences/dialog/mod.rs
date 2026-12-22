@@ -4,6 +4,7 @@ mod about;
 mod cache_overview;
 mod chat;
 mod display;
+mod font_rendering;
 mod general;
 mod image_filename;
 mod media;
@@ -12,7 +13,10 @@ mod storage;
 #[cfg(test)]
 mod tests;
 
-use crate::preferences::{Chat, DIALOG, Density, DisplayUi, Font, FontUi, Settings, SettingsExt};
+use crate::preferences::{
+    Chat, DIALOG, Density, Display, DisplayUi, Font, FontAntialias, FontUi, Settings, SettingsExt,
+    sync_font_rendering,
+};
 use cpui::{Key, Options, Place, Shortcut, Ui, Window};
 
 const CONFIRM_CLOSE: &str = "preferences-confirm-close";
@@ -22,6 +26,7 @@ enum Page {
     #[default]
     General,
     Display,
+    FontRendering,
     Chat,
     Notifications,
     Media,
@@ -109,6 +114,7 @@ pub fn open(ui: &mut Ui<'_>) {
 pub struct Editor {
     page: Page,
     preview_page: PreviewPage,
+    font_comparison: font_rendering::Comparison,
     editing_custom_image_filename: bool,
     cache_overview: cache_overview::Panel,
     pub draft: Settings,
@@ -141,6 +147,8 @@ fn apply(ui: &mut Ui<'_>, chat: &mut Chat, settings: Settings) {
 fn rollback(ui: &mut Ui<'_>, chat: &mut Chat) {
     Settings::current(chat).display.apply(ui);
     chat.preferences.editor = None;
+    sync_font_rendering(ui, chat);
+    ui.waker().wake();
 }
 
 /// 落定页面选择；返回是否已结束编辑。
@@ -204,6 +212,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             ui.open_dialog(DIALOG);
         }
     }
+    let saved_display = chat.preferences.display;
     let (before, choice) = {
         let Some(editor) = &mut chat.preferences.editor else {
             return;
@@ -215,6 +224,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 chat.preferences.store.warning,
                 height,
                 false,
+                saved_display,
                 &mut chat.preferences.updater,
             )
         })
@@ -246,6 +256,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         && before != editor.draft.display
     {
         editor.draft.display.apply(ui);
+    }
+    sync_font_rendering(ui, chat);
+    if before != chat.preferences.display_preview() {
+        ui.waker().wake();
     }
 }
 
@@ -342,6 +356,7 @@ pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat) {
         .editor
         .as_ref()
         .map(|editor| editor.draft.display);
+    let saved_display = chat.preferences.display;
     let t = ui.theme();
     let height = (ui.window_size().1 - 28.0).max(218.0);
     let choice = ui
@@ -353,7 +368,14 @@ pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat) {
         .children(|ui| {
             let warning = chat.preferences.store.warning;
             let editor = chat.preferences.editor.as_mut().expect("刚检查过偏好草稿");
-            editor.show(ui, warning, height, true, &mut chat.preferences.updater)
+            editor.show(
+                ui,
+                warning,
+                height,
+                true,
+                saved_display,
+                &mut chat.preferences.updater,
+            )
         });
     if settle(ui, chat, choice) {
         ui.close_window();
@@ -362,15 +384,35 @@ pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat) {
     {
         editor.draft.display.apply(ui);
     }
+    sync_font_rendering(ui, chat);
+    if before != Some(chat.preferences.display_preview()) {
+        ui.waker().wake();
+    }
 }
 
 impl Editor {
+    pub fn compare_draft(&mut self) {
+        self.font_comparison = font_rendering::Comparison::Draft;
+    }
+
+    pub fn font_antialias(&self, window_id: Window, saved: Display) -> FontAntialias {
+        let comparison_window = if self.popped { window() } else { Window::MAIN };
+        if self.page == Page::FontRendering && window_id == comparison_window {
+            self.font_comparison
+                .choose(saved, self.draft.display)
+                .font_antialias
+        } else {
+            self.draft.display.font_antialias
+        }
+    }
+
     fn show(
         &mut self,
         ui: &mut Ui<'_>,
         warning: Option<&str>,
         height: f32,
         popped: bool,
+        saved_display: Display,
         updater: &mut crate::app::updater::Panel,
     ) -> Choice {
         let tr = crate::app::i18n::text(ui);
@@ -392,6 +434,11 @@ impl Editor {
                             Page::Display,
                             tr.preferences_page_display,
                             tr.preferences_page_display_tip,
+                        ),
+                        (
+                            Page::FontRendering,
+                            tr.preferences_page_font_rendering,
+                            tr.preferences_page_font_rendering_tip,
                         ),
                         (
                             Page::Chat,
@@ -425,8 +472,9 @@ impl Editor {
                         } else {
                             button.ghost().clicked()
                         };
-                        if clicked {
+                        if clicked && self.page != page {
                             self.page = page;
+                            self.compare_draft();
                         }
                     }
                 });
@@ -463,6 +511,7 @@ impl Editor {
                         }
                         self.display(ui);
                     }
+                    Page::FontRendering => self.font_rendering(ui, saved_display),
                     Page::Chat => self.chat(ui),
                     Page::Notifications => self.notifications(ui),
                     Page::Media => self.media(ui),
@@ -479,6 +528,7 @@ impl Editor {
                 {
                     self.draft = Settings::default();
                     self.editing_custom_image_filename = false;
+                    self.compare_draft();
                 }
                 ui.spacer();
                 if ui
@@ -585,6 +635,7 @@ impl Editor {
                     ),
                     PreviewPage::RoomList => crate::chat::shell::room_list_preview(
                         ui,
+                        self.draft.display,
                         self.draft.reading,
                         self.draft.hide_previews,
                         &colors,
@@ -634,21 +685,6 @@ impl Editor {
         }
         if row.clicked() {
             *on = !*on;
-        }
-    }
-
-    fn font_input(ui: &mut Ui<'_>, font: &mut Font, mut px: u8) {
-        let tr = crate::app::i18n::text(ui);
-        let label = tr.preferences_font;
-        if ui
-            .number_input(&mut px, Font::MIN..=Font::MAX)
-            .steppers_around()
-            .w(64)
-            .aria_label(label)
-            .aria_description(tr.preferences_font_hint)
-            .changed()
-        {
-            *font = Font::Pixels(px);
         }
     }
 }

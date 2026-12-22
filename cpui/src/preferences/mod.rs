@@ -11,7 +11,10 @@ mod storage;
 mod tests;
 
 use chrono::{Local, Timelike};
-use cpui::{Appearance, Attention, IconName, Locale, Shortcut, TextScale, Theme, Ui, Window};
+use cpui::{
+    Appearance, Attention, FontWeight, IconName, Locale, Shortcut, SubpixelOrder, TextAntialias,
+    TextScale, Theme, Ui, Window,
+};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::{
@@ -22,8 +25,8 @@ pub use dialog::{open, show, show_window, window};
 pub use ica_config::RelationNetworkSetting;
 use ica_config::cpui::ImageFilename;
 pub use ica_config::cpui::{
-    Alerts, Density, Display, Font, ImageQuality, Language, OptimizeMethod, Reading,
-    RoomListDensity, SendKey, Settings, StickerPanelLayout, StickerSort, Zoom,
+    Alerts, Density, Display, Font, FontAntialias, ImageQuality, Language, OptimizeMethod, Reading,
+    RoomListDensity, RoomTitleWeight, SendKey, Settings, StickerPanelLayout, StickerSort, Zoom,
 };
 pub use image_filename::image_filename_stem;
 pub use storage::{load, load_connected};
@@ -164,6 +167,34 @@ impl FontUi for Font {
     }
 }
 
+pub fn title_weight(weight: RoomTitleWeight) -> FontWeight {
+    match weight {
+        RoomTitleWeight::Regular => FontWeight::NORMAL,
+        RoomTitleWeight::Semibold => FontWeight::SEMIBOLD,
+        RoomTitleWeight::Bold => FontWeight::BOLD,
+    }
+}
+
+/// CPUI 只传播主题、字号等窗口样式，不传播抗锯齿。每个窗口在绘制时取同一份草稿；
+/// 临时 A/B 比较只覆盖显示偏好页的窗口，其他窗口继续实时显示草稿。
+pub fn sync_font_rendering(ui: &mut Ui<'_>, chat: &Chat) {
+    let choice = chat
+        .preferences
+        .editor
+        .as_ref()
+        .map_or(chat.preferences.display.font_antialias, |editor| {
+            editor.font_antialias(ui.window(), chat.preferences.display)
+        });
+    ui.set_text_antialias(match choice {
+        FontAntialias::System => TextAntialias::System,
+        FontAntialias::Grayscale => TextAntialias::Grayscale,
+        FontAntialias::Rgb => TextAntialias::Subpixel(SubpixelOrder::Rgb),
+        FontAntialias::Bgr => TextAntialias::Subpixel(SubpixelOrder::Bgr),
+        FontAntialias::VerticalRgb => TextAntialias::Subpixel(SubpixelOrder::VerticalRgb),
+        FontAntialias::VerticalBgr => TextAntialias::Subpixel(SubpixelOrder::VerticalBgr),
+    });
+}
+
 /// 发送侧在 GUI 之外构造命令，拿不到 Chat；用这个镜像跟随已保存的档位。
 static IMAGE_QUALITY: AtomicU8 = AtomicU8::new(0);
 
@@ -293,11 +324,13 @@ impl Preferences {
     }
 
     pub fn colors(&self, theme: Theme) -> shell::ChatColors {
-        let display = self
-            .editor
+        shell::ChatColors::for_display(theme, self.display_preview())
+    }
+
+    pub fn display_preview(&self) -> Display {
+        self.editor
             .as_ref()
-            .map_or(self.display, |e| e.draft.display);
-        shell::ChatColors::for_display(theme, display)
+            .map_or(self.display, |e| e.draft.display)
     }
 
     pub fn reading(&self) -> Reading {
@@ -396,7 +429,10 @@ pub fn sync(ui: &mut Ui<'_>, chat: &mut Chat) {
     {
         let p = &mut chat.preferences;
         let display = match &mut p.editor {
-            Some(editor) => &mut editor.draft.display,
+            Some(editor) => {
+                editor.compare_draft();
+                &mut editor.draft.display
+            }
             None => &mut p.display,
         };
         display.font = font;

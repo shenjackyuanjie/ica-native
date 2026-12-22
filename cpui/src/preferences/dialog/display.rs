@@ -1,8 +1,8 @@
-//! 外观页：主题配色、头像、字号密度与消息预览。
+//! 外观页：主题配色、头像、聊天密度与消息预览。
 
 use crate::chat::shell::AvatarShape;
 use crate::preferences::dialog::Editor;
-use crate::preferences::{Density, Display, Font, FontUi, RoomListDensity};
+use crate::preferences::{Density, Display, RoomListDensity};
 use cpui::{Align, IconName, Ui};
 
 impl Editor {
@@ -141,47 +141,7 @@ impl Editor {
         let border = ui.theme().border;
         ui.row().w_fill().h(1).bg(border);
         let narrow = ui.available_width() < 24.0 * ui.theme().font_size;
-        let mut px = Font::pixels(ui);
         ui.text(tr.preferences_reading).font_semibold();
-        let mut system = d.font == Font::System;
-        let was_system = system;
-        Self::toggle_with(
-            ui,
-            &mut system,
-            tr.preferences_system,
-            Some(tr.preferences_system_font_tip),
-            |ui| {
-                if !narrow {
-                    Self::font_input(ui, &mut d.font, px);
-                }
-            },
-        );
-        if system != was_system {
-            d.font = if system {
-                Font::System
-            } else {
-                Font::Pixels(px)
-            };
-        }
-        if narrow {
-            Self::font_input(ui, &mut d.font, px);
-        }
-        ui.row().w_fill().gap(10).items_center().children(|ui| {
-            ui.text(Font::MIN.to_string()).muted().text_sm();
-            if ui
-                .slider(&mut px, Font::MIN..=Font::MAX)
-                .w_fill()
-                .step(1)
-                .aria_label(tr.preferences_font)
-                .aria_description(tr.preferences_font_hint)
-                .changed()
-            {
-                d.font = Font::Pixels(px);
-            }
-            ui.text(Font::MAX.to_string()).muted().text_sm();
-        });
-        ui.text(tr.preferences_font_hint).w_fill().text_sm().muted();
-        ui.row().w_fill().h(1).bg(border);
         ui.text(tr.preferences_density).font_semibold();
         let old_density = r.density;
         let old_list_density = r.room_list_density();
