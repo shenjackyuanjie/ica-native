@@ -127,12 +127,25 @@ impl Request {
 }
 
 /// 一个账号的验证消息列表。
-#[derive(Default)]
 pub struct Inbox {
     pub list: Vec<Request>,
     pub loading: bool,
     pub error: Option<&'static str>,
     pub note: Option<&'static str>,
+    /// Bridge 分组的展开状态；刷新保留，账号断开时随收件箱丢弃。
+    pub expanded: bool,
+}
+
+impl Default for Inbox {
+    fn default() -> Self {
+        Self {
+            list: Vec::new(),
+            loading: false,
+            error: None,
+            note: None,
+            expanded: true,
+        }
+    }
 }
 
 impl Inbox {
@@ -183,10 +196,10 @@ impl Requests {
         self.inboxes.get(&account)
     }
 
-    /// 按账号顺序遍历已有列表，用于分组显示。
-    pub fn inboxes(&self) -> impl Iterator<Item = (usize, &Inbox)> {
+    /// 按账号顺序遍历已有列表，供分组显示并更新各组的展开状态。
+    pub fn inboxes_mut(&mut self) -> impl Iterator<Item = (usize, &mut Inbox)> {
         self.inboxes
-            .iter()
+            .iter_mut()
             .map(|(account, inbox)| (*account, inbox))
     }
 
@@ -243,7 +256,7 @@ impl Requests {
         });
     }
 
-    /// 丢弃该账号整个验证收件箱（列表、加载态、错误与已提交状态）；其它账号互不影响。
+    /// 丢弃该账号整个验证收件箱，含分组展开和请求处理状态；其它账号互不影响。
     pub fn reset(&mut self, account: usize) {
         self.inboxes.remove(&account);
     }

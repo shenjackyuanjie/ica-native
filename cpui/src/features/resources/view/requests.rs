@@ -1,4 +1,8 @@
-//! 验证请求 tab：按账号分组的请求卡片，以及确认、重试与取消按钮。
+//! 验证请求视图：按 Bridge 折叠的请求卡片，以及确认、重试与取消按钮。
+
+#[cfg(test)]
+#[path = "tests/requests.rs"]
+mod tests;
 
 use crate::features::resources::requests::{Inbox, Kind, Request, State};
 use crate::features::resources::{Action, Asking, Resources};
@@ -14,13 +18,19 @@ pub fn show(
     toolbar(ui, online, actions);
     ui.scroll().fill().gap(8).children(|ui| {
         let mut shown = false;
-        for (account, inbox) in resources.requests.inboxes() {
+        for (account, inbox) in resources.requests.inboxes_mut() {
             shown = true;
             let label = accounts
                 .iter()
                 .find(|(id, _)| *id == account)
                 .map_or("该账号已断开", |(_, label)| label.as_str());
-            group(ui, resources, account, inbox, label, online, actions);
+            let asking = resources
+                .asking
+                .as_ref()
+                .filter(|asking| asking.account == account);
+            ui.key(("request-bridge", account), |ui| {
+                group(ui, account, inbox, label, asking, online, actions);
+            });
         }
         if !shown {
             ui.text("还没有读取验证消息；点上方按钮获取列表。")
@@ -50,38 +60,36 @@ fn toolbar(ui: &mut Ui<'_>, online: bool, actions: &mut Vec<Action>) {
 
 fn group(
     ui: &mut Ui<'_>,
-    resources: &Resources,
     account: usize,
-    inbox: &Inbox,
+    inbox: &mut Inbox,
     label: &str,
+    asking: Option<&Asking>,
     online: bool,
     actions: &mut Vec<Action>,
 ) {
     let danger = ui.theme().danger;
-    ui.column().w_fill().gap(6).children(|ui| {
-        ui.row().w_fill().gap(6).items_center().children(|ui| {
-            ui.text(format!("{label} · {} 条", inbox.list.len()))
-                .font_medium()
-                .truncate();
-            if inbox.loading {
-                ui.text("查询中…").text_sm().muted();
+    let Inbox {
+        list,
+        loading,
+        error,
+        expanded,
+        ..
+    } = inbox;
+    let status = if *loading { " · 查询中…" } else { "" };
+    ui.collapsible(format!("{label} · {} 条{status}", list.len()))
+        .open(expanded)
+        .children(|ui| {
+            if let Some(error) = *error {
+                ui.text(error).text_sm().text_color(danger);
             }
-            ui.spacer();
+            if list.is_empty() && !*loading {
+                ui.text("没有待处理的验证请求。").text_sm().muted();
+            }
+            for request in list {
+                let asking = asking.filter(|asking| asking.flag == request.flag);
+                row(ui, account, label, request, asking, online, actions);
+            }
         });
-        if let Some(error) = inbox.error {
-            ui.text(error).text_sm().text_color(danger);
-        }
-        if inbox.list.is_empty() && !inbox.loading {
-            ui.text("没有待处理的验证请求。").text_sm().muted();
-        }
-        for request in &inbox.list {
-            let asking = resources
-                .asking
-                .as_ref()
-                .filter(|asking| asking.account == account && asking.flag == request.flag);
-            row(ui, account, label, request, asking, online, actions);
-        }
-    });
 }
 fn row(
     ui: &mut Ui<'_>,
