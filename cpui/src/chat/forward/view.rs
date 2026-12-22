@@ -18,6 +18,49 @@ const TITLE: &str = "查看转发的消息记录";
 const MAX_DEPTH: usize = 16;
 
 impl Card {
+    pub fn show_plain(&self, ui: &mut Ui<'_>, width: f32) -> bool {
+        let label = crate::app::i18n::text(ui).plain_forward;
+        let title = self.0.title.as_deref().unwrap_or(label);
+        let ink = ui.theme().accent;
+        let width = width.min(360.0);
+        let (activated, block) = ui
+            .column()
+            .max_w(width)
+            .gap(1)
+            .children_with_response(|ui| {
+                ui.text(title)
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(ink)
+                    .truncate();
+                let lines = if self.0.preview.is_empty() {
+                    self.0.footer.as_slice()
+                } else {
+                    &self.0.preview
+                };
+                for line in lines {
+                    if line != title && line != label {
+                        ui.text(line).text_sm().muted().truncate();
+                    }
+                }
+                ui.button("")
+                    .link()
+                    .absolute()
+                    .inset(0)
+                    .aria_label(if title == label {
+                        label.to_owned()
+                    } else {
+                        format!("{label}：{title}")
+                    })
+                    .response()
+                    .clicked()
+            });
+        if block.hovered() {
+            ui.set_cursor(CursorIcon::Pointer);
+        }
+        activated || block.clicked()
+    }
+
     pub fn show(&self, ui: &mut Ui<'_>) -> bool {
         let theme = ui.theme();
         let title = self.0.title.as_deref().unwrap_or("聊天记录");

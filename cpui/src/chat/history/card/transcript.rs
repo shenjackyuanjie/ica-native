@@ -68,7 +68,8 @@ pub fn show(
     } else {
         let has_media = !actions.hide_images
             && (!msg.images.is_empty() || photo.as_ref().is_some_and(|p| p.quote_source.is_some()));
-        let (media_width, stacked_width) = if has_media {
+        let needs_width = has_media || msg.forward.is_some();
+        let (media_width, stacked_width) = if needs_width {
             let theme = ui.theme();
             let time_width = ui
                 .font_system()
@@ -89,10 +90,12 @@ pub fn show(
         };
         let min_inline = if msg.images.len() > 1 {
             MIN_DOUBLE_GRID_WIDTH
+        } else if msg.forward.is_some() {
+            160.0
         } else {
             MIN_TILE_WIDTH
         };
-        if has_media && media_width < min_inline {
+        if needs_width && media_width < min_inline {
             ui.column().w_fill().gap(2).children(|ui| {
                 if !joined {
                     ui.row()
@@ -254,17 +257,20 @@ fn body(
                     .text_sm()
                     .muted();
             }
-            if msg.forward.is_some() && ui.button(tr.plain_forward).small().ghost().clicked() {
+            if let Some(forward) = &msg.forward
+                && forward.show_plain(ui, media_width)
+            {
                 actions.pending = Some(Action::OpenForward);
             }
             show_feed_cover(ui, msg, actions.hide_images, reading.disable_links);
             if msg.text.is_empty() {
-                if let Some(title) = msg
-                    .code
-                    .as_ref()
-                    .and_then(struct_card_preview)
-                    .map(|c| c.0)
-                    .or_else(|| game_badge(msg))
+                if msg.forward.is_none()
+                    && let Some(title) = msg
+                        .code
+                        .as_ref()
+                        .and_then(struct_card_preview)
+                        .map(|c| c.0)
+                        .or_else(|| game_badge(msg))
                 {
                     ui.text(title).selectable();
                 }

@@ -4,7 +4,7 @@ use std::{ops::Range, sync::Arc};
 
 use serde_json::Value;
 
-use crate::ica::types::message::Message as Wire;
+use crate::ica::types::message::{Message as Wire, protocol_bool};
 
 const LABEL: &str = "[合并转发]";
 
@@ -89,9 +89,42 @@ fn field(value: Option<&str>) -> Option<String> {
 }
 
 fn preview_line(value: Option<&str>) -> Option<String> {
-    let text = crate::chat::history::readable(value?);
+    let line = value?
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    let text = crate::chat::history::readable(line);
     let line: String = text.trim().chars().take(160).collect();
     (!line.is_empty()).then_some(line)
+}
+
+fn inline_preview(row: &Value) -> Option<String> {
+    // 摘要只读取文字与可见性，不解析附件，也不在聊天列表展开被隐藏的内容。
+    if ["hide", "deleted", "flash"]
+        .iter()
+        .any(|&key| protocol_bool(&row[key]) == Some(true))
+        || (row["_id"] == 0 && row["senderId"] == 0)
+    {
+        return None;
+    }
+    let author = preview_line(row["username"].as_str());
+    let raw = row["content"].as_str()?;
+    let body = if !row["code"].is_null() && markers(raw).next().is_some() {
+        LABEL.to_owned()
+    } else if let Some(text) = preview_line(Some(raw)) {
+        text
+    } else if row["files"]
+        .as_array()
+        .is_some_and(|files| !files.is_empty())
+    {
+        "[图片或附件]".into()
+    } else {
+        return None;
+    };
+    Some(match author {
+        Some(author) => format!("{author}：{body}"),
+        None => body,
+    })
 }
 
 fn footer(value: Option<&str>) -> Option<String> {
@@ -139,6 +172,7 @@ impl Resource {
             code
         };
         if let Some(rows) = code.as_array() {
+            data.preview = rows.iter().take(4).filter_map(inline_preview).collect();
             data.inline = Some(rows.clone());
         } else if let Some(detail) = code.pointer("/meta/detail") {
             data.id = field(detail["resid"].as_str()).unwrap_or_default();

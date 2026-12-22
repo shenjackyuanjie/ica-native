@@ -29,6 +29,59 @@ fn forward_card_opens_from_title_preview_footer_and_padding() {
 }
 
 #[test]
+fn plain_history_opens_forward_from_its_bounded_text_preview() {
+    let mut h = demo();
+    h.app.chat.preferences.reading.density = crate::preferences::Density::Plain;
+    h.app.chat.room_mut().messages.clear();
+    let make = |id, code| {
+        let wire = json!({"_id":id,"username":"合成发言人","content":format!("[Forward: {id}]"),"code":code});
+        let wire = serde_json::from_value(wire).unwrap();
+        Message {
+            forward: parse(&wire),
+            mine: true,
+            ..Default::default()
+        }
+    };
+    let summary: Vec<_> = (1..=5)
+        .map(|n| json!({"text":format!("摘要第 {n} 行")}))
+        .collect();
+    let card = make(
+        "sample",
+        json!({"app":"com.tencent.multimsg","meta":{"detail":{
+            "resid":"sample", "source":"示例记录", "news":summary
+        }}}),
+    );
+    let inline = make(
+        "inline",
+        json!([
+            {"_id":"first", "username":"合成发言人", "content":"随附正文\n不展开第二行"},
+        {"_id":"hidden", "username":"合成发言人", "content":"不能显示的内容", "hide":1},
+        ]),
+    );
+    h.app
+        .chat
+        .room_mut()
+        .messages
+        .extend([Message { id: 1001, ..card }, Message { id: 1002, ..inline }]);
+    h.settle();
+    h.get(Role::Label, "示例记录");
+    h.get(Role::Label, "摘要第 4 行");
+    assert!(h.find(Role::Label, "摘要第 5 行").is_none());
+    h.get(Role::Button, "合并转发：示例记录");
+    let row = h.get(Role::Label, "合成发言人：随附正文").rect();
+    assert!(h.find(Role::Label, "合成发言人：不能显示的内容").is_none());
+    assert!(h.app.chat.forward.views.is_empty());
+    let window = h
+        .click_at((row.x + row.w / 2.0, row.y + row.h / 2.0))
+        .open_windows[0]
+        .0;
+    h.ctx.set_windows(window, &[Window::MAIN, window]);
+    h.settle();
+    h.get(Role::Label, "随附正文\n不展开第二行");
+    h.get(Role::Label, "消息已隐藏");
+}
+
+#[test]
 fn only_the_protocol_preview_is_replaced_in_chat_and_nested_forward() {
     let mut h = demo();
     let code = |id: &str, file: Option<&str>, title: &str, line: &str| {
