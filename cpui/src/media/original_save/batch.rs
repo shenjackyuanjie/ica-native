@@ -6,11 +6,11 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use cpui::{FileDialog, FileDialogOutcome, Ui, Waker, Window};
+use cpui::{Ui, Waker, Window};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{
-    Error, Job,
+    Error, Job, folder,
     stream::{self, Staged},
 };
 use crate::{
@@ -83,7 +83,6 @@ struct Batch {
     room: i64,
     remote_room: i64,
     uid: Option<i64>,
-    sequence: u64,
     selection: HashSet<u64>,
     images: VecDeque<Image>,
     saved: usize,
@@ -120,7 +119,7 @@ struct Running {
 }
 
 enum State {
-    Choosing(Batch),
+    Choosing(Batch, folder::Picker),
     Saving(Batch, Running),
 }
 
@@ -165,23 +164,23 @@ pub fn choose(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         return;
     }
     chat.original_save.sequence = chat.original_save.sequence.wrapping_add(1);
-    let sequence = chat.original_save.sequence;
-    chat.original_save.batch.state = Some(State::Choosing(Batch {
+    let batch = Batch {
         window: ui.window(),
         account: room.account,
         room: room.id,
         remote_room: room.remote_id,
         uid: chat.account_uid(room.account),
-        sequence,
         selection: room.selection.ids.clone(),
         images,
         saved: 0,
         skipped,
-    }));
-    ui.show_file_dialog(
-        ("chat-batch-image-folder", sequence),
-        FileDialog::open_folder().title("选择批量存图的目录"),
+    };
+    let picker = folder::Picker::open(
+        ui,
+        ("chat-batch-image-folder", chat.original_save.sequence),
+        "选择批量存图的目录",
     );
+    chat.original_save.batch.state = Some(State::Choosing(batch, picker));
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
@@ -196,22 +195,22 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 .warning();
         }
     }
-    let Some(State::Choosing(batch)) = &chat.original_save.batch.state else {
+    let Some(State::Choosing(batch, picker)) = &mut chat.original_save.batch.state else {
         return;
     };
     if batch.window != ui.window() {
         return;
     }
-    match ui.file_dialog_outcome(("chat-batch-image-folder", batch.sequence)) {
-        Some(FileDialogOutcome::Chosen(paths)) => {
-            let Some(State::Choosing(batch)) = chat.original_save.batch.state.take() else {
+    match picker.outcome(ui) {
+        Some(folder::Outcome::Chosen(directory)) => {
+            let Some(State::Choosing(batch, _)) = chat.original_save.batch.state.take() else {
                 return;
             };
-            let (Some(directory), Some(index)) = (paths.first(), batch.index(chat)) else {
+            let Some(index) = batch.index(chat) else {
                 return;
             };
             let running = Running {
-                directory: directory.clone(),
+                directory,
                 wake: ui.waker(),
                 flight: None,
             };
@@ -224,10 +223,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             ui.toast("正在保存所选图片…");
             ui.request_repaint();
         }
-        Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
+        Some(folder::Outcome::Cancelled | folder::Outcome::Unavailable) => {
             chat.original_save.batch.state = None;
         }
-        _ => {}
+        None => {}
     }
 }
 
@@ -287,9 +286,9 @@ pub fn update(chat: &mut Chat, windows: &[Window]) {
     };
     let (mut batch, mut run) = match state {
         State::Saving(batch, run) => (batch, run),
-        State::Choosing(batch) => {
+        State::Choosing(batch, picker) => {
             if windows.contains(&batch.window) && batch.index(chat).is_some() {
-                chat.original_save.batch.state = Some(State::Choosing(batch));
+                chat.original_save.batch.state = Some(State::Choosing(batch, picker));
             }
             return;
         }

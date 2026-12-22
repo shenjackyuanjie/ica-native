@@ -1,13 +1,14 @@
 //! 普通聊天原图另存：只在用户确认后下载，并在发布前复查图片归属。
 
 pub mod batch;
+mod folder;
 pub mod stream;
 #[cfg(test)]
 mod tests;
 
 use std::{path::PathBuf, time::Duration};
 
-use cpui::{FileDialog, FileDialogOutcome, Ui, Window};
+use cpui::{Ui, Window};
 use tokio::{sync::oneshot, task::AbortHandle};
 
 use super::{ChatImageLimit, Remote, Target, picture};
@@ -165,7 +166,7 @@ pub fn spawn(
 }
 
 enum State {
-    Choosing(Origin, u64),
+    Choosing(Origin, folder::Picker),
     Saving(Origin, Job),
 }
 
@@ -201,12 +202,12 @@ pub fn choose(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, message: u64, slot
         return;
     }
     chat.original_save.sequence = chat.original_save.sequence.wrapping_add(1);
-    let sequence = chat.original_save.sequence;
-    chat.original_save.state = Some(State::Choosing(origin, sequence));
-    ui.show_file_dialog(
-        ("chat-original-folder", sequence),
-        FileDialog::open_folder().title(tr.chat_original_choose),
+    let picker = folder::Picker::open(
+        ui,
+        ("chat-original-folder", chat.original_save.sequence),
+        tr.chat_original_choose,
     );
+    chat.original_save.state = Some(State::Choosing(origin, picker));
 }
 
 fn start(chat: &mut Chat, origin: &Origin, directory: PathBuf) -> Result<Option<Job>, Error> {
@@ -258,37 +259,35 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             }
         }
     }
-    let Some(State::Choosing(origin, sequence)) = &chat.original_save.state else {
+    let Some(State::Choosing(origin, picker)) = &mut chat.original_save.state else {
         return;
     };
     if origin.window != ui.window() {
         return;
     }
-    match ui.file_dialog_outcome(("chat-original-folder", *sequence)) {
-        Some(FileDialogOutcome::Chosen(paths)) => {
+    match picker.outcome(ui) {
+        Some(folder::Outcome::Chosen(directory)) => {
             let Some(State::Choosing(origin, _)) = chat.original_save.state.take() else {
                 return;
             };
-            if let Some(folder) = paths.first() {
-                match start(chat, &origin, folder.clone()) {
-                    Ok(Some(job)) => {
-                        chat.original_save.state = Some(State::Saving(origin, job));
-                        ui.toast(tr.chat_original_saving);
-                    }
-                    Ok(None) => {
-                        ui.toast(tr.chat_original_saved).success();
-                    }
-                    Err(error) => {
-                        ui.toast(error.text(ui)).warning();
-                    }
+            match start(chat, &origin, directory) {
+                Ok(Some(job)) => {
+                    chat.original_save.state = Some(State::Saving(origin, job));
+                    ui.toast(tr.chat_original_saving);
+                }
+                Ok(None) => {
+                    ui.toast(tr.chat_original_saved).success();
+                }
+                Err(error) => {
+                    ui.toast(error.text(ui)).warning();
                 }
             }
         }
-        Some(FileDialogOutcome::Cancelled) => {
+        Some(folder::Outcome::Cancelled) => {
             tracing::debug!(stage = "选择目录", reason = "用户取消", "未另存原图");
             chat.original_save.state = None;
         }
-        Some(FileDialogOutcome::Unavailable) => {
+        Some(folder::Outcome::Unavailable) => {
             tracing::warn!(
                 stage = "选择目录",
                 reason = "系统对话框不可用",
@@ -296,7 +295,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             );
             chat.original_save.state = None;
         }
-        _ => {}
+        None => {}
     }
 }
 

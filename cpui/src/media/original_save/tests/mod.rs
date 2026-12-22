@@ -66,10 +66,18 @@ fn offline_large_image_saves_bundled_original_only_after_directory_selection() {
     h.app.chat.history.jump_to_message(room_id, message);
     h.settle();
     let target = tempfile::tempdir().unwrap();
-    let (dialog, _) = h
+    let (cancelled, _) = h
         .click(Role::Button, "另存原图")
         .file_dialog
         .expect("超限占位应打开文件夹选择器");
+    assert!(fs::read_dir(target.path()).unwrap().next().is_none());
+    h.ctx.input.file_dialog = Some((cancelled, Vec::new()));
+    h.settle();
+
+    let (dialog, _) = h.click(Role::Button, "另存原图").file_dialog.unwrap();
+    h.ctx.input.file_dialog = Some((cancelled, vec![target.path().to_owned()]));
+    h.settle();
+    // 已取消的旧回执不能触发这次重试写盘。
     assert!(fs::read_dir(target.path()).unwrap().next().is_none());
     h.ctx.input.file_dialog = Some((dialog, vec![target.path().to_owned()]));
     h.settle();
