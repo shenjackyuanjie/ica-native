@@ -9,6 +9,7 @@
 mod tests;
 
 use super::{ack_payload_first, ack_payload_values, normalize_ack_list};
+use crate::ack;
 use crate::command::emit_ui_event;
 use crate::event::BridgeEvent;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -138,6 +139,7 @@ pub async fn fetch_messages(
                             {
                                 "roomId": room_id,
                                 "messages": messages,
+                                "latestFetch": true,
                             }
                         ]),
                     );
@@ -160,6 +162,7 @@ pub async fn fetch_messages(
                         "commandFailed",
                         json!({
                             "kind": "fetchMessages",
+                            "latestFetch": true,
                             "roomId": room_id,
                             "message": "fetchMessages 请求超时",
                         }),
@@ -180,12 +183,106 @@ pub async fn fetch_messages(
                 "commandFailed",
                 json!({
                     "kind": "fetchMessages",
+                            "latestFetch": true,
                     "roomId": room_id,
                     "message": "加载近期消息请求未发出",
                 }),
             );
         }
     }
+}
+
+/// 只在显式恢复时读最近一条普通消息，不走完整首屏或标记已读。
+pub async fn fetch_recent_compact(
+    client: &Client,
+    event_tx: &Option<UnboundedSender<BridgeEvent>>,
+    bridge_key: &str,
+    room_id: i64,
+    request_id: u64,
+) {
+    let deadline = Duration::from_secs(8);
+    let anchor = ack::start(
+        client,
+        "resolveUnreadTargetMessageId",
+        vec![json!(room_id), json!(1)],
+        deadline,
+    )
+    .await;
+    let tx = event_tx.clone();
+    let bridge = bridge_key.to_owned();
+    let socket = client.clone();
+    tokio::spawn(async move {
+        let read = async {
+            let resolved = ack_payload_first(&anchor?.receive().await?);
+            let id = match resolved {
+                Some(JsonValue::String(id)) if !id.is_empty() => id,
+                Some(JsonValue::Number(id)) if id.is_i64() || id.is_u64() => id.to_string(),
+                _ => {
+                    return Err(ack::AckError::invalid(
+                        "resolveUnreadTargetMessageId",
+                        "未取得最近消息定位点",
+                    ));
+                }
+            };
+            let response = ack::start(
+                &socket,
+                "fetchMessagesAround",
+                vec![json!(room_id), json!(&id), json!(0), json!(0)],
+                deadline,
+            )
+            .await?
+            .receive()
+            .await?;
+            let raw = ack_payload_values(&response);
+            let valid = match raw.as_slice() {
+                [JsonValue::Array(messages)] => match messages.as_slice() {
+                    [message] => match &message["_id"] {
+                        JsonValue::String(returned) => *returned == id,
+                        JsonValue::Number(returned) if returned.is_i64() || returned.is_u64() => {
+                            returned.to_string() == id
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                },
+                _ => false,
+            };
+            if !valid {
+                return Err(ack::AckError::invalid(
+                    "fetchMessagesAround",
+                    "近期消息回包无效",
+                ));
+            }
+            Ok(normalize_ack_list(raw))
+        };
+        match read.await {
+            Ok(messages) => emit_ui_event(
+                &tx,
+                &bridge,
+                "setMessages",
+                json!([{
+                    "roomId": room_id,
+                    "messages": messages,
+                    "compact": true,
+                    "compactRequest": request_id,
+                }]),
+            ),
+            Err(error) => {
+                tracing::warn!(bridge = %bridge, stage = "fetchRecentCompact", %error, "读取最近一条消息失败");
+                emit_ui_event(
+                    &tx,
+                    &bridge,
+                    "commandFailed",
+                    json!({
+                        "kind": "fetchRecentCompact",
+                        "roomId": room_id,
+                        "request": request_id,
+                        "message": error.to_string(),
+                    }),
+                );
+            }
+        }
+    });
 }
 
 /// 按 `before_time` / `before_id` 向前分页拉取更早的消息。

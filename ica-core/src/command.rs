@@ -46,8 +46,8 @@ const MAX_RECONNECT_BACKOFF_SECS: u64 = 30;
 #[derive(Debug)]
 pub enum ConnectionSignal {
     /// 主连接已断开，主循环应退出内层循环并安排重连。
-    Disconnected,
-    /// 本轮连接已经通过 Bridge 鉴权，重连计数可以清零。
+    Disconnected { source: &'static str },
+    /// 本轮连接已经通过 Bridge 鉴权；保持稳定后才清零重连计数。
     Authenticated,
     /// Bridge 明确拒绝鉴权；先收尾，再按原来的事件形式告知界面。
     AuthRejected {
@@ -113,6 +113,8 @@ pub enum IcaCommand {
     },
     /// 拉取会话已有消息（首次进入房间时的本地数据加载）。
     FetchMessages(RoomId),
+    /// 普通历史首屏中断后，用户主动选择小批量只读重试。
+    FetchRecentCompact { room_id: RoomId, request_id: u64 },
     /// 从 QQ/协议端拉取指定会话的最新漫游历史，而不只是读取 bridge 本地数据库。
     FetchLatestHistory {
         /// 目标会话。

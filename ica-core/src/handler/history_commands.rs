@@ -22,6 +22,17 @@ pub async fn fetch_messages(ctx: CommandContext<'_>, room_id: RoomId) {
     history::fetch_messages(client, event_tx, bridge_key, room_id).await
 }
 
+pub async fn fetch_recent_compact(ctx: CommandContext<'_>, room_id: RoomId, request_id: u64) {
+    history::fetch_recent_compact(
+        ctx.client,
+        ctx.event_tx,
+        ctx.bridge_key,
+        room_id,
+        request_id,
+    )
+    .await;
+}
+
 /// 从最新位置拉取漫游历史，转交 `history` 模块。
 pub async fn fetch_latest_history(
     ctx: CommandContext<'_>,

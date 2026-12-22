@@ -718,6 +718,14 @@ impl Chat {
         }
     }
 
+    pub fn retry_latest_history(&mut self, index: usize) {
+        if let (Some(bridge), Some(room)) = (&mut self.bridge, self.rooms.get_mut(index))
+            && let Err(error) = bridge.retry_latest_history(room)
+        {
+            self.status = error.into();
+        }
+    }
+
     #[cfg(test)]
     pub fn load_older(&mut self) {
         self.load_older_at(self.selected);

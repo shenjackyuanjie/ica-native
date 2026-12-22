@@ -8,7 +8,7 @@
 use crate::bridge::events::connection::apply_connection;
 use crate::bridge::events::messages::{
     apply_command_failed, apply_history, apply_redaction, apply_renewal, apply_reveal,
-    apply_sync_read,
+    apply_sync_read, current_latest_reply,
 };
 use crate::bridge::events::rooms::{apply_rooms, ensure_conversation, retain_rooms};
 use crate::bridge::events::{EventEffect, account_notice, room_updates, should_route};
@@ -82,6 +82,11 @@ impl Bridge {
         // 服务认证并不等同于确认当前登录账号。先到的列表和消息只允许
         // 在同一登录身份确认后、按原顺序进入视图，不能写到上一次登录的房间。
         let ready = session.ready && session.identity_confirmed;
+        // 断线已清除在途请求，旧 ACK 不进入等待队列、网关或镜像。仅暂缺身份时，
+        // 同代匹配的消息仍走下方暂存，重新确认原 UIN 后再应用。
+        if !current_latest_reply(session, &event.kind) {
+            return;
+        }
         if !ready
             && matches!(
                 event.kind,

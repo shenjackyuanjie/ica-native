@@ -432,7 +432,8 @@ fn same_room_and_message_ids_stay_separate_across_accounts_and_page_overlap() {
         f.second.try_recv(),
         Ok(IcaCommand::FetchMessages(-7))
     ));
-    let snapshot = json!([{"roomId":-7, "messages":[wire("甲",1),wire("共享",2)]}]);
+    let snapshot =
+        json!([{"roomId":-7, "latestFetch":true, "messages":[wire("甲",1),wire("共享",2)]}]);
     f.emit(1, "setMessages", snapshot.clone());
     f.emit(2, "setMessages", snapshot);
     assert!(!f.chat.rooms[0].messages[1].mine);
@@ -520,11 +521,191 @@ fn same_room_and_message_ids_stay_separate_across_accounts_and_page_overlap() {
 }
 
 #[test]
+fn interrupted_latest_history_requires_manual_retry_without_blocking_other_rooms() {
+    let mut f = Fixture::new();
+    let index = f.chat.selected;
+    assert!(matches!(
+        f.first.try_recv(),
+        Ok(IcaCommand::FetchMessages(-7))
+    ));
+
+    // 同会话的旁路广播不能结算本机首屏，否则断线后又会自动拉取整页。
+    f.emit(1, "setMessages", json!([{"roomId":-7,"messages":[]}]));
+    assert!(f.chat.rooms[index].loading);
+    // 主窗在线刷新、独立窗刷新和无首屏的上翻都不能再次触发同一命令。
+    for _ in 0..2 {
+        f.emit(1, "socketDisconnected", Value::Null);
+        f.emit(1, "socketConnecting", Value::Null);
+        f.connect_with(1, sample_rooms());
+        f.chat.fetch(index, false);
+        f.chat.load_older_at(index);
+        assert!(f.first.try_recv().is_err());
+        assert!(!f.chat.rooms[index].loading);
+    }
+
+    // 同账号的另一会话、另一个账号的同号会话和当前会话的发送都不受影响。
+    let other = f.chat.open_room(1, -8, "另一会话".into()).unwrap();
+    assert!(matches!(
+        f.first.try_recv(),
+        Ok(IcaCommand::FetchMessages(-8))
+    ));
+    f.chat.select(1);
+    assert!(matches!(
+        f.second.try_recv(),
+        Ok(IcaCommand::FetchMessages(-7))
+    ));
+    f.chat.select(index);
+    assert!(f.chat.send(Message {
+        text: "正常发送".into(),
+        ..Default::default()
+    }));
+    assert!(matches!(f.first.try_recv(), Ok(IcaCommand::SendMessage(_))));
+
+    // 即使受保护的同类会话更活跃，启动补拉也应跳过它。
+    f.emit(
+        1,
+        "setMessages",
+        json!([{"roomId":-8,"latestFetch":true,"messages":[]}]),
+    );
+    let now = chrono::Local::now().timestamp_millis();
+    f.chat.rooms[index].activity_ms = now;
+    f.chat.rooms[other].activity_ms = now - 1;
+    f.chat.preferences.reading.fetch_history_on_start = true;
+    crate::chat::history::auto_fetch::tick(&mut f.chat);
+    assert!(matches!(
+        f.first.try_recv(),
+        Ok(IcaCommand::FetchLatestHistory { room_id: -8, .. })
+    ));
+
+    // 显式重试只发小页；不支持窄页的 Bridge 回报失败后，不回落到完整页。
+    f.chat.retry_latest_history(index);
+    f.chat.retry_latest_history(index);
+    let Ok(IcaCommand::FetchRecentCompact {
+        room_id: -7,
+        request_id: first,
+    }) = f.first.try_recv()
+    else {
+        panic!("应请求最近一条")
+    };
+    assert!(f.first.try_recv().is_err());
+    f.emit(
+        1,
+        "commandFailed",
+        json!({"roomId":-7,"kind":"fetchRecentCompact", "request":first}),
+    );
+    f.chat.fetch(index, false);
+    assert!(f.first.try_recv().is_err() && !f.chat.rooms[index].loading);
+    f.chat.retry_latest_history(index);
+    let Ok(IcaCommand::FetchRecentCompact {
+        room_id: -7,
+        request_id: old,
+    }) = f.first.try_recv()
+    else {
+        panic!("应可重试")
+    };
+    f.emit(1, "setOffline", Value::Null);
+    f.emit(
+        1,
+        "setMessages",
+        json!([{"roomId":-7,"messages":[wire("断线后迟到",2)],"compact":true,"compactRequest":old}]),
+    );
+    f.connect_with(1, sample_rooms());
+    f.chat.retry_latest_history(index);
+    let Ok(IcaCommand::FetchRecentCompact {
+        room_id: -7,
+        request_id,
+    }) = f.first.try_recv()
+    else {
+        panic!("原账号应可恢复")
+    };
+    f.emit(
+        1,
+        "commandFailed",
+        json!({"roomId":-7,"kind":"fetchMessages","latestFetch":true}),
+    );
+    f.emit(
+        1,
+        "commandFailed",
+        json!({"roomId":-7,"kind":"fetchRecentCompact", "request":old}),
+    );
+    f.emit(
+        1,
+        "setMessages",
+        json!([{"roomId":-7,"messages":[wire("旧代",2)],"compact":true,"compactRequest":old}]),
+    );
+    f.emit(1, "setMessages", json!([{"roomId":-7,"messages":[]}]));
+    assert!(f.chat.rooms[index].loading && f.chat.rooms[index].messages.is_empty());
+    f.emit(
+        1,
+        "addMessage",
+        json!([{"roomId":-7,"message":wire("较早已加载",1)}]),
+    );
+    // 同一 Socket 暂时缺少身份时保持门禁，不提前合入，也不丢掉匹配的成功回执。
+    f.emit(1, "onlineData", json!([{"online":true}]));
+    f.emit(
+        1,
+        "setMessages",
+        json!([{"roomId":-7,"messages":[wire("恢复",3)],"compact":true,"compactRequest":request_id}]),
+    );
+    assert!(f.chat.rooms[index].loading && f.chat.rooms[index].messages.len() == 1);
+    f.emit(1, "onlineData", json!([{"uin":1,"online":true}]));
+    let room = &f.chat.rooms[index];
+    assert!(!room.loading);
+    let latest = room.messages.last().unwrap();
+    assert_eq!(latest.remote_id, "恢复");
+    assert!(room.lookup.gap_before(latest.id));
+    f.chat.load_older_at(index);
+    assert!(matches!(
+        f.first.try_recv(),
+        Ok(IcaCommand::FetchOlderMessages { room_id: -7, before_id, .. }) if before_id == "较早已加载"
+    ));
+    f.emit(1, "socketDisconnected", Value::Null);
+    f.connect_with(1, sample_rooms());
+    assert!(f.first.try_recv().is_err());
+    assert_eq!(
+        f.chat.rooms[index].messages.last().unwrap().remote_id,
+        "恢复"
+    );
+
+    // 同号房间的普通首屏正常完成后，稳定重连仍会自动取首屏。
+    f.emit(
+        2,
+        "setMessages",
+        json!([{"roomId":-7,"latestFetch":true,"messages":[]}]),
+    );
+    f.chat.select(1);
+    f.emit(2, "socketDisconnected", Value::Null);
+    f.connect_with(2, sample_rooms());
+    assert!(matches!(
+        f.second.try_recv(),
+        Ok(IcaCommand::FetchMessages(-7))
+    ));
+    assert!(f.second.try_recv().is_err());
+
+    // 另一账号的在途首屏若等到的是不同 UIN，整条连接连同暂存页一起作废。
+    f.emit(2, "onlineData", json!([{"online":true}]));
+    f.emit(
+        2,
+        "setMessages",
+        json!([{"roomId":-7,"latestFetch":true,"messages":[wire("不同身份",4)]}]),
+    );
+    f.emit(2, "onlineData", json!([{"uin":3,"online":true}]));
+    assert!(f.chat.rooms.iter().all(|room| room.account != 2));
+    assert_eq!(f.chat.room().messages.last().unwrap().remote_id, "恢复");
+}
+
+#[test]
 fn one_submission_one_command_and_no_replay_on_failure_or_disconnect() {
     let mut f = Fixture::new();
     f.chat.select(1);
     let _ = f.first.try_recv();
     let _ = f.second.try_recv();
+    // 本场景断线时只有发送在途，普通首屏已结算，应走健康重连。
+    f.emit(
+        2,
+        "setMessages",
+        json!([{"roomId":-7,"latestFetch":true,"messages":[]}]),
+    );
     let message = Message {
         text: "待发消息".into(),
         ..Default::default()

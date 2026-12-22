@@ -453,6 +453,12 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
         return;
     }
     let data = event.payload().get(0).unwrap_or(event.payload());
+    // 本地首屏与单条恢复的 ACK 不是 Bridge 广播的漫游结果。
+    if name == "setMessages"
+        && (data["latestFetch"].as_bool() == Some(true) || data["compact"].as_bool() == Some(true))
+    {
+        return;
+    }
     let remote_room = data.get("roomId").and_then(Value::as_i64);
     let mut advance_hosts = Vec::new();
 

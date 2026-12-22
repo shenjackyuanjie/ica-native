@@ -9,9 +9,9 @@ mod tests;
 use crate::bridge::gateway::Gateway;
 use crate::bridge::{BridgeEvent, BridgeHandle, IcaCommand, Session, config::Connection};
 use crate::ica::{self, BridgeEventKind as Event};
-use ica_core::BridgeConfig;
-use std::time::Duration;
+use ica_core::{BRIDGE_STABLE_AFTER, BridgeConfig, wait_bridge_retry};
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 type Events = mpsc::UnboundedSender<BridgeEvent>;
 type Handles = mpsc::UnboundedSender<BridgeHandle>;
@@ -32,7 +32,7 @@ impl Session {
 
 pub async fn supervise(
     config: Connection,
-    mut stop: crate::StopGetter,
+    stop: crate::StopGetter,
     events: Events,
     handles: Handles,
 ) {
@@ -44,30 +44,43 @@ pub async fn supervise(
         enable: config.enable,
         allow_protocol_mismatch: config.allow_protocol_mismatch,
     };
+    supervise_with(
+        &transport.name,
+        stop,
+        events,
+        handles,
+        |rx, tx, commands| ica::run_bridge(rx, &transport, tx, commands),
+    )
+    .await;
+}
+
+async fn supervise_with<F: Future<Output = anyhow::Result<()>>>(
+    key: &str,
+    mut stop: crate::StopGetter,
+    events: Events,
+    handles: Handles,
+    mut run: impl FnMut(crate::StopGetter, Events, mpsc::UnboundedReceiver<IcaCommand>) -> F,
+) {
+    let mut attempt = 0;
+    let retry_events = Some(events.clone());
     loop {
-        let retry = Box::pin(generation(
-            &transport.name,
-            &mut stop,
-            &events,
-            &handles,
-            |rx, tx, commands| ica::run_bridge(rx, &transport, tx, commands),
-        ))
-        .await;
-        if !retry {
-            tracing::debug!(bridge = %transport.name, stage = "supervise", "Bridge 连接监督已结束");
+        // 连接失败和鉴权后断开共用预算。先丢弃本代任务（包括其内部退避），再计时一次。
+        match Box::pin(generation(key, &mut stop, &events, &handles, &mut run)).await {
+            End::Stop => break,
+            End::StableDisconnect => attempt = 0,
+            End::Retry => {}
+        }
+        if !wait_bridge_retry(&retry_events, key, &mut attempt, &mut stop).await {
             break;
         }
-        tracing::debug!(
-            bridge = %transport.name,
-            stage = "supervise",
-            "Bridge 旧连接代际已结束，将重建连接"
-        );
-        // 只替代已建立连接断开后的重试；首次连接失败仍使用协议层的退避和次数上限。
-        tokio::select! {
-            _ = &mut stop => break,
-            () = tokio::time::sleep(Duration::from_secs(1)) => {}
-        }
     }
+    tracing::debug!(bridge = %key, stage = "supervise", "Bridge 连接监督已结束");
+}
+
+enum End {
+    Stop,
+    Retry,
+    StableDisconnect,
 }
 
 async fn generation<F: Future<Output = anyhow::Result<()>>>(
@@ -76,34 +89,48 @@ async fn generation<F: Future<Output = anyhow::Result<()>>>(
     events: &Events,
     handles: &Handles,
     run: impl FnOnce(crate::StopGetter, Events, mpsc::UnboundedReceiver<IcaCommand>) -> F,
-) -> bool {
+) -> End {
     let (commands, rx) = mpsc::unbounded_channel();
     let (tx, mut incoming) = mpsc::unbounded_channel();
     let (end, stopped) = oneshot::channel();
     let mut connection = std::pin::pin!(run(stopped, tx, rx));
     let mut published = false;
+    let mut authenticated_at = None;
     loop {
         // 与 run_bridge 在同一任务轮询；必须先消费断开通知，再允许协议推进到重连。
         tokio::select! {
             biased;
             _ = &mut *stop => {
                 let _ = end.send(());
-                return false;
+                return End::Stop;
             }
             Some(event) = incoming.recv() => {
                 if matches!(event.kind, Event::SocketConnecting(_)) && !published {
-                    if handles.send(BridgeHandle::new(key.to_owned(), commands.clone())).is_err() { return false; }
+                    if handles.send(BridgeHandle::new(key.to_owned(), commands.clone())).is_err() { return End::Stop; }
                     published = true;
                 }
                 // 明确的拒绝不是短暂断网。保留失败原因，不让紧随的断开通知重启相同配置。
-                let rejected = matches!(event.kind, Event::AuthFailed(_)) || matches!(&event.kind, Event::Message(data) if data.get(0).unwrap_or(data).as_str() == Some("authFailed"));
-                let disconnected = matches!(event.kind, Event::SocketDisconnected(_));
+                let message = match &event.kind {
+                    Event::Message(data) => data.get(0).unwrap_or(data).as_str(),
+                    _ => None,
+                };
+                if matches!(event.kind, Event::AuthSucceed(_)) || message == Some("authSucceed") {
+                    authenticated_at.get_or_insert_with(Instant::now);
+                }
+                let rejected = matches!(event.kind, Event::AuthFailed(_)) || message == Some("authFailed");
+                let disconnected = matches!(event.kind, Event::SocketDisconnected(_) | Event::SocketConnectFailed(_));
                 if events.send(event).is_err() {
                     tracing::debug!(bridge = %key, stage = "supervise", "界面事件接收端已关闭，停止 Bridge 连接");
-                    return false;
+                    return End::Stop;
                 }
-                if rejected { return false; }
-                if disconnected { return true; }
+                if rejected { return End::Stop; }
+                if disconnected {
+                    return if authenticated_at.is_some_and(|at| at.elapsed() >= BRIDGE_STABLE_AFTER) {
+                        End::StableDisconnect
+                    } else {
+                        End::Retry
+                    };
+                }
             }
             result = &mut connection => {
                 // 耗尽重试时，最后的状态和任务结束可能在同一次轮询中发生。
@@ -112,7 +139,7 @@ async fn generation<F: Future<Output = anyhow::Result<()>>>(
                     tracing::error!(bridge = %key, stage = "supervise", category = "runtime_error", "Bridge 运行任务异常结束");
                     let _ = events.send(BridgeEvent::from_protocol(key, "fatal", serde_json::Value::Null));
                 }
-                return false;
+                return End::Stop;
             }
         }
     }

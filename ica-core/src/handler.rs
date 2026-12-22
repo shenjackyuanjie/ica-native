@@ -157,6 +157,12 @@ pub async fn handle_command(
             image_commands::refresh_message_file_url(ctx, message_id, result_tx).await;
         }
         IcaCommand::FetchMessages(room_id) => history_commands::fetch_messages(ctx, room_id).await,
+        IcaCommand::FetchRecentCompact {
+            room_id,
+            request_id,
+        } => {
+            history_commands::fetch_recent_compact(ctx, room_id, request_id).await;
+        }
         IcaCommand::FetchLatestHistory {
             room_id,
             current_loaded_messages,

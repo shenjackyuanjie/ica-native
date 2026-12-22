@@ -163,11 +163,20 @@ fn version_label(value: &str) -> Option<&str> {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+')))
     .then_some(value)
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LatestFetch {
+    Full,
+    Compact(u64),
+}
+
 #[derive(Default)]
 struct Conversation {
     local_id: i64,
     snapshot: bool,
     request: Option<u64>,
+    // 仅跟踪当前连接代际内已派发的首屏，断开时转为该会话的自动拉取保护。
+    fetching_latest: Option<LatestFetch>,
+    latest_auto_paused: bool,
     pending: outbox::Outbox,
 }
 
@@ -771,21 +780,60 @@ impl Bridge {
     }
 
     pub fn fetch(&mut self, room: &mut Room, older: bool) -> Outcome {
+        self.fetch_history(room, older, false)
+    }
+
+    pub fn latest_history_paused(&self, room: &Room) -> bool {
+        self.conversation(room)
+            .is_some_and(|state| state.latest_auto_paused)
+    }
+
+    pub fn can_fetch_older_history(&self, room: &Room) -> bool {
+        self.conversation(room)
+            .is_none_or(|state| !state.latest_auto_paused || state.snapshot)
+    }
+
+    fn conversation(&self, room: &Room) -> Option<&Conversation> {
+        self.sessions
+            .get(&room.account)
+            .and_then(|session| session.rooms.get(&room.remote_id))
+            .filter(|state| state.local_id == room.id)
+    }
+
+    pub fn retry_latest_history(&mut self, room: &mut Room) -> Outcome {
+        self.fetch_history(room, false, true)
+    }
+
+    fn fetch_history(&mut self, room: &mut Room, older: bool, retry_latest: bool) -> Outcome {
         let (handle, remote, state) = target(&mut self.sessions, room)?;
-        if room.loading || (!older && state.snapshot) || (older && !room.has_older) {
+        if room.loading || (older && !room.has_older) {
             return Ok(());
         }
-        let mut command = IcaCommand::FetchMessages(remote);
-        if older
+        let command = if retry_latest {
+            if !state.latest_auto_paused {
+                return Ok(());
+            }
+            self.next_request += 1;
+            IcaCommand::FetchRecentCompact {
+                room_id: remote,
+                request_id: self.next_request,
+            }
+        } else if older
             && state.snapshot
             && let Some(first) = room.messages.first()
         {
-            command = IcaCommand::FetchOlderMessages {
+            IcaCommand::FetchOlderMessages {
                 room_id: remote,
                 before_time: first.timestamp_ms,
                 before_id: first.remote_id.clone(),
-            };
-        }
+            }
+        } else {
+            // 上翻在首屏尚未取得时也可能回落到完整首屏，不能从这里绕过保护。
+            if state.latest_auto_paused || (!older && state.snapshot) {
+                return Ok(());
+            }
+            IcaCommand::FetchMessages(remote)
+        };
         let paginating = matches!(command, IcaCommand::FetchOlderMessages { .. });
         handle
             .send(command)
@@ -807,6 +855,12 @@ impl Bridge {
                 ));
             });
             state.request = Some(request);
+        } else {
+            state.fetching_latest = Some(if retry_latest {
+                LatestFetch::Compact(self.next_request)
+            } else {
+                LatestFetch::Full
+            });
         }
         room.loading = true;
         Ok(())

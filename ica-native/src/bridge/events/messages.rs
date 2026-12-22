@@ -6,12 +6,37 @@
 
 use crate::bridge::events::EventEffect;
 use crate::bridge::patch::RenewalPatch;
-use crate::bridge::{Session, messages};
+use crate::bridge::{LatestFetch, Session, messages};
 use crate::ica::BridgeEventKind as Event;
 use crate::ica::types::message::{Message as WireMessage, message_id, parse_recall_info};
 use crate::model::{Redaction, Room, Visibility};
 use serde::Deserialize;
 use serde_json::Value;
+
+/// 原生连接换代会销毁回调通道；同一 Socket 的重新登录还需区分断线前后的请求。
+pub fn current_latest_reply(session: &Session, kind: &Event) -> bool {
+    let (Event::SetMessages(payload) | Event::CommandFailed(payload)) = kind else {
+        return true;
+    };
+    let data = payload.get(0).unwrap_or(payload);
+    let expected = match kind {
+        Event::SetMessages(_) if data["compact"] == true => {
+            data["compactRequest"].as_u64().map(LatestFetch::Compact)
+        }
+        Event::CommandFailed(_) if data["kind"] == "fetchRecentCompact" => {
+            data["request"].as_u64().map(LatestFetch::Compact)
+        }
+        Event::CommandFailed(_) if data["kind"] != "fetchMessages" => return true,
+        _ if data["latestFetch"] == true => Some(LatestFetch::Full),
+        Event::CommandFailed(_) => return false,
+        _ => return true, // 普通 setMessages 广播照常合并，不结算本机请求。
+    };
+    expected.is_some()
+        && data["roomId"]
+            .as_i64()
+            .and_then(|remote| session.rooms.get(&remote))
+            .is_some_and(|state| state.fetching_latest == expected)
+}
 
 /// 把 `setMessages` 或 `appendOlderMessages` 的原始页合入已登记的房间。
 ///
@@ -39,12 +64,15 @@ pub fn apply_history(
     }
     if matches!(kind, Event::AppendOlderMessages(_)) {
         state.request = None;
+    } else if data["latestFetch"] == true || data["compact"] == true {
+        state.fetching_latest = None;
     }
-    room.loading = state.request.is_some();
+    room.loading = state.request.is_some() || state.fetching_latest.is_some();
     let Ok(page) = Vec::<WireMessage>::deserialize(&data["messages"]) else {
         notice("历史消息格式无效，请重新加载");
         return EventEffect::Ignore;
     };
+    // 紧凑重试也走 setMessages：可从返回的首屏往前翻，但不能据此恢复完整首屏自动拉取。
     state.snapshot = true;
     let before = room.messages.len();
     // 同一页中的引用也要服从该页后面才出现的撤回标记。
@@ -55,14 +83,26 @@ pub fn apply_history(
     if changed {
         *media_changed |= session.redactions.apply(remote, room);
     }
-    messages::merge(
-        room,
-        page,
-        session.user,
-        next_message,
-        remote,
-        &session.redactions,
-    );
+    if data["compact"].as_bool() == Some(true) {
+        // 小页与已加载消息不重叠时保留缺口，不把两个区段伪装成连续历史。
+        *media_changed |= messages::merge_around(
+            room,
+            page,
+            session.user,
+            next_message,
+            remote,
+            &session.redactions,
+        );
+    } else {
+        messages::merge(
+            room,
+            page,
+            session.user,
+            next_message,
+            remote,
+            &session.redactions,
+        );
+    }
     room.has_older = if matches!(kind, Event::SetMessages(_)) {
         !room.messages.is_empty()
     } else {
@@ -338,7 +378,8 @@ pub fn apply_command_failed(
         return EventEffect::RouteOnly;
     };
     match data["kind"].as_str() {
-        Some("fetchMessages") if state.request.is_none() => {
+        Some("fetchMessages" | "fetchRecentCompact") => {
+            state.fetching_latest = None;
             room.loading = false;
             notice("加载失败，请重试");
         }

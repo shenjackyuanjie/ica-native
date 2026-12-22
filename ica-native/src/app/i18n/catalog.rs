@@ -370,6 +370,8 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     history_earlier: ["以上是更早的消息", "以上是更早的訊息", "Earlier messages above", "これより上は過去のメッセージです", "이전 메시지는 위에 있습니다"],
     history_load: ["加载更早消息", "載入更早的訊息", "Load earlier messages", "以前のメッセージを読み込む", "이전 메시지 불러오기"],
     history_loading: ["正在加载更早消息…", "正在載入更早的訊息…", "Loading earlier messages…", "以前のメッセージを読み込み中…", "이전 메시지 불러오는 중…"],
+    history_auto_paused: ["加载最近消息时连接中断，已暂停自动重试", "載入最近訊息時連線中斷，已暫停自動重試", "Connection lost while loading recent messages. Automatic retries paused.", "最近のメッセージの読み込み中に接続が切れたため、自動再試行を一時停止しました", "최근 메시지를 불러오는 중 연결이 끊겨 자동 재시도를 일시 중지했습니다"],
+    history_retry_latest: ["尝试加载最近一条", "嘗試載入最近一則", "Try loading the latest message", "最新の1件のみ取得する", "최근 메시지 한 건 불러오기"],
     history_bottom: ["回到底部", "回到底部", "Jump to latest", "最新に移動", "맨 아래로"],
     new_message: ["条新消息", "則新訊息", "new message", "件の新着メッセージ", "개의 새 메시지"],
     new_messages: ["条新消息", "則新訊息", "new messages", "件の新着メッセージ", "개의 새 메시지"],

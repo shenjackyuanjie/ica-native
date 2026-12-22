@@ -412,10 +412,15 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     // 历史加载策略只认已保存的偏好，避免独立窗口里未保存的勾选就改变加载行为。
     let committed = chat.preferences.committed_reading();
     let scroll_history = committed.optimize_method.preload_older();
-    let can_page = scroll_history && room.has_older;
+    let bridge = chat.bridge.as_ref();
+    let latest_paused = bridge.filter(|bridge| bridge.latest_history_paused(room));
+    let can_page = scroll_history
+        && room.has_older
+        && bridge.is_none_or(|bridge| bridge.can_fetch_older_history(room));
     let pagination_busy = room.loading || room.lookup.seeking();
     let colors = chat.preferences.colors(ui.theme());
     let mut load = false;
+    let mut retry_latest = false;
     let mut mark_read = false;
     let mut request_members = false;
     let mut menu_open = false;
@@ -427,6 +432,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let auto_images = !committed.manual_images;
     ui.key(("messages", room.id), |ui| {
         ui.column().fill().children(|ui| {
+            if let Some(bridge) = latest_paused {
+                ui.row().w_fill().h(38).center().gap(8).children(|ui| {
+                    ui.text(tr.history_auto_paused).text_sm().muted();
+                    retry_latest = ui
+                        .button(tr.history_retry_latest)
+                        .small()
+                        .disabled(room.loading || !bridge.can_dispatch(room))
+                        .clicked();
+                });
+            }
             if room.messages.is_empty() {
                 ui.column().fill().center().gap(10).children(|ui| {
                     ui.text(tr.history_empty).muted();
@@ -629,8 +644,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 });
 
             let jumping = pos.jump.is_some();
-            mark_read = pos.after_layout(ui, &list, room);
+            // 受保护的会话可能只显示一条最新消息，不把贴底视为已经看过整页。
+            mark_read = pos.after_layout(ui, &list, room) && latest_paused.is_none();
             let auto_page = can_page
+                && latest_paused.is_none()
                 && !pagination_busy
                 && !menu_open
                 && !jumping
@@ -695,7 +712,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     }
     // 系统查看器待打开项：等真实原图（不是预览）到位后再交系统程序打开。
     crate::media::viewer::service_system_open(ui, chat);
-    if load {
+    if retry_latest {
+        chat.retry_latest_history(room_index);
+        ui.request_repaint();
+    } else if load {
         chat.load_older_at(room_index);
         ui.request_repaint();
     }

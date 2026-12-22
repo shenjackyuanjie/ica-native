@@ -96,6 +96,8 @@ impl Session {
         // 同步清空共享网关的就绪状态与当前代际句柄；新连接会重新安装句柄。
         gateway.reset_connection(account, true);
         for state in self.rooms.values_mut() {
+            // 只消费本代际的在途首屏。连续的断线、连接中事件不能清除已生效的保护。
+            state.latest_auto_paused |= state.fetching_latest.take().is_some();
             state.snapshot = false;
             state.request = None;
             state.pending.disconnect();

@@ -141,7 +141,7 @@ fn advance_state(chat: &mut Chat, state: &mut State, now: Instant, now_ms: i64) 
     }
 }
 
-/// 最近一周有消息的会话：私聊在前、群聊在后，同类按活跃时间倒序。
+/// 最近一周有消息且未暂停自动拉取的会话：私聊在前、群聊在后，同类按活跃时间倒序。
 fn queue_for(chat: &Chat, account: usize, now_ms: i64) -> VecDeque<Job> {
     let mut rooms: Vec<&Room> = chat
         .rooms
@@ -153,6 +153,10 @@ fn queue_for(chat: &Chat, account: usize, now_ms: i64) -> VecDeque<Job> {
                 && !room.name.is_empty()
                 && room.activity_ms > 0
                 && now_ms.saturating_sub(room.activity_ms) <= RECENT_WINDOW_MS
+                && !chat
+                    .bridge
+                    .as_ref()
+                    .is_some_and(|bridge| bridge.latest_history_paused(room))
         })
         .collect();
     rooms.sort_by(|a, b| {
@@ -303,6 +307,12 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
     }
     let name = event.name();
     let data = event.payload().get(0).unwrap_or_else(|| event.payload());
+    // 本地首屏与单条恢复的 ACK 不是 Bridge 广播的漫游结果。
+    if name == "setMessages"
+        && (data["latestFetch"].as_bool() == Some(true) || data["compact"].as_bool() == Some(true))
+    {
+        return;
+    }
     let remote = data.get("roomId").and_then(Value::as_i64);
     match name {
         "notifyMessage" => {

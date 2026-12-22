@@ -58,6 +58,8 @@ pub type StopGetter = tokio::sync::oneshot::Receiver<()>;
 const NAMESPACE_TIMEOUT: Duration = Duration::from_secs(15);
 // Bridge 最多给主连接 30 秒完成应用鉴权；这一阶段独立于命名空间确认。
 const BRIDGE_AUTH_TIMEOUT: Duration = Duration::from_secs(30);
+// 握手后立即断开不是稳定恢复，不能每次把重连退避清回 1 秒。
+pub const BRIDGE_STABLE_AFTER: Duration = Duration::from_secs(10);
 
 struct MainConnection {
     client: Arc<Client>,
@@ -88,7 +90,7 @@ impl Drop for MainConnection {
     }
 }
 
-async fn wait_bridge_retry(
+pub async fn wait_bridge_retry(
     event_tx: &Option<UnboundedSender<BridgeEvent>>,
     bridge_key: &str,
     attempt: &mut usize,
@@ -313,10 +315,16 @@ pub async fn run_bridge(
             let signal_tx = connection_signal_tx.clone();
             builder = builder.on(
                 Event::Close,
-                move |_payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
+                move |payload: Payload, _client: Client| -> BoxFuture<'static, ()> {
                     let signal_tx = signal_tx.clone();
+                    let source = match payload_to_json(&payload).get(0).and_then(JsonValue::as_str)
+                    {
+                        Some("io server disconnect") => "server_namespace",
+                        Some("transport close") => "transport_close",
+                        _ => "unknown",
+                    };
                     Box::pin(async move {
-                        let _ = signal_tx.send(ConnectionSignal::Disconnected);
+                        let _ = signal_tx.send(ConnectionSignal::Disconnected { source });
                     })
                 },
             );
@@ -490,7 +498,7 @@ pub async fn run_bridge(
             send_task,
             closed: false,
         };
-        let mut authenticated = false;
+        let mut authenticated_at = None::<tokio::time::Instant>;
         let auth_deadline = tokio::time::sleep(BRIDGE_AUTH_TIMEOUT);
         tokio::pin!(auth_deadline);
 
@@ -504,16 +512,15 @@ pub async fn run_bridge(
                 }
                 signal = connection_signal_rx.recv() => match signal {
                     Some(ConnectionSignal::Authenticated) => {
-                        if !authenticated {
+                        if authenticated_at.is_none() {
                             tracing::info!(
                                 bridge = %bridge_key,
                                 socket = "main",
                                 stage = "application_auth",
                                 "Bridge 应用鉴权通过"
                             );
+                            authenticated_at = Some(tokio::time::Instant::now());
                         }
-                        authenticated = true;
-                        reconnect_attempt = 0;
                     }
                     Some(ConnectionSignal::AuthRejected { event, payload }) => {
                         tracing::warn!(
@@ -528,8 +535,12 @@ pub async fn run_bridge(
                         emit_ui_event(&event_tx, &bridge_key, event, payload);
                         return Ok(());
                     }
-                    Some(ConnectionSignal::Disconnected) | None => {
-                        let category = if authenticated {
+                    disconnected @ (Some(ConnectionSignal::Disconnected { .. }) | None) => {
+                        let source = match disconnected {
+                            Some(ConnectionSignal::Disconnected { source }) => source,
+                            _ => "signal_closed",
+                        };
+                        let category = if authenticated_at.is_some() {
                             "disconnected"
                         } else {
                             "closed_before_auth"
@@ -539,12 +550,13 @@ pub async fn run_bridge(
                             socket = "main",
                             stage = "connection",
                             category,
+                            source,
                             "Bridge 主连接已断开"
                         );
                         break "连接已断开";
                     }
                 },
-                _ = &mut auth_deadline, if !authenticated => {
+                _ = &mut auth_deadline, if authenticated_at.is_none() => {
                     tracing::warn!(
                         bridge = %bridge_key,
                         socket = "main",
@@ -555,7 +567,7 @@ pub async fn run_bridge(
                     );
                     break "Bridge 应用鉴权超时";
                 }
-                Some(command) = command_rx.recv(), if authenticated => {
+                Some(command) = command_rx.recv(), if authenticated_at.is_some() => {
                     if send_lane::is_send_command(&command) {
                         send_lane::try_submit(&send_tx, command, &event_tx, &bridge_key);
                     } else {
@@ -576,7 +588,10 @@ pub async fn run_bridge(
         // 先停止旧代发送和驱动，再通知可能立即接管重连的 CPUI；不重放旧代命令。
         connection.close().await;
         drop(send_tx);
-        let event = if authenticated {
+        if authenticated_at.is_some_and(|at| at.elapsed() >= BRIDGE_STABLE_AFTER) {
+            reconnect_attempt = 0;
+        }
+        let event = if authenticated_at.is_some() {
             "socketDisconnected"
         } else {
             "socketConnectFailed"

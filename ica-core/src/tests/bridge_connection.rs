@@ -112,3 +112,111 @@ async fn pre_auth_disconnect_uses_existing_retry_budget() {
     .unwrap();
     done.unwrap();
 }
+
+#[tokio::test]
+async fn rapid_disconnects_after_auth_keep_increasing_the_retry_delay() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bridge = bridge_for(&listener);
+    let (stop, stopped) = oneshot::channel();
+    let (events, mut incoming) = mpsc::unbounded_channel();
+    let (_commands, rx) = mpsc::unbounded_channel();
+    let client = run_bridge(stopped, &bridge, events, rx);
+    let server = async {
+        for (delay, kind) in [(1, "socketConnecting"), (2, "socketReconnecting")] {
+            let mut peer = accept_transport(&listener).await;
+            confirm_namespace(&mut peer).await;
+            assert_eq!(incoming.recv().await.unwrap().name(), kind);
+            assert_eq!(incoming.recv().await.unwrap().name(), "socketConnected");
+            send_text(&mut peer, r#"42["message","authSucceed"]"#).await;
+            assert_eq!(incoming.recv().await.unwrap().name(), "message");
+            send_text(&mut peer, "41").await;
+            assert_eq!(incoming.recv().await.unwrap().name(), "socketDisconnected");
+            let retry = incoming.recv().await.unwrap();
+            assert_eq!(retry.name(), "socketRetryScheduled");
+            let message = retry.payload()["message"].as_str().unwrap();
+            assert!(message.starts_with(&format!("{delay} 秒后")), "{message}");
+        }
+        stop.send(()).unwrap();
+    };
+    let (done, ()) = timeout(Duration::from_secs(6), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+    done.unwrap();
+}
+
+#[tokio::test]
+async fn compact_history_reads_a_small_page_without_replaying_the_full_fetch() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bridge = bridge_for(&listener);
+    let (stop, stopped) = oneshot::channel();
+    let (events, mut incoming) = mpsc::unbounded_channel();
+    let (commands, rx) = mpsc::unbounded_channel();
+    let client = run_bridge(stopped, &bridge, events, rx);
+    let server = async {
+        let mut peer = crate::socketio_fixture::accept_socket(&listener).await;
+        send_text(&mut peer, r#"42["message","authSucceed"]"#).await;
+        commands
+            .send(IcaCommand::FetchRecentCompact {
+                room_id: 88,
+                request_id: 15,
+            })
+            .unwrap();
+        ack_event(
+            &mut peer,
+            json!(["resolveUnreadTargetMessageId", 88, 1]),
+            json!(["synthetic-anchor"]),
+        )
+        .await;
+        let messages = json!([{"_id":"synthetic-anchor", "content":"synthetic history"}]);
+        ack_event(
+            &mut peer,
+            json!(["fetchMessagesAround", 88, "synthetic-anchor", 0, 0]),
+            json!([messages]),
+        )
+        .await;
+        while let Some(event) = incoming.recv().await {
+            if event.name() == "setMessages" {
+                assert_eq!(event.payload()[0]["roomId"], 88);
+                assert_eq!(event.payload()[0]["compact"], true);
+                assert_eq!(event.payload()[0]["compactRequest"], 15);
+                assert_eq!(event.payload()[0]["messages"], messages);
+                break;
+            }
+        }
+        for (request_id, anchor) in [(16, None), (17, Some("synthetic-anchor"))] {
+            commands
+                .send(IcaCommand::FetchRecentCompact {
+                    room_id: 88,
+                    request_id,
+                })
+                .unwrap();
+            ack_event(
+                &mut peer,
+                json!(["resolveUnreadTargetMessageId", 88, 1]),
+                json!([anchor]),
+            )
+            .await;
+            if let Some(anchor) = anchor {
+                ack_event(
+                    &mut peer,
+                    json!(["fetchMessagesAround", 88, anchor, 0, 0]),
+                    json!([[{"_id":"not-the-anchor"}]]),
+                )
+                .await;
+            }
+            let failed = incoming.recv().await.unwrap();
+            assert_eq!(failed.name(), "commandFailed");
+            assert_eq!(failed.payload()["kind"], "fetchRecentCompact");
+            assert_eq!(failed.payload()["request"], request_id);
+        }
+        stop.send(()).unwrap();
+    };
+    let (done, ()) = timeout(Duration::from_secs(5), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+    done.unwrap();
+}
