@@ -451,13 +451,13 @@ impl Query {
 }
 
 /// 查询归属：账号序号决定派发通道，登录 UIN 用于识别登录代际变化。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Owner {
     pub account: usize,
     pub uin: i64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Binding {
     Online(Owner),
     Waiting(Owner),
@@ -541,7 +541,14 @@ pub struct Browser {
 impl Browser {
     /// 换账号（含重新登录）时整体丢弃，避免旧回执写进新账号。
     pub fn rebind(&mut self, owner: Option<Owner>) {
-        let binding = owner.map(Binding::Online);
+        self.bind(owner.map(Binding::Online));
+    }
+
+    pub fn wait_for_reconnect(&mut self, owner: Option<Owner>) {
+        self.bind(owner.map(Binding::Waiting));
+    }
+
+    fn bind(&mut self, binding: Option<Binding>) {
         if self.binding != binding {
             *self = Self {
                 binding,
@@ -550,15 +557,16 @@ impl Browser {
         }
     }
 
+    /// 控件身份也要区分等待重连的账号，但不向视图暴露未确认的登录信息。
+    pub fn input_scope(&self) -> impl std::hash::Hash + use<> {
+        self.binding
+    }
+
     pub fn owner(&self) -> Option<Owner> {
         match self.binding {
             Some(Binding::Online(owner)) => Some(owner),
             _ => None,
         }
-    }
-
-    pub fn waiting_for(&self, account: Option<usize>) -> bool {
-        matches!(self.binding, Some(Binding::Waiting(owner)) if Some(owner.account) == account)
     }
 
     /// 只有同序号且已确认同一 UIN 才恢复。返回 true 只表示这一次刚恢复。
@@ -569,6 +577,7 @@ impl Browser {
         if let Some(uin) = connected_uid(owner.account) {
             if uin == owner.uin {
                 self.binding = Some(Binding::Online(owner));
+                self.error = None;
                 return true;
             }
             *self = Self::default();

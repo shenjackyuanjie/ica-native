@@ -58,7 +58,10 @@ pub fn show(
         return;
     }
     browse.flash_thumbnails.close_preview();
-    open_row(ui, browse, ready, actions);
+    // 两个账号的输入都为空时，CPUI 不会自动清除上一账号的撤销历史。
+    ui.key(("flash-input", browse.input_scope()), |ui| {
+        open_row(ui, browse, ready, actions);
+    });
     ui.row().w_fill().gap(8).items_center().children(|ui| {
         if let Some(label) = owner_label(owner, accounts) {
             ui.text(format!("查询账号：{label}"))

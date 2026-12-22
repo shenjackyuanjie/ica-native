@@ -164,13 +164,15 @@ impl Resources {
 pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
     let newly_opened = !ui.is_window_open(tool.window());
     let owner = current_owner(chat);
-    let account = current_account(chat);
+    let waiting = current_account(chat).and_then(|account| disconnected_owner(chat, account));
     let mut rebound = false;
-    if let Some(browser) = tool.browser(&mut chat.resources)
-        && (newly_opened || owner.is_some() || !browser.waiting_for(account))
-    {
+    if let Some(browser) = tool.browser(&mut chat.resources) {
         rebound = browser.owner() != owner;
-        browser.rebind(owner);
+        if owner.is_some() {
+            browser.rebind(owner);
+        } else {
+            browser.wait_for_reconnect(waiting);
+        }
         if tool == Tool::Flash && rebound {
             chat.resources.pending_flash = None;
             chat.resources.flash_share = None;
@@ -236,12 +238,6 @@ pub fn open_flash_share(ui: &mut Ui<'_>, chat: &mut Chat, account: usize, input:
     let owner = chat.account_uid(account).map(|uin| Owner { account, uin });
     open_window(ui, Tool::Flash);
     let browser = &chat.resources.browse;
-    if owner.is_none() && browser.waiting_for(Some(account)) {
-        chat.resources
-            .browse
-            .fail("消息所在的 Bridge 未连接，无法读取此闪传");
-        return;
-    }
     if owner.is_some()
         && browser.owner() == owner
         && browser.input == input
@@ -252,15 +248,18 @@ pub fn open_flash_share(ui: &mut Ui<'_>, chat: &mut Chat, account: usize, input:
     }
     // 新分享顶替旧目录与待选保存位置；已进传输队列的任务不受影响。
     close(chat, Tool::Flash);
+    let Some(owner) = owner else {
+        let waiting = disconnected_owner(chat, account);
+        let browser = &mut chat.resources.browse;
+        browser.wait_for_reconnect(waiting);
+        browser.fail("消息所在的 Bridge 未连接，无法读取此闪传");
+        return;
+    };
     chat.resources.flash_share = Some(input.clone());
     let browser = &mut chat.resources.browse;
-    browser.rebind(owner);
+    browser.rebind(Some(owner));
     browser.input = input.clone();
-    if let Some(owner) = owner {
-        send_query_as(ui, chat, Tool::Flash, owner, Query::Resolve(input));
-    } else {
-        browser.fail("消息所在的 Bridge 未连接，无法读取此闪传");
-    }
+    send_query_as(ui, chat, Tool::Flash, owner, Query::Resolve(input));
 }
 
 pub fn close(chat: &mut Chat, tool: Tool) {
@@ -747,6 +746,11 @@ fn current_owner(chat: &Chat) -> Option<Owner> {
         account,
         uin: chat.account_uid(account)?,
     })
+}
+
+fn disconnected_owner(chat: &Chat, account: usize) -> Option<Owner> {
+    let uin = chat.bridge.as_ref()?.disconnected_uid(account)?;
+    Some(Owner { account, uin })
 }
 
 fn account_labels(chat: &Chat) -> Vec<(usize, String)> {

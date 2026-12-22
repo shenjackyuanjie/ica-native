@@ -350,6 +350,76 @@ fn opening_requests_refreshes_all_connected_accounts_and_skips_in_flight_account
 }
 
 #[test]
+fn tools_opened_during_disconnect_resume_only_after_the_original_login_returns() {
+    let (mut chat, mut commands) = fixture();
+    chat.select(chat.rooms.iter().position(|r| r.account == 1).unwrap());
+    inject(&mut chat, 1, "socketDisconnected", Value::Null);
+    let mut h = Harness::with(
+        Setup::new().size(1000, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    let favorites = Tool::Favorites.window();
+    let flash = Tool::Flash.window();
+    open_tool(&mut h, "QQ 收藏");
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN, favorites]);
+    h.settle();
+    open_tool(&mut h, "QQ 闪传");
+    let windows = &[Window::MAIN, favorites, flash];
+    h.ctx.set_windows(flash, windows);
+    h.settle();
+    h.click(Role::TextInput, "闪传分享链接或文件集 ID");
+    h.type_text("example-set");
+    let other = h
+        .app
+        .chat
+        .rooms
+        .iter()
+        .position(|r| r.account == 2)
+        .unwrap();
+    h.app.chat.select(other);
+    inject(&mut h.app.chat, 1, "authSucceed", Value::Null);
+    h.settle();
+    assert!(h.get(Role::Button, "打开闪传").node.is_disabled());
+    h.ctx.set_windows(favorites, windows);
+    h.settle();
+    assert!(
+        commands
+            .iter_mut()
+            .all(|rx| resource_commands(rx).is_empty())
+    );
+
+    inject(
+        &mut h.app.chat,
+        1,
+        "onlineData",
+        json!([{"uin":101,"online":true}]),
+    );
+    h.settle();
+    favorite_first_page(&mut commands[0])
+        .send(Ok(json!({"collection_list":[]})))
+        .unwrap();
+    h.ctx.set_windows(flash, windows);
+    h.settle();
+    assert!(!h.get(Role::Button, "打开闪传").node.is_disabled());
+    assert!(
+        commands
+            .iter_mut()
+            .all(|rx| resource_commands(rx).is_empty())
+    );
+
+    // 断线时关窗也应丢掉等待意图；后续同号恢复不能重新激活。
+    inject(&mut h.app.chat, 1, "socketDisconnected", Value::Null);
+    assert!(cpui::App::close_requested(&mut h.app, favorites));
+    assert!(cpui::App::close_requested(&mut h.app, flash));
+    let resources = &mut h.app.chat.resources;
+    assert!(!resources.favorites.resume(|_| Some(101)));
+    assert!(!resources.browse.resume(|_| Some(101)));
+}
+
+#[test]
 fn opening_readable_qq_tools_is_quiet_offline_or_before_identity_confirmation() {
     let (bridge, mut commands) = Bridge::simulated(1);
     let mut unconfirmed = Chat::new(Some(bridge));
@@ -526,6 +596,48 @@ fn deleted_favorites_are_hidden_and_a_repeated_page_stops_pagination() {
     assert!(!browser.has_more, "重复页必须停止加载");
     assert_eq!(browser.favorites.len(), 1);
     assert!(browser.note.is_some());
+}
+
+#[test]
+fn flash_input_undo_does_not_restore_a_different_accounts_share() {
+    let (mut chat, _commands) = fixture();
+    chat.resources.browse.rebind(Some(Owner {
+        account: 1,
+        uin: 101,
+    }));
+    let mut h = Harness::with(
+        Setup::new().size(810, 660),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    let flash = Tool::Flash.window();
+    h.ctx.set_windows(flash, &[Window::MAIN, flash]);
+    h.settle();
+    let input = "闪传分享链接或文件集 ID";
+    h.click(Role::TextInput, input);
+    h.type_text("first-fileset");
+    h.shortcut(cpui::Shortcut::command('a'));
+    h.key(Key::Backspace);
+    assert!(h.app.chat.resources.browse.input.is_empty());
+    h.shortcut(cpui::Shortcut::command('z'));
+    assert_eq!(h.app.chat.resources.browse.input, "first-fileset");
+    h.shortcut(cpui::Shortcut::command('a'));
+    h.key(Key::Backspace);
+    assert!(h.app.chat.resources.browse.input.is_empty());
+
+    h.app.chat.resources.browse.rebind(Some(Owner {
+        account: 2,
+        uin: 102,
+    }));
+    h.settle();
+    h.click(Role::TextInput, input);
+    h.shortcut(cpui::Shortcut::command('z'));
+    assert!(
+        h.app.chat.resources.browse.input.is_empty(),
+        "换绑后不能撤销回旧账号的分享"
+    );
 }
 
 #[test]

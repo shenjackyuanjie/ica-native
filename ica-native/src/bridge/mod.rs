@@ -401,6 +401,14 @@ impl Bridge {
         self.session(account)?.user
     }
 
+    /// 仅用于等待原登录恢复，不代表当前身份，不能用于显示或派发命令。
+    pub fn disconnected_uid(&self, account: usize) -> Option<i64> {
+        self.sessions
+            .get(&account)
+            .filter(|session| !session.ready || !session.identity_confirmed)?
+            .user
+    }
+
     pub fn http_url(&self, account: usize) -> Option<&str> {
         self.session(account)?.http_url.as_deref()
     }
