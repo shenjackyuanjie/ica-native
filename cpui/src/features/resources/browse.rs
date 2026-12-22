@@ -3,6 +3,9 @@
 //! 查询与写操作都只发给发起它的账号：换账号或关闭窗口时丢弃回执接收端，迟到的回包不会填进
 //! 新账号的列表。收藏正文只按纯文本显示，不执行 HTML、不打开外链；闪传下载按用户选的目录落盘。
 
+pub mod flash_thumbnail;
+
+use self::flash_thumbnail::Thumbnails;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
@@ -318,6 +321,18 @@ pub struct FlashEntry {
 }
 
 impl FlashEntry {
+    /// `GetFileList` 的目录回包使用图片分类 26；旧回包缺分类时也识别常见图片后缀。
+    pub fn is_image(&self) -> bool {
+        !self.is_dir
+            && (self.extra.get("file_type").and_then(Value::as_u64) == Some(26)
+                || self.name.rsplit_once('.').is_some_and(|(_, ext)| {
+                    matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "heic" | "heif" | "avif"
+                    )
+                }))
+    }
+
     /// 回传给 `urls` 的条目形状：保留协议原文，`physical.id` 这类字段不能丢。
     pub fn wire_value(&self) -> Value {
         let mut object = self.extra.clone();
@@ -329,12 +344,10 @@ impl FlashEntry {
     }
 
     /// 大小可能是数字或数字字符串；取不到就不显示。
-    pub fn size_text(&self) -> String {
-        let bytes = self
-            .file_size
+    pub fn bytes(&self) -> Option<u64> {
+        self.file_size
             .as_u64()
-            .or_else(|| self.file_size.as_str()?.trim().parse().ok());
-        bytes.map_or_else(String::new, |bytes| format!(" · {bytes} 字节"))
+            .or_else(|| self.file_size.as_str()?.trim().parse().ok())
     }
 }
 
@@ -495,6 +508,7 @@ pub struct Browser {
     pub fileset: Option<String>,
     pub folders: Vec<(String, String)>,
     pub files: Vec<FlashEntry>,
+    pub flash_thumbnails: Thumbnails,
     /// 收藏检索与类型筛选，只作用于已加载条目。
     pub query: String,
     pub filter: FavoriteFilter,
@@ -858,6 +872,7 @@ impl Browser {
                 self.fileset = Some(id.clone());
                 self.folders.clear();
                 self.files.clear();
+                self.flash_thumbnails = Thumbnails::default();
                 return Ok(Some(Query::Directory {
                     id,
                     folders: Vec::new(),
@@ -869,6 +884,7 @@ impl Browser {
                 self.fileset = Some(id);
                 self.folders = folders;
                 self.files = files;
+                self.flash_thumbnails = Thumbnails::default();
             }
             Query::FlashUrls { id, .. } => {
                 self.fileset = Some(id);
