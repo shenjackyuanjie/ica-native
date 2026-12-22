@@ -210,37 +210,6 @@ fn deleted_favorites_are_hidden_and_a_repeated_page_stops_pagination() {
 }
 
 #[test]
-fn flash_tab_and_input_fit_inside_the_resource_dialog() {
-    let (mut chat, _commands) = fixture();
-    chat.rooms[chat.selected].loading = false;
-    open(&mut chat);
-    let mut h = Harness::with(
-        Setup::new().size(900, 700),
-        App {
-            chat,
-            ..Default::default()
-        },
-    );
-    h.settle();
-    h.click(Role::RadioButton, "QQ 闪传");
-    for width in [900, 380] {
-        h.resize(width, 700);
-        h.settle();
-        let dialog = h.get(Role::Dialog, "QQ 验证请求 · 收藏 · 闪传").rect();
-        for (role, label) in [
-            (Role::RadioButton, "QQ 闪传"),
-            (Role::TextInput, "闪传分享链接或文件集 ID"),
-        ] {
-            let widget = h.get(role, label).rect();
-            assert!(
-                widget.w > 0.0 && widget.x > dialog.x && widget.x + widget.w < dialog.x + dialog.w,
-                "{label} 应位于弹窗内：{widget:?}，弹窗 {dialog:?}"
-            );
-        }
-    }
-}
-
-#[test]
 fn panel_asks_before_submitting_the_request() {
     let (mut chat, mut commands) = fixture();
     inject(
@@ -251,7 +220,6 @@ fn panel_asks_before_submitting_the_request() {
     );
     // 夹具不回应历史请求：清掉加载态，时间线才不会一直转圈。
     chat.rooms[chat.selected].loading = false;
-    open(&mut chat);
     let mut h = Harness::with(
         Setup::new().size(900, 700),
         App {
@@ -263,6 +231,8 @@ fn panel_asks_before_submitting_the_request() {
         commands[0].try_recv(),
         Ok(IcaCommand::FetchGroupInfo { .. })
     ));
+    let child = Tool::Requests.window();
+    h.ctx.set_windows(child, &[Window::MAIN, child]);
     h.settle();
     assert!(
         h.find(Role::Button, "同意").is_some(),
@@ -509,10 +479,14 @@ fn flash_download_targets_stay_bound_to_their_account_across_enqueue_and_reset()
         };
 
         chat.select(first);
+        chat.resources.browse.rebind(Some(target.owner));
         assert!(flash_guard(&chat, &target).is_ok());
 
-        // 切到另一个账号后，同一个目标必须被拒绝，不能把旧文件集塞进新账号。
+        // 主窗切账号不影响独立闪传；只有闪传窗口本身改绑时才取消旧目标。
         chat.select(second);
+        assert!(flash_guard(&chat, &target).is_ok());
+        let owner = current_owner(&chat);
+        chat.resources.browse.rebind(owner);
         assert_eq!(
             flash_guard(&chat, &target),
             Err("账号已变更，闪传下载已取消")
@@ -696,9 +670,9 @@ fn favorite_add_lifecycle_keeps_draft_and_selects_created_item() {
         uin: chat.account_uid(account).expect("夹具账号已确认"),
     };
     let channel = &mut commands[account - 1];
-    chat.resources.browse.rebind(Some(owner));
-    chat.resources.browse.composing = true;
-    chat.resources.browse.draft.text = "新收藏正文".into();
+    chat.resources.favorites.rebind(Some(owner));
+    chat.resources.favorites.composing = true;
+    chat.resources.favorites.draft.text = "新收藏正文".into();
 
     assert!(submit_favorite_add(&mut chat));
     let Ok(IcaCommand::QueryResource {
@@ -714,19 +688,19 @@ fn favorite_add_lifecycle_keeps_draft_and_selects_created_item() {
         request,
         json!({"action": "add", "favorite": {"type": "text", "text": "新收藏正文", "custom_group_id": 0}})
     );
-    assert!(chat.resources.browse.mutating());
+    assert!(chat.resources.favorites.mutating());
 
     // 失败回执：草稿保留、表单留在原地，错误就地显示。
     result_tx
         .send(Err("当前协议库不支持收藏管理".into()))
         .expect("回执通道存活");
-    assert!(chat.resources.browse.poll().is_none());
-    assert!(!chat.resources.browse.mutating());
-    assert!(chat.resources.browse.composing);
-    assert_eq!(chat.resources.browse.draft.text, "新收藏正文");
+    assert!(chat.resources.favorites.poll().is_none());
+    assert!(!chat.resources.favorites.mutating());
+    assert!(chat.resources.favorites.composing);
+    assert_eq!(chat.resources.favorites.draft.text, "新收藏正文");
     assert!(
         chat.resources
-            .browse
+            .favorites
             .form_error
             .as_deref()
             .is_some_and(|error| error.contains("不支持收藏管理"))
@@ -741,14 +715,14 @@ fn favorite_add_lifecycle_keeps_draft_and_selects_created_item() {
         .send(Ok(json!({"cid": "new-1"})))
         .expect("回执通道存活");
     assert!(matches!(
-        chat.resources.browse.poll(),
+        chat.resources.favorites.poll(),
         Some(Query::Favorites(0))
     ));
-    assert!(!chat.resources.browse.composing);
-    assert!(chat.resources.browse.draft.text.is_empty());
+    assert!(!chat.resources.favorites.composing);
+    assert!(chat.resources.favorites.draft.text.is_empty());
     let (page_tx, page_rx) = oneshot::channel();
     chat.resources
-        .browse
+        .favorites
         .begin(owner, Query::Favorites(0), page_rx);
     page_tx
         .send(Ok(json!({"collection_list": [
@@ -757,21 +731,21 @@ fn favorite_add_lifecycle_keeps_draft_and_selects_created_item() {
         ], "total_count": 2})))
         .expect("回包通道存活");
     assert!(matches!(
-        chat.resources.browse.poll(),
+        chat.resources.favorites.poll(),
         Some(Query::Detail(cid)) if cid == "new-1"
     ));
-    assert_eq!(chat.resources.browse.note.as_deref(), Some("已创建收藏"));
+    assert_eq!(chat.resources.favorites.note.as_deref(), Some("已创建收藏"));
 
     // 离线演示不允许创建，给出状态提示而不是静默。
     let mut offline = Chat::new(None);
-    offline.resources.browse.composing = true;
-    offline.resources.browse.draft.text = "离线".into();
+    offline.resources.favorites.composing = true;
+    offline.resources.favorites.draft.text = "离线".into();
     assert!(!submit_favorite_add(&mut offline));
-    assert!(!offline.resources.browse.mutating());
+    assert!(!offline.resources.favorites.mutating());
     assert!(
         offline
             .resources
-            .browse
+            .favorites
             .form_error
             .as_deref()
             .is_some_and(|error| error.contains("离线"))

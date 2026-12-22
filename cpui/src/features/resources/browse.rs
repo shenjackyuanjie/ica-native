@@ -502,8 +502,6 @@ pub struct Browser {
     pub target: Option<FlashTarget>,
     /// 一次 `urls` 回包带来的待入队文件。
     pub downloads: Vec<FlashDownload>,
-    /// 保存目录对话框的稳定键。
-    pub next_download: u64,
     /// 在途的收藏写操作；同一时刻只允许一个。
     pub mutation: Option<MutationPending>,
     /// 新建收藏表单：是否展开、草稿与校验提示。
@@ -660,12 +658,6 @@ impl Browser {
     /// 是否有筛选条件生效，用于区分「还没加载」与「没有命中」。
     pub fn filtering(&self) -> bool {
         !self.query.trim().is_empty() || self.filter != FavoriteFilter::All
-    }
-
-    /// 保存目录对话框的稳定键，每次申请下载自增。
-    pub fn next_download_key(&mut self) -> u64 {
-        self.next_download += 1;
-        self.next_download
     }
 
     /// 取走本批待入队文件；调用方负责选目录并入队。

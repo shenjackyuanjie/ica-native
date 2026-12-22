@@ -71,7 +71,6 @@ impl cpui::App for App {
             // 独立聊天窗合并回主窗或被直接关掉时，先把它的草稿写完。
             chat::composer::drafts::flush(chat);
         }
-        chat.resources.update(app);
         chat.transfers.update(app);
         media::voice::maintain(chat);
         chat.voice.poll_tasks();
@@ -214,6 +213,10 @@ impl cpui::App for App {
             features::auto_sign::view::dismiss_panel(&mut self.chat);
             return true;
         }
+        if let Some(tool) = features::resources::Tool::for_window(window) {
+            features::resources::close(&mut self.chat, tool);
+            return true;
+        }
         // 主窗隐藏到托盘或独立聊天窗关闭都先落盘草稿；偏好窗只回滚自己的编辑。
         chat::composer::drafts::flush(&mut self.chat);
         let quit_on_close = self.chat.preferences.committed_reading().quit_on_close;
@@ -309,6 +312,10 @@ impl cpui::App for App {
             features::auto_sign::view::show_window(ui, &mut self.chat);
             return;
         }
+        if let Some(tool) = features::resources::Tool::for_window(ui.window()) {
+            features::resources::show(ui, &mut self.chat, tool);
+            return;
+        }
         if chat::forward::show(ui, &mut self.chat) {
             return;
         }
@@ -364,7 +371,6 @@ impl cpui::App for App {
         directory::show(ui, &mut self.chat);
         chat::group_editor::show(ui, &mut self.chat);
         media::gallery::show(ui, &mut self.chat);
-        features::resources::show(ui, &mut self.chat);
         media::transfers::show(ui, &mut self.chat);
         chat::shell::escape(ui, &mut self.chat, composing);
         if main_window {

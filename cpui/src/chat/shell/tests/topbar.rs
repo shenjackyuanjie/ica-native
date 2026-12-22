@@ -790,15 +790,29 @@ fn all_bad_ignored_rows_keep_local_list_but_valid_empty_array_clears_it() {
 }
 
 #[test]
-fn topbar_options_open_verification_requests_directly() {
-    let dir = isolated_dir("verification-entry");
-    let mut app = demo_app(&dir);
-    app.chat.resources.tab = crate::features::resources::Tab::Favorites;
-    let mut h = Harness::with(Setup::new().size(1000, 680), app);
-    h.click(Role::Button, "选项");
-    h.click(Role::MenuItem, "验证请求");
-    h.settle();
-    h.get(Role::Button, "刷新验证消息");
+fn topbar_opens_three_independent_qq_tools() {
+    let dir = isolated_dir("qq-tool-entries");
+    let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
+    let mut windows = vec![Window::MAIN];
+    for (entry, control) in [
+        ("验证请求", "刷新验证消息"),
+        ("QQ 收藏", "新建收藏"),
+        ("QQ 闪传", "打开闪传"),
+    ] {
+        h.ctx.set_windows(Window::MAIN, &windows);
+        h.settle();
+        h.click(Role::Button, "选项");
+        let frame = h.click(Role::MenuItem, entry);
+        let [(child, options)] = frame.open_windows.as_slice() else {
+            panic!("{entry} 应打开一个原生窗口");
+        };
+        assert_eq!(options.title, entry);
+        assert!(!windows.contains(child), "不同工具不应复用窗口");
+        windows.push(*child);
+        h.ctx.set_windows(*child, &windows);
+        h.settle();
+        h.get(Role::Button, control);
+    }
     cleanup(&dir);
 }
 

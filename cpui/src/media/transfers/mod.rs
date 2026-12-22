@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ica::types::files::MessageFile;
 
-pub use queue::{on_event, on_renewal, start_download};
+pub use queue::{on_event, on_renewal, start_download, start_resolved};
 pub use rules::{default_download_dir, ensure_rules_loaded, resolve_download_dir};
 pub use video::{open_path_externally, play_video, play_video_link, video_link};
 pub use view::{open_manager, show};

@@ -1,5 +1,6 @@
 //! 会话导航与账户内批量操作。保留稳定键，不保留可漂移的列表下标。
 
+use crate::features::resources::{self, Tool};
 use std::time::{Duration, Instant};
 
 use crate::chat::groups::Groups;
@@ -626,7 +627,7 @@ pub struct MenuOutcome {
     restore: Option<(usize, i64)>,
     sync: bool,
     preferences: bool,
-    verification: bool,
+    resource: Option<Tool>,
 }
 
 /// 会话管理按钮与顶栏「选项」共用的下拉菜单；偏好与演示导览只放在顶栏版本。
@@ -672,10 +673,11 @@ fn menu_content(
         {
             outcome.preferences = true;
         }
-        outcome.verification = ui
-            .menu_item(crate::app::i18n::text(ui).verification_requests)
-            .icon(IconName::Inbox)
-            .clicked();
+        for tool in Tool::ALL {
+            if ui.menu_item(tool.title(ui)).icon(tool.icon()).clicked() {
+                outcome.resource = Some(tool);
+            }
+        }
         outcome.target = demo_guide::pick(ui, chat);
         ui.menu_separator();
     }
@@ -706,13 +708,6 @@ fn menu_content(
         }
     }
     ui.menu_label("当前账号");
-    if ui
-        .menu_item(crate::app::i18n::text(ui).account_resources)
-        .icon(IconName::Inbox)
-        .clicked()
-    {
-        crate::features::resources::open(chat);
-    }
     if ui.menu_item("全群自动签到").icon(IconName::Timer).clicked() {
         crate::features::auto_sign::view::open(ui, chat);
     }
@@ -868,8 +863,8 @@ pub fn apply_outcome(ui: &mut Ui<'_>, chat: &mut Chat, outcome: MenuOutcome) {
     if outcome.preferences {
         crate::preferences::open(ui);
     }
-    if outcome.verification {
-        crate::features::resources::open_requests(chat);
+    if let Some(tool) = outcome.resource {
+        resources::open(ui, chat, tool);
     }
     if let Some(index) = outcome.target {
         actions::apply(ui, chat, index, Action::Open);

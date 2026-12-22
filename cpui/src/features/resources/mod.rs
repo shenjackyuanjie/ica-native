@@ -1,6 +1,6 @@
 //! QQ 验证请求、收藏与闪传。
 //!
-//! 三个视图共用一扇窗口：验证请求按账号分组，处理只发给该请求所属账号；
+//! 三扇原生窗口分别显示验证请求、QQ 收藏与 QQ 闪传；验证操作只发给该请求所属账号。
 //! 收藏是只读查询、正文只按纯文本显示；闪传下载按用户选的目录复用文件传输队列落盘。
 //! 所有下发的动作都在窗口闭包结束后执行，渲染期间不改动对话状态。
 
@@ -15,19 +15,57 @@ use crate::features::resources::browse::{Browser, FlashTarget, Owner, Query};
 use crate::features::resources::requests::Requests;
 use crate::ica::{BridgeEvent, IcaCommand, types::files::MessageFile};
 use crate::model::Chat;
-use cpui::{AppControl, FileDialog, FileDialogOutcome, Ui};
+use cpui::{FileDialog, FileDialogOutcome, IconName, Key, Ui, Window};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
-pub const DIALOG: &str = "ica-resources";
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub enum Tab {
-    #[default]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
     Requests,
     Favorites,
     Flash,
+}
+
+impl Tool {
+    pub const ALL: [Self; 3] = [Self::Requests, Self::Favorites, Self::Flash];
+
+    pub fn window(self) -> Window {
+        Window::named(match self {
+            Self::Requests => "ica-verification-requests",
+            Self::Favorites => "ica-qq-favorites",
+            Self::Flash => "ica-qq-flash",
+        })
+    }
+
+    pub fn for_window(window: Window) -> Option<Self> {
+        Self::ALL.into_iter().find(|tool| tool.window() == window)
+    }
+
+    pub fn title(self, ui: &Ui<'_>) -> &'static str {
+        let tr = crate::app::i18n::text(ui);
+        match self {
+            Self::Requests => tr.verification_requests,
+            Self::Favorites => tr.qq_favorites,
+            Self::Flash => tr.qq_flash,
+        }
+    }
+
+    pub fn icon(self) -> IconName {
+        match self {
+            Self::Requests => IconName::Inbox,
+            Self::Favorites => IconName::Bookmark,
+            Self::Flash => IconName::FolderOpen,
+        }
+    }
+
+    fn browser(self, resources: &mut Resources) -> Option<&mut Browser> {
+        match self {
+            Self::Requests => None,
+            Self::Favorites => Some(&mut resources.favorites),
+            Self::Flash => Some(&mut resources.browse),
+        }
+    }
 }
 
 /// 待确认的处理动作：同一行先变成确认提示，确认后才下发。
@@ -77,23 +115,18 @@ pub struct FlashPending {
     pub prefix: String,
 }
 
-/// 资源中心的统一状态：当前标签、按账号分组的验证请求、收藏/闪传浏览结果，以及需要用户确认的短暂动作。
-/// 同一时刻只有一扇资源窗口，但数据仍按账号和发起时的登录身份归属；关闭窗口会丢弃未确认动作与
-/// 等待选目录的闪传请求，不取消已经进入媒体传输队列的文件。
+/// 收藏和闪传使用独立的查询、回执和界面状态；同时打开时互不重置。
 #[derive(Default)]
 pub struct Resources {
-    pub tab: Tab,
     pub requests: Requests,
+    pub favorites: Browser,
     pub browse: Browser,
-    open: bool,
-    opening: bool,
     pub asking: Option<Asking>,
     pub pending_flash: Option<FlashPending>,
+    flash_dialog_key: u64,
 }
 
 impl Resources {
-    pub fn update(&mut self, _app: &mut AppControl<'_>) {}
-
     /// 账号断开或注销时撤销其验证请求、收藏/闪传结果与确认框，并取消归它所有的待选目录下载。
     ///
     /// 必须先按待处理项自己记录的账号判断，再重置浏览器状态（后者会清掉 owner）；若确有闪传待办被取消，
@@ -109,6 +142,7 @@ impl Resources {
             self.pending_flash = None;
         }
         self.requests.reset(account);
+        self.favorites.reset(account);
         self.browse.reset(account);
         if dropped {
             self.browse.note = Some("账号已断开，闪传下载已取消".to_owned());
@@ -123,15 +157,39 @@ impl Resources {
     }
 }
 
-/// 供菜单接入：只打开窗口，不连接 Bridge、不主动发起任何请求。
-pub fn open(chat: &mut Chat) {
-    chat.resources.open = true;
-    chat.resources.opening = true;
+/// 入口只建立或唤起原生窗口，不主动查询。收藏和闪传的账号独立绑定，
+/// 主窗切换会话不会改动已打开窗口；再从菜单进入时才改绑。
+pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
+    let owner = current_owner(chat);
+    if tool == Tool::Flash && chat.resources.browse.owner() != owner {
+        chat.resources.pending_flash = None;
+    }
+    if let Some(browser) = tool.browser(&mut chat.resources) {
+        browser.rebind(owner);
+    }
+    let (width, height) = match tool {
+        Tool::Requests => (640, 680),
+        Tool::Favorites => (920, 680),
+        Tool::Flash => (810, 660),
+    };
+    ui.open_window(
+        tool.window(),
+        crate::app::windows::options(tool.title(ui))
+            .size(width, height)
+            .min_size(420, 420)
+            .locale(ui.locale()),
+    );
 }
 
-pub fn open_requests(chat: &mut Chat) {
-    chat.resources.tab = Tab::Requests;
-    open(chat);
+pub fn close(chat: &mut Chat, tool: Tool) {
+    match tool {
+        Tool::Requests => chat.resources.asking = None,
+        Tool::Favorites => chat.resources.favorites = Browser::default(),
+        Tool::Flash => {
+            chat.resources.pending_flash = None;
+            chat.resources.browse = Browser::default();
+        }
+    }
 }
 
 /// 只消费验证消息相关事件。连接序号直接定位账号，再用 UIN 核对当前登录身份：
@@ -169,34 +227,23 @@ fn unwrap_snapshot(value: &Value) -> &Value {
     }
 }
 
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
-    let opening = std::mem::take(&mut chat.resources.opening);
-    if opening {
-        ui.open_dialog(DIALOG);
-    }
-    if !chat.resources.open {
-        if ui.is_dialog_open(DIALOG) {
-            ui.close_dialog(DIALOG);
-        }
-        return;
-    }
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
     let accounts = account_labels(chat);
-    let owner = current_owner(chat);
-    chat.resources.browse.rebind(owner);
     let mut actions = Vec::new();
-    poll(ui, chat, &mut actions);
-    view::show_main(ui, chat, &accounts, &mut actions);
-    for action in actions {
-        run(ui, chat, action);
+    if let Some(browser) = tool.browser(&mut chat.resources) {
+        poll(ui, browser, &mut actions);
     }
-    // 选好保存目录后申请下载地址；地址回来再入队，两步都在窗口打开时完成。
-    flash_folder(ui, chat);
-    enqueue_flash(ui, chat);
-    if !opening && !ui.is_dialog_open(DIALOG) {
-        chat.resources.open = false;
-        chat.resources.asking = None;
-        chat.resources.pending_flash = None;
-        chat.resources.browse.rebind(None);
+    view::show(ui, chat, tool, &accounts, &mut actions);
+    for action in actions {
+        run(ui, chat, tool, action);
+    }
+    if tool == Tool::Flash {
+        // 文件对话框的回执属于发起它的独立窗口。
+        flash_folder(ui, chat);
+        enqueue_flash(ui, chat);
+    }
+    if ui.take_key(Key::Escape) {
+        ui.request_close();
     }
 }
 
@@ -221,7 +268,9 @@ fn flash_folder(ui: &mut Ui<'_>, chat: &mut Chat) {
                 return;
             };
             // 选目录期间可能已经切号：仍按发起时的账号派发，不一致就作废。
-            if current_owner(chat) != Some(pending.owner) {
+            if chat.resources.browse.owner() != Some(pending.owner)
+                || chat.account_uid(pending.owner.account) != Some(pending.owner.uin)
+            {
                 chat.resources.browse.note = Some("账号已变更，闪传下载已取消".to_owned());
                 return;
             }
@@ -232,6 +281,7 @@ fn flash_folder(ui: &mut Ui<'_>, chat: &mut Chat) {
             send_query_as(
                 ui,
                 chat,
+                Tool::Flash,
                 pending.owner,
                 Query::FlashUrls {
                     id: pending.id,
@@ -248,12 +298,12 @@ fn flash_folder(ui: &mut Ui<'_>, chat: &mut Chat) {
     }
 }
 
-/// 入队前的账号校验：目标账号必须仍是当前账号且仍在线，避免旧文件集落到新账号。
+/// 入队前复核窗口绑定和登录身份，不从当前会话推断下载归属。
 fn flash_guard(chat: &Chat, target: &FlashTarget) -> Result<(), &'static str> {
-    if current_owner(chat) != Some(target.owner) {
+    if chat.resources.browse.owner() != Some(target.owner) {
         return Err("账号已变更，闪传下载已取消");
     }
-    if chat.account_uid(target.owner.account).is_none() {
+    if chat.account_uid(target.owner.account) != Some(target.owner.uin) {
         return Err("账号已离线，闪传下载已取消");
     }
     Ok(())
@@ -275,7 +325,6 @@ fn enqueue_flash(ui: &mut Ui<'_>, chat: &mut Chat) {
         return;
     }
     let folder = target.folder;
-    let index = chat.selected;
     let before = chat.transfers.jobs.len();
     for download in &downloads {
         let file = MessageFile {
@@ -286,12 +335,12 @@ fn enqueue_flash(ui: &mut Ui<'_>, chat: &mut Chat) {
             fid: None,
             ..Default::default()
         };
-        crate::media::transfers::start_download(
+        crate::media::transfers::start_resolved(
             ui,
             chat,
-            index,
+            target.owner.account,
             &file,
-            Some(folder.clone()),
+            folder.clone(),
             false,
         );
     }
@@ -307,8 +356,7 @@ fn enqueue_flash(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 /// 查询结果只在窗口打开时轮询；等待期间保持重绘，避免回包沉到下一次输入。
-fn poll(ui: &mut Ui<'_>, chat: &mut Chat, actions: &mut Vec<Action>) {
-    let browser = &mut chat.resources.browse;
+fn poll(ui: &mut Ui<'_>, browser: &mut Browser, actions: &mut Vec<Action>) {
     if let Some(next) = browser.poll() {
         actions.push(Action::Query(next));
     } else if browser.pending() || browser.mutating() {
@@ -316,7 +364,7 @@ fn poll(ui: &mut Ui<'_>, chat: &mut Chat, actions: &mut Vec<Action>) {
     }
 }
 
-fn run(ui: &mut Ui<'_>, chat: &mut Chat, action: Action) {
+fn run(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, action: Action) {
     match action {
         Action::Refresh => refresh(ui, chat),
         Action::Ask {
@@ -351,7 +399,7 @@ fn run(ui: &mut Ui<'_>, chat: &mut Chat, action: Action) {
                 }
             }
         }
-        Action::Query(query) => send_query(ui, chat, query),
+        Action::Query(query) => send_query(ui, chat, tool, query),
         Action::Flash { files, prefix } => begin_flash(ui, chat, files, prefix),
         Action::FavoriteAdd => {
             if submit_favorite_add(chat) {
@@ -370,23 +418,23 @@ fn run(ui: &mut Ui<'_>, chat: &mut Chat, action: Action) {
 /// 返回是否已派发；表单错误留在 `form_error` 里由编辑器就地显示，草稿不清空。
 fn submit_favorite_add(chat: &mut Chat) -> bool {
     if chat.bridge.is_none() {
-        chat.resources.browse.form_error = Some("离线演示不连接 Bridge，无法创建收藏".into());
+        chat.resources.favorites.form_error = Some("离线演示不连接 Bridge，无法创建收藏".into());
         return false;
     }
-    let request = match chat.resources.browse.draft.request() {
+    let request = match chat.resources.favorites.draft.request() {
         Ok(request) => request,
         Err(error) => {
-            chat.resources.browse.form_error = Some(error.to_owned());
+            chat.resources.favorites.form_error = Some(error.to_owned());
             return false;
         }
     };
-    let Some(owner) = current_owner(chat) else {
-        chat.resources.browse.form_error = Some("请先打开一个已连接的账号".into());
+    let Some(owner) = chat.resources.favorites.owner() else {
+        chat.resources.favorites.form_error = Some("请先打开一个已连接的账号".into());
         return false;
     };
     let (result_tx, rx) = oneshot::channel();
-    if let Err(error) = chat.resources.browse.begin_add(owner, rx) {
-        chat.resources.browse.form_error = Some(error.to_owned());
+    if let Err(error) = chat.resources.favorites.begin_add(owner, rx) {
+        chat.resources.favorites.form_error = Some(error.to_owned());
         return false;
     }
     if chat
@@ -401,7 +449,7 @@ fn submit_favorite_add(chat: &mut Chat) -> bool {
         .is_err()
     {
         chat.resources
-            .browse
+            .favorites
             .reject_mutation("命令通道已关闭，收藏未提交");
         return false;
     }
@@ -411,20 +459,20 @@ fn submit_favorite_add(chat: &mut Chat) -> bool {
 /// 删除当前选中的收藏：先乐观摘除，回执失败时按快照回滚（见 `Browser::poll_mutation`）。
 fn submit_favorite_delete(chat: &mut Chat) -> bool {
     if chat.bridge.is_none() {
-        chat.resources.browse.error = Some("离线演示不连接 Bridge，无法删除收藏".into());
+        chat.resources.favorites.error = Some("离线演示不连接 Bridge，无法删除收藏".into());
         return false;
     }
-    let Some(cid) = chat.resources.browse.selected.clone() else {
-        chat.resources.browse.error = Some("请先选择一条收藏".into());
+    let Some(cid) = chat.resources.favorites.selected.clone() else {
+        chat.resources.favorites.error = Some("请先选择一条收藏".into());
         return false;
     };
-    let Some(owner) = current_owner(chat) else {
-        chat.resources.browse.error = Some("请先打开一个已连接的账号".into());
+    let Some(owner) = chat.resources.favorites.owner() else {
+        chat.resources.favorites.error = Some("请先打开一个已连接的账号".into());
         return false;
     };
     let (result_tx, rx) = oneshot::channel();
-    if let Err(error) = chat.resources.browse.begin_delete(owner, &cid, rx) {
-        chat.resources.browse.error = Some(error.to_owned());
+    if let Err(error) = chat.resources.favorites.begin_delete(owner, &cid, rx) {
+        chat.resources.favorites.error = Some(error.to_owned());
         return false;
     }
     // 与 Electron 一致：批量删除按数组发送，回执里逐条给出结果码。
@@ -441,7 +489,7 @@ fn submit_favorite_delete(chat: &mut Chat) -> bool {
         .is_err()
     {
         chat.resources
-            .browse
+            .favorites
             .reject_mutation("命令通道已关闭，收藏未提交删除");
         return false;
     }
@@ -465,11 +513,12 @@ fn begin_flash(ui: &mut Ui<'_>, chat: &mut Chat, files: Vec<Value>, prefix: Stri
         return;
     }
     // 发起时固化账号：之后选目录、申请地址、入队都以它为准。
-    let Some(owner) = current_owner(chat) else {
+    let Some(owner) = chat.resources.browse.owner() else {
         chat.resources.browse.fail("请先打开一个已连接的账号");
         return;
     };
-    let key = chat.resources.browse.next_download_key();
+    chat.resources.flash_dialog_key += 1;
+    let key = chat.resources.flash_dialog_key;
     chat.resources.pending_flash = Some(FlashPending {
         owner,
         key,
@@ -536,23 +585,28 @@ fn submit(chat: &mut Chat, account: usize, flag: &str, accept: bool) -> Result<(
     }
 }
 
-fn send_query(ui: &mut Ui<'_>, chat: &mut Chat, query: Query) {
-    let Some(owner) = current_owner(chat) else {
-        chat.resources.browse.fail("请先打开一个已连接的账号");
+fn send_query(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, query: Query) {
+    let Some(browser) = tool.browser(&mut chat.resources) else {
         return;
     };
-    send_query_as(ui, chat, owner, query);
+    let Some(owner) = browser.owner() else {
+        browser.fail("请先打开一个已连接的账号");
+        return;
+    };
+    send_query_as(ui, chat, tool, owner, query);
 }
 
-/// 按指定账号派发一次只读查询；`owner` 由调用方固化，不随选中账号漂移。
-fn send_query_as(ui: &mut Ui<'_>, chat: &mut Chat, owner: Owner, query: Query) {
-    if chat.bridge.is_none() {
-        chat.resources.browse.fail("离线演示不连接 Bridge");
+/// 以窗口绑定的账号派发，不从主窗或其他工具重新读取选中的会话。
+fn send_query_as(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, owner: Owner, query: Query) {
+    if chat.account_uid(owner.account) != Some(owner.uin) {
+        if let Some(browser) = tool.browser(&mut chat.resources) {
+            browser.fail("账号已断开，查询未提交");
+        }
         return;
     }
     let (event, request) = query.request();
     let (result_tx, rx) = oneshot::channel();
-    if chat
+    let sent = chat
         .dispatch_account(
             owner.account,
             IcaCommand::QueryResource {
@@ -561,13 +615,15 @@ fn send_query_as(ui: &mut Ui<'_>, chat: &mut Chat, owner: Owner, query: Query) {
                 result_tx,
             },
         )
-        .is_err()
-    {
-        chat.resources.browse.fail("命令通道已关闭，查询未提交");
-        return;
+        .is_ok();
+    if let Some(browser) = tool.browser(&mut chat.resources) {
+        if sent {
+            browser.begin(owner, query, rx);
+            ui.request_repaint_after(Duration::from_millis(120));
+        } else {
+            browser.fail("命令通道已关闭，查询未提交");
+        }
     }
-    chat.resources.browse.begin(owner, query, rx);
-    ui.request_repaint_after(Duration::from_millis(120));
 }
 
 /// 当前选中的账号；没有会话时退回第一个已连接账号。

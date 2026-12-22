@@ -35,11 +35,7 @@ pub fn start_download(
             .filter(|s| !s.trim().is_empty())
             .map_or_else(|| default_download_dir(chat), PathBuf::from)
     });
-    let file_name = file
-        .name
-        .clone()
-        .filter(|s| storage::safe_name(s))
-        .unwrap_or_else(|| "ica-download.bin".into());
+    let file_name = download_name(file);
 
     if let Some(bytes) = crate::app::demo::bundled_demo_file(chat.mode(), file) {
         if !explicit_folder {
@@ -52,29 +48,14 @@ pub fn start_download(
         return;
     }
 
+    if !file.url.trim().is_empty() {
+        start_resolved(ui, chat, account, file, target_dir, open_after);
+        return;
+    }
+
     chat.transfers.next_id += 1;
     let job_id = chat.transfers.next_id;
     let expected = file.size.filter(|&n| n > 0).map(|n| n as u64);
-    if !file.url.trim().is_empty() {
-        let mut job = TransferJob {
-            id: job_id,
-            account,
-            file_name: file_name.clone(),
-            url: Some(file.url.clone()),
-            folder: target_dir,
-            saved_name: None,
-            expected_size: expected,
-            progress: Arc::new(AtomicU64::new(0)),
-            status: JobStatus::Downloading,
-            error: None,
-            open_after,
-            rx: None,
-        };
-        spawn_download(&mut job, ui);
-        chat.transfers.jobs.insert(0, job);
-        ui.toast(format!("开始下载：{file_name}"));
-        return;
-    }
 
     let Some(fid) = file.fid.as_deref().filter(|s| !s.is_empty()) else {
         ui.toast("该附件缺少下载地址或文件 ID").warning();
@@ -111,6 +92,43 @@ pub fn start_download(
         group: is_group,
     };
     ui.toast(resolve_download(chat, request));
+}
+
+/// 已解析的下载地址可以直接入队，不借用当前会话来推断归属。
+pub fn start_resolved(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    account: usize,
+    file: &MessageFile,
+    folder: PathBuf,
+    open_after: bool,
+) {
+    let file_name = download_name(file);
+    chat.transfers.next_id += 1;
+    let mut job = TransferJob {
+        id: chat.transfers.next_id,
+        account,
+        file_name: file_name.clone(),
+        url: Some(file.url.clone()),
+        folder,
+        saved_name: None,
+        expected_size: file.size.filter(|&n| n > 0).map(|n| n as u64),
+        progress: Arc::new(AtomicU64::new(0)),
+        status: JobStatus::Downloading,
+        error: None,
+        open_after,
+        rx: None,
+    };
+    spawn_download(&mut job, ui);
+    chat.transfers.jobs.insert(0, job);
+    ui.toast(format!("开始下载：{file_name}"));
+}
+
+fn download_name(file: &MessageFile) -> String {
+    file.name
+        .clone()
+        .filter(|s| storage::safe_name(s))
+        .unwrap_or_else(|| "ica-download.bin".into())
 }
 
 /// 把已精确识别的演示文档交给现有排他保存，不经过网络、URL 解析或外部打开。
