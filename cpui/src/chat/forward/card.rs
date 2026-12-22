@@ -7,6 +7,10 @@ use serde_json::Value;
 use crate::ica::types::message::{Message as Wire, protocol_bool};
 
 const LABEL: &str = "[合并转发]";
+// 卡片摘要在载入会话时同步生成；限制异常大内嵌消息的筛选和文本解析工作量。
+// 这些限制不影响打开详情时读取的原始记录。
+const INLINE_PREVIEW_SCAN: usize = 1024;
+const INLINE_PREVIEW_BYTES: usize = 4096;
 
 /// 用同一个 Arc 区分原卡片和相同消息 ID 下重新下发的卡片。
 #[derive(Clone)]
@@ -107,8 +111,7 @@ fn inline_preview(row: &Value) -> Option<String> {
     {
         return None;
     }
-    let author = preview_line(row["username"].as_str());
-    let raw = row["content"].as_str()?;
+    let raw = inline_preview_prefix(row["content"].as_str()?);
     let body = if !row["code"].is_null() && markers(raw).next().is_some() {
         LABEL.to_owned()
     } else if let Some(text) = preview_line(Some(raw)) {
@@ -121,10 +124,15 @@ fn inline_preview(row: &Value) -> Option<String> {
     } else {
         return None;
     };
+    let author = preview_line(row["username"].as_str().map(inline_preview_prefix));
     Some(match author {
         Some(author) => format!("{author}：{body}"),
         None => body,
     })
+}
+
+fn inline_preview_prefix(text: &str) -> &str {
+    &text[..text.floor_char_boundary(INLINE_PREVIEW_BYTES)]
 }
 
 fn footer(value: Option<&str>) -> Option<String> {
@@ -172,7 +180,12 @@ impl Resource {
             code
         };
         if let Some(rows) = code.as_array() {
-            data.preview = rows.iter().take(4).filter_map(inline_preview).collect();
+            data.preview = rows
+                .iter()
+                .take(INLINE_PREVIEW_SCAN)
+                .filter_map(inline_preview)
+                .take(4)
+                .collect();
             data.inline = Some(rows.clone());
         } else if let Some(detail) = code.pointer("/meta/detail") {
             data.id = field(detail["resid"].as_str()).unwrap_or_default();

@@ -54,8 +54,15 @@ fn plain_history_opens_forward_from_its_bounded_text_preview() {
     let inline = make(
         "inline",
         json!([
+            {"_id":"hidden", "username":"合成发言人", "content":"隐藏内容", "hide":1},
+            {"_id":"deleted", "username":"", "content":"撤回内容", "deleted":true},
+            {"_id":"flash", "username":"", "content":"闪照内容", "flash":1},
+            {"_id":"blank", "username":"", "content":"  "},
             {"_id":"first", "username":"合成发言人", "content":"随附正文\n不展开第二行"},
-        {"_id":"hidden", "username":"合成发言人", "content":"不能显示的内容", "hide":1},
+            {"_id":"second", "username":"", "content":"可见第二行"},
+            {"_id":"third", "username":"", "content":"可见第三行"},
+            {"_id":"fourth", "username":"", "content":"可见第四行"},
+            {"_id":"fifth", "username":"", "content":"可见第五行"},
         ]),
     );
     h.app
@@ -69,7 +76,13 @@ fn plain_history_opens_forward_from_its_bounded_text_preview() {
     assert!(h.find(Role::Label, "摘要第 5 行").is_none());
     h.get(Role::Button, "合并转发：示例记录");
     let row = h.get(Role::Label, "合成发言人：随附正文").rect();
-    assert!(h.find(Role::Label, "合成发言人：不能显示的内容").is_none());
+    for label in ["可见第二行", "可见第三行", "可见第四行"] {
+        h.get(Role::Label, label);
+    }
+    for label in ["合成发言人：隐藏内容", "撤回内容", "闪照内容", "可见第五行"]
+    {
+        assert!(h.find(Role::Label, label).is_none(), "不应显示：{label}");
+    }
     assert!(h.app.chat.forward.views.is_empty());
     let window = h
         .click_at((row.x + row.w / 2.0, row.y + row.h / 2.0))
