@@ -191,7 +191,6 @@ pub struct Requests {
 }
 
 impl Requests {
-    #[cfg(test)]
     pub fn inbox(&self, account: usize) -> Option<&Inbox> {
         self.inboxes.get(&account)
     }

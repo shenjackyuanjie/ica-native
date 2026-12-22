@@ -160,10 +160,12 @@ impl Resources {
     }
 }
 
-/// 入口只建立或唤起原生窗口，不主动查询。收藏和闪传的账号独立绑定，
+/// 菜单打开新窗口时尝试读取一次；同一窗口重复唤起不刷新。收藏和闪传独立绑定账号，
 /// 主窗切换会话不会改动已打开窗口；再从菜单进入时才改绑。
 pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
+    let newly_opened = !ui.is_window_open(tool.window());
     let owner = current_owner(chat);
+    let favorites_rebound = tool == Tool::Favorites && chat.resources.favorites.owner() != owner;
     if tool == Tool::Flash && chat.resources.browse.owner() != owner {
         chat.resources.pending_flash = None;
     }
@@ -171,6 +173,20 @@ pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
         browser.rebind(owner);
     }
     open_window(ui, tool);
+    match tool {
+        Tool::Requests if newly_opened => refresh(ui, chat, true),
+        Tool::Favorites if newly_opened || favorites_rebound => {
+            let favorites = &chat.resources.favorites;
+            if chat.bridge.is_some()
+                && owner.is_some()
+                && !favorites.composing
+                && !favorites.confirm_delete
+            {
+                send_query(ui, chat, Tool::Favorites, Query::Favorites(0));
+            }
+        }
+        _ => {}
+    }
 }
 
 fn open_window(ui: &mut Ui<'_>, tool: Tool) {
@@ -420,7 +436,7 @@ fn poll(ui: &mut Ui<'_>, browser: &mut Browser, actions: &mut Vec<Action>) {
 
 fn run(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, action: Action) {
     match action {
-        Action::Refresh => refresh(ui, chat),
+        Action::Refresh => refresh(ui, chat, false),
         Action::Ask {
             account,
             flag,
@@ -592,32 +608,44 @@ fn begin_flash(ui: &mut Ui<'_>, chat: &mut Chat, files: Vec<Value>, prefix: Stri
     );
 }
 
-/// 只读刷新：逐个已连接账号发 `getSystemMsg`。
-fn refresh(ui: &mut Ui<'_>, chat: &mut Chat) {
+/// 只读刷新：逐个已连接账号发 `getSystemMsg`，自动打开时不提示没有可用账号。
+fn refresh(ui: &mut Ui<'_>, chat: &mut Chat, automatic: bool) {
     if chat.bridge.is_none() {
-        ui.toast("离线演示不连接 Bridge").warning();
+        if !automatic {
+            ui.toast("离线演示不连接 Bridge").warning();
+        }
         return;
     }
-    let accounts = chat.accounts();
-    let mut sent = 0usize;
-    for account in accounts {
+    let mut refreshing = false;
+    for account in chat.accounts() {
         let Some(_) = chat.account_uid(account) else {
-            chat.resources.requests.fail(account, "该账号当前未连接");
+            if !automatic {
+                chat.resources.requests.fail(account, "该账号当前未连接");
+            }
             continue;
         };
+        if chat
+            .resources
+            .requests
+            .inbox(account)
+            .is_some_and(|inbox| inbox.loading)
+        {
+            refreshing = true;
+            continue;
+        }
         chat.resources.requests.begin(account);
         if chat
             .dispatch_account(account, IcaCommand::GetSystemMsg)
             .is_ok()
         {
-            sent += 1;
+            refreshing = true;
         } else {
             chat.resources
                 .requests
                 .fail(account, "命令通道已关闭，刷新未提交");
         }
     }
-    if sent == 0 {
+    if !automatic && !refreshing {
         ui.toast("没有可刷新的账号").warning();
     }
 }
@@ -649,6 +677,9 @@ fn send_query(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, query: Query) {
     let Some(browser) = tool.browser(&mut chat.resources) else {
         return;
     };
+    if tool == Tool::Favorites && (browser.pending() || browser.mutating()) {
+        return;
+    }
     let Some(owner) = browser.owner() else {
         browser.fail("请先打开一个已连接的账号");
         return;

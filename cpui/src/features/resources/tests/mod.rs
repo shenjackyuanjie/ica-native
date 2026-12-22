@@ -64,6 +64,217 @@ fn fixture() -> (Chat, Vec<UnboundedReceiver<IcaCommand>>) {
     (chat, commands)
 }
 
+fn open_tool(h: &mut Harness<App>, entry: &str) {
+    h.click(Role::Button, "选项");
+    h.click(Role::MenuItem, entry);
+}
+
+fn resource_commands(channel: &mut UnboundedReceiver<IcaCommand>) -> Vec<IcaCommand> {
+    std::iter::from_fn(|| channel.try_recv().ok())
+        .filter(|command| {
+            matches!(
+                command,
+                IcaCommand::GetSystemMsg
+                    | IcaCommand::HandleRequest { .. }
+                    | IcaCommand::QueryResource { .. }
+            )
+        })
+        .collect()
+}
+
+fn favorite_first_page(
+    channel: &mut UnboundedReceiver<IcaCommand>,
+) -> oneshot::Sender<Result<Value, String>> {
+    let mut sent = resource_commands(channel).into_iter();
+    let Some(IcaCommand::QueryResource {
+        event,
+        request,
+        result_tx,
+    }) = sent.next()
+    else {
+        panic!("打开 QQ 收藏应读取绑定账号的首页");
+    };
+    assert_eq!(event, "favoritesRequest");
+    assert_eq!(request["action"], "list");
+    assert_eq!(request["options"]["start_pos"], 0);
+    assert!(sent.next().is_none(), "只应读取一次首页");
+    result_tx
+}
+
+#[test]
+fn opening_favorites_refreshes_once_per_window_and_bound_account() {
+    let (mut chat, mut commands) = fixture();
+    let room = |account| {
+        chat.rooms
+            .iter()
+            .position(|room| room.account == account)
+            .unwrap()
+    };
+    let (first, second) = (room(1), room(2));
+    chat.select(first);
+    let mut h = Harness::with(
+        Setup::new().size(1000, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    let child = Tool::Favorites.window();
+    open_tool(&mut h, "QQ 收藏");
+    let reply = favorite_first_page(&mut commands[0]);
+    assert!(resource_commands(&mut commands[1]).is_empty());
+
+    h.ctx.set_windows(child, &[Window::MAIN, child]);
+    h.settle();
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN, child]);
+    h.settle();
+    open_tool(&mut h, "QQ 收藏");
+    assert!(
+        resource_commands(&mut commands[0]).is_empty(),
+        "查询在途、重绘或再次唤起不能重发"
+    );
+    reply
+        .send(Ok(
+            json!({"collection_list": [{"cid": "first", "status": 1, "type": 1}]}),
+        ))
+        .unwrap();
+    h.ctx.set_windows(child, &[Window::MAIN, child]);
+    h.settle();
+    assert_eq!(h.app.chat.resources.favorites.favorites[0].cid, "first");
+
+    h.click(Role::Button, "新建收藏");
+    h.app.chat.resources.favorites.draft.text = "未提交的草稿".into();
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN, child]);
+    h.settle();
+    open_tool(&mut h, "QQ 收藏");
+    assert!(
+        resource_commands(&mut commands[0]).is_empty(),
+        "同账号再次唤起不刷新"
+    );
+    assert_eq!(h.app.chat.resources.favorites.draft.text, "未提交的草稿");
+
+    assert!(cpui::App::close_requested(&mut h.app, child));
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+    h.settle();
+    open_tool(&mut h, "QQ 收藏");
+    let old = favorite_first_page(&mut commands[0]);
+    assert!(h.app.chat.resources.favorites.draft.text.is_empty());
+
+    h.app.chat.select(second);
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN, child]);
+    h.settle();
+    open_tool(&mut h, "QQ 收藏");
+    favorite_first_page(&mut commands[1])
+        .send(Ok(
+            json!({"collection_list": [{"cid": "second", "status": 1, "type": 1}]}),
+        ))
+        .unwrap();
+    assert!(resource_commands(&mut commands[0]).is_empty());
+    assert!(
+        old.send(Ok(json!({"collection_list": []}))).is_err(),
+        "改绑不能接收旧账号回执"
+    );
+    h.ctx.set_windows(child, &[Window::MAIN, child]);
+    h.settle();
+    assert_eq!(h.app.chat.resources.favorites.favorites[0].cid, "second");
+}
+
+#[test]
+fn opening_requests_refreshes_all_connected_accounts_and_skips_in_flight_accounts() {
+    let (chat, mut commands) = fixture();
+    let mut h = Harness::with(
+        Setup::new().size(1000, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    let child = Tool::Requests.window();
+    open_tool(&mut h, "验证请求");
+    for channel in &mut commands {
+        assert!(matches!(
+            resource_commands(channel).as_slice(),
+            [IcaCommand::GetSystemMsg]
+        ));
+    }
+    h.ctx.set_windows(child, &[Window::MAIN, child]);
+    h.settle();
+    h.click(Role::Button, "刷新验证消息");
+    assert!(
+        commands
+            .iter_mut()
+            .all(|channel| resource_commands(channel).is_empty())
+    );
+
+    inject(
+        &mut h.app.chat,
+        1,
+        "setSystemMessages",
+        json!([[{"flag":"待确认","request_type":"friend","user_id":42,"nickname":"示例"}]]),
+    );
+    h.settle();
+    h.get(Role::Button, "同意");
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN, child]);
+    h.settle();
+    open_tool(&mut h, "验证请求");
+    assert!(
+        commands
+            .iter_mut()
+            .all(|channel| resource_commands(channel).is_empty()),
+        "重复唤起既不读取也不处理请求"
+    );
+
+    assert!(cpui::App::close_requested(&mut h.app, child));
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+    h.settle();
+    open_tool(&mut h, "验证请求");
+    assert!(matches!(
+        resource_commands(&mut commands[0]).as_slice(),
+        [IcaCommand::GetSystemMsg]
+    ));
+    assert!(
+        resource_commands(&mut commands[1]).is_empty(),
+        "尚未收到回包的账号不能再次派发"
+    );
+    assert_eq!(
+        h.app.chat.resources.requests.inbox(1).unwrap().list[0].state,
+        State::Idle
+    );
+}
+
+#[test]
+fn opening_readable_qq_tools_is_quiet_offline_or_before_identity_confirmation() {
+    let (bridge, mut commands) = Bridge::simulated(1);
+    let mut unconfirmed = Chat::new(Some(bridge));
+    // 保留一个可见的会话，模拟重新校验身份期间仍能点开工具。
+    unconfirmed.rooms[0] = crate::model::Room {
+        id: 17,
+        account: 1,
+        remote_id: 17,
+        name: "示例会话".into(),
+        ..Default::default()
+    };
+    for chat in [Chat::new(None), unconfirmed] {
+        let mut h = Harness::with(
+            Setup::new().size(1000, 680),
+            App {
+                chat,
+                ..Default::default()
+            },
+        );
+        for entry in ["验证请求", "QQ 收藏"] {
+            open_tool(&mut h, entry);
+            h.settle();
+            assert!(h.find(Role::Status, "离线演示不连接 Bridge").is_none());
+            assert!(h.find(Role::Status, "没有可刷新的账号").is_none());
+        }
+        assert!(h.app.chat.resources.requests.inbox(1).is_none());
+        assert!(!h.app.chat.resources.favorites.pending());
+        assert!(h.app.chat.resources.favorites.error.is_none());
+    }
+    assert!(resource_commands(&mut commands[0]).is_empty());
+}
+
 #[test]
 fn snapshot_keeps_newest_request_per_flag_and_failed_refresh_retains_loaded_rows() {
     let (mut chat, _commands) = fixture();
