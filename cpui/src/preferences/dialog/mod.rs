@@ -17,7 +17,7 @@ use crate::preferences::{
     Chat, DIALOG, Density, Display, DisplayUi, Font, FontAntialias, FontUi, Settings, SettingsExt,
     sync_font_rendering,
 };
-use cpui::{Key, Options, Place, Shortcut, Ui, Window};
+use cpui::{IconName, Key, Options, Place, Shortcut, Ui, Window};
 
 const CONFIRM_CLOSE: &str = "preferences-confirm-close";
 
@@ -420,9 +420,10 @@ impl Editor {
             if self.cache_overview.show(ui) {
                 return Choice::Keep;
             }
-            ui.row().w_fill().gap(8).items_center().children(|ui| {
-                // 页数增多且五语标签长短不一：分类按钮按可用宽度自动折行，
-                // 避免固定分段条在模态和窄窗里截断或需要横向滚动才能找全。
+            // 只收紧分类按钮的水平内距，不缩字号或点击高度；窄窗仍自动折行。
+            let mut navigation = ui.theme();
+            navigation.spacing *= 0.5;
+            ui.with_theme(navigation, |ui| {
                 ui.flow().w_fill().gap(4).items_center().children(|ui| {
                     for (page, label, tip) in [
                         (
@@ -477,14 +478,22 @@ impl Editor {
                             self.compare_draft();
                         }
                     }
+                    if !popped
+                        && ui
+                            .button(tr.preferences_popout)
+                            .small()
+                            .ghost()
+                            .icon(IconName::ExternalLink)
+                            .icon_only()
+                            .tooltip(tr.preferences_popout)
+                            .clicked()
+                    {
+                        // 先保留模态；窗口确认存在后由 show 收起，建窗失败仍可继续编辑。
+                        self.popped = true;
+                        let options = options(ui);
+                        ui.open_window(window(), options);
+                    }
                 });
-                // 进入独立窗口后由窗口自身承担编辑，不再重复提供入口。
-                if !popped && crate::app::windows::popout_button(ui) {
-                    // 先保留模态；窗口确认存在后由 show 收起，建窗失败仍可继续编辑。
-                    self.popped = true;
-                    let options = options(ui);
-                    ui.open_window(window(), options);
-                }
             });
             if let Some(warning) = warning {
                 ui.text(warning).text_sm();

@@ -425,8 +425,8 @@ fn font_rendering_compares_real_glyphs_without_saving_then_applies_across_restar
             snapshot.pixels[(row * width + x.start)..(row * width + x.end)]
                 .iter()
                 .any(|p| {
-                    let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255);
-                    r != g || g != b
+                    let (red, green, blue) = ((p >> 16) & 255, (p >> 8) & 255, p & 255);
+                    red != green || green != blue
                 })
         })
     }

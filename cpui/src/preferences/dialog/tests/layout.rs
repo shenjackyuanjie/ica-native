@@ -97,13 +97,14 @@ fn independent_window_size_fits_the_work_area_without_shrinking_on_normal_screen
 
 #[test]
 fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
-    // 每行依次是：简体、繁体、英语、日语、韩语的七个分类标签和独立窗口按钮。
-    let locales: [(Language, [&str; 8]); 5] = [
+    // 五种语言各检查八个分类标签及独立窗口入口。
+    let locales: [(Language, [&str; 9]); 5] = [
         (
             Language::Simplified,
             [
                 "常用",
                 "外观",
+                "字体渲染",
                 "消息",
                 "通知",
                 "媒体",
@@ -117,6 +118,7 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
             [
                 "常用",
                 "外觀",
+                "字型渲染",
                 "訊息",
                 "通知",
                 "媒體",
@@ -130,6 +132,7 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
             [
                 "General",
                 "Appearance",
+                "Fonts",
                 "Messages",
                 "Notifications",
                 "Media",
@@ -143,6 +146,7 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
             [
                 "一般",
                 "外観",
+                "文字描画",
                 "メッセージ",
                 "通知",
                 "メディア",
@@ -156,6 +160,7 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
             [
                 "일반",
                 "모양",
+                "글꼴 렌더링",
                 "메시지",
                 "알림",
                 "미디어",
@@ -168,6 +173,7 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
     let width = super::super::DEFAULT_WIDTH;
     let height = super::super::DEFAULT_HEIGHT;
     for (language, labels) in locales {
+        let (popout, categories) = labels.split_last().unwrap();
         let dir = isolated_dir(&format!("layout-{language:?}"));
         let mut app = app_with_config(&dir);
         app.chat.preferences.lang = language;
@@ -175,7 +181,22 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
         let mut h = Harness::with(Setup::new().size(width as u32, height as u32), app);
         h.shortcut(Shortcut::command(','));
         h.settle();
-        let frame = h.click(Role::Button, labels[7]);
+        let modal: Vec<_> = labels
+            .iter()
+            .map(|label| h.get(Role::Button, label).rect())
+            .collect();
+        assert_eq!(
+            rows(&modal),
+            1,
+            "{language:?}: 模态的八个分类和独立窗口入口应在同一行，实际 {modal:?}"
+        );
+        for (label, rect) in labels.iter().zip(&modal) {
+            assert!(
+                rect.w > 0.0 && rect.h > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= width,
+                "{language:?}: 模态中的「{label}」应在窗口内可见，实际 {rect:?}"
+            );
+        }
+        let frame = h.click(Role::Button, popout);
         let [(pop, options)] = frame.open_windows.as_slice() else {
             panic!("{language:?}: 应请求打开独立偏好窗");
         };
@@ -189,25 +210,25 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
         h.settle();
         h.ctx.set_windows(*pop, &both);
         h.settle();
-        let wide: Vec<_> = labels[..7]
+        let wide: Vec<_> = categories
             .iter()
             .map(|label| h.get(Role::Button, label).rect())
             .collect();
-        for (label, rect) in labels[..7].iter().zip(&wide) {
+        for (label, rect) in categories.iter().zip(&wide) {
             assert!(
                 rect.w > 0.0 && rect.h > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= width,
                 "{language:?}: 宽窗分类「{label}」应在窗口内可见，实际 {rect:?}"
             );
         }
-        assert_eq!(rows(&wide), 1, "{language:?}: 默认宽度下七个分类应排在一行");
+        assert_eq!(rows(&wide), 1, "{language:?}: 默认宽度下八个分类应排在一行");
 
         h.resize(380, 620);
         h.settle();
-        let narrow: Vec<_> = labels[..7]
+        let narrow: Vec<_> = categories
             .iter()
             .map(|label| h.get(Role::Button, label).rect())
             .collect();
-        for (label, rect) in labels[..7].iter().zip(&narrow) {
+        for (label, rect) in categories.iter().zip(&narrow) {
             assert!(
                 rect.w > 0.0 && rect.h > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= 380.0,
                 "{language:?}: 窄窗分类「{label}」应留在窗口内，实际 {rect:?}"
@@ -216,12 +237,12 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
         // 极窄视口（小于默认最小宽度，例如小屏扣除边框后）必须折成多行而不是越界或截断。
         h.resize(300, 560);
         h.settle();
-        let wrapped: Vec<_> = labels[..7]
+        let wrapped: Vec<_> = categories
             .iter()
             .map(|label| h.get(Role::Button, label).rect())
             .collect();
         assert!(rows(&wrapped) >= 2, "{language:?}: 极窄视口分类应折成多行");
-        for (label, rect) in labels[..7].iter().zip(&wrapped) {
+        for (label, rect) in categories.iter().zip(&wrapped) {
             assert!(
                 rect.w > 0.0 && rect.h > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= 300.0,
                 "{language:?}: 极窄视口分类「{label}」应在窗口内折行，实际 {rect:?}"
@@ -230,7 +251,7 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
         // 回到最小设计宽度逐页检查：说明换行后，标签、按钮与选择器都不越过右边界。
         h.resize(380, 620);
         h.settle();
-        for label in &labels[..7] {
+        for label in categories {
             h.click(Role::Button, label);
             h.settle();
             for role in [
