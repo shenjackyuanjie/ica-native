@@ -2,7 +2,7 @@
 
 ## 当前状态：使用官方发布的 CPUI 0.4.3
 
-应用和测试统一使用 crates.io 的 `cpui`、`cpui-render`、`cpui-icons` 与 `cpui-test`，现行版本为 [CPUI 0.4.3](https://crates.io/crates/cpui/0.4.3)（见[应用包清单](../cpui/Cargo.toml)及[锁文件](../Cargo.lock)）。不再使用 Git 补丁或 vendor；普通鼠标滚轮距离沿用上游的系统设置换算，应用不改系统设置。
+应用和测试统一使用 crates.io 的 `cpui`、`cpui-render`、`cpui-icons` 与 `cpui-test`，现行版本为 [CPUI 0.4.3](https://crates.io/crates/cpui/0.4.3)（见[应用包清单](../ica-native/Cargo.toml)及[锁文件](../Cargo.lock)）。不再使用 Git 补丁或 vendor；普通鼠标滚轮距离沿用上游的系统设置换算，应用不改系统设置。
 
 ## 已停止使用的滚轮补丁（历史）
 
