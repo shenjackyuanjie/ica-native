@@ -13,7 +13,7 @@ mod tests;
 // 会话列表的单行摘要与正文共用同一套 @ 标记解析；发送端复用同一套链接与排版判定。
 pub use actions::RecallPermission;
 pub use body::launch as launch_browser;
-pub use body::show as show_body;
+pub use body::{BodyAction, show as show_body};
 pub use card::image_positions;
 pub use content::target as web_link_target;
 pub use content::{Part, face_safe_prefix, pangu_skipping, parse_with, readable};

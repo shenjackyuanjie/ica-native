@@ -229,7 +229,7 @@ fn text_part(
     range: std::ops::Range<usize>,
     max_width: f32,
 ) {
-    if let Some(id) = body::show(
+    if let Some(action) = body::show(
         ui,
         actions.message,
         range,
@@ -240,7 +240,10 @@ fn text_part(
             actions.context(ui, target, None);
         },
     ) {
-        actions.pending = Some(Action::Profile(id));
+        actions.pending = Some(match action {
+            body::BodyAction::Profile(id) => Action::Profile(id),
+            body::BodyAction::OpenFlash(share) => Action::OpenFlash(share),
+        });
     }
 }
 

@@ -124,6 +124,7 @@ pub struct Resources {
     pub asking: Option<Asking>,
     pub pending_flash: Option<FlashPending>,
     flash_dialog_key: u64,
+    flash_share: Option<String>,
 }
 
 impl Resources {
@@ -167,6 +168,10 @@ pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
     if let Some(browser) = tool.browser(&mut chat.resources) {
         browser.rebind(owner);
     }
+    open_window(ui, tool);
+}
+
+fn open_window(ui: &mut Ui<'_>, tool: Tool) {
     let (width, height) = match tool {
         Tool::Requests => (640, 680),
         Tool::Favorites => (920, 680),
@@ -181,12 +186,62 @@ pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
     );
 }
 
+/// 聊天链接仅接管官方 HTTPS 短分享，不接管同域普通网页或相似域名。
+pub fn flash_share(url: &reqwest::Url) -> Option<String> {
+    if url.scheme() != "https"
+        || url.host_str() != Some("qfile.qq.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let path = url.path().strip_prefix("/q/")?;
+    let code = path.strip_suffix('/').unwrap_or(path);
+    if code.is_empty()
+        || code.len() > 128
+        || !code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(format!("https://qfile.qq.com/q/{code}"))
+}
+
+/// 从聊天打开时使用消息所在会话的 Bridge，不借用主窗当前选择。
+pub fn open_flash_share(ui: &mut Ui<'_>, chat: &mut Chat, account: usize, input: String) {
+    let owner = chat.account_uid(account).map(|uin| Owner { account, uin });
+    open_window(ui, Tool::Flash);
+    let browser = &chat.resources.browse;
+    if owner.is_some()
+        && browser.owner() == owner
+        && browser.input == input
+        && chat.resources.flash_share.as_deref() == Some(input.as_str())
+        && (browser.pending() || (browser.fileset.is_some() && browser.error.is_none()))
+    {
+        return;
+    }
+    // 新分享顶替旧目录与待选保存位置；已进传输队列的任务不受影响。
+    close(chat, Tool::Flash);
+    chat.resources.flash_share = Some(input.clone());
+    let browser = &mut chat.resources.browse;
+    browser.rebind(owner);
+    browser.input = input.clone();
+    if let Some(owner) = owner {
+        send_query_as(ui, chat, Tool::Flash, owner, Query::Resolve(input));
+    } else {
+        browser.fail("消息所在的 Bridge 未连接，无法读取此闪传");
+    }
+}
+
 pub fn close(chat: &mut Chat, tool: Tool) {
     match tool {
         Tool::Requests => chat.resources.asking = None,
         Tool::Favorites => chat.resources.favorites = Browser::default(),
         Tool::Flash => {
             chat.resources.pending_flash = None;
+            chat.resources.flash_share = None;
             chat.resources.browse = Browser::default();
         }
     }
@@ -399,7 +454,12 @@ fn run(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, action: Action) {
                 }
             }
         }
-        Action::Query(query) => send_query(ui, chat, tool, query),
+        Action::Query(query) => {
+            if matches!(query, Query::Resolve(_)) {
+                chat.resources.flash_share = None;
+            }
+            send_query(ui, chat, tool, query);
+        }
         Action::Flash { files, prefix } => begin_flash(ui, chat, files, prefix),
         Action::FavoriteAdd => {
             if submit_favorite_add(chat) {

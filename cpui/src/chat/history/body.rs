@@ -2,8 +2,14 @@
 
 use crate::chat::history::content::{self, Part};
 use crate::chat::superface::{self, SuperFace};
+use crate::features::resources::flash_share;
 use crate::{chat::composer::faces, model::Message, preferences::Reading};
 use cpui::{Font, Response, Sizing, Ui};
+
+pub enum BodyAction {
+    Profile(i64),
+    OpenFlash(String),
+}
 
 pub fn line_height(compact: bool) -> u32 {
     if compact { 20 } else { 23 }
@@ -17,7 +23,7 @@ pub fn show(
     reading: Reading,
     max_width: f32,
     mut menu: impl FnMut(&mut Ui<'_>, &Response),
-) -> Option<i64> {
+) -> Option<BodyAction> {
     let text = &message.text[range.clone()];
     let plain = reading.density.text_only();
     // 超级表情：整条正文就是一个 QLottie 标记且未关闭、非纯文本布局时按大图动画渲染；
@@ -25,7 +31,8 @@ pub fn show(
     let downgraded;
     let text: &str = match superface::parse(text) {
         Some(face) if !plain && !reading.disable_super_face => {
-            return super_face(ui, &face, text, &mut menu);
+            super_face(ui, &face, text, &mut menu);
+            return None;
         }
         Some(face) => {
             downgraded = superface::downgrade(face.face_id);
@@ -45,7 +52,7 @@ pub fn show(
     let size: u32 = if compact { 14 } else { 15 };
     let height = line_height(compact);
     if message.markdown && !plain {
-        return show_markdown(ui, message, range, size, height, pangu_spacing, &mut menu);
+        return show_markdown(ui, message, range, reading, &mut menu);
     }
     let mut parts = content::parse_with(text, &message.mentions, !reading.disable_links);
     if plain {
@@ -77,7 +84,7 @@ pub fn show(
         menu(ui, &body);
         return None;
     }
-    let mut person = None;
+    let mut action = None;
     let mut paragraph = |ui: &mut Ui<'_>, runs: &[Part<'_>]| {
         let words = runs
             .iter()
@@ -120,8 +127,14 @@ pub fn show(
         menu(ui, &body);
         if let Some(index) = clicked {
             match &runs[index] {
-                Part::At(id, _) => person = Some(*id),
-                Part::Link(label) => ui.open_dialog(("url", message.id, *label)),
+                Part::At(id, _) => action = Some(BodyAction::Profile(*id)),
+                Part::Link(label) => {
+                    if let Some(share) = content::target(label).as_ref().and_then(flash_share) {
+                        action = Some(BodyAction::OpenFlash(share));
+                    } else {
+                        ui.open_dialog(("url", message.id, *label));
+                    }
+                }
                 _ => {}
             }
         }
@@ -165,7 +178,7 @@ pub fn show(
             break;
         }
     }
-    person
+    action
 }
 
 /// 普通文本与富文本只在不可断片段超过内宽时改用固定宽度，交给 CPUI 按字素折行。
@@ -188,11 +201,13 @@ fn show_markdown(
     ui: &mut Ui<'_>,
     message: &Message,
     range: std::ops::Range<usize>,
-    size: u32,
-    height: u32,
-    pangu_spacing: bool,
+    reading: Reading,
     menu: &mut impl FnMut(&mut Ui<'_>, &Response),
-) -> Option<i64> {
+) -> Option<BodyAction> {
+    let compact = reading.density.compact();
+    let size: u32 = if compact { 14 } else { 15 };
+    let height = line_height(compact);
+    let pangu_spacing = reading.pangu_spacing;
     let mut in_code = false;
     let t = ui.theme();
     let mut opened_url: Option<String> = None;
@@ -273,7 +288,13 @@ fn show_markdown(
     });
     if let Some(url) = opened_url {
         if let Some(parsed) = content::target(&url) {
-            let _ = launch(&parsed);
+            if let Some(share) = flash_share(&parsed) {
+                if !reading.disable_links {
+                    return Some(BodyAction::OpenFlash(share));
+                }
+            } else {
+                let _ = launch(&parsed);
+            }
         } else {
             ui.toast("按钮链接格式不受支持").warning();
         }
@@ -387,7 +408,7 @@ fn super_face(
     face: &SuperFace,
     raw: &str,
     menu: &mut impl FnMut(&mut Ui<'_>, &Response),
-) -> Option<i64> {
+) {
     let frame =
         faces::asset(face.face_id).and_then(|bytes| crate::media::motion::shared_frame(ui, &bytes));
     let bitmap = match &frame {
@@ -397,7 +418,7 @@ fn super_face(
     let Some(bitmap) = bitmap else {
         let body = ui.text(raw).selectable().response();
         menu(ui, &body);
-        return None;
+        return;
     };
     let name = faces::name(face.face_id).unwrap_or("超级表情");
     let lottie = face.lottie_id;
@@ -416,5 +437,4 @@ fn super_face(
             .alt(detail.clone());
     });
     menu(ui, &image);
-    None
 }

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     app::windows,
-    chat::history::{self, ImageRequests, show_body},
+    chat::history::{self, BodyAction, ImageRequests, show_body},
     media::{Quality, Request, Thumbnails, avatars, viewer},
     model::{Chat, Message, Room},
 };
@@ -108,6 +108,7 @@ enum Action {
     None,
     Enter(Card),
     OpenPicture(u64, usize),
+    OpenFlash(String),
     Back,
     Retry,
 }
@@ -215,6 +216,10 @@ fn show_details(ui: &mut Ui<'_>, chat: &mut Chat, mut view: View) {
                         .allow_multiple_image_windows,
                 );
             }
+        }
+        Action::OpenFlash(share) => {
+            let account = chat.rooms[index].account;
+            crate::features::resources::open_flash_share(ui, chat, account, share);
         }
         Action::Enter(card) => {
             if view.depth >= MAX_DEPTH {
@@ -428,7 +433,11 @@ impl Page {
                                 if let Some(id) = &msg.quote_id {
                                     jump = quote(ui, messages, id).or(jump);
                                 }
-                                content(ui, chat, msg, cap - 24., pictures, action);
+                                if let Some(share) =
+                                    content(ui, chat, msg, cap - 24., pictures, action)
+                                {
+                                    *action = Action::OpenFlash(share);
+                                }
                                 if let Some(file) = &msg.file {
                                     ui.row().gap(8).py(4).items_center().children(|ui| {
                                         ui.icon(IconName::File).size(18).text_color(theme.accent);
@@ -519,11 +528,15 @@ fn content(
     width: f32,
     requests: &mut ImageRequests,
     action: &mut Action,
-) {
+) -> Option<String> {
     let reading = chat.preferences.reading();
-    let body = |ui: &mut Ui<'_>, range: std::ops::Range<usize>| {
-        if !range.is_empty() {
-            let _ = show_body(ui, msg, range, false, reading, width, |_, _| {});
+    let mut flash = None;
+    let mut body = |ui: &mut Ui<'_>, range: std::ops::Range<usize>| {
+        if !range.is_empty()
+            && let Some(BodyAction::OpenFlash(share)) =
+                show_body(ui, msg, range, false, reading, width, |_, _| {})
+        {
+            flash = Some(share);
         }
     };
     // 用户已主动打开独立记录；聊天排版不应代替独立的媒体设置。
@@ -558,7 +571,7 @@ fn content(
             cursor = offset;
         }
         body(ui, cursor..msg.text.len());
-        return;
+        return flash;
     }
     for range in super::body_ranges(&msg.text, msg.forward.as_ref()) {
         body(ui, range);
@@ -574,6 +587,7 @@ fn content(
             show_picture(ui, slot);
         }
     }
+    flash
 }
 
 fn picture(

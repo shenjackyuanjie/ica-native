@@ -210,6 +210,104 @@ fn deleted_favorites_are_hidden_and_a_repeated_page_stops_pagination() {
 }
 
 #[test]
+fn chat_flash_share_uses_its_room_bridge_and_leaves_other_links_external() {
+    let (mut chat, mut commands) = fixture();
+    let official = "https://qfile.qq.com/q/OfflineFixture01?from=chat";
+    let external = "https://qfile.qq.com.invalid/q/OfflineFixture01";
+    let origin = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 2)
+        .unwrap();
+    let other = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 1)
+        .unwrap();
+    chat.select(origin);
+    for room in &mut chat.rooms {
+        room.loading = false;
+    }
+    chat.rooms[origin].messages = vec![crate::model::Message {
+        id: 41,
+        author: "测试用户".into(),
+        text: format!(
+            "闪传：{official}
+
+普通链接：{external}"
+        ),
+        ..Default::default()
+    }];
+    let mut h = Harness::with(
+        Setup::new().size(900, 700),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.click(Role::Button, "当前会话操作");
+    let detached = h.click(Role::MenuItem, "在独立窗口打开").open_windows[0].0;
+    h.app.chat.select(other);
+    h.ctx.set_windows(detached, &[Window::MAIN, detached]);
+    h.settle();
+    for rx in &mut commands {
+        while rx.try_recv().is_ok() {}
+    }
+
+    let browser = h.click(Role::Link, external);
+    assert!(browser.open_windows.is_empty());
+    h.get(Role::Dialog, "打开外部链接？");
+    h.click(Role::Button, "取消");
+
+    let opened = h.click(Role::Link, official);
+    assert_eq!(opened.open_windows[0].0, Tool::Flash.window());
+    assert!(h.find(Role::Dialog, "打开外部链接？").is_none());
+    assert!(
+        !std::iter::from_fn(|| commands[0].try_recv().ok())
+            .any(|cmd| matches!(cmd, IcaCommand::QueryResource { .. }))
+    );
+    let Some((event, request, reply)) = std::iter::from_fn(|| commands[1].try_recv().ok())
+        .find_map(|cmd| match cmd {
+            IcaCommand::QueryResource {
+                event,
+                request,
+                result_tx,
+            } => Some((event, request, result_tx)),
+            _ => None,
+        })
+    else {
+        panic!("闪传分享应由消息所在的 Bridge 解析");
+    };
+    assert_eq!(event, "flashTransferRequest");
+    assert_eq!(
+        request,
+        json!({"action":"resolve", "input":"https://qfile.qq.com/q/OfflineFixture01"})
+    );
+    reply.send(Ok(json!("synthetic-fileset"))).unwrap();
+
+    let flash = Tool::Flash.window();
+    h.ctx.set_windows(flash, &[Window::MAIN, detached, flash]);
+    h.settle();
+    let Ok(IcaCommand::QueryResource {
+        request, result_tx, ..
+    }) = commands[1].try_recv()
+    else {
+        panic!("解析后应自动读取根目录");
+    };
+    assert_eq!(
+        request,
+        json!({"action":"list", "fileset_id":"synthetic-fileset", "parent_id":""})
+    );
+    result_tx
+        .send(Ok(
+            json!([{"name":"示例文件夹", "is_dir":true, "cli_fileid":"folder-1"}]),
+        ))
+        .unwrap();
+    h.settle();
+    assert_eq!(h.app.chat.resources.browse.files[0].name, "示例文件夹");
+}
+
+#[test]
 fn panel_asks_before_submitting_the_request() {
     let (mut chat, mut commands) = fixture();
     inject(

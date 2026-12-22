@@ -98,6 +98,7 @@ pub enum Action {
     Reply,
     LocateQuote,
     OpenForward,
+    OpenFlash(String),
     Mention,
     Profile(i64),
     Favorite(usize),
@@ -416,6 +417,10 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         }
         Action::OpenForward => {
             crate::chat::forward::open(ui, chat, index, msg.id);
+        }
+        Action::OpenFlash(share) => {
+            let account = chat.rooms[index].account;
+            crate::features::resources::open_flash_share(ui, chat, account, share);
         }
         Action::LocateQuote => {
             if let Some(remote) = msg.quote_id.as_deref().filter(|s| !s.is_empty()) {
