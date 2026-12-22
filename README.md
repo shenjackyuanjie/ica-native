@@ -67,6 +67,7 @@ cargo build --release --locked
 - GPT 6.2 Sol
 - GPT 6.2 Astra
 - GPT 6.3 Astra
+- GPT Image 2.6
 - Step 5 Preview
 - Step 5
 - DeepSeek V4 Flash Preview
