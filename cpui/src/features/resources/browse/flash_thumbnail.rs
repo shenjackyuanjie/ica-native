@@ -123,7 +123,10 @@ fn trusted_url(raw: &str) -> Option<Url> {
     let host = url.host_str()?;
     let tencent_media = matches!(
         host,
-        "multimedia.nt.qq.com" | "multimedia.nt.qq.com.cn" | "qq.ugcimg.cn"
+        "multimedia.qfile.qq.com"
+            | "multimedia.nt.qq.com"
+            | "multimedia.nt.qq.com.cn"
+            | "qq.ugcimg.cn"
     ) || [
         ".qpic.cn",
         ".gtimg.cn",

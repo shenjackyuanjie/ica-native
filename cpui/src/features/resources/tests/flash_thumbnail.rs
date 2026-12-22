@@ -11,13 +11,15 @@ fn only_trusted_directory_thumbnails_are_previewed() {
         "physical": {"id": "original-image"},
         "url": "https://multimedia.nt.qq.com.cn/test-original",
         "thumbnail": {"urls": [
-            {"url": "http://m.qpic.cn/test-insecure"},
-            {"url": "https://m.qpic.cn.example.invalid/test-spoof"},
-            {"url": "https://m.qpic.cn/test-thumb"}
+            {"url": "http://multimedia.qfile.qq.com/test-insecure"},
+            {"url": "https://multimedia.qfile.qq.com.example.invalid/test-spoof"},
+            {"url": "https://multimedia.qfile.qq.com/test-thumb"}
         ]}
     }))
     .unwrap();
-    assert_eq!(thumbnail_url(&row).unwrap().path(), "/test-thumb");
+    let selected = thumbnail_url(&row).expect("允许 QQ 闪传的实际缩略图域名");
+    assert_eq!(selected.host_str(), Some("multimedia.qfile.qq.com"));
+    assert_eq!(selected.path(), "/test-thumb");
     assert_eq!(
         row.wire_value().pointer("/physical/id").unwrap(),
         "original-image"
