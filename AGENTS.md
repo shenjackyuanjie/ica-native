@@ -20,7 +20,7 @@ Co-authored-by: <模型标识> <模型标识@厂商域名>
 - 邮箱域名按厂商固定：OpenAI 用 `@openai.com`、Anthropic 用 `@anthropic.com`、DeepSeek 用 `@deepseek.com`、StepFun 用 `@stepfun.com`。不要用 `@example.invalid` 之类的占位域名，那等于没署名。
 - 真人协作者不适用这条：`KODU16` 这种 `Co-authored-by` 是真人往来，照常保留。
 
-- GPT-6.2 Sol 一律写 `Co-authored-by: gpt-6.2-sol <gpt-6.2-sol@openai.com>`；推理档位不进入署名。`openai-gpt <openai-gpt@openai.com>` 不是具体模型，禁止使用。不能确认模型时先核对，不以厂商或产品名代填。
+- 推理档位不进入署名。`openai-gpt <openai-gpt@openai.com>` 不是具体模型，禁止使用。不能确认模型时先核对，不以厂商或产品名代填。
 
 当前生效的写法（新模型按同一规则推名字，并补进这张表）：
 
@@ -33,7 +33,7 @@ Co-authored-by: <模型标识> <模型标识@厂商域名>
 | Claude Opus 4.7 | `claude-opus-4-7 <claude-opus-4-7@anthropic.com>` |
 | Claude Opus 5.5 | `claude-opus-5-5 <claude-opus-5-5@anthropic.com>` |
 | DeepSeek Flash | `deepseek-flash <deepseek-flash@deepseek.com>` |
-| Step 5 Max | `step-5-max <step-5-max@stepfun.com>` |
+| Step 5 | `step-5 <step-5@stepfun.com>` |
 | Step 5 Preview | `step-5-preview <step-5-preview@stepfun.com>` |
 | Gemini 4 Neon | `gemini-4-neon <gemini-4-neon@google.com>` |
 | Gemini 4 Hydrogen | `gemini-4-hydrogen <gemini-4-hydrogen@google.com>` |

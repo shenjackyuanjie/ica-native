@@ -291,13 +291,20 @@ cargo clippy --workspace --all-targets --offline --locked -- -D warnings
 - GPT 6 Astra
 - GPT 6.1 Sol
 - GPT 6.2 Sol
+- GPT 6.2 Astra
 - GPT 6.3 Astra
+- Step 5 Preview
+- Step 5
 - DeepSeek V4 Flash Preview
 - DeepSeek V4 Flash 0731
 - DeepSeek V4 Flash Vision Exp
 - DeepSeek V4.1 Flash 1017
 - DeepSeek V4.1 Flash 1214
+- Claude Sonnet 5.5
+- Cluade Opus 4.7
 - Claude Opus 4.8
+- Claude Opus 5.5
 - Claude Fable 5 (只用了一次)
 - Gemini 4 Hydrogen
 - Gemini 4 Neon
+- Gemini 4 Helium (其实官方命名方式把4去了，但我觉得就带着也挺好)
