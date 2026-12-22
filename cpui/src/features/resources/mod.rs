@@ -132,11 +132,8 @@ pub struct Resources {
 impl Resources {
     /// 账号断开或注销时撤销其验证请求、收藏/闪传结果与确认框，并取消归它所有的待选目录下载。
     ///
-    /// 必须先按待处理项自己记录的账号判断，再重置浏览器状态（后者会清掉 owner）；若确有闪传待办被取消，
-    /// 在浏览器中留下提示。仅清理该账号，不移除其它账号的列表、查询或下载意图。
-    pub fn reset(&mut self, account: usize, _removed: bool) {
-        // 先按 pending 自己记的账号作废，再清 browse：browse.reset 会把 owner 抹掉，
-        // 之后就没法判断这个 pending 属于谁，旧文件集会被带回新账号。
+    /// 临时断线时，浏览器只保留身份绑定意图；正在选目录的下载按发起账号作废。
+    pub fn reset(&mut self, account: usize, removed: bool) {
         let dropped = self
             .pending_flash
             .as_ref()
@@ -145,8 +142,10 @@ impl Resources {
             self.pending_flash = None;
         }
         self.requests.reset(account);
-        self.favorites.reset(account);
-        self.browse.reset(account);
+        self.favorites.reset(account, removed);
+        if self.browse.reset(account, removed) {
+            self.flash_share = None;
+        }
         if dropped {
             self.browse.note = Some("账号已断开，闪传下载已取消".to_owned());
         }
@@ -165,17 +164,22 @@ impl Resources {
 pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
     let newly_opened = !ui.is_window_open(tool.window());
     let owner = current_owner(chat);
-    let favorites_rebound = tool == Tool::Favorites && chat.resources.favorites.owner() != owner;
-    if tool == Tool::Flash && chat.resources.browse.owner() != owner {
-        chat.resources.pending_flash = None;
-    }
-    if let Some(browser) = tool.browser(&mut chat.resources) {
+    let account = current_account(chat);
+    let mut rebound = false;
+    if let Some(browser) = tool.browser(&mut chat.resources)
+        && (newly_opened || owner.is_some() || !browser.waiting_for(account))
+    {
+        rebound = browser.owner() != owner;
         browser.rebind(owner);
+        if tool == Tool::Flash && rebound {
+            chat.resources.pending_flash = None;
+            chat.resources.flash_share = None;
+        }
     }
     open_window(ui, tool);
     match tool {
         Tool::Requests if newly_opened => refresh(ui, chat, true),
-        Tool::Favorites if newly_opened || favorites_rebound => {
+        Tool::Favorites if newly_opened || rebound => {
             let favorites = &chat.resources.favorites;
             if chat.bridge.is_some()
                 && owner.is_some()
@@ -232,6 +236,12 @@ pub fn open_flash_share(ui: &mut Ui<'_>, chat: &mut Chat, account: usize, input:
     let owner = chat.account_uid(account).map(|uin| Owner { account, uin });
     open_window(ui, Tool::Flash);
     let browser = &chat.resources.browse;
+    if owner.is_none() && browser.waiting_for(Some(account)) {
+        chat.resources
+            .browse
+            .fail("消息所在的 Bridge 未连接，无法读取此闪传");
+        return;
+    }
     if owner.is_some()
         && browser.owner() == owner
         && browser.input == input
@@ -308,6 +318,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
     let accounts = account_labels(chat);
     let mut actions = Vec::new();
     if let Some(browser) = tool.browser(&mut chat.resources) {
+        // 重连只重读收藏首页；闪传的旧链接、目录和下载均不重放。
+        if browser.resume(|account| chat.bridge.as_ref()?.account_uid(account))
+            && tool == Tool::Favorites
+        {
+            actions.push(Action::Query(Query::Favorites(0)));
+        }
         poll(ui, browser, &mut actions);
     }
     view::show(ui, chat, tool, &accounts, &mut actions);
@@ -717,13 +733,16 @@ fn send_query_as(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, owner: Owner, que
     }
 }
 
-/// 当前选中的账号；没有会话时退回第一个已连接账号。
-fn current_owner(chat: &Chat) -> Option<Owner> {
-    let account = chat
-        .rooms
+/// 当前选中的账号；没有会话时退回第一个账号。
+fn current_account(chat: &Chat) -> Option<usize> {
+    chat.rooms
         .get(chat.selected)
         .map(|room| room.account)
-        .or_else(|| chat.accounts().into_iter().next())?;
+        .or_else(|| chat.accounts().into_iter().next())
+}
+
+fn current_owner(chat: &Chat) -> Option<Owner> {
+    let account = current_account(chat)?;
     Some(Owner {
         account,
         uin: chat.account_uid(account)?,

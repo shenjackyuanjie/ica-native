@@ -180,6 +180,91 @@ fn opening_favorites_refreshes_once_per_window_and_bound_account() {
 }
 
 #[test]
+fn disconnected_favorites_refresh_once_only_for_the_original_login() {
+    let (mut chat, mut commands) = fixture();
+    let first = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 1)
+        .unwrap();
+    let second = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 2)
+        .unwrap();
+    chat.select(first);
+    let mut h = Harness::with(
+        Setup::new().size(1000, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    let window = Tool::Favorites.window();
+    open_tool(&mut h, "QQ 收藏");
+    favorite_first_page(&mut commands[0])
+        .send(Ok(
+            json!({"collection_list":[{"cid":"old","status":1,"type":1}]}),
+        ))
+        .unwrap();
+    h.ctx.set_windows(window, &[Window::MAIN, window]);
+    h.settle();
+    assert_eq!(h.app.chat.resources.favorites.favorites[0].cid, "old");
+    h.click(Role::Button, "读取／刷新收藏");
+    let stale_reply = favorite_first_page(&mut commands[0]);
+    h.app.chat.select(second);
+
+    inject(&mut h.app.chat, 1, "socketDisconnected", Value::Null);
+    h.settle();
+    assert!(h.app.chat.resources.favorites.favorites.is_empty());
+    assert!(stale_reply.send(Ok(json!({"collection_list":[]}))).is_err());
+    inject(&mut h.app.chat, 1, "authSucceed", Value::Null);
+    h.settle();
+    assert!(h.app.chat.resources.favorites.owner().is_none());
+    assert!(
+        commands
+            .iter_mut()
+            .all(|rx| resource_commands(rx).is_empty())
+    );
+
+    inject(
+        &mut h.app.chat,
+        1,
+        "onlineData",
+        json!([{"uin":101,"online":true}]),
+    );
+    h.settle();
+    favorite_first_page(&mut commands[0])
+        .send(Ok(
+            json!({"collection_list":[{"cid":"fresh","status":1,"type":1}]}),
+        ))
+        .unwrap();
+    h.settle();
+    assert_eq!(h.app.chat.resources.favorites.favorites[0].cid, "fresh");
+    assert!(
+        commands
+            .iter_mut()
+            .all(|rx| resource_commands(rx).is_empty())
+    );
+
+    inject(&mut h.app.chat, 1, "socketDisconnected", Value::Null);
+    // 用新连接的同序号模拟换号：不依赖旧连接主动送达注销重置。
+    let (bridge, mut replacements) = Bridge::simulated(1);
+    h.app.chat.bridge = Some(bridge);
+    inject(
+        &mut h.app.chat,
+        1,
+        "onlineData",
+        json!([{"uin":201,"online":true}]),
+    );
+    h.settle();
+    assert_eq!(h.app.chat.account_uid(1), Some(201));
+    assert!(h.app.chat.resources.favorites.owner().is_none());
+    assert!(h.app.chat.resources.favorites.favorites.is_empty());
+    assert!(resource_commands(&mut replacements[0]).is_empty());
+}
+
+#[test]
 fn opening_requests_refreshes_all_connected_accounts_and_skips_in_flight_accounts() {
     let (chat, mut commands) = fixture();
     let mut h = Harness::with(
@@ -240,6 +325,28 @@ fn opening_requests_refreshes_all_connected_accounts_and_skips_in_flight_account
         h.app.chat.resources.requests.inbox(1).unwrap().list[0].state,
         State::Idle
     );
+    h.ctx.set_windows(child, &[Window::MAIN, child]);
+    inject(&mut h.app.chat, 1, "socketDisconnected", Value::Null);
+    h.settle();
+    h.click(Role::Button, "刷新验证消息");
+    assert!(
+        commands
+            .iter_mut()
+            .all(|rx| resource_commands(rx).is_empty())
+    );
+    inject(
+        &mut h.app.chat,
+        1,
+        "onlineData",
+        json!([{"uin":101,"online":true}]),
+    );
+    h.settle();
+    h.click(Role::Button, "刷新验证消息");
+    assert!(matches!(
+        resource_commands(&mut commands[0]).as_slice(),
+        [IcaCommand::GetSystemMsg]
+    ));
+    assert!(resource_commands(&mut commands[1]).is_empty());
 }
 
 #[test]
@@ -517,6 +624,33 @@ fn chat_flash_share_uses_its_room_bridge_and_leaves_other_links_external() {
         .unwrap();
     h.settle();
     assert_eq!(h.app.chat.resources.browse.files[0].name, "示例文件夹");
+
+    inject(&mut h.app.chat, 2, "socketDisconnected", Value::Null);
+    h.settle();
+    assert!(h.app.chat.resources.browse.files.is_empty());
+    assert!(h.app.chat.resources.browse.input.is_empty());
+    inject(
+        &mut h.app.chat,
+        2,
+        "onlineData",
+        json!([{"uin":102,"online":true}]),
+    );
+    h.settle();
+    assert!(
+        commands
+            .iter_mut()
+            .all(|rx| resource_commands(rx).is_empty()),
+        "重连不可重放聊天分享"
+    );
+    h.click(Role::TextInput, "闪传分享链接或文件集 ID");
+    h.type_text("new-fileset");
+    h.click(Role::Button, "打开闪传");
+    assert!(matches!(
+        resource_commands(&mut commands[1]).as_slice(),
+        [IcaCommand::QueryResource { event: "flashTransferRequest", request, .. }]
+            if request == &json!({"action":"resolve", "input":"new-fileset"})
+    ));
+    assert!(resource_commands(&mut commands[0]).is_empty());
 }
 
 #[test]

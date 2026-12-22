@@ -457,6 +457,12 @@ pub struct Owner {
     pub uin: i64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Binding {
+    Online(Owner),
+    Waiting(Owner),
+}
+
 /// 在途查询只绑定发起它的账号。
 pub struct Pending {
     owner: Owner,
@@ -496,7 +502,7 @@ pub struct RemovedFavorite {
 
 #[derive(Default)]
 pub struct Browser {
-    owner: Option<Owner>,
+    binding: Option<Binding>,
     pending: Option<Pending>,
     pub favorites: Vec<Favorite>,
     pub next_offset: usize,
@@ -535,16 +541,39 @@ pub struct Browser {
 impl Browser {
     /// 换账号（含重新登录）时整体丢弃，避免旧回执写进新账号。
     pub fn rebind(&mut self, owner: Option<Owner>) {
-        if self.owner != owner {
+        let binding = owner.map(Binding::Online);
+        if self.binding != binding {
             *self = Self {
-                owner,
+                binding,
                 ..Self::default()
             };
         }
     }
 
     pub fn owner(&self) -> Option<Owner> {
-        self.owner
+        match self.binding {
+            Some(Binding::Online(owner)) => Some(owner),
+            _ => None,
+        }
+    }
+
+    pub fn waiting_for(&self, account: Option<usize>) -> bool {
+        matches!(self.binding, Some(Binding::Waiting(owner)) if Some(owner.account) == account)
+    }
+
+    /// 只有同序号且已确认同一 UIN 才恢复。返回 true 只表示这一次刚恢复。
+    pub fn resume(&mut self, connected_uid: impl FnOnce(usize) -> Option<i64>) -> bool {
+        let Some(Binding::Waiting(owner)) = self.binding else {
+            return false;
+        };
+        if let Some(uin) = connected_uid(owner.account) {
+            if uin == owner.uin {
+                self.binding = Some(Binding::Online(owner));
+                return true;
+            }
+            *self = Self::default();
+        }
+        false
     }
 
     pub fn pending(&self) -> bool {
@@ -735,7 +764,7 @@ impl Browser {
             Err(TryRecvError::Closed) => Err("查询通道已关闭，请重新读取".to_owned()),
         };
         // 登录代际已变，回执不属于当前账号。
-        if self.owner != Some(pending.owner) {
+        if self.owner() != Some(pending.owner) {
             self.error = Some("账号已变更，查询结果已丢弃".to_owned());
             return None;
         }
@@ -764,7 +793,7 @@ impl Browser {
             Err(TryRecvError::Closed) => Err("命令通道已关闭，收藏操作未完成".to_owned()),
         };
         // 登录代际已变：旧账号的写回执不能落到新账号的列表上。
-        if self.owner != Some(pending.owner) {
+        if self.owner() != Some(pending.owner) {
             self.error = Some("账号已变更，收藏操作结果已丢弃，请重新读取列表".to_owned());
             return None;
         }
@@ -926,11 +955,19 @@ impl Browser {
         }
     }
 
-    /// 账号断开时丢掉该账号的在途查询；显示中的数据留给下一次绑定决定。
-    pub fn reset(&mut self, account: usize) {
-        if self.owner.is_some_and(|owner| owner.account == account) {
-            *self = Self::default();
+    /// 断线立即清除快照、输入和在途回执；仅临时断线保留窗口的账号意图。
+    pub fn reset(&mut self, account: usize, removed: bool) -> bool {
+        let Some(Binding::Online(owner) | Binding::Waiting(owner)) = self.binding else {
+            return false;
+        };
+        if owner.account != account {
+            return false;
         }
+        *self = Self {
+            binding: (!removed).then_some(Binding::Waiting(owner)),
+            ..Self::default()
+        };
+        true
     }
 }
 
