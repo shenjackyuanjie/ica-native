@@ -6,12 +6,14 @@ use cpui::{FileDialog, FileDialogOutcome, IconName, Shortcut, Ui};
 
 use crate::app::windows;
 use crate::media::transfers::{
-    DIALOG, JobStatus, default_download_dir, ensure_rules_loaded,
+    DIALOG, JobStatus, TransferJob, Transfers, default_download_dir, ensure_rules_loaded,
     queue::start_download,
     rules::{set_room_download_path, toggle_room_auto_download},
     video::{open_path_externally, show_video_dialog},
 };
 use crate::model::Chat;
+
+pub const FLASH_DIALOG: &str = "ica-flash-downloads";
 
 pub fn open_manager(chat: &mut Chat) {
     ensure_rules_loaded(&mut chat.transfers);
@@ -111,11 +113,7 @@ fn show_manager_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
         })
         .unwrap_or_else(|| default_download_dir(chat).to_string_lossy().into_owned());
 
-    let any_active = chat
-        .transfers
-        .jobs
-        .iter()
-        .any(|j| matches!(j.status, JobStatus::Downloading | JobStatus::ResolvingUrl));
+    let any_active = chat.transfers.jobs.iter().any(TransferJob::active);
     if any_active {
         ui.request_repaint_after(std::time::Duration::from_millis(120));
     }
@@ -168,46 +166,7 @@ fn show_manager_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
                         return;
                     }
                     for job in &chat.transfers.jobs {
-                        let loaded = job.progress.load(Ordering::Relaxed);
-                        let status_text = match job.status {
-                            JobStatus::ResolvingUrl => "正在获取地址…".into(),
-                            JobStatus::Downloading => match job.expected_size {
-                                Some(total) if total > 0 => format!(
-                                    "下载中 {} / {} KiB",
-                                    loaded.div_ceil(1024),
-                                    total.div_ceil(1024)
-                                ),
-                                _ => format!("下载中 {} KiB", loaded.div_ceil(1024)),
-                            },
-                            JobStatus::Done => format!(
-                                "已完成：{}",
-                                job.saved_name.as_deref().unwrap_or(&job.file_name)
-                            ),
-                            JobStatus::Failed => {
-                                format!("失败：{}", job.error.as_deref().unwrap_or("未知错误"))
-                            }
-                        };
-                        ui.key(("tx-job", job.id), |ui| {
-                            ui.row()
-                                .w_fill()
-                                .p(8)
-                                .gap(8)
-                                .rounded(6)
-                                .bg(t.muted)
-                                .items_center()
-                                .children(|ui| {
-                                    ui.icon(IconName::File).size(18).text_color(t.accent);
-                                    ui.column().w_fill().gap(2).children(|ui| {
-                                        ui.text(&job.file_name).font_medium().truncate();
-                                        ui.text(&status_text).text_sm().muted().truncate();
-                                    });
-                                    if job.status == JobStatus::Done
-                                        && ui.button("打开目录").ghost().small().clicked()
-                                    {
-                                        open_path_externally(&job.folder);
-                                    }
-                                });
-                        });
+                        show_job(ui, job);
                     }
                 });
             });
@@ -227,12 +186,140 @@ fn show_manager_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
         );
     }
     if clear_done {
-        chat.transfers
-            .jobs
-            .retain(|j| matches!(j.status, JobStatus::Downloading | JobStatus::ResolvingUrl));
+        chat.transfers.clear_finished();
     }
     if close || !ui.is_dialog_open(DIALOG) {
         chat.transfers.open = false;
         ui.close_dialog(DIALOG);
     }
+}
+
+/// 闪传窗口只显示所属账号的闪传批次；关闭对话框不改变传输队列。
+pub fn show_flash_downloads(ui: &mut Ui<'_>, transfers: &Transfers, owner: Option<(usize, i64)>) {
+    if !ui.is_dialog_open(FLASH_DIALOG) {
+        return;
+    }
+    let batches: Vec<_> = owner
+        .into_iter()
+        .flat_map(|(account, uin)| transfers.flash_batches(account, uin))
+        .collect();
+    if batches
+        .iter()
+        .flat_map(|jobs| jobs.iter())
+        .any(TransferJob::active)
+    {
+        ui.request_repaint_after(std::time::Duration::from_millis(120));
+    }
+
+    let (width, height) = ui.window_size();
+    let mut close = false;
+    ui.dialog(FLASH_DIALOG)
+        .title("闪传下载进度")
+        .children(|ui| {
+            ui.column()
+                .w((width - 60.0).clamp(260.0, 560.0))
+                .h((height - 155.0).clamp(230.0, 520.0))
+                .gap(10)
+                .children(|ui| {
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.text("关闭此面板或闪传窗口，已入队的下载仍会继续。")
+                            .muted()
+                            .text_sm()
+                            .truncate();
+                        ui.spacer();
+                        close = ui.button("关闭").ghost().small().clicked();
+                    });
+                    if batches.is_empty() {
+                        ui.text("当前账号暂无闪传下载任务").muted().text_sm();
+                        return;
+                    }
+                    show_progress(ui, batches.iter().flat_map(|jobs| jobs.iter()), "总计");
+                    let multiple = batches.len() > 1;
+                    ui.scroll().fill().gap(8).children(|ui| {
+                        for jobs in batches {
+                            if multiple {
+                                show_progress(ui, jobs.iter(), "本批");
+                            }
+                            for job in jobs {
+                                show_job(ui, job);
+                            }
+                        }
+                    });
+                });
+        });
+    if close {
+        ui.close_dialog(FLASH_DIALOG);
+    }
+}
+
+fn show_progress<'a>(ui: &mut Ui<'_>, jobs: impl Iterator<Item = &'a TransferJob>, label: &str) {
+    let (mut total, mut done, mut failed) = (0, 0, 0);
+    for job in jobs {
+        total += 1;
+        done += usize::from(job.status == JobStatus::Done);
+        failed += usize::from(job.status == JobStatus::Failed);
+    }
+    let processed = done + failed;
+    ui.column().w_fill().gap(4).children(|ui| {
+        ui.text(format!(
+            "{label}已处理 {processed}/{total} 项 · 完成 {done} · 失败 {failed}"
+        ))
+        .font_semibold();
+        ui.progress(processed as f64 / f64::from(total)).w_fill();
+    });
+}
+
+fn show_job(ui: &mut Ui<'_>, job: &TransferJob) {
+    let loaded = job.progress.load(Ordering::Relaxed);
+    let status_text = match job.status {
+        JobStatus::ResolvingUrl => "正在获取地址…".into(),
+        JobStatus::Queued => "等待下载".into(),
+        JobStatus::Downloading => match job.expected_size {
+            Some(total) => format!(
+                "下载中 {} / {} KiB",
+                loaded.div_ceil(1024),
+                total.div_ceil(1024)
+            ),
+            None => format!("下载中 {} KiB", loaded.div_ceil(1024)),
+        },
+        JobStatus::Done => format!(
+            "已完成：{}",
+            job.saved_name.as_deref().unwrap_or(&job.file_name)
+        ),
+        JobStatus::Failed => format!("失败：{}", job.error.as_deref().unwrap_or("未知错误")),
+    };
+    let t = ui.theme();
+    ui.key(("tx-job", job.id), |ui| {
+        ui.row()
+            .w_fill()
+            .p(8)
+            .gap(8)
+            .rounded(6)
+            .bg(t.muted)
+            .items_center()
+            .children(|ui| {
+                ui.icon(IconName::File).size(18).text_color(t.accent);
+                ui.column().w_fill().gap(2).children(|ui| {
+                    ui.text(&job.file_name).font_medium().truncate();
+                    ui.text(&status_text)
+                        .text_sm()
+                        .text_color(if job.status == JobStatus::Failed {
+                            t.danger
+                        } else {
+                            t.muted_foreground
+                        })
+                        .truncate();
+                    if job.status == JobStatus::Downloading
+                        && let Some(total) = job.expected_size
+                    {
+                        ui.progress(loaded.min(total) as f64 / total as f64)
+                            .w_fill();
+                    }
+                });
+                if job.status == JobStatus::Done && ui.button("打开目录").ghost().small().clicked()
+                {
+                    open_path_externally(&job.folder);
+                }
+            });
+    });
 }

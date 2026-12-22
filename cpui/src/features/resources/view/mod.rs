@@ -30,6 +30,12 @@ pub fn show(
             .children(|ui| {
                 ui.icon(tool.icon()).size(18).text_color(theme.accent);
                 ui.text(title).font_semibold();
+                if tool == Tool::Flash {
+                    ui.spacer();
+                    if ui.button("下载进度").outline().small().clicked() {
+                        actions.push(Action::FlashDownloads);
+                    }
+                }
             });
         ui.column().fill().p(16).gap(10).children(|ui| match tool {
             Tool::Requests => requests::show(ui, resources, accounts, online, actions),

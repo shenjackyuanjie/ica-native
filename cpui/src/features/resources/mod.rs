@@ -14,6 +14,7 @@ mod tests;
 use crate::features::resources::browse::{Browser, FlashTarget, Owner, Query};
 use crate::features::resources::requests::Requests;
 use crate::ica::{BridgeEvent, IcaCommand, types::files::MessageFile};
+use crate::media::transfers;
 use crate::model::Chat;
 use cpui::{FileDialog, FileDialogOutcome, IconName, Key, Ui, Window};
 use serde_json::{Value, json};
@@ -95,6 +96,7 @@ pub enum Action {
         files: Vec<Value>,
         prefix: String,
     },
+    FlashDownloads,
     /// 提交新建收藏表单。
     FavoriteAdd,
     /// 用户已确认，删除当前选中的收藏。
@@ -283,6 +285,10 @@ fn unwrap_snapshot(value: &Value) -> &Value {
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
+    if tool == Tool::Flash && ui.is_dialog_open(transfers::FLASH_DIALOG) && ui.take_key(Key::Escape)
+    {
+        ui.close_dialog(transfers::FLASH_DIALOG);
+    }
     let accounts = account_labels(chat);
     let mut actions = Vec::new();
     if let Some(browser) = tool.browser(&mut chat.resources) {
@@ -296,6 +302,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
         // 文件对话框的回执属于发起它的独立窗口。
         flash_folder(ui, chat);
         enqueue_flash(ui, chat);
+        let owner = chat
+            .resources
+            .browse
+            .owner()
+            .map(|owner| (owner.account, owner.uin));
+        transfers::show_flash_downloads(ui, &chat.transfers, owner);
     }
     if ui.take_key(Key::Escape) {
         ui.request_close();
@@ -364,13 +376,13 @@ fn flash_guard(chat: &Chat, target: &FlashTarget) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// 把拿到的下载地址逐个交给文件传输队列，并汇报入队数量。
+/// 把整批文件交给共享队列，持续显示进度和逐项结果，不刷出瞬时通知。
 fn enqueue_flash(ui: &mut Ui<'_>, chat: &mut Chat) {
     let downloads = chat.resources.browse.take_downloads();
     if downloads.is_empty() {
         return;
     }
-    let Some(target) = chat.resources.browse.target.clone() else {
+    let Some(target) = chat.resources.browse.target.take() else {
         chat.resources.browse.fail("请先选择保存目录");
         return;
     };
@@ -379,35 +391,22 @@ fn enqueue_flash(ui: &mut Ui<'_>, chat: &mut Chat) {
         chat.resources.browse.note = Some(reason.to_owned());
         return;
     }
-    let folder = target.folder;
-    let before = chat.transfers.jobs.len();
-    for download in &downloads {
-        let file = MessageFile {
-            file_type: "file".into(),
-            url: download.url.clone(),
-            size: download.bytes(),
-            name: Some(download.file_name()),
-            fid: None,
-            ..Default::default()
-        };
-        crate::media::transfers::start_resolved(
-            ui,
-            chat,
-            target.owner.account,
-            &file,
-            folder.clone(),
-            false,
-        );
-    }
-    let queued = chat.transfers.jobs.len().saturating_sub(before);
-    let failed = downloads.len().saturating_sub(queued);
-    if failed == 0 {
-        ui.toast(format!("已加入下载队列：{queued} 个文件"))
-            .success();
-    } else {
-        ui.toast(format!("已入队 {queued} 个，{failed} 个未能入队"))
-            .warning();
-    }
+    let files = downloads.into_iter().map(|download| MessageFile {
+        file_type: "file".into(),
+        size: download.bytes(),
+        name: Some(download.file_name()),
+        url: download.url,
+        ..Default::default()
+    });
+    transfers::enqueue_flash_batch(
+        &mut chat.transfers,
+        target.owner.account,
+        target.owner.uin,
+        target.folder,
+        files,
+    );
+    ui.waker().wake();
+    ui.open_dialog(transfers::FLASH_DIALOG);
 }
 
 /// 查询结果只在窗口打开时轮询；等待期间保持重绘，避免回包沉到下一次输入。
@@ -461,6 +460,7 @@ fn run(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, action: Action) {
             send_query(ui, chat, tool, query);
         }
         Action::Flash { files, prefix } => begin_flash(ui, chat, files, prefix),
+        Action::FlashDownloads => ui.open_dialog(transfers::FLASH_DIALOG),
         Action::FavoriteAdd => {
             if submit_favorite_add(chat) {
                 ui.request_repaint_after(Duration::from_millis(120));

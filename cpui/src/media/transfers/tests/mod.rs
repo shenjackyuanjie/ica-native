@@ -225,6 +225,7 @@ fn job(chat: &mut Chat, id: u64, account: usize, name: &str) -> u64 {
         TransferJob {
             id,
             account,
+            flash_batch: None,
             file_name: name.into(),
             url: None,
             folder: PathBuf::from("downloads"),

@@ -679,19 +679,13 @@ impl Browser {
         std::mem::take(&mut self.downloads)
     }
 
-    /// 把 `urls` 回包转成待下载队列；缺下载地址的条目计入失败并说明数量。
+    /// 即便没有地址也保留文件行，交给传输队列记录每项的失败原因。
     pub fn accept_downloads(&mut self, value: Value) -> Result<(), &'static str> {
         let rows = serde_json::from_value::<Vec<FlashDownload>>(value)
             .map_err(|_| "闪传下载地址格式无效")?;
-        let mut failed = 0usize;
-        for row in rows {
-            if row.ready() {
-                self.downloads.push(row);
-            } else {
-                failed += 1;
-            }
-        }
-        let queued = self.downloads.len();
+        let queued = rows.iter().filter(|row| row.ready()).count();
+        let failed = rows.len() - queued;
+        self.downloads = rows;
         self.note = Some(if failed == 0 {
             format!("已获取 {queued} 个下载地址")
         } else {

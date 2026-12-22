@@ -9,6 +9,7 @@ use crate::ica::{BridgeEvent, IcaCommand};
 use cpui_test::{Harness, Role, Setup};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::{atomic::Ordering, mpsc};
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 
 fn pump(chat: &mut Chat) {
@@ -420,7 +421,7 @@ fn favorite_search_and_type_filter_only_narrow_loaded_items() {
 }
 
 #[test]
-fn flash_flow_trims_resolve_id_and_queues_only_addressed_urls() {
+fn flash_flow_trims_resolve_id_and_keeps_missing_urls_for_failure_details() {
     let owner = Owner {
         account: 1,
         uin: 100,
@@ -452,10 +453,10 @@ fn flash_flow_trims_resolve_id_and_queues_only_addressed_urls() {
     assert!(browser.poll().is_none());
     assert!(browser.error.is_none());
     let downloads = browser.take_downloads();
-    assert_eq!(downloads.len(), 2, "只有带地址的条目入队");
+    assert_eq!(downloads.len(), 3, "缺少地址的文件也要能显示失败明细");
     assert_eq!(downloads[0].file_name(), "a.txt");
-    assert_eq!(downloads[1].file_name(), "c.bin");
-    assert_eq!(downloads[1].bytes(), Some(0));
+    assert_eq!(downloads[2].file_name(), "c.bin");
+    assert_eq!(downloads[2].bytes(), Some(0));
     assert!(
         browser
             .note
@@ -477,7 +478,7 @@ fn flash_flow_trims_resolve_id_and_queues_only_addressed_urls() {
             .as_deref()
             .is_some_and(|error| error.contains("没有可用下载地址"))
     );
-    assert!(browser.take_downloads().is_empty());
+    assert_eq!(browser.take_downloads()[0].file_name(), "x");
 
     // 同一业务规则的延续场景。
     {
@@ -590,6 +591,119 @@ fn flash_download_targets_stay_bound_to_their_account_across_enqueue_and_reset()
             Err("账号已变更，闪传下载已取消")
         );
     }
+}
+
+#[test]
+fn flash_batch_progress_remains_scrollable_and_outlives_its_window() {
+    let (mut chat, _commands) = fixture();
+    let owner = Owner {
+        account: 1,
+        uin: 101,
+    };
+    let browser = &mut chat.resources.browse;
+    browser.rebind(Some(owner));
+    browser.target = Some(FlashTarget {
+        owner,
+        folder: PathBuf::from("synthetic-flash-folder"),
+    });
+    let (reply, rx) = oneshot::channel();
+    browser.begin(
+        owner,
+        Query::FlashUrls {
+            id: "synthetic-fileset".into(),
+            files: vec![],
+            prefix: String::new(),
+        },
+        rx,
+    );
+    let rows: Vec<_> = (1..=15)
+        .map(|index| {
+            json!({
+                "path": format!("样本-{index:02}.bin"),
+                "url": if index == 15 { "" } else { "https://files.qq.com/fixture" },
+                "size": 8192,
+            })
+        })
+        .collect();
+    reply.send(Ok(json!(rows))).unwrap();
+
+    let flash = Tool::Flash.window();
+    let mut h = Harness::with(
+        Setup::new().size(640, 480),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.ctx.set_windows(flash, &[Window::MAIN, flash]);
+    h.frame();
+    cpui::doctest::update(|app| h.app.chat.transfers.update(app));
+    h.frame();
+    h.get(Role::Dialog, "闪传下载进度");
+    h.get(Role::Label, "总计已处理 1/15 项 · 完成 0 · 失败 1");
+    assert!(
+        h.all(Role::Status)
+            .iter()
+            .all(|node| node.name().is_none_or(|name| !name.contains("下载")))
+    );
+    assert_eq!(
+        h.app
+            .chat
+            .transfers
+            .jobs
+            .iter()
+            .filter(|job| job.status == transfers::JobStatus::Downloading)
+            .count(),
+        4
+    );
+    assert!(
+        h.all(Role::Label)
+            .iter()
+            .any(|node| node.name() == Some("等待下载"))
+    );
+
+    let job = &mut h.app.chat.transfers.jobs[0];
+    let (complete, result) = mpsc::channel();
+    job.progress.store(3072, Ordering::Relaxed);
+    job.rx = Some(result);
+    h.frame();
+    let first = h.get(Role::Label, "下载中 3 / 8 KiB").center();
+    let dialog = h.get(Role::Dialog, "闪传下载进度").rect();
+    assert!(
+        h.find(Role::Label, "样本-15.bin")
+            .is_none_or(|row| row.center().1 >= dialog.y + dialog.h)
+    );
+    h.scroll_at(first, 0.0, 2_000.0);
+    let last_y = h.get(Role::Label, "样本-15.bin").center().1;
+    assert!(last_y > dialog.y && last_y < dialog.y + dialog.h);
+    h.get(Role::Label, "失败：没有可用下载地址");
+    h.get(Role::Label, "总计已处理 1/15 项 · 完成 0 · 失败 1");
+
+    assert!(!h.key(Key::Escape).request_close, "Esc 只关闭进度层");
+    assert!(h.find(Role::Dialog, "闪传下载进度").is_none());
+    assert!(cpui::App::close_requested(&mut h.app, flash));
+    h.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+    complete.send(Ok("样本-01.bin".into())).unwrap();
+    cpui::doctest::update(|app| h.app.chat.transfers.update(app));
+    assert_eq!(
+        h.app.chat.transfers.jobs[4].status,
+        transfers::JobStatus::Downloading,
+        "下载槽空出后即使闪传已关闭也应按顺序启动下一项"
+    );
+
+    h.ctx.set_windows(flash, &[Window::MAIN, flash]);
+    h.app.chat.resources.browse.rebind(Some(Owner {
+        account: 2,
+        uin: 102,
+    }));
+    h.frame();
+    h.click(Role::Button, "下载进度");
+    h.get(Role::Label, "当前账号暂无闪传下载任务");
+    h.key(Key::Escape);
+    h.app.chat.resources.browse.rebind(Some(owner));
+    h.frame();
+    h.click(Role::Button, "下载进度");
+    h.get(Role::Label, "总计已处理 2/15 项 · 完成 1 · 失败 1");
 }
 
 fn favorite_page(items: &[(&str, u32, &str)]) -> browse::FavoritePage {

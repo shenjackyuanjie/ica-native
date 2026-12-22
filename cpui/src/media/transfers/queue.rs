@@ -3,14 +3,14 @@
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::AtomicU64, mpsc};
 
-use cpui::Ui;
+use cpui::{Ui, Waker};
 use serde_json::{Value, json};
 
 use crate::directory::Key;
 use crate::ica::{BridgeEvent, IcaCommand, types::files::MessageFile};
 use crate::media::transfers::{
-    JobStatus, PendingResolve, ResolveTarget, Result, TransferJob, VideoPreview,
-    default_download_dir, rules::ensure_rules_loaded, storage,
+    FlashBatch, JobStatus, PendingResolve, ResolveTarget, Result, TransferJob, Transfers,
+    VideoPreview, default_download_dir, rules::ensure_rules_loaded, storage,
 };
 use crate::model::Chat;
 
@@ -71,6 +71,7 @@ pub fn start_download(
         TransferJob {
             id: job_id,
             account,
+            flash_batch: None,
             file_name: file_name.clone(),
             url: None,
             folder: target_dir,
@@ -95,7 +96,7 @@ pub fn start_download(
 }
 
 /// 已解析的下载地址可以直接入队，不借用当前会话来推断归属。
-pub fn start_resolved(
+fn start_resolved(
     ui: &mut Ui<'_>,
     chat: &mut Chat,
     account: usize,
@@ -103,12 +104,82 @@ pub fn start_resolved(
     folder: PathBuf,
     open_after: bool,
 ) {
-    let file_name = download_name(file);
-    chat.transfers.next_id += 1;
-    let mut job = TransferJob {
-        id: chat.transfers.next_id,
+    let mut job = resolved_job(&mut chat.transfers, account, file, folder, open_after);
+    spawn_download(&mut job, ui.waker());
+    ui.toast(format!("开始下载：{}", job.file_name));
+    chat.transfers.jobs.insert(0, job);
+}
+
+/// 闪传走同一个下载线程和任务列表，只关闭逐项 toast，并保留没有地址的失败项。
+pub fn enqueue_flash_batch(
+    transfers: &mut Transfers,
+    account: usize,
+    uin: i64,
+    folder: PathBuf,
+    files: impl IntoIterator<Item = MessageFile>,
+) {
+    let batch = FlashBatch {
+        id: transfers.next_id + 1,
+        uin,
+    };
+    let jobs: Vec<_> = files
+        .into_iter()
+        .map(|file| {
+            let mut job = resolved_job(transfers, account, &file, folder.clone(), false);
+            job.flash_batch = Some(batch);
+            if file.url.trim().is_empty() {
+                job.url = None;
+                job.status = JobStatus::Failed;
+                job.error = Some("没有可用下载地址".into());
+            } else {
+                job.status = JobStatus::Queued;
+            }
+            job
+        })
+        .collect();
+    transfers.jobs.splice(..0, jobs);
+}
+
+/// 闪传大量文件共用少量下载槽；按入队顺序派发，不依赖闪传窗口存活。
+pub fn pump_flash(transfers: &mut Transfers, waker: &Waker) {
+    const PARALLEL_DOWNLOADS: usize = 4;
+    let active = transfers
+        .jobs
+        .iter()
+        .filter(|job| job.flash_batch.is_some() && job.status == JobStatus::Downloading)
+        .count();
+    let mut slots = PARALLEL_DOWNLOADS.saturating_sub(active);
+    while slots > 0 {
+        let Some(job) = transfers
+            .jobs
+            .iter_mut()
+            .filter(|job| job.flash_batch.is_some() && job.status == JobStatus::Queued)
+            .min_by_key(|job| job.id)
+        else {
+            break;
+        };
+        job.status = JobStatus::Downloading;
+        if !cfg!(test) {
+            // 离屏回归由内存回执推进同一条队列，不执行真实下载。
+            spawn_download(job, waker.clone());
+        }
+        slots -= usize::from(job.status == JobStatus::Downloading);
+    }
+}
+
+fn resolved_job(
+    transfers: &mut Transfers,
+    account: usize,
+    file: &MessageFile,
+    folder: PathBuf,
+    open_after: bool,
+) -> TransferJob {
+    transfers.next_id += 1;
+    TransferJob {
+        id: transfers.next_id,
         account,
-        file_name: file_name.clone(),
+        flash_batch: None,
+        file_name: download_name(file),
         url: Some(file.url.clone()),
         folder,
         saved_name: None,
@@ -118,10 +189,7 @@ pub fn start_resolved(
         error: None,
         open_after,
         rx: None,
-    };
-    spawn_download(&mut job, ui);
-    chat.transfers.jobs.insert(0, job);
-    ui.toast(format!("开始下载：{file_name}"));
+    }
 }
 
 fn download_name(file: &MessageFile) -> String {
@@ -158,6 +226,7 @@ fn save_bundled_demo(
         TransferJob {
             id: job_id,
             account,
+            flash_batch: None,
             file_name,
             url: None,
             folder,
@@ -307,7 +376,7 @@ fn settle(chat: &mut Chat, lane: (usize, ResolveTarget), url: Option<String>, re
     }
 }
 
-fn spawn_download(job: &mut TransferJob, ui: &Ui<'_>) {
+fn spawn_download(job: &mut TransferJob, waker: Waker) {
     let Some(url) = job.url.clone() else {
         return;
     };
@@ -317,7 +386,6 @@ fn spawn_download(job: &mut TransferJob, ui: &Ui<'_>) {
     let name = job.file_name.clone();
     let expected = job.expected_size;
     let progress = job.progress.clone();
-    let waker = ui.waker();
     let (tx, rx) = mpsc::channel();
     job.rx = Some(rx);
     let spawned = std::thread::Builder::new()
@@ -341,6 +409,9 @@ fn spawn_download(job: &mut TransferJob, ui: &Ui<'_>) {
         });
     if let Err(error) = spawned {
         tracing::error!(job_id, account, error = %error, "无法启动下载线程");
+        job.status = JobStatus::Failed;
+        job.error = Some("无法启动下载线程".into());
+        job.rx = None;
     }
 }
 
@@ -433,6 +504,7 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                         let mut job = TransferJob {
                             id: chat.transfers.next_id,
                             account: room.account,
+                            flash_batch: None,
                             file_name: mf
                                 .name
                                 .clone()

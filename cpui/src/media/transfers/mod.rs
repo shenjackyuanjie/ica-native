@@ -9,7 +9,7 @@ mod tests;
 mod video;
 mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::AtomicU64, mpsc};
 
@@ -18,10 +18,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ica::types::files::MessageFile;
 
-pub use queue::{on_event, on_renewal, start_download, start_resolved};
+pub use queue::{enqueue_flash_batch, on_event, on_renewal, start_download};
 pub use rules::{default_download_dir, ensure_rules_loaded, resolve_download_dir};
 pub use video::{open_path_externally, play_video, play_video_link, video_link};
-pub use view::{open_manager, show};
+pub use view::{FLASH_DIALOG, open_manager, show, show_flash_downloads};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 
@@ -31,14 +31,23 @@ pub const VIDEO_DIALOG: &str = "ica-video-preview";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum JobStatus {
     ResolvingUrl,
+    Queued,
     Downloading,
     Done,
     Failed,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FlashBatch {
+    pub id: u64,
+    /// 与任务的 Bridge 序号一起识别发起人；序号被复用时不能看到旧登录的文件。
+    pub uin: i64,
+}
+
 pub struct TransferJob {
     pub id: u64,
     pub account: usize,
+    pub flash_batch: Option<FlashBatch>,
     pub file_name: String,
     pub url: Option<String>,
     pub folder: PathBuf,
@@ -49,6 +58,15 @@ pub struct TransferJob {
     pub error: Option<String>,
     pub open_after: bool,
     pub rx: Option<mpsc::Receiver<std::result::Result<String, &'static str>>>,
+}
+
+impl TransferJob {
+    pub fn active(&self) -> bool {
+        matches!(
+            self.status,
+            JobStatus::Queued | JobStatus::Downloading | JobStatus::ResolvingUrl
+        )
+    }
 }
 
 /// 地址解析的排队目标。回包里只有群号，私聊回包连文件 ID 都没有，
@@ -119,8 +137,33 @@ pub struct Transfers {
 }
 
 impl Transfers {
+    /// 闪传批次连续插入全局队列，按新到旧展示，同批保留 Bridge 返回的顺序。
+    pub fn flash_batches(&self, account: usize, uin: i64) -> impl Iterator<Item = &[TransferJob]> {
+        self.jobs
+            .chunk_by(|a, b| a.flash_batch == b.flash_batch)
+            .filter(move |jobs| {
+                jobs[0].account == account
+                    && jobs[0].flash_batch.is_some_and(|batch| batch.uin == uin)
+            })
+    }
+
+    fn clear_finished(&mut self) {
+        // 进行中的闪传批次保留已完成项，避免总数缩水或丢失其中的失败原因。
+        let active_batches: HashSet<_> = self
+            .jobs
+            .iter()
+            .filter(|job| job.active())
+            .filter_map(|job| job.flash_batch.map(|batch| batch.id))
+            .collect();
+        self.jobs.retain(|job| {
+            job.active()
+                || job
+                    .flash_batch
+                    .is_some_and(|batch| active_batches.contains(&batch.id))
+        });
+    }
+
     pub fn update(&mut self, app: &mut AppControl<'_>) {
-        let mut any_active = false;
         for job in &mut self.jobs {
             if job.status == JobStatus::Downloading
                 && let Some(rx) = &job.rx
@@ -147,9 +190,7 @@ impl Transfers {
                         job.error = Some(err.to_owned());
                         job.rx = None;
                     }
-                    Err(mpsc::TryRecvError::Empty) => {
-                        any_active = true;
-                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
                     Err(mpsc::TryRecvError::Disconnected) => {
                         tracing::warn!(job_id = job.id, account = job.account, "下载线程意外退出");
                         job.status = JobStatus::Failed;
@@ -159,7 +200,7 @@ impl Transfers {
                 }
             }
         }
-        let _ = (app, any_active);
+        queue::pump_flash(self, &app.waker());
     }
 
     pub fn reset(&mut self, account: usize, _removed: bool) {
