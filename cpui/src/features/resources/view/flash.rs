@@ -1,12 +1,20 @@
 //! QQ 闪传：分享输入、目录导航、缩略图和显式下载。
 
+mod directory;
+mod preview;
+
+#[cfg(test)]
+#[path = "../tests/flash_view.rs"]
+mod tests;
+
 use crate::features::resources::browse::{Browser, FlashEntry, Owner, Query};
 use crate::features::resources::{Action, Resources, owner_label};
-use cpui::{Align, Bitmap, IconName, Ui};
+use cpui::{Align, IconName, Ui};
+use directory::{Anchor, Mode};
+use preview::Gallery;
 
 /// 闪传分享链接、分享码或文件集 ID 的输入上限。
 const MAX_INPUT: usize = 2048;
-const TILE: f32 = 48.0;
 
 pub fn show(
     ui: &mut Ui<'_>,
@@ -21,6 +29,35 @@ pub fn show(
     let connected = online && owner.is_some();
     let ready = connected && !busy && !choosing;
     let browse = &mut resources.browse;
+    let mut mode = ui.local("flash-view-mode", Mode::default);
+    let mut zoom = ui.local("flash-thumbnail-zoom", || 1.0_f32);
+    let owner_key = owner.map(|owner| (owner.account, owner.uin));
+    browse.flash_thumbnails.poll();
+    let anchor_key = ("flash-anchor", owner_key, &browse.fileset, &browse.folders);
+    let mut anchor = ui.local(anchor_key, Anchor::default);
+    let preview_key = ("flash-preview", owner_key, &browse.fileset, &browse.folders);
+    if let Some(mut gallery) = ui.local(preview_key, || None::<Gallery>)
+        && !busy
+    {
+        let open = preview::show(
+            ui,
+            &browse.files,
+            &mut browse.flash_thumbnails,
+            &mut gallery,
+            connected,
+        );
+        if !open {
+            browse.flash_thumbnails.close_preview();
+            ui.request_repaint();
+        }
+        ui.local_mut(
+            preview_key,
+            || None::<Gallery>,
+            |slot| *slot = open.then_some(gallery),
+        );
+        return;
+    }
+    browse.flash_thumbnails.close_preview();
     open_row(ui, browse, ready, actions);
     ui.row().w_fill().gap(8).items_center().children(|ui| {
         if let Some(label) = owner_label(owner, accounts) {
@@ -45,10 +82,14 @@ pub fn show(
     });
     if let Some(error) = &browse.error {
         let danger = ui.theme().danger;
-        ui.text(error).text_sm().text_color(danger);
+        ui.text(error)
+            .text_sm()
+            .text_color(danger)
+            .truncate()
+            .tooltip(error);
     }
     if let Some(note) = &browse.note {
-        ui.text(note).text_sm().muted();
+        ui.text(note).text_sm().muted().truncate().tooltip(note);
     }
     let Some(id) = browse.fileset.clone() else {
         if busy {
@@ -62,7 +103,9 @@ pub fn show(
         }
         return;
     };
-    directory_header(ui, browse, &id, ready, actions);
+    directory_header(ui, browse, &id, ready, &mut mode, actions);
+    ui.local_mut("flash-view-mode", Mode::default, |stored| *stored = mode);
+    let mut gallery = None;
     if browse.files.is_empty() {
         if busy {
             empty(ui, "正在读取目录…", "");
@@ -70,8 +113,26 @@ pub fn show(
             empty(ui, "当前目录为空", "此目录没有可显示的文件或文件夹。");
         }
     } else {
-        entries(ui, browse, &id, ready, actions);
+        let (opened, factor) =
+            directory::entries(ui, browse, mode, zoom, ready, &mut anchor, actions);
+        gallery = opened.and_then(|index| Gallery::from_row(&browse.files, index));
+        if gallery.is_some() {
+            anchor.restore = true;
+            ui.request_repaint();
+        }
+        if let Some(factor) = factor {
+            let resized = (zoom * factor).clamp(0.5, 2.0);
+            if resized.to_bits() != zoom.to_bits() {
+                zoom = resized;
+                ui.request_repaint();
+            }
+        }
     }
+    ui.local_mut("flash-thumbnail-zoom", || 1.0, |stored| *stored = zoom);
+    let anchor_key = ("flash-anchor", owner_key, &browse.fileset, &browse.folders);
+    ui.local_mut(anchor_key, Anchor::default, |stored| *stored = anchor);
+    let preview_key = ("flash-preview", owner_key, &browse.fileset, &browse.folders);
+    ui.local_mut(preview_key, || None::<Gallery>, |slot| *slot = gallery);
 }
 
 fn open_row(ui: &mut Ui<'_>, browse: &mut Browser, ready: bool, actions: &mut Vec<Action>) {
@@ -101,6 +162,7 @@ fn directory_header(
     browse: &Browser,
     id: &str,
     ready: bool,
+    mode: &mut Mode,
     actions: &mut Vec<Action>,
 ) {
     let theme = ui.theme();
@@ -170,6 +232,7 @@ fn directory_header(
                     }));
                 }
                 ui.spacer();
+                directory::view_menu(ui, mode);
                 if ui
                     .button("下载当前目录")
                     .icon(IconName::Download)
@@ -185,110 +248,6 @@ fn directory_header(
                     });
                 }
             });
-        });
-}
-
-fn entries(
-    ui: &mut Ui<'_>,
-    browse: &mut Browser,
-    id: &str,
-    ready: bool,
-    actions: &mut Vec<Action>,
-) {
-    let files = &browse.files;
-    let folders = &browse.folders;
-    let thumbnails = &mut browse.flash_thumbnails;
-    thumbnails.poll();
-    let parent = folders.last().map_or("", |(key, _)| key.as_str());
-    ui.key(("flash-directory", id, parent), |ui| {
-        ui.list(files.len())
-            .estimated_row_height(66)
-            .fill()
-            .row_key(|i| (&files[i].cli_fileid, i))
-            .show(|ui, i| {
-                let file = &files[i];
-                let bitmap = thumbnails.visible(ui, i, file, ready);
-                let theme = ui.theme();
-                ui.column().w_fill().pb(4).children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .h(62)
-                        .px(8)
-                        .gap(10)
-                        .items_center()
-                        .rounded_md()
-                        .bg(theme.surface)
-                        .children(|ui| {
-                            tile(ui, file, bitmap.as_ref());
-                            ui.column().w_fill().gap(2).children(|ui| {
-                                ui.text(&file.name).font_medium().truncate();
-                                ui.text(file_meta(file)).text_sm().muted().truncate();
-                            });
-                            if file.is_dir {
-                                // Bridge 偶尔把父目录也列出来，防止循环进入。
-                                let valid = !file.cli_fileid.is_empty()
-                                    && !folders.iter().any(|(id, _)| id == &file.cli_fileid);
-                                if ui
-                                    .button("打开")
-                                    .icon(IconName::ChevronRight)
-                                    .ghost()
-                                    .small()
-                                    .disabled(!ready || !valid)
-                                    .clicked()
-                                {
-                                    let mut path = folders.clone();
-                                    path.push((file.cli_fileid.clone(), file.name.clone()));
-                                    actions.push(Action::Query(Query::Directory {
-                                        id: id.to_owned(),
-                                        folders: path,
-                                    }));
-                                }
-                            } else if ui
-                                .button("下载")
-                                .outline()
-                                .small()
-                                .disabled(!ready)
-                                .clicked()
-                            {
-                                actions.push(Action::Flash {
-                                    files: vec![file.wire_value()],
-                                    prefix: String::new(),
-                                });
-                            }
-                        });
-                });
-            });
-    });
-}
-
-fn tile(ui: &mut Ui<'_>, file: &FlashEntry, bitmap: Option<&Bitmap>) {
-    let theme = ui.theme();
-    ui.stack()
-        .size(TILE, TILE)
-        .center()
-        .rounded_md()
-        .bg(theme.muted)
-        .children(|ui| {
-            if let Some(bitmap) = bitmap {
-                let (w, h) = bitmap.size();
-                let scale = TILE / w.max(h) as f32;
-                ui.image(bitmap)
-                    .size((w as f32 * scale).max(1.0), (h as f32 * scale).max(1.0))
-                    .alt(format!("{}的缩略图", file.name));
-            } else {
-                let icon = if file.is_dir {
-                    IconName::Folder
-                } else if file.is_image() {
-                    IconName::Image
-                } else {
-                    IconName::File
-                };
-                ui.icon(icon).size(22).text_color(if file.is_dir {
-                    theme.accent
-                } else {
-                    theme.muted_foreground
-                });
-            }
         });
 }
 
