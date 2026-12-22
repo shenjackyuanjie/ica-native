@@ -2,12 +2,14 @@
 
 ## 当前状态：使用官方发布的 CPUI 0.4.3
 
-应用和测试统一使用 crates.io 的 `cpui`、`cpui-render`、`cpui-icons` 与 `cpui-test` 0.4.3，不再使用 Git 补丁或 vendor。整格鼠标滚轮距离沿用上游的系统设置换算；应用不改系统设置。
+应用和测试统一使用 crates.io 的 `cpui`、`cpui-render`、`cpui-icons` 与 `cpui-test`，现行版本为 [CPUI 0.4.3](https://crates.io/crates/cpui/0.4.3)（见[应用包清单](../cpui/Cargo.toml)及[锁文件](../Cargo.lock)）。不再使用 Git 补丁或 vendor；普通鼠标滚轮距离沿用上游的系统设置换算，应用不改系统设置。
 
-此前基于 CPUI 0.4.0 的 [滚轮补丁](https://github.com/shenjackyuanjie/cpui/commit/786fb184c54c1937c8de32bed27d12abf3b2b002) 给 Windows 普通滚动区使用 1.6 倍，其他平台 1.25 倍，精确像素输入与看图缩放不走额外倍率。为直接跟进正式版本，现已移除这段补丁。
+## 已停止使用的滚轮补丁（历史）
+
+此前基于 CPUI 0.4.0 的 [滚轮补丁](https://github.com/shenjackyuanjie/cpui/commit/786fb184c54c1937c8de32bed27d12abf3b2b002) 给 Windows 普通滚动区使用 1.6 倍，其他平台 1.25 倍，精确像素输入与看图缩放不走额外倍率。切回官方 CPUI 0.4.3 后已移除这段补丁。旧 fork 与提交链接只作历史参考，不是现行依赖或构建前置。
 
 > 光标补丁归档状态（2026-12-18）：**上游已发布，vendor 已移除**。ica-native 在 0.2.10-rc.1 切回 crates.io 的 `cpui` / `cpui-test` 0.4.0，当时移除了根 `Cargo.toml` 的旧补丁和 `vendor/cpui`。这与后来短期使用的滚轮补丁相互独立。
-> 本文件保留 2026-12-14 至 2026-12-18 期间 `vendor/cpui` 补丁的来龙去脉、上游协作结果与撤销记录，仅供回溯，不再描述当前依赖解析。
+> 本文件保留 2026-12-14 至 2026-12-18 期间 `vendor/cpui` 补丁的来龙去脉、上游协作结果与撤销记录，仅供回溯。下方提到的依赖版本、源码路径与验证结果都是当时的快照。
 
 ## 光标闪烁补丁归档与上游落地结果
 
@@ -59,7 +61,7 @@
 
 - `0463f62`（`feat(auto-sign): 间隔改为单轨双端范围滑块并让待签队列自动跟随`）曾给 `vendor/cpui/src/ui/popup.rs` 的 `Dialog` 增加 `width: Option<f32>` 与 `.w(width: impl Length)`，让自动签到弹窗使用 560 逻辑像素面板（默认仍为 512，随字号放大并限制在窗口边距内）。
 - `04a4a0d`（`feat(mentions): 对齐 Electron @ 群成员弹窗与头像`）随后在 `@ 群成员` 弹窗上使用 `.w(360)`。这两个调用都只依赖本地 vendor 的私有扩展，上游 0.3.0 与 0.4.0 的 `Dialog` 均没有宽度配置 API（只有 `Drawer::w` 等其它弹层支持）。
-- 撤销 vendor 时没有保留 fork，也没有继续 vendoring 这 48 像素的视觉增强：`cpui/src/features/auto_sign/view.rs` 移除 `.w(560)` 与 `DIALOG_WIDTH`，`cpui/src/chat/composer/mentions.rs` 移除 `.w(360)`，两处弹窗改由 CPUI 0.4.0 的对话框默认面板宽度（512 逻辑像素，随字号放大并在窗口边距内自适应）排版；自动签到测试改为断言面板使用默认宽度且完整落在窗口内，仍验证 782 群虚拟队列、范围滑块与最小窗口布局。
+- 撤销 vendor 时未继续通过 fork 或 vendoring 保留这 48 像素的视觉增强：`cpui/src/features/auto_sign/view.rs` 移除 `.w(560)` 与 `DIALOG_WIDTH`，`cpui/src/chat/composer/mentions.rs` 移除 `.w(360)`，两处弹窗改由 CPUI 0.4.0 的对话框默认面板宽度（512 逻辑像素，随字号放大并在窗口边距内自适应）排版；自动签到测试改为断言面板使用默认宽度且完整落在窗口内，仍验证 782 群虚拟队列、范围滑块与最小窗口布局。
 - 影响：`@ 群成员` 弹窗比 0.2.9 更宽，全群自动签到弹窗比 0.2.9 略窄（约 48 逻辑像素）；控件、键盘操作、队列滚动与无障碍角色均未改变。若后续需要还原特定宽度，应先向上游提交公开的 `Dialog` 宽度 API，而不是恢复本地 vendor。
 
 ### 行为约定（vendor 补丁历史）
@@ -68,7 +70,7 @@
 - 以下动作立即把光标重置为亮，并把半周期起点设为当前帧：输入/删除/粘贴/撤销等文本或选区变化（`response.changed`）、光标移动键（`steered`）、焦点到达或 IME 组合态变化（`followed`，含 preedit 或正在转换段变化）、指针按下/按住/抬起（`pressing`，含拖拽选择与点击定位）、右键（`secondary`）、任意按键或文本输入。失焦时条目不保留，再次聚焦从亮开始；禁用输入不聚焦、不绘制。
 - 失焦（或该输入不再绘制）时删除闪烁状态，不画 caret，也不再安排唤醒；IME 使用的 caret 矩形仍照常上报，不随闪烁隐藏。
 - 不空转：安静但聚焦时 `FrameOutput::repaint` 为 `false`，只通过 `request_repaint_after` 把唤醒时间设在下一个半周期边界（`FrameOutput::wake`）；每次边界（亮→灭或灭→亮）才重绘一次。
-- 上游 0.4.0 的最终实现进一步在窗口失焦时隐藏光标并清理按下/拖拽状态（#465），并覆盖 IME 组合态下点击、撤销、回车等输入边界（#462、#463）；ica-native 不再维护自己的闪烁算法，聚焦输入框光标行为以 CPUI 0.4.0 为准，由 `preferences::dialog::tests::cursor::focused_input_caret_blinks_on_boundaries_without_continuous_repaint` 等测试看护。
+- 上游 0.4.0 的最终实现进一步在窗口失焦时隐藏光标并清理按下/拖拽状态（#465），并覆盖 IME 组合态下点击、撤销、回车等输入边界（#462、#463）；当时 ica-native 不再维护自己的闪烁算法，聚焦输入框光标行为以 CPUI 0.4.0 为准，由 `preferences::dialog::tests::cursor::focused_input_caret_blinks_on_boundaries_without_continuous_repaint` 等测试看护。
 
 ### 移植到上游 `dev` 的适配（历史）
 
