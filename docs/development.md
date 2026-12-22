@@ -6,7 +6,7 @@
 
 本仓库是 Rust 2024 workspace：
 
-- `cpui/`：默认成员 `ica-native`，CPUI 桌面客户端。界面使用 crates.io 发布的 CPUI 0.4.3 以 CPU 软件绘制，不依赖 GPU 图形后端。
+- `ica-native/`：默认成员 `ica-native`，CPUI 桌面客户端。界面使用 crates.io 发布的 CPUI 0.4.3 以 CPU 软件绘制，不依赖 GPU 图形后端。
 - `ica-core/`：Socket.IO 协议核心与共享 WAV 编解码。
 - `ica-config/`：`ica_native.toml` 配置模型（Bridge、Noticer、主窗几何与 CPUI 偏好）、统一数据路径与一次性数据迁移。
 - `skills/` 与 `docs/`：Noticer 上报技能与用户／开发文档。

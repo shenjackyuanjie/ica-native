@@ -32,7 +32,7 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 | 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
 | --- | --- | --- | --- | --- |
-| A01 | P0 | Bridge 配置接入与断线恢复 | 待核 | [配置](../cpui/src/bridge/config.rs)、[连接事件](../cpui/src/bridge/events/mod.rs)、[模拟断线及重认](../cpui/src/bridge/tests/mod.rs)。 |
+| A01 | P0 | Bridge 配置接入与断线恢复 | 待核 | [配置](../ica-native/src/bridge/config.rs)、[连接事件](../ica-native/src/bridge/events/mod.rs)、[模拟断线及重认](../ica-native/src/bridge/tests/mod.rs)。 |
 | A02 | P1 | 直连 QQ 登录含验证 | 待核 | — |
 | A03 | P1 | 自动登录与注销清除本地登录记录 | 待核 | — |
 | A04 | P1 | 切换在线状态 | 待核 | — |
@@ -47,17 +47,17 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 | 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
 | --- | --- | --- | --- | --- |
-| B01 | P0 | 会话列表预览、排序与切房 | 待核 | [列表](../cpui/src/chat/shell/mod.rs)、[排序](../cpui/src/chat/groups/mod.rs)、[切房草稿](../cpui/src/app/tests/mod.rs)。 |
-| B02 | P0 | 按名称/号码搜索并筛选群聊私聊 | 待核 | [筛选规则](../cpui/src/chat/groups/tests/groups.rs)、[搜索后切房](../cpui/src/chat/shell/tests/shell.rs)。 |
+| B01 | P0 | 会话列表预览、排序与切房 | 待核 | [列表](../ica-native/src/chat/shell/mod.rs)、[排序](../ica-native/src/chat/groups/mod.rs)、[切房草稿](../ica-native/src/app/tests/mod.rs)。 |
+| B02 | P0 | 按名称/号码搜索并筛选群聊私聊 | 待核 | [筛选规则](../ica-native/src/chat/groups/tests/groups.rs)、[搜索后切房](../ica-native/src/chat/shell/tests/shell.rs)。 |
 | B03 | P0 | 置顶及取消 | 待核 | — |
-| B04 | P0 | 未读及 @ 提示、定位首条未读 | 待核 | [未读与 @ 计数](../cpui/src/chat/groups/mod.rs)、[阅读位置](../cpui/src/chat/history/mod.rs)。 |
+| B04 | P0 | 未读及 @ 提示、定位首条未读 | 待核 | [未读与 @ 计数](../ica-native/src/chat/groups/mod.rs)、[阅读位置](../ica-native/src/chat/history/mod.rs)。 |
 | B05 | P1 | 标记会话/指定消息未读 | 待核 | — |
 | B06 | P1 | 全部已读 | 待核 | — |
 | B07 | P0 | 删除会话 | 待核 | — |
 | B08 | P1 | 按时间或置顶策略批量清理 | 待核 | — |
 | B09 | P0 | 屏蔽并管理恢复会话或用户 | 待核 | — |
-| B10 | P1 | 自定义分组编辑、归类与筛选 | 待核 | [分组编辑](../cpui/src/chat/group_editor/tests/editor.rs)、[本机覆盖及恢复](../cpui/src/chat/groups/tests/storage.rs)。 |
-| B11 | P0 | 独立聊天窗开关与继续聊天 | 待核 | [独立窗口与草稿归属](../cpui/src/app/windows/tests/windows.rs)。 |
+| B10 | P1 | 自定义分组编辑、归类与筛选 | 待核 | [分组编辑](../ica-native/src/chat/group_editor/tests/editor.rs)、[本机覆盖及恢复](../ica-native/src/chat/groups/tests/storage.rs)。 |
+| B11 | P0 | 独立聊天窗开关与继续聊天 | 待核 | [独立窗口与草稿归属](../ica-native/src/app/windows/tests/windows.rs)。 |
 | B12 | P1 | 前进/后退导航 | 待核 | — |
 | B13 | P2 | 自定义会话捷径 | 待核 | — |
 | B14 | P0 | 联系人好友/群查找刷新并发起聊天 | 待核 | — |
@@ -72,18 +72,18 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 | 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
 | --- | --- | --- | --- | --- |
-| C01 | P0 | 收取实时消息与上下翻阅历史、回到底部 | 待核 | [接收](../cpui/src/bridge/events/mod.rs)、[历史前插与跟随](../cpui/src/app/tests/mod.rs)。 |
+| C01 | P0 | 收取实时消息与上下翻阅历史、回到底部 | 待核 | [接收](../ica-native/src/bridge/events/mod.rs)、[历史前插与跟随](../ica-native/src/app/tests/mod.rs)。 |
 | C02 | P0 | 主动拉取会话漫游历史及停止 | 待核 | — |
 | C03 | P1 | 批量拉取近期会话历史 | 待核 | — |
-| C04 | P0 | 会话内关键词/日期检索并跳转 | 待核 | [已加载消息检索](../cpui/src/chat/lookup/tests/mod.rs)。 |
+| C04 | P0 | 会话内关键词/日期检索并跳转 | 待核 | [已加载消息检索](../ica-native/src/chat/lookup/tests/mod.rs)。 |
 | C05 | P1 | 全局关键词/日期检索并跳转 | 待核 | — |
 | C06 | P1 | 按发送者检索与发言记录（当前/跨群） | 待核 | — |
-| C07 | P0 | 多行文本输入、发送及回显 | 待核 | [输入规则](../cpui/src/chat/composer/tests/mod.rs)、[提交及回显](../cpui/src/bridge/tests/mod.rs)。 |
-| C08 | P0 | 草稿保留与恢复（含重启） | 待核 | [会话间保留草稿](../cpui/src/app/tests/mod.rs)。 |
-| C09 | P0 | 引用回复及定位原文 | 待核 | [引用消息命令](../cpui/src/bridge/tests/mod.rs)。 |
+| C07 | P0 | 多行文本输入、发送及回显 | 待核 | [输入规则](../ica-native/src/chat/composer/tests/mod.rs)、[提交及回显](../ica-native/src/bridge/tests/mod.rs)。 |
+| C08 | P0 | 草稿保留与恢复（含重启） | 待核 | [会话间保留草稿](../ica-native/src/app/tests/mod.rs)。 |
+| C09 | P0 | 引用回复及定位原文 | 待核 | [引用消息命令](../ica-native/src/bridge/tests/mod.rs)。 |
 | C10 | P0 | @成员及全体 | 待核 | — |
 | C11 | P0 | 编辑重发上条自己的消息 | 待核 | — |
-| C12 | P0 | 图片发送（多图、粘贴/拖入/选择、预览移除） | 待核 | [选择、拖入](../cpui/src/chat/composer/attachment.rs)、[批次与预览](../cpui/src/chat/composer/tests/mod.rs)、[多图顺序及失败重试](../cpui/src/app/tests/mod.rs)。 |
+| C12 | P0 | 图片发送（多图、粘贴/拖入/选择、预览移除） | 待核 | [选择、拖入](../ica-native/src/chat/composer/attachment.rs)、[批次与预览](../ica-native/src/chat/composer/tests/mod.rs)、[多图顺序及失败重试](../ica-native/src/app/tests/mod.rs)。 |
 | C13 | P0 | 普通文件发送（拖入/选择及类型） | 待核 | — |
 | C14 | P1 | 录制试听重录发送语音 | 待核 | — |
 | C15 | P1 | JSON/XML 结构化卡片发送 | 待核 | — |
@@ -101,7 +101,7 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 | 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
 | --- | --- | --- | --- | --- |
-| D01 | P0 | 文本选区/正文/回复及消息 ID 复制 | 待核 | [正文复制](../cpui/src/chat/history/tests/history.rs)、[多选复制](../cpui/src/chat/message_ops/tests/mod.rs)。 |
+| D01 | P0 | 文本选区/正文/回复及消息 ID 复制 | 待核 | [正文复制](../ica-native/src/chat/history/tests/history.rs)、[多选复制](../ica-native/src/chat/message_ops/tests/mod.rs)。 |
 | D02 | P1 | 复制消息到编辑区 | 待核 | — |
 | D03 | P0 | 撤回（单条、批量、延时） | 待核 | — |
 | D04 | P0 | 删除消息（单条及批量） | 待核 | — |
@@ -113,9 +113,9 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 | D10 | P1 | 查看合并记录（卡片及资源 ID） | 待核 | — |
 | D11 | P1 | 重新获取消息内容 | 待核 | — |
 | D12 | P1 | 富文本链接、Markdown/卡片展示与源码查看 | 待核 | — |
-| D13 | P0 | 聊天图片加载、缩放与切换 | 待核 | [远图来源与刷新](../cpui/src/media/tests/nt.rs)、[同条消息切图](../cpui/src/media/viewer/tests/viewer.rs)。 |
+| D13 | P0 | 聊天图片加载、缩放与切换 | 待核 | [远图来源与刷新](../ica-native/src/media/tests/nt.rs)、[同条消息切图](../ica-native/src/media/viewer/tests/viewer.rs)。 |
 | D14 | P1 | 会话相册分类、月份、定位 | 待核 | — |
-| D15 | P0 | 图片复制、保存与批量存图 | 待核 | [复制选中图片](../cpui/src/media/viewer/tests/viewer.rs)。 |
+| D15 | P0 | 图片复制、保存与批量存图 | 待核 | [复制选中图片](../ica-native/src/media/viewer/tests/viewer.rs)。 |
 | D16 | P0 | 附件/回复文件复制地址与下载另存 | 待核 | — |
 | D17 | P1 | 语音解码播放 | 待核 | — |
 | D18 | P1 | 视频播放、独立窗口与地址刷新 | 待核 | — |
@@ -203,54 +203,54 @@ Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icaling
 
 ### 基线后的连接进展（不回填基线分数）
 
-- **A01**：[启动入口](../cpui/src/app/startup.rs) 默认沿用旧客户端的配置定位规则并连接，显式 `--offline` 使用离线体验；读取或解析失败可重选和重试。初始等待时可以停止并返回，[连接监督](../cpui/src/bridge/transport.rs) 区分显式拒绝与短暂断线。未提供直连 QQ；启动页配置编辑器可直接编辑当前 TOML。
+- **A01**：[启动入口](../ica-native/src/app/startup.rs) 默认沿用旧客户端的配置定位规则并连接，显式 `--offline` 使用离线体验；读取或解析失败可重选和重试。初始等待时可以停止并返回，[连接监督](../ica-native/src/bridge/transport.rs) 区分显式拒绝与短暂断线。未提供直连 QQ；启动页配置编辑器可直接编辑当前 TOML。
 
 ### 基线后的会话与桌面进展（不回填基线分数）
 
-- **A04 / B01 / B04**：[账号菜单](../cpui/src/chat/shell/rail.rs) 支持在线状态请求，分组可按未读会话或消息数量统计；[会话摘要](../cpui/src/chat/shell/preview.rs) 解析提及、展示最后发言人；[历史](../cpui/src/chat/history/mod.rs) 在可确定首条未读时标记并允许跳转。
-- **E01 / F01 / F05**：早期由[资源面板](../cpui/src/features/resources/mod.rs) 提供验证消息确认处理、收藏和闪传目录查询；现行独立窗口、自动刷新与批量下载见下方「候选版进展」。
-- **E02 / E09–E12**：[群快捷工具](../cpui/src/chat/shell/actions.rs) 直达群公告、文件、相册和精华。群相册在系统浏览器中打开，使用浏览器自身的 QQ 登录状态。[资料卡](../cpui/src/directory/manage.rs) 分区显示成员与管理操作。
-- **F07**：[Windows 托盘](../cpui/src/app/desktop/tray.rs) 支持连接后隐藏、原窗口恢复与彻底退出，未读会话直达和其他平台仍未覆盖。
-- [聊天图片](../cpui/src/chat/history/media.rs) 默认按可见行自动请求，可关闭；纯文本和 QQ 2008 默认自己靠右。发图的候选回显与原图核对见[发送副本](../cpui/src/bridge/outbox.rs)，不是服务端逐条 ACK。
+- **A04 / B01 / B04**：[账号菜单](../ica-native/src/chat/shell/rail.rs) 支持在线状态请求，分组可按未读会话或消息数量统计；[会话摘要](../ica-native/src/chat/shell/preview.rs) 解析提及、展示最后发言人；[历史](../ica-native/src/chat/history/mod.rs) 在可确定首条未读时标记并允许跳转。
+- **E01 / F01 / F05**：早期由[资源面板](../ica-native/src/features/resources/mod.rs) 提供验证消息确认处理、收藏和闪传目录查询；现行独立窗口、自动刷新与批量下载见下方「候选版进展」。
+- **E02 / E09–E12**：[群快捷工具](../ica-native/src/chat/shell/actions.rs) 直达群公告、文件、相册和精华。群相册在系统浏览器中打开，使用浏览器自身的 QQ 登录状态。[资料卡](../ica-native/src/directory/manage.rs) 分区显示成员与管理操作。
+- **F07**：[Windows 托盘](../ica-native/src/app/desktop/tray.rs) 支持连接后隐藏、原窗口恢复与彻底退出，未读会话直达和其他平台仍未覆盖。
+- [聊天图片](../ica-native/src/chat/history/media.rs) 默认按可见行自动请求，可关闭；纯文本和 QQ 2008 默认自己靠右。发图的候选回显与原图核对见[发送副本](../ica-native/src/bridge/outbox.rs)，不是服务端逐条 ACK。
 
 ### 基线后的检索进展（不回填基线分数）
 
-- **C04 / C05**：[聊天记录窗口](../cpui/src/chat/lookup/view/mod.rs) 可按关键词、日期或两者组合查找；全局检索限定当前账号，通过 `searchMessages(0, …)` 查询全部会话，包括列表外的存档。命中按返回的 `roomId` 定位到原会话。只读历史仅检索已加载内容。
-- **C06**：[发言人筛选](../cpui/src/chat/lookup/view/toolbar.rs) 支持本会话或全部会话（含私聊），可叠加关键词和日期。输入 QQ 号或能唯一匹配的昵称才发起远端查询；其他昵称仅匹配本地消息。旧桥的本会话纯发言记录沿用 `fetchMessagesBySender`。
-- [分页](../cpui/src/chat/lookup/archive/page.rs) 用原始末行生成 `searchCursor` 游标，旧桥按原始行数累计偏移。整页已在本地命中或均被过滤时仍可加载更多；结果按账号、房间和消息 ID 去重，隐藏、撤回、恢复和删除与会话同步。见[检索回归](../cpui/src/chat/lookup/tests/mod.rs)。
+- **C04 / C05**：[聊天记录窗口](../ica-native/src/chat/lookup/view/mod.rs) 可按关键词、日期或两者组合查找；全局检索限定当前账号，通过 `searchMessages(0, …)` 查询全部会话，包括列表外的存档。命中按返回的 `roomId` 定位到原会话。只读历史仅检索已加载内容。
+- **C06**：[发言人筛选](../ica-native/src/chat/lookup/view/toolbar.rs) 支持本会话或全部会话（含私聊），可叠加关键词和日期。输入 QQ 号或能唯一匹配的昵称才发起远端查询；其他昵称仅匹配本地消息。旧桥的本会话纯发言记录沿用 `fetchMessagesBySender`。
+- [分页](../ica-native/src/chat/lookup/archive/page.rs) 用原始末行生成 `searchCursor` 游标，旧桥按原始行数累计偏移。整页已在本地命中或均被过滤时仍可加载更多；结果按账号、房间和消息 ID 去重，隐藏、撤回、恢复和删除与会话同步。见[检索回归](../ica-native/src/chat/lookup/tests/mod.rs)。
 
 ### 基线后的图片浏览进展（不回填基线分数）
 
-- **D13 / D14 / D15**：对照 Icalingua++ `5317e0a0`。[图片分类](../cpui/src/media/visual.rs) 识别协议表情标记、表情地址及 GIF/WebP 尺寸；[相册](../cpui/src/media/gallery/mod.rs) 的普通图片与表情分开筛选，动图分类仍可交叉查看。月份和分类也限制批量保存及相册翻页范围。
-- [查看器回归](../cpui/src/media/viewer/tests/viewer.rs) 覆盖同一会话跨消息切换、重复图片定位和隐藏失效。翻页只使用已加载内容。
-- **G05 / D13 / D15**：对照 `c02537dd` 的 `qqImageUrl.ts` 与 `SettingsView.vue`。[下载器](../cpui/src/media/nt.rs) 在原有 HTTPS 图源范围内优先请求 720，点开[大图](../cpui/src/media/viewer/original.rs)后升级原图，表情和已标记 GIF 除外。消息偏好支持单图模式和触摸板开关；内置查看器默认启用，偏好页也提供「使用系统图片查看器」开关。
+- **D13 / D14 / D15**：对照 Icalingua++ `5317e0a0`。[图片分类](../ica-native/src/media/visual.rs) 识别协议表情标记、表情地址及 GIF/WebP 尺寸；[相册](../ica-native/src/media/gallery/mod.rs) 的普通图片与表情分开筛选，动图分类仍可交叉查看。月份和分类也限制批量保存及相册翻页范围。
+- [查看器回归](../ica-native/src/media/viewer/tests/viewer.rs) 覆盖同一会话跨消息切换、重复图片定位和隐藏失效。翻页只使用已加载内容。
+- **G05 / D13 / D15**：对照 `c02537dd` 的 `qqImageUrl.ts` 与 `SettingsView.vue`。[下载器](../ica-native/src/media/nt.rs) 在原有 HTTPS 图源范围内优先请求 720，点开[大图](../ica-native/src/media/viewer/original.rs)后升级原图，表情和已标记 GIF 除外。消息偏好支持单图模式和触摸板开关；内置查看器默认启用，偏好页也提供「使用系统图片查看器」开关。
 
 ### 基线后的外观进展（不回填基线分数）
 
-- **G01**：[外观页](../cpui/src/preferences/dialog/mod.rs) 支持「系统、深色、浅色」。[偏好与快捷键](../cpui/src/preferences/mod.rs) 沿用旧版深浅选择，并将系统模式交给 CPUI 随系统变化。
-- **G07**：「消息」页可分别设置网页链接高亮和中英文、数字间距。[历史正文](../cpui/src/chat/history/body.rs) 读取偏好，消息原文和发送内容不变。
-- 偏好离屏回归分别覆盖[重启后切换系统深浅、调整字号与取消预览](../cpui/src/preferences/tests/interaction.rs)，以及[旧版设置兼容与保存](../cpui/src/preferences/tests/persistence.rs)。
+- **G01**：[外观页](../ica-native/src/preferences/dialog/mod.rs) 支持「系统、深色、浅色」。[偏好与快捷键](../ica-native/src/preferences/mod.rs) 沿用旧版深浅选择，并将系统模式交给 CPUI 随系统变化。
+- **G07**：「消息」页可分别设置网页链接高亮和中英文、数字间距。[历史正文](../ica-native/src/chat/history/body.rs) 读取偏好，消息原文和发送内容不变。
+- 偏好离屏回归分别覆盖[重启后切换系统深浅、调整字号与取消预览](../ica-native/src/preferences/tests/interaction.rs)，以及[旧版设置兼容与保存](../ica-native/src/preferences/tests/persistence.rs)。
 
 ### 基线后的第三批进展（不回填基线分数）
 
-- **A03 / A08**：[账号注销](../cpui/src/app/account/mod.rs) 按连接时绑定的配置指纹清除当前真实账号的私钥并断开，不影响外部重排或同号其它条目；最后账号注销后回到启动页。[口令锁定](../cpui/src/app/lock/mod.rs) 用随机盐 PBKDF2 保存哈希，启动/手动锁定，记录损坏时保持锁定并给出恢复入口；锁定期间隐藏其它窗口、撤下托盘与系统通知摘要、不弹新通知，解锁只恢复原本可见的窗口。
-- **A07 / G14**：[本地历史库](../cpui/src/app/storage/mod.rs) 在真实连接时把账号房间、分组快照和消息事件镜像进按 UIN 分的 SQLite（表形对齐 Electron dbVersion 27），`--offline` / `--read-only` 只读打开并支持翻页；跨页撤回/删除墓碑、旧页不复活、删除按同账号、会话范围和已确认 ID 或广播同步，清理引用和正在查看的图片，只读模式通过 `Chat::mode()` 拦截演示假动作。仅支持嵌入式 SQLite 只读，实时连接默认开启镜像，暂无偏好页开关，不自动定位 Electron 数据目录。带版本号的旧库请先用原版完成升级，CPUI 只读打开不负责迁移。
-- **C08**：[草稿持久化](../cpui/src/chat/composer/drafts.rs) 按服务与登录身份及协议会话号落盘正文、@、引用、图片与文件附件、贴图属性与超级表情意图；原子替换、损坏容错，切换/关闭/注销前 flush，重启后恢复。
-- **C16**：[超级表情](../cpui/src/chat/superface.rs) 解析 Bridge 归一化的整串 `[QLottie: …]`，历史用同 faceId 内置 APNG 播放，表情面板新增超级表情页签并发送真实 QLottie 文本；草稿、待核副本与引用保持意图，摘要显示 `[表情名]`，`disable_super_face` 全局门控。动画不是 Lottie 矢量，不呈现接龙结果帧与全屏动效。
-- **F02**：[收藏写操作](../cpui/src/features/resources/browse.rs) 支持协议允许的文本、链接、HTML 笔记新建与单条删除，请求按账号隔离、提交中冻结表单、未确认回执恢复列表并刷新。
-- **F08**：[系统桌面通知](../cpui/src/app/desktop/notice.rs) 在 Windows 用托盘气泡按共享提醒门槛通知，点击校验账号槽、UIN 与会话归宿后恢复窗口；支持锁屏屏蔽、托盘随 Chat 重建与通知去重。托盘气泡不含系统通知的按钮/内联回复，真机弹泡与点击未人工验证。
-- **B08 / F09 / F11**：[会话通知](../cpui/src/chat/shell/assistant.rs) 批量清理改为 Bridge `removeChat` 并按账号/代际/超时回滚；群助手折叠 `notifyMode=2` 会话并按账号落盘展开状态，列表/导航/托盘/提醒共用屏蔽与仅提及（@我 或未被静音统计的 @全体）谓词；通知同步按账号、代际与请求号匹配，设置以权威推送为准；未读调整只回滚仍由原请求持有的临时标记。
-- **G02 / G05 / G06 / G09 / G12 / G13**：[偏好](../cpui/src/preferences/mod.rs) 扩展缩放八档、系统图片查看器（只交真实原图并等原图加载）、视频直接交系统播放器、贴图三档排序与底部停靠布局、启动自动拉取与静默模式、历史加载策略（滚动加载或关闭，两档）；当前 `[cpui.<mode>]` 偏好运行时只接受现行字段与取值，旧字段走[显式迁移入口](../README.md#从-01-迁移配置)。CPUI 的独立自绘窗口没有系统菜单栏/标题栏开关，作为平台差异保留。
+- **A03 / A08**：[账号注销](../ica-native/src/app/account/mod.rs) 按连接时绑定的配置指纹清除当前真实账号的私钥并断开，不影响外部重排或同号其它条目；最后账号注销后回到启动页。[口令锁定](../ica-native/src/app/lock/mod.rs) 用随机盐 PBKDF2 保存哈希，启动/手动锁定，记录损坏时保持锁定并给出恢复入口；锁定期间隐藏其它窗口、撤下托盘与系统通知摘要、不弹新通知，解锁只恢复原本可见的窗口。
+- **A07 / G14**：[本地历史库](../ica-native/src/app/storage/mod.rs) 在真实连接时把账号房间、分组快照和消息事件镜像进按 UIN 分的 SQLite（表形对齐 Electron dbVersion 27），`--offline` / `--read-only` 只读打开并支持翻页；跨页撤回/删除墓碑、旧页不复活、删除按同账号、会话范围和已确认 ID 或广播同步，清理引用和正在查看的图片，只读模式通过 `Chat::mode()` 拦截演示假动作。仅支持嵌入式 SQLite 只读，实时连接默认开启镜像，暂无偏好页开关，不自动定位 Electron 数据目录。带版本号的旧库请先用原版完成升级，CPUI 只读打开不负责迁移。
+- **C08**：[草稿持久化](../ica-native/src/chat/composer/drafts.rs) 按服务与登录身份及协议会话号落盘正文、@、引用、图片与文件附件、贴图属性与超级表情意图；原子替换、损坏容错，切换/关闭/注销前 flush，重启后恢复。
+- **C16**：[超级表情](../ica-native/src/chat/superface.rs) 解析 Bridge 归一化的整串 `[QLottie: …]`，历史用同 faceId 内置 APNG 播放，表情面板新增超级表情页签并发送真实 QLottie 文本；草稿、待核副本与引用保持意图，摘要显示 `[表情名]`，`disable_super_face` 全局门控。动画不是 Lottie 矢量，不呈现接龙结果帧与全屏动效。
+- **F02**：[收藏写操作](../ica-native/src/features/resources/browse.rs) 支持协议允许的文本、链接、HTML 笔记新建与单条删除，请求按账号隔离、提交中冻结表单、未确认回执恢复列表并刷新。
+- **F08**：[系统桌面通知](../ica-native/src/app/desktop/notice.rs) 在 Windows 用托盘气泡按共享提醒门槛通知，点击校验账号槽、UIN 与会话归宿后恢复窗口；支持锁屏屏蔽、托盘随 Chat 重建与通知去重。托盘气泡不含系统通知的按钮/内联回复，真机弹泡与点击未人工验证。
+- **B08 / F09 / F11**：[会话通知](../ica-native/src/chat/shell/assistant.rs) 批量清理改为 Bridge `removeChat` 并按账号/代际/超时回滚；群助手折叠 `notifyMode=2` 会话并按账号落盘展开状态，列表/导航/托盘/提醒共用屏蔽与仅提及（@我 或未被静音统计的 @全体）谓词；通知同步按账号、代际与请求号匹配，设置以权威推送为准；未读调整只回滚仍由原请求持有的临时标记。
+- **G02 / G05 / G06 / G09 / G12 / G13**：[偏好](../ica-native/src/preferences/mod.rs) 扩展缩放八档、系统图片查看器（只交真实原图并等原图加载）、视频直接交系统播放器、贴图三档排序与底部停靠布局、启动自动拉取与静默模式、历史加载策略（滚动加载或关闭，两档）；当前 `[cpui.<mode>]` 偏好运行时只接受现行字段与取值，旧字段走[显式迁移入口](../README.md#从-01-迁移配置)。CPUI 的独立自绘窗口没有系统菜单栏/标题栏开关，作为平台差异保留。
 - **G10 语音链路**：[共享 WAV 重采样](../ica-core/src/wav.rs) 以带抗混叠低通替代线性插值，CPUI 录音与 Bridge 复用同一份实现；Bridge 对已校验的 24 kHz 单声道 PCM WAV 直喂 SILK 编码器。SILK 封装不暴露码率/采样率档位，仍未提供可选的语音画质开关。
 - **A02 仍缺失**：CPUI 不内嵌 QQ 协议栈或浏览器，无法在 Rust 侧重写登录、T544 签名与滑块/设备验证；Bridge 的 `login-*` 接口属于已登录 Electron 驱动的代理登录，登录仍由 Bridge/原版承担。
 
 ### 候选版进展（不回填基线分数）
 
-- **B01 / B02 / B14**：[分组栏头像](../cpui/src/chat/shell/rail.rs) 显示当前 Bridge 账号，点击进入自己的私聊，已有会话和独立窗继续复用；打开会话后是否保留列表搜索由偏好控制。
-- **D03 / D04 / D07–D10**：[消息多选](../cpui/src/chat/message_ops/mod.rs) 的底栏提供逐条转发、合并转发、批量撤回、批量删除、批量存图和「+1」。激活时点击图片、链接或引用只点选对应消息；[框选](../cpui/src/chat/history/selection.rs) 只作用于聊天视口内可选消息，普通阅读不受影响。[转发目标](../cpui/src/chat/message_ops/dialogs/forward.rs) 支持按最近/号码排序及拼音搜索，纯文本聊天中的合并转发显示可点击摘要。
-- **D13 / D15**：[图片右键菜单](../cpui/src/chat/history/actions.rs) 直接操作被点图片；多图消息正文菜单中可逐张按编号选择，单图直接显示操作。预览可复制但不冒充原图；[原图保存](../cpui/src/media/original_save/mod.rs) 保留逐张时间戳与不覆盖规则，Windows 单张原图与批量存图用现代文件夹选择器。
-- **E01 / F01 / F02**：[资源窗口](../cpui/src/features/resources/mod.rs) 将验证请求、QQ 收藏、QQ 闪传分成三个同级入口和独立窗口。打开验证和收藏会自动读取一次，仍可手动刷新；验证按 Bridge 折叠，收藏支持搜索、类型筛选、分栏详情以及文本、链接、HTML 笔记的新建与单条删除。收藏分组、移动和修改星标不是这次新增能力。
-- **F04 / F05 / F06**：[QQ 闪传目录](../cpui/src/features/resources/view/flash.rs) 可手动打开或从官方聊天分享进入，使用原会话的 Bridge。支持详细信息／小／中／大图，`Ctrl+滚轮` 局部缩放缩略图、`Ctrl++`／`Ctrl+-` 仍调全局字号；可连看当前目录的官方缩略图，不下载原图。[下载进度](../cpui/src/media/transfers/view.rs) 显示整批及逐项状态，已入队任务关窗后继续。未提供创建上传、发送闪传或本机历史管理。
-- **G01 / G02 / G07**：[字体渲染页](../cpui/src/preferences/dialog/font_rendering.rs) 提供跟随系统、灰阶、横向／纵向 RGB/BGR，沿用全局字号，并可调会话列表标题字重和时间字号。同一组深浅底试样支持「当前草稿／已保存设置」原位对照；点遮罩或按 Esc 关闭主窗偏好时，有未应用修改才确认。未提供实时切换字族、hinting 或系统 ClearType 对比度。
+- **B01 / B02 / B14**：[分组栏头像](../ica-native/src/chat/shell/rail.rs) 显示当前 Bridge 账号，点击进入自己的私聊，已有会话和独立窗继续复用；打开会话后是否保留列表搜索由偏好控制。
+- **D03 / D04 / D07–D10**：[消息多选](../ica-native/src/chat/message_ops/mod.rs) 的底栏提供逐条转发、合并转发、批量撤回、批量删除、批量存图和「+1」。激活时点击图片、链接或引用只点选对应消息；[框选](../ica-native/src/chat/history/selection.rs) 只作用于聊天视口内可选消息，普通阅读不受影响。[转发目标](../ica-native/src/chat/message_ops/dialogs/forward.rs) 支持按最近/号码排序及拼音搜索，纯文本聊天中的合并转发显示可点击摘要。
+- **D13 / D15**：[图片右键菜单](../ica-native/src/chat/history/actions.rs) 直接操作被点图片；多图消息正文菜单中可逐张按编号选择，单图直接显示操作。预览可复制但不冒充原图；[原图保存](../ica-native/src/media/original_save/mod.rs) 保留逐张时间戳与不覆盖规则，Windows 单张原图与批量存图用现代文件夹选择器。
+- **E01 / F01 / F02**：[资源窗口](../ica-native/src/features/resources/mod.rs) 将验证请求、QQ 收藏、QQ 闪传分成三个同级入口和独立窗口。打开验证和收藏会自动读取一次，仍可手动刷新；验证按 Bridge 折叠，收藏支持搜索、类型筛选、分栏详情以及文本、链接、HTML 笔记的新建与单条删除。收藏分组、移动和修改星标不是这次新增能力。
+- **F04 / F05 / F06**：[QQ 闪传目录](../ica-native/src/features/resources/view/flash.rs) 可手动打开或从官方聊天分享进入，使用原会话的 Bridge。支持详细信息／小／中／大图，`Ctrl+滚轮` 局部缩放缩略图、`Ctrl++`／`Ctrl+-` 仍调全局字号；可连看当前目录的官方缩略图，不下载原图。[下载进度](../ica-native/src/media/transfers/view.rs) 显示整批及逐项状态，已入队任务关窗后继续。未提供创建上传、发送闪传或本机历史管理。
+- **G01 / G02 / G07**：[字体渲染页](../ica-native/src/preferences/dialog/font_rendering.rs) 提供跟随系统、灰阶、横向／纵向 RGB/BGR，沿用全局字号，并可调会话列表标题字重和时间字号。同一组深浅底试样支持「当前草稿／已保存设置」原位对照；点遮罩或按 Esc 关闭主窗偏好时，有未应用修改才确认。未提供实时切换字族、hinting 或系统 ClearType 对比度。
 
 这些是基线后的实现证据，不改变冻结的 126 项、权重或原基线状态。聊天、多选、工具自动刷新和闪传进度主要由离屏用例验证；单个授权分享曾验证真实根目录与两张缩略图，不能外推到所有 Bridge、分享或平台。Windows 现代目录选择器已有编译及保存流程回归，未作桌面实机验证。

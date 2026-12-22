@@ -34,7 +34,7 @@ jobs:
           if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$') {
             throw '请选择正式版本或候选版本标签'
           }
-          $version = Select-String -LiteralPath cpui/Cargo.toml -Pattern '^version = "([^"]+)"$'
+          $version = Select-String -LiteralPath ica-native/Cargo.toml -Pattern '^version = "([^"]+)"$'
           if ($version.Matches.Groups[1].Value -cne $env:GITHUB_REF_NAME) { throw '版本标签和 Cargo 版本不一致' }
       - name: 安装 Linux 构建依赖
         if: runner.os == 'Linux'

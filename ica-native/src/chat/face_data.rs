@@ -1,7 +1,7 @@
 //! QQ 表情数据：ID 表、名称映射与 APNG 资源路径解析。
 //!
 //! 只把表情 ID 与名称编译进二进制；APNG 文件在运行时从可执行文件旁的
-//! `assets/face/{id:03}.apng` 读取，开发态回退到 `cpui/assets/face`。
+//! `assets/face/{id:03}.apng` 读取，开发态回退到 `ica-native/assets/face`。
 //! 字节缓存由界面层按需持有，这里不重复保存整份资源。
 //! `names` 子模块由脚本自动生成，请勿手改。
 
@@ -40,7 +40,7 @@ static FACE_IDS: &[u16] = &[
 ];
 
 /// 按表情 ID 获取 APNG 文件路径：可执行文件旁的 `assets/face` 优先，
-/// 开发态回退到清单目录（`cpui/assets/face`）。两处都没有该文件时返回 `None`。
+/// 开发态回退到清单目录（`ica-native/assets/face`）。两处都没有该文件时返回 `None`。
 pub fn face_path(id: u16) -> Option<PathBuf> {
     let name = format!("{id:03}.apng");
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));

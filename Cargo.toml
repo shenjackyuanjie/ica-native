@@ -1,6 +1,6 @@
-# ica-native 工作区：默认成员是接管 ica-native 名称的 CPUI 桌面客户端（cpui/）。
+# 默认成员是原生桌面客户端（ica-native/）。
 # 另一个 crate ica-core 提供协议核心，ica-config 提供完整配置模型、路径解析与迁移。
 [workspace]
-members = ["ica-core", "ica-config", "cpui"]
-default-members = ["cpui"]
+members = ["ica-core", "ica-config", "ica-native"]
+default-members = ["ica-native"]
 resolver = "3"

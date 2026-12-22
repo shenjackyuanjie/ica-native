@@ -1,7 +1,7 @@
 //! 聊天分组：会话的分组容器与分组内房间的增删改查。
 //!
 //! 分组数据由 bridge 下发并在 CPUI 本地生成覆盖，不属于 `ica_native.toml` 配置。
-//! 本模块只维护数据与规则；CPUI 的分组编辑与本地覆盖位于 `cpui/src/chat/groups`。
+//! 本模块只维护数据与规则；CPUI 的分组编辑与本地覆盖位于 `ica-native/src/chat/groups`。
 
 #[cfg(test)]
 mod tests;

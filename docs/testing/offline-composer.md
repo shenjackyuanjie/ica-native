@@ -18,9 +18,9 @@ try {
     Set-Content -LiteralPath $env:ICA_NATIVE_CONFIG -Value "# 仅供离线演示，无 Bridge 账号"
     Set-Content -LiteralPath (Join-Path $materials "编辑器演示.txt") -Value "合成附件：这不是聊天记录。"
     Copy-Item -LiteralPath @(
-        "cpui/src/app/demo/city.png",
-        "cpui/src/app/demo/lake.png",
-        "cpui/src/app/demo/summit.png"
+        "ica-native/src/app/demo/city.png",
+        "ica-native/src/app/demo/lake.png",
+        "ica-native/src/app/demo/summit.png"
     ) -Destination $materials
     Write-Host "选择本地文件时只使用：$materials"
     foreach ($run in 1..2) {

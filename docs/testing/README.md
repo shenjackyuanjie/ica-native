@@ -4,7 +4,7 @@ ica-native 的自动化测试统一通过 `cargo test` 执行，包括业务规�
 
 ## 工作区与默认入口
 
-workspace 默认成员是 `cpui/`，包名 `ica-native`。在仓库根目录运行 `cargo test` 默认测试 CPUI；依赖已缓存时可离线测试各包或整个工作区：
+workspace 默认成员是 `ica-native/`，包名 `ica-native`。在仓库根目录运行 `cargo test` 默认测试 CPUI；依赖已缓存时可离线测试各包或整个工作区：
 
 ```powershell
 # 默认运行 CPUI（package ica-native）
@@ -19,7 +19,7 @@ cargo test --offline --locked -p ica-core
 cargo test --offline --locked --workspace
 ```
 
-生产代码位于 `cpui/src/`、`ica-core/src/`、`ica-config/src/`；CPUI 的内置资源位于 `cpui/assets/`。
+生产代码位于 `ica-native/src/`、`ica-core/src/`、`ica-config/src/`；CPUI 的内置资源位于 `ica-native/assets/`。
 
 ## CPUI 离线测试与人工复查
 
@@ -90,7 +90,7 @@ try {
 
 「离线媒体样片」已经配有跨月份、重复图、普通动图和表情；见[离线媒体复查](offline-media.md)。
 
-1. 引用一条模拟消息并输入正文，用「添加图片」选中 `cpui/src/app/demo/` 下的三张演示 PNG。预览中间一张并点「移除此图」，切换会话再返回，检查正文、引用和剩余图片的顺序。
+1. 引用一条模拟消息并输入正文，用「添加图片」选中 `ica-native/src/app/demo/` 下的三张演示 PNG。预览中间一张并点「移除此图」，切换会话再返回，检查正文、引用和剩余图片的顺序。
 2. 继续添加演示图片，草稿已有 8 张时一次再选 3 张。确认提示超过 9 张上限，草稿仍为原来的 8 张。发送后应只有一条图文消息，图片顺序与预览一致。
 3. 点第二张缩略图，检查大图对应所点图片，左右方向键在同一会话已加载的普通图片间切换，跳过表情、隐藏和未加载的图片，再检查缩放和「适应窗口」。
 4. `Ctrl+Shift+G` 进入相册，在「图片」「表情」「动图」与月份之间切换，检查大图翻页与批量保存遵循筛选。相同图片重复出现时应能分别定位到原消息。
@@ -112,11 +112,11 @@ Windows 托盘需另用已授权的测试配置复查。建立会话后关闭主
 ## 测试组织
 
 - 生产文件只声明测试模块，测试实现放在所属业务模块的 `tests/` 下；文件级 `mod`、`use`、`pub use` 与 `#[cfg(test)]` 声明统一放在文件开头。
-- 根模块使用 `tests/mod.rs`（如 `cpui/src/app/tests/mod.rs`、`ica-config/src/paths/tests/mod.rs`）；叶子模块通常在源文件顶部用 `#[path = "tests/模块名.rs"] mod tests;` 引入同目录下 `tests/` 的对应文件，保持子模块边界与私有项访问，不为搬测试扩大生产代码可见性。禁止用 `#[path]` 指向已删除的旧根 `src/`。
-- 测试实现必须放在各 crate 的源码目录中（`cpui/src/`、`ica-core/src/`、`ica-config/src/`），不是顶层 Cargo 集成测试目录；CPUI 是二进制 crate，由 `cpui/src/main.rs` 的测试目标统一编译，不需要新增 `lib.rs`。
-- 常用业务夹具放在各自测试模块内或同测试目录的辅助模块中，例如 `cpui/src/chat/composer/tests/` 共享场景数据；测试用临时目录、注入的 `MapEnv` 或显式路径，不读写真实用户数据目录。路径与迁移用例应覆盖优先级、源不变、目标冲突与失败重试等业务合同。
+- 根模块使用 `tests/mod.rs`（如 `ica-native/src/app/tests/mod.rs`、`ica-config/src/paths/tests/mod.rs`）；叶子模块通常在源文件顶部用 `#[path = "tests/模块名.rs"] mod tests;` 引入同目录下 `tests/` 的对应文件，保持子模块边界与私有项访问，不为搬测试扩大生产代码可见性。禁止用 `#[path]` 指向已删除的旧根 `src/`。
+- 测试实现必须放在各 crate 的源码目录中（`ica-native/src/`、`ica-core/src/`、`ica-config/src/`），不是顶层 Cargo 集成测试目录；CPUI 是二进制 crate，由 `ica-native/src/main.rs` 的测试目标统一编译，不需要新增 `lib.rs`。
+- 常用业务夹具放在各自测试模块内或同测试目录的辅助模块中，例如 `ica-native/src/chat/composer/tests/` 共享场景数据；测试用临时目录、注入的 `MapEnv` 或显式路径，不读写真实用户数据目录。路径与迁移用例应覆盖优先级、源不变、目标冲突与失败重试等业务合同。
 
-例如，`cpui/src/chat/groups/storage.rs` 开头声明：
+例如，`ica-native/src/chat/groups/storage.rs` 开头声明：
 
 ```rust
 #[cfg(test)]
@@ -124,7 +124,7 @@ Windows 托盘需另用已授权的测试配置复查。建立会话后关闭主
 mod tests;
 ```
 
-对应文件为 `cpui/src/chat/groups/tests/storage.rs`，测试名位于 `chat::groups::storage::tests::` 下。定向执行应使用实际模块路径，不通过添加无关的函数名前缀来凑筛选条件。
+对应文件为 `ica-native/src/chat/groups/tests/storage.rs`，测试名位于 `chat::groups::storage::tests::` 下。定向执行应使用实际模块路径，不通过添加无关的函数名前缀来凑筛选条件。
 
 ## 执行要求
 
@@ -134,7 +134,7 @@ mod tests;
 | 人工复查 | 在桌面上检查真实显示与操作手感，不计入自动化测试通过数，也不替代自动化断言。 |
 | 真实协议/系统功能 | 托盘、系统通知、IME、真实 Bridge/图片服务与系统图片/视频查看器需要另用获授权的测试配置人工验证，不写入自动化测试依赖。 |
 
-CPUI 测试夹具使用内存模拟 Bridge/事件与独立临时目录；需要锁定记录的用例通过 `Lock::bind` 注入目录，路径迁移用例通过 `MapEnv` 与临时旧/新根注入。进程内 Noticer 的协议、提问匹配与网关旁路测试位于 `cpui/src/bridge/noticer/tests.rs` 与 `cpui/src/bridge/tests/mod.rs`。
+CPUI 测试夹具使用内存模拟 Bridge/事件与独立临时目录；需要锁定记录的用例通过 `Lock::bind` 注入目录，路径迁移用例通过 `MapEnv` 与临时旧/新根注入。进程内 Noticer 的协议、提问匹配与网关旁路测试位于 `ica-native/src/bridge/noticer/tests.rs` 与 `ica-native/src/bridge/tests/mod.rs`。
 
 ## 全量测试
 

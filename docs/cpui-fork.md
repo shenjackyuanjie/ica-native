@@ -99,5 +99,5 @@
 
 ## 后续跟随上游
 
-- 直接修改 `cpui/Cargo.toml` 的 `cpui` / `cpui-test` 版本要求并运行 `cargo update` / `cargo metadata`，保持 crates.io 来源；不要再为单点视觉增强恢复 `vendor/cpui`。
+- 直接修改 `ica-native/Cargo.toml` 的 `cpui` / `cpui-test` 版本要求并运行 `cargo update` / `cargo metadata`，保持 crates.io 来源；不要再为单点视觉增强恢复 `vendor/cpui`。
 - 若未来发现必须由本地携带的缺陷修复，先向上游提交 issue/PR；在修复进入正式发布前，只能使用指向不可变 revision 的临时 Git 依赖或明确说明理由的隔离补丁方案，并继续同步回上游。
