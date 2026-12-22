@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use cpui::{Align, Color, IconName, Response, Shortcut, Theme, Ui};
+use cpui::{Align, Color, IconName, Key, Response, Shortcut, Theme, Ui};
 
-use crate::{chat::group_editor, chat::groups::Filter, ica::IcaCommand, model::Chat};
+use super::contact_avatar;
+use crate::{app::windows, chat::group_editor, chat::groups::Filter, ica::IcaCommand, model::Chat};
 
 pub const WIDTH: f32 = 68.;
 const ROW: f32 = 62.;
@@ -42,8 +43,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>, reset: bo
     let t = ui.theme();
     let base = chat.preferences.colors(t).rail;
     ui.column().w(WIDTH).h_fill().bg(base).children(|ui| {
-        ui.row().w_fill().h(6);
         let account = chat.room().account;
+        own_avatar(ui, chat, account);
         let selected = chat.groups.selected(account);
         let mut choice = shortcut;
         let mut edit = None;
@@ -128,6 +129,75 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>, reset: bo
         }
         reset || choice.is_some()
     })
+}
+
+/// 头像固定在分组滚动区上方；只使用当前 Bridge 已确认的本人身份。
+fn own_avatar(ui: &mut Ui<'_>, chat: &mut Chat, account: usize) {
+    let tr = crate::app::i18n::text(ui);
+    let theme = ui.theme();
+    let identity = chat.account_uid(account).filter(|&uid| uid > 0);
+    let name = chat
+        .bridge
+        .as_ref()
+        .and_then(|bridge| bridge.account_display_name(account))
+        .unwrap_or(tr.rail_me);
+    let tip = identity.map_or_else(
+        || tr.rail_self_unavailable.to_owned(),
+        |_| format!("{name} · {}", tr.rail_open_self),
+    );
+    let clicked = ui.key(("rail-own-avatar", account, identity), |ui| {
+        ui.row().w_fill().h(58).center().children(|ui| {
+            ui.stack()
+                .size(48, 48)
+                .center()
+                .rounded_full()
+                .hover(|style| style.bg(theme.accent.alpha(0.14)))
+                .children(|ui| {
+                    contact_avatar(
+                        ui,
+                        chat,
+                        account,
+                        identity.unwrap_or_default(),
+                        false,
+                        name,
+                        40.0,
+                    );
+                    ui.button("")
+                        .link()
+                        .absolute()
+                        .inset(0)
+                        .aria_label(tr.rail_open_self)
+                        .tooltip(&tip)
+                        .disabled(identity.is_none())
+                        .clicked()
+                })
+        })
+    });
+    if let Some(uid) = identity.filter(|_| clicked) {
+        // 与通讯录共用打开方式，已有会话和草稿不会被重建，首次打开可直接拉取历史。
+        let previous = chat.selected;
+        match chat.open_room(account, uid, name.to_owned()) {
+            Ok(index) => {
+                chat.shell
+                    .navigation
+                    .visit(&chat.rooms[previous], &chat.rooms[index]);
+                chat.shell.list_open = false;
+                chat.shell.reveal = true;
+                if !chat.preferences.keep_chat_list_search_on_open {
+                    chat.shell.query.clear();
+                }
+                if windows::detached(ui, chat) {
+                    windows::open(ui, chat);
+                }
+            }
+            Err(error) => {
+                ui.toast(error).warning();
+            }
+        }
+        // 头像也可以用回车激活，不能把本次按键交给切换后的输入区。
+        ui.take_key(Key::Enter);
+        ui.request_repaint();
+    }
 }
 
 fn item(

@@ -285,6 +285,8 @@ about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バ�
     rail_edit_group: ["编辑分组", "編輯分組", "Edit group", "グループを編集", "그룹 편집"],
     rail_edit: ["编辑", "編輯", "Edit", "編集", "편집"],
     rail_me: ["我", "我", "Me", "自分", "나"],
+    rail_open_self: ["打开自己的私聊", "開啟自己的私聊", "Open chat with yourself", "自分とのチャットを開く", "나와의 채팅 열기"],
+    rail_self_unavailable: ["账号尚未连接", "帳號尚未連線", "Account not connected", "アカウント未接続", "계정이 연결되지 않음"],
     rail_switch_account: ["切换账号", "切換帳號", "Switch account", "アカウント切替", "계정 전환"],
 
     // 主窗：会话列表、搜索与顶栏

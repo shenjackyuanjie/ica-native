@@ -790,6 +790,93 @@ fn all_bad_ignored_rows_keep_local_list_but_valid_empty_array_clears_it() {
 }
 
 #[test]
+fn own_avatar_opens_or_creates_only_the_current_accounts_self_chat() {
+    let (bridge, mut commands) = crate::bridge::Bridge::simulated(2);
+    for (account, uid) in [(1, 1001), (2, 1002)] {
+        let remote = if account == 1 { 1002 } else { -7 };
+        bridge.inject(BridgeEvent::from_protocol(
+            account.to_string(),
+            "onlineData",
+            serde_json::json!([{"uin": uid, "online": true}]),
+        ));
+        bridge.inject(BridgeEvent::from_protocol(
+            account.to_string(),
+            "setAllRooms",
+            serde_json::json!([[{
+                "roomId": remote, "roomName": "普通会话", "index": 0,
+                "unreadCount": 0, "priority": 3, "utime": 1, "lastMessage": {}
+            }]]),
+        ));
+    }
+    let mut chat = Chat::new(Some(bridge));
+    pump(&mut chat);
+    chat.route_updates();
+    let other_account = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 1)
+        .unwrap();
+    let origin = chat
+        .rooms
+        .iter()
+        .position(|room| room.account == 2)
+        .unwrap();
+    chat.select(origin);
+    chat.preferences.hide_avatars = true;
+    for channel in &mut commands {
+        while channel.try_recv().is_ok() {}
+    }
+    let mut h = Harness::with(
+        Setup::new().size(1000, 680),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    let avatar = "打开自己的私聊";
+    let avatar_bounds = h.get(Role::Button, avatar).rect();
+    let group_bounds = h.get(Role::Button, "全部").rect();
+    assert!(avatar_bounds.y + avatar_bounds.h <= group_bounds.y);
+    h.click(Role::Button, avatar);
+    assert_eq!(
+        (h.app.chat.room().account, h.app.chat.room().remote_id),
+        (2, 1002)
+    );
+    assert!(!h.app.chat.room().group);
+    let stable_id = h.app.chat.room().id;
+    assert!(
+        std::iter::from_fn(|| commands[1].try_recv().ok())
+            .any(|cmd| matches!(cmd, IcaCommand::FetchMessages(1002)))
+    );
+    assert!(
+        !std::iter::from_fn(|| commands[0].try_recv().ok())
+            .any(|cmd| matches!(cmd, IcaCommand::FetchMessages(1002)))
+    );
+
+    h.app.chat.select(other_account);
+    h.settle();
+    h.click(Role::Button, avatar);
+    assert_eq!(
+        (h.app.chat.room().account, h.app.chat.room().remote_id),
+        (1, 1001)
+    );
+
+    h.app.chat.select(origin);
+    h.settle();
+    h.click(Role::Button, avatar);
+    assert_eq!(h.app.chat.room().id, stable_id, "再次打开复用同账号自聊");
+    assert_eq!(
+        h.app
+            .chat
+            .rooms
+            .iter()
+            .filter(|r| r.account == 2 && r.remote_id == 1002)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn topbar_opens_three_independent_qq_tools() {
     let dir = isolated_dir("qq-tool-entries");
     let mut h = Harness::with(Setup::new().size(1000, 680), demo_app(&dir));
