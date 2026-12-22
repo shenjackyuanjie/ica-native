@@ -1,256 +1,196 @@
-# CPUI 与 ICA 桌面版功能对照（v1）
+# CPUI 与 Icalingua++ Electron 桌面版功能对照
 
-## 审查口径
+## 对照版本与评分口径
 
-- **对照对象**：ICA 指 Icalingua++ Electron 桌面版 `63c56856`。CPUI 的历史评分基线为 `ica-native` 提交 `645cc1c`；后续开发以 `main` 为准。
-- **纳入范围**：用户在正式版能走通的流程。仅直连、网页或部分适配器支持的功能，以及缓存、插件、锁等仍计入；Bridge 暂不支持不构成排除理由。仅排除开发调试入口（DEBUG、开发者工具、原始 OICQ）、纯框架网页重载和标准系统窗口按钮。
-- **冻结规则**：下表编号、范围和权重按独立审查固定，每项等权，P0/P1/P2 只标优先级。后续只更新实现证据和复核结果；不得因未实现而删项、拆并项目、改权重或降低标准。范围如需修订，另立版本并保留本表。
+- **原生候选（CPUI）**：`ica-native` 提交 `de097da0af44676f20fbff009d2ca577b1ea4afb`。原生证据使用仓库内相对链接，客户端源码位于 `ica-native/`。
+- **Electron 参照**：本地 Icalingua++ `develop` 提交 `616627f4676356d3368503be7e14d3d3ec5d39c7`。Electron 链接锚定该提交；对照用户可达的入口及相关主进程/适配器接线，不使用远端页面的当前状态推断本地源码。
+- 保留 126 个原有编号和等权口径。P0/P1/P2 只表示优先级。直连限定、网页或特定适配器能力仍计入；排除开发调试、纯框架重载与标准系统窗口按钮。原有条目在当前 Electron 源码只剩注释时，原样保留编号，由对应行标明，不把注释当作可达功能。
+- **完整（1）**：有正常用户入口，主要变体接到实际业务或本地效果，界面能提供结果或失败反馈。**部分（0.5）**：有至少一个可用子流程，但主要变体、适配范围、持久化或反馈仍有缺口。**缺失（0）**：无相应流程；演示、未接线底层代码或未来计划不计分。
+- 完整率 = 完整数 ÷ 总数；折算率 =（完整数 + 部分数 × 0.5）÷ 总数。80% 目标按未取整的完整率判定，126 项至少需要 **101 项完整**。
 
-| 状态 | 分值 | 判定依据 |
-| --- | ---: | --- |
-| 完整 | 1 | 从正常用户入口到实际业务调用或本地效果，能看到结果或处理失败，覆盖该行主要变体。只读功能必须接到实际数据来源。 |
-| 部分 | 0.5 | 已有可用子流程，但范围、变体或持久化有缺口；证据需写明缺失环节。 |
-| 缺失 | 0 | 仅演示、占位、未接线的底层能力或没有可核验证据。 |
+## 当前结果
 
-**完整率 = 完整项数 ÷ 总项数**；折算率 =（完整项数 + 部分项数 × 0.5）÷ 总项数。80% 目标只按未取整的完整率判定，折算率仅供参考。
+| 功能域 | 总数 | 完整 | 部分 | 缺失 | 完整率 | 折算得分及折算率 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A　接入、账号与存储 | 8 | 4 | 2 | 2 | 50.00% | 5 / 8（62.50%） |
+| B　会话、分组与联系人 | 18 | 12 | 6 | 0 | 66.67% | 15 / 18（83.33%） |
+| C　历史、检索与消息发送 | 22 | 18 | 3 | 1 | 81.82% | 19.5 / 22（88.64%） |
+| D　消息操作、转发与媒体查看 | 19 | 16 | 3 | 0 | 84.21% | 17.5 / 19（92.11%） |
+| E　群、成员与好友操作 | 26 | 11 | 6 | 9 | 42.31% | 14 / 26（53.85%） |
+| F　收藏、闪传、通知与桌面集成 | 15 | 5 | 5 | 5 | 33.33% | 7.5 / 15（50.00%） |
+| G　外观、偏好与同步 | 18 | 9 | 6 | 3 | 50.00% | 12 / 18（66.67%） |
+| **合计** | 126 | 75 | 31 | 20 | 59.52% | 90.5 / 126（71.83%） |
 
-联网流程只核对源代码与离线模拟，不代表远端服务、账号权限或实机输入法已验证。构建成功和测试数量不作为功能覆盖率。执行入口见[测试指南](testing/README.md)。
+**未达 80% 完整率目标**：目前 75 项完整，距 101 项还差 26 项。缺口集中在 QQ 直连与设备管理、QQ 网页功能、闪传创建与本机历史、收藏整理和跨平台桌面集成；已有 Bridge 接线仍需按具体账号、适配器和功能另行验证。
 
-## 基线结果（`645cc1c`）
+## 证据范围
 
-冻结 **126 项**，完整率达到 80% 至少需 **101 项完整**。基线成绩待独立核定；待核不是得分。
+- **源码核对**：检查两仓在上述提交上的菜单、视图、请求/事件、存储与错误分支。表中的「完整」指纳入范围内的主要操作已接线，**不等同于真实 QQ 验收**；适配器能力、账号权限、第三方页面可用性均可能影响结果。
+- **离屏与夹具**：已有本机验证报告：`de097da` 原生客户端测试通过，涵盖双账号资源归属、断线恢复和闪传输入撤销栈（[断线回归](<../ica-native/src/features/resources/tests/mod.rs#L353>)、[输入隔离](<../ica-native/src/features/resources/tests/mod.rs#L602>)）；`4f1827a` 验证闪传四档、Ctrl+滚轮输入和跨视口连看；`73c8e4c` 用 15 项批次验证整批进度、关窗继续和隔离。另有 22 条脱敏从库版式回放。以上使用夹具、受控输入或脱敏回放，不代表真实 QQ 的写操作、实机 IME/触摸板、所有平台的通知/托盘或安装升级均已实测。本次文档核查未重新执行应用或测试。
+- **其余功能的现有测试**（本次仅查源码）：[只读历史翻页与拒写](<../ica-native/src/app/storage/tests/mod.rs#L201>)、[全局/发言人检索跳转](<../ica-native/src/chat/lookup/tests/mod.rs#L212>)、[批量撤回权限隔离](<../ica-native/src/chat/message_ops/tests/recall.rs#L129>)、[相册筛选与定位](<../ica-native/src/media/gallery/tests/mod.rs#L74>)、[群文件断线账户隔离](<../ica-native/src/directory/tests/group_files.rs#L110>)、[通知点击账户隔离与定位](<../ica-native/src/app/desktop/tests/notice.rs#L140>)、[发送键、换行与撤销](<../ica-native/src/chat/composer/tests/mod.rs#L97>)。 首屏中断后手动恢复、其它会话不受牵连另见[会话级保护回归](<../ica-native/src/bridge/tests/mod.rs#L524>)；反复短连退避另见[外层退避回归](<../ica-native/src/bridge/tests/transport.rs#L7>)。
+- **一份真实闪传（F05）**：`f3c195b` 只读验看一份经授权的分享，显示 11 项（9 个目录、2 张图片），两张官方缩略图实际渲染。没有据此认定真实批量下载落盘、创建/上传、发送分享或跨账号/分享类型均已验证。
+- **真实 Bridge 历史读取（A01、C01、G12）**：独立 WebSocket 客户端两次确认同一私聊的近期页 ACK 由一个 40,283,614 字节（约 38.4 MiB）的帧承载，超过旧接收方 16 MiB 单帧上限；旧原生表现为 WebSocket 断线。最终候选按锁定依赖 `dbc158ca` 构建，单帧与整条消息上限均为 64 MiB；在同一私聊真实只读复验收到完整 20 条，约 5.1 秒回包，静置和读取观察期均未断线。原生保留退避和显式恢复最近一条（`0/0`）路径。这只覆盖该部署及样本；超限仍拒绝，也不表示其它部署、历史页或已公开发行版均通过。
+- 测试入口见[测试指南](<testing/README.md>)；构建结果和通过用例数量不是评分依据。
 
 ## 逐项对照
 
-Electron 证据由独立审查提供，锚点相对 `Icalingua-plus-plus/icalingua/src/`，行号对应上面的原版版本。`M` = `main/ipc/menuManager.ts`，`V` = `renderer/views`，`C` = `renderer/components`，`R` = `C/vac-mod/ChatWindow/Room`。CPUI 链接指向仓库内对应入口或离线测试；复查历史状态时使用表头注明的提交。
-
-每行只计一次，括号与并列操作属于同一项。没有可达流程或证据时记缺失，不把预期接入当成现状。
-
 ### A　接入、账号与存储（8 项）
 
-原版锚点：`main/ready.ts:21`、`main/ipc/botAndStorage.ts:44`、`V/LoginView:13–193`、`V/DeviceManager:20`、`M:1069,1295,1315`。
-
-| 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
-| --- | --- | --- | --- | --- |
-| A01 | P0 | Bridge 配置接入与断线恢复 | 待核 | [配置](../ica-native/src/bridge/config.rs)、[连接事件](../ica-native/src/bridge/events/mod.rs)、[模拟断线及重认](../ica-native/src/bridge/tests/mod.rs)。 |
-| A02 | P1 | 直连 QQ 登录含验证 | 待核 | — |
-| A03 | P1 | 自动登录与注销清除本地登录记录 | 待核 | — |
-| A04 | P1 | 切换在线状态 | 待核 | — |
-| A05 | P2 | 已登录设备查看与移除 | 待核 | — |
-| A06 | P2 | 选择并接入存储引擎 | 待核 | — |
-| A07 | P1 | 只读离线历史库 | 待核 | — |
-| A08 | P1 | 设置口令与锁定解锁 | 待核 | — |
+| 编号 | 优先级 | 对照流程 | Electron 源码 | 状态 | CPUI 实现证据或关键缺口 |
+| --- | --- | --- | --- | --- | --- |
+| A01 | P0 | Bridge 配置接入与断线恢复 | [启动接入](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ready.ts#L21>)、[断线重连](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L306>) | 完整 | [启动与配置选择](<../ica-native/src/app/startup.rs#L44>)接入默认或手选 TOML，报错可重选；[连接监督](<../ica-native/src/bridge/transport.rs#L57>)跨代际累计退避，稳定连接后才清零，明确拒绝则停止。[受限接收](<../ica-core/src/lib.rs#L64>)将 WebSocket 单帧与整条消息上限设为 64 MiB；前述真实样本已能完整读取。 |
+| A02 | P1 | 直连 QQ 登录含验证 | [账号表单](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/LoginView.vue#L17-L55>)、[验证弹窗](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/LoginView.vue#L149-L193>) | 缺失 | 没有 QQ 直连入口或账号密码、扫码、验证闭环；[启动分支](<../ica-native/src/app/startup.rs#L44>)只有 Bridge、本地只读历史与离线演示。 |
+| A03 | P1 | 自动登录与注销清除本地登录记录 | [自动登录](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/LoginView.vue#L65-L68>)、[注销](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1315-L1321>) | 部分 | Bridge 默认自动连接；[注销](<../ica-native/src/app/account/mod.rs#L176>)按绑定快照清除当前 Bridge 登录凭据，最后一个账号注销回到启动页。不支持 Electron 的 QQ 密码记忆及直连注销。 |
+| A04 | P1 | 切换在线状态 | [在线状态菜单](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1065-L1109>) | 完整 | [账号菜单](<../ica-native/src/chat/shell/rail.rs#L359>)提供六档状态，向当前连接账号发出协议请求；界面提示已请求，不把排队当成 QQ 侧生效。 |
+| A05 | P2 | 已登录设备查看与移除 | [设备管理](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/DeviceManager.vue#L3-L39>) | 缺失 | [账号菜单](<../ica-native/src/chat/shell/rail.rs#L345>)没有读取 QQ 已登录设备或撤销设备的入口，本机注销不等同于移除设备。 |
+| A06 | P2 | 选择并接入存储引擎 | [五类存储引擎](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/LoginView.vue#L93-L100>)、[适配器选择](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/botAndStorage.ts#L44-L45>) | 部分 | [本地存储入口](<../ica-native/src/app/storage/mod.rs#L79>)可接入嵌入式 SQLite，只读打开指定库或镜像 Bridge；不能选择/连接 MongoDB、Redis、MySQL/MariaDB、PostgreSQL。 |
+| A07 | P1 | 只读离线历史库 | [只读适配器](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/adapters/readOnlyAdapter.ts#L42>) | 完整 | [启动参数](<../ica-native/src/app/startup.rs#L62>)可按账号或路径打开 SQLite；[历史读取](<../ica-native/src/app/storage/history.rs#L35>)从真实库读取会话和历史、支持分页；打不开时提示而不创建空库。其它存储引擎差异计 A06。 |
+| A08 | P1 | 设置口令与锁定解锁 | [口令设置](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SetLockPasswordView.vue#L1>)、[锁定菜单](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1294-L1297>) | 完整 | [设置口令](<../ica-native/src/app/lock/view.rs#L168>)支持设置、修改和移除；[锁定/解锁](<../ica-native/src/app/lock/mod.rs#L363>)保护窗口，口令记录损坏时保持锁定，解锁恢复锁定前可见窗口。 |
 
 ### B　会话、分组与联系人（18 项）
 
-原版锚点：`M:283–560,1138,1387,1933,2375`、`V/ChatView:29–75,1329,1843`、`C/TheRoomsPanel:34–63`、`C/TheContactsPanel:179`、`main/utils/trayManager.ts:111`。
-
-| 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
-| --- | --- | --- | --- | --- |
-| B01 | P0 | 会话列表预览、排序与切房 | 待核 | [列表](../ica-native/src/chat/shell/mod.rs)、[排序](../ica-native/src/chat/groups/mod.rs)、[切房草稿](../ica-native/src/app/tests/mod.rs)。 |
-| B02 | P0 | 按名称/号码搜索并筛选群聊私聊 | 待核 | [筛选规则](../ica-native/src/chat/groups/tests/groups.rs)、[搜索后切房](../ica-native/src/chat/shell/tests/shell.rs)。 |
-| B03 | P0 | 置顶及取消 | 待核 | — |
-| B04 | P0 | 未读及 @ 提示、定位首条未读 | 待核 | [未读与 @ 计数](../ica-native/src/chat/groups/mod.rs)、[阅读位置](../ica-native/src/chat/history/mod.rs)。 |
-| B05 | P1 | 标记会话/指定消息未读 | 待核 | — |
-| B06 | P1 | 全部已读 | 待核 | — |
-| B07 | P0 | 删除会话 | 待核 | — |
-| B08 | P1 | 按时间或置顶策略批量清理 | 待核 | — |
-| B09 | P0 | 屏蔽并管理恢复会话或用户 | 待核 | — |
-| B10 | P1 | 自定义分组编辑、归类与筛选 | 待核 | [分组编辑](../ica-native/src/chat/group_editor/tests/editor.rs)、[本机覆盖及恢复](../ica-native/src/chat/groups/tests/storage.rs)。 |
-| B11 | P0 | 独立聊天窗开关与继续聊天 | 待核 | [独立窗口与草稿归属](../ica-native/src/app/windows/tests/windows.rs)。 |
-| B12 | P1 | 前进/后退导航 | 待核 | — |
-| B13 | P2 | 自定义会话捷径 | 待核 | — |
-| B14 | P0 | 联系人好友/群查找刷新并发起聊天 | 待核 | — |
-| B15 | P1 | 修改好友/群备注 | 待核 | — |
-| B16 | P1 | 查看共同群聊 | 待核 | — |
-| B17 | P2 | 导出好友/群列表 | 待核 | — |
-| B18 | P1 | 查看保存头像、复制名称/号码与头像地址 | 待核 | — |
+| 编号 | 优先级 | 对照流程 | Electron 源码 | 状态 | CPUI 实现证据或关键缺口 |
+| --- | --- | --- | --- | --- | --- |
+| B01 | P0 | 会话列表预览、排序与切房 | [会话面板](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/TheRoomsPanel.vue#L34-L63>) | 完整 | [会话项](<../ica-native/src/chat/shell/room_row.rs#L20>)展示发送者、预览和未读，[会话列表](<../ica-native/src/chat/groups/mod.rs#L230>)按置顶/时间等规则排序；[侧栏](<../ica-native/src/chat/shell/sidebar.rs#L10>)切换会话，支持打开时保留搜索。 |
+| B02 | P0 | 按名称/号码搜索并筛选群聊私聊 | [会话搜索](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/TheRoomsPanel.vue#L34>) | 完整 | [搜索规则](<../ica-native/src/chat/groups/mod.rs#L88>)按显示名称、号码搜索，支持群聊/私聊和分组筛选。 |
+| B03 | P0 | 置顶及取消 | [会话置顶](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L372-L375>) | 完整 | [更新会话](<../ica-native/src/chat/shell/actions.rs#L543>)按账号提交置顶/取消，处理失败；列表排序反映置顶。 |
+| B04 | P0 | 未读及 @ 提示、定位首条未读 | [分组未读计数](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L1986>)、[首条未读定位](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L1283-L1364>) | 完整 | [会话提醒](<../ica-native/src/chat/shell/room_row.rs#L130>)展示未读和提及；[首条未读定位](<../ica-native/src/chat/lookup/mod.rs#L302>)优先按明确锚点或 Bridge 定点解析，无法确认时不把猜测的行标作准确结果。 |
+| B05 | P1 | 标记会话/指定消息未读 | [会话未读](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L377>)、[消息未读](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1933>) | 完整 | [标记会话](<../ica-native/src/chat/shell/actions.rs#L590>)和[标记指定消息](<../ica-native/src/chat/message_ops/recall.rs#L236>)均接入 Bridge，按当前会话跟踪请求。 |
+| B06 | P1 | 全部已读 | [全部已读](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/trayManager.ts#L111>) | 完整 | [批量菜单](<../ica-native/src/chat/shell/manage.rs#L738>)确认后将当前账号的未读会话清为已读，复用[清未读请求](<../ica-native/src/chat/shell/actions.rs#L98>)。 |
+| B07 | P0 | 删除会话 | [删除会话](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L381>) | 部分 | [确认移除](<../ica-native/src/chat/shell/actions.rs#L708>)按会话向 Bridge 提交删除，等待响应，失败保留/恢复列表项。 仍禁止删除该账号最后一个可见会话。 |
+| B08 | P1 | 按时间或置顶策略批量清理 | [清理执行](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/TheRoomsPanel.vue#L327>)、[策略选项](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L614-L629>) | 部分 | [批量清理](<../ica-native/src/chat/shell/manage.rs#L738>)可清 7 天、30 天未活跃会话或所有未置顶会话，按账号跟踪结果；缺 Electron 的一小时、一天档及可预设的清理按钮策略。 |
+| B09 | P0 | 屏蔽并管理恢复会话或用户 | [会话屏蔽](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L385>)、[屏蔽当前发言人](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2533>)、[屏蔽管理](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/IgnoreManageView.vue#L1>) | 部分 | [屏蔽会话](<../ica-native/src/chat/shell/actions.rs#L133>)能屏蔽群或已打开的私聊，[屏蔽管理](<../ica-native/src/chat/shell/manage.rs#L684>)读取并恢复 Bridge 名单；没有从群消息的发言人菜单直接屏蔽该用户的动作。 |
+| B10 | P1 | 自定义分组编辑、归类与筛选 | [分组编辑](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/ChatGroupEditor.vue#L1>)、[分组索引](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L2006>) | 完整 | [分组编辑器](<../ica-native/src/chat/group_editor/mod.rs#L1>)编辑分组和成员归属，[分组过滤](<../ica-native/src/chat/groups/mod.rs#L217>)应用并持久化；本机覆盖与 Bridge 快照分开。 |
+| B11 | P0 | 独立聊天窗开关与继续聊天 | [打开独立聊天窗](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L310>)、[独立聊天](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatWindowView.vue#L1>) | 完整 | [独立聊天窗](<../ica-native/src/app/windows/mod.rs#L101>)按会话创建、聚焦并关闭，聊天位置与输入由会话共享；主窗可以继续该会话。 |
+| B12 | P1 | 前进/后退导航 | [导航栈](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L501-L503>) | 完整 | [前进后退菜单](<../ica-native/src/chat/shell/manage.rs#L792>)及 Alt+方向键复用会话导航栈，跳过已不存在的会话。 |
+| B13 | P2 | 自定义会话捷径 | [自定义会话捷径](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1387>) | 完整 | [会话菜单](<../ica-native/src/chat/shell/actions.rs#L432>)加入/移出捷径，[快捷切房](<../ica-native/src/chat/shell/manage.rs#L580>)按账号落盘，菜单或 Alt+数字可跳转。 |
+| B14 | P0 | 联系人好友/群查找刷新并发起聊天 | [通讯录](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/TheContactsPanel.vue#L1-L25>)、[刷新](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/TheContactsPanel.vue#L175>) | 完整 | [通讯录操作](<../ica-native/src/directory/panel/contacts.rs#L62>)读取并可刷新好友、群列表，搜索后打开私聊或群聊；[主窗账号头像](<../ica-native/src/chat/shell/rail.rs#L165>)另可进入自己的私聊。 见[账号头像隔离用例](<../ica-native/src/chat/shell/tests/topbar.rs#L793>)。 |
+| B15 | P1 | 修改好友/群备注 | [备注菜单](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L500>)、[备注编辑](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/RemarkNameEdit.vue#L1>) | 部分 | [群备注](<../ica-native/src/directory/panel/members.rs#L197>)和[好友备注](<../ica-native/src/directory/panel/members.rs#L379>)均可发送非空新备注；不能从界面清空，且本地先更新，提交失败不完整回滚。 |
+| B16 | P1 | 查看共同群聊 | [查找共同群](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/CommonGroupsDialog.vue#L88>) | 部分 | [共同群列表](<../ica-native/src/directory/panel/members.rs#L513>)可跳转命中会话，但只用已加载会话的消息/已取成员名单推断，不主动遍历账号的群成员。 |
+| B17 | P2 | 导出好友/群列表 | [好友与群列表导出](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1138-L1147>) | 完整 | [导出入口](<../ica-native/src/directory/panel/contacts.rs#L62>)将所选账号已获取的好友或群列表保存为 CSV/JSON，[落盘](<../ica-native/src/directory/export.rs#L23>)处理编码/写入失败。 |
+| B18 | P1 | 查看保存头像、复制名称/号码与头像地址 | [会话头像及复制操作](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L396-L460>) | 部分 | [群头像操作](<../ica-native/src/directory/panel/members.rs#L74>)、[好友头像操作](<../ica-native/src/directory/panel/members.rs#L340>)支持显示头像、复制名称/号码/头像 URL、另存；未接独立大图查看头像，内嵌头像不等于打开原图。 |
 
 ### C　历史、检索与消息发送（22 项）
 
-原版锚点：`M:440,1058,1178,1183,2209–2300,2427,2509`、`V/ChatView:233,330`、`V/MessageSearchView:21,64,126`、`V/MemberHistoryView:146`、`R/Room.vue:286–569,1398,1547,2241`、`C/Stickers:17`。
-
-| 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
-| --- | --- | --- | --- | --- |
-| C01 | P0 | 收取实时消息与上下翻阅历史、回到底部 | 待核 | [接收](../ica-native/src/bridge/events/mod.rs)、[历史前插与跟随](../ica-native/src/app/tests/mod.rs)。 |
-| C02 | P0 | 主动拉取会话漫游历史及停止 | 待核 | — |
-| C03 | P1 | 批量拉取近期会话历史 | 待核 | — |
-| C04 | P0 | 会话内关键词/日期检索并跳转 | 待核 | [已加载消息检索](../ica-native/src/chat/lookup/tests/mod.rs)。 |
-| C05 | P1 | 全局关键词/日期检索并跳转 | 待核 | — |
-| C06 | P1 | 按发送者检索与发言记录（当前/跨群） | 待核 | — |
-| C07 | P0 | 多行文本输入、发送及回显 | 待核 | [输入规则](../ica-native/src/chat/composer/tests/mod.rs)、[提交及回显](../ica-native/src/bridge/tests/mod.rs)。 |
-| C08 | P0 | 草稿保留与恢复（含重启） | 待核 | [会话间保留草稿](../ica-native/src/app/tests/mod.rs)。 |
-| C09 | P0 | 引用回复及定位原文 | 待核 | [引用消息命令](../ica-native/src/bridge/tests/mod.rs)。 |
-| C10 | P0 | @成员及全体 | 待核 | — |
-| C11 | P0 | 编辑重发上条自己的消息 | 待核 | — |
-| C12 | P0 | 图片发送（多图、粘贴/拖入/选择、预览移除） | 待核 | [选择、拖入](../ica-native/src/chat/composer/attachment.rs)、[批次与预览](../ica-native/src/chat/composer/tests/mod.rs)、[多图顺序及失败重试](../ica-native/src/app/tests/mod.rs)。 |
-| C13 | P0 | 普通文件发送（拖入/选择及类型） | 待核 | — |
-| C14 | P1 | 录制试听重录发送语音 | 待核 | — |
-| C15 | P1 | JSON/XML 结构化卡片发送 | 待核 | — |
-| C16 | P0 | 内置 QQ 表情/超级表情发送 | 待核 | — |
-| C17 | P1 | 本地贴图收藏、分类整理与发送 | 待核 | — |
-| C18 | P2 | 商城表情浏览导入 | 待核 | — |
-| C19 | P2 | 在线表情搜索与使用 | 待核 | — |
-| C20 | P2 | 猜拳与骰子互动 | 待核 | — |
-| C21 | P1 | 戳一戳 | 待核 | — |
-| C22 | P2 | 窗口抖动 | 待核 | — |
+| 编号 | 优先级 | 对照流程 | Electron 源码 | 状态 | CPUI 实现证据或关键缺口 |
+| --- | --- | --- | --- | --- | --- |
+| C01 | P0 | 收取实时消息与上下翻阅历史、回到底部 | [聊天分页](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L1315-L1376>)、[滚动取历史](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L84>) | 完整 | [历史回包](<../ica-native/src/bridge/events/messages.rs#L47>)与[历史视图](<../ica-native/src/chat/history/mod.rs#L395>)接收实时消息、翻页并回到底部；近期整页已在真实样本复验。特定首屏请求中断后仍可显式[恢复最近一条](<../ica-core/src/handler/history.rs#L196>)，不把单条回包当作完整近期页。 |
+| C02 | P0 | 主动拉取会话漫游历史及停止 | [获取历史菜单](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1058>)、[漫游入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/botAndStorage.ts#L151>)、[停止拉取](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L234>) | 完整 | [漫游页](<../ica-native/src/chat/lookup/view/roam.rs#L7>)启动当前会话拉取，[请求与停止](<../ica-native/src/chat/lookup/roam.rs#L71>)发 Bridge 开始/停止命令，并显示增量、停止和失败。 |
+| C03 | P1 | 批量拉取近期会话历史 | [批量拉取近期历史](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1183-L1185>) | 完整 | [近期选择与批次](<../ica-native/src/chat/lookup/roam.rs#L188>)按当前账号选近期会话，依次派发、可中止并按次计进度。 |
+| C04 | P0 | 会话内关键词/日期检索并跳转 | [历史检索调用](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/MessageSearchView.vue#L177>) | 完整 | [会话查询条件](<../ica-native/src/chat/lookup/archive/query.rs#L58>)支持关键词/日期组合，[结果跳转](<../ica-native/src/chat/lookup/archive/mod.rs#L24>)定位原文及上下文；离线只读检索当前已加载页。 |
+| C05 | P1 | 全局关键词/日期检索并跳转 | [全局搜索入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1178>)、[搜索调用](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/MessageSearchView.vue#L177>) | 完整 | [跨会话查询](<../ica-native/src/chat/lookup/archive/page.rs#L66>)按当前账号搜索跨会话存档（含未列出会话），按返回会话号和消息 ID 跳转。 |
+| C06 | P1 | 按发送者检索与发言记录（当前/跨群） | [发言记录入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2499-L2510>)、[成员历史](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/MemberHistoryView.vue#L146>) | 完整 | [发言人筛选](<../ica-native/src/chat/lookup/view/toolbar.rs#L8>)支持当前/全部会话并叠加关键词、日期；能唯一解析的昵称或 QQ 号发远端查询，旧 Bridge 的纯会话发言记录使用兼容请求。 |
+| C07 | P0 | 多行文本输入、发送及回显 | [发送入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L1246-L1273>)、[编辑器键盘](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L1495-L1516>) | 完整 | [多行输入与提交](<../ica-native/src/chat/composer/mod.rs#L320>)发送文本到当前账号/会话，[待发送队列](<../ica-native/src/bridge/outbox.rs#L1>)跟踪确认、回显和失败。 |
+| C08 | P0 | 草稿保留与恢复（含重启） | [保存与恢复草稿](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L1398-L1431>) | 完整 | [草稿快照](<../ica-native/src/chat/composer/drafts.rs#L509>)按登录身份及会话号落盘正文、@、引用、附件与贴图属性；切房、关窗、重启可恢复。 |
+| C09 | P0 | 引用回复及定位原文 | [回复跳转](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L1935-L2029>)、[回复输入](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L2309>) | 完整 | [引用卡片](<../ica-native/src/chat/history/card/quote.rs#L1>)进入引用或定位点，[定点查找](<../ica-native/src/chat/lookup/seek.rs#L65>)可取未加载上下文，发送保留引用 ID。 |
+| C10 | P0 | @成员及全体 | [提及选择器](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L419-L439>)、[成员及全体绑定](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L2186-L2204>) | 完整 | [成员和全体提及](<../ica-native/src/chat/composer/mentions.rs#L162>)从成员或全体候选插入并绑定 ID，编辑后仍校验标签，在发送时编码为提及元素。 |
+| C11 | P0 | 编辑重发上条自己的消息 | [编辑上条自己的消息](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L1547>) | 完整 | [空输入框上箭头](<../ica-native/src/chat/composer/mod.rs#L352>)选择自己的最近可编辑消息；[编辑重发](<../ica-native/src/chat/message_ops/edit.rs#L39>)按原消息及会话提交重发。 |
+| C12 | P0 | 图片发送（多图、粘贴/拖入/选择、预览移除） | [图片预览](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L347-L361>)、[粘贴与拖入](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L1019-L1053>)、[文件选择](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L543-L565>) | 完整 | [图像附件批次](<../ica-native/src/chat/composer/attachment.rs#L68>)接收多图、选择、剪贴板与拖入，[附件预览](<../ica-native/src/chat/composer/preview.rs#L1>)可见并可逐项移除；超量、损坏时不部分入队。 |
+| C13 | P0 | 普通文件发送（拖入/选择及类型） | [普通文件/媒体选择](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L359-L365>)、[附件类型处理](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L2446>) | 部分 | [拖入与文件判型](<../ica-native/src/chat/composer/attachment.rs#L201>)支持拖入和文件选择，按类型走附件发送；不能像 Electron 的文件类型选择框那样手选覆盖所有发送类型。 |
+| C14 | P1 | 录制试听重录发送语音 | [录音、预览与提交](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L1190-L1317>) | 完整 | [录音对话框](<../ica-native/src/media/voice/mod.rs#L585>)支持录制、停止、试听、重录及发送；WAV 录制用例不代表真实麦克风和 QQ 端播放实测。 |
+| C15 | P1 | JSON/XML 结构化卡片发送 | [JSON/XML 提交](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/Room.vue#L2241-L2279>) | 完整 | [卡片编辑框](<../ica-native/src/chat/message_ops/dialogs/card.rs#L10>)分别校验 JSON/XML，再派发当前会话的结构化原始消息。 |
+| C16 | P0 | 内置 QQ 表情/超级表情发送 | [表情面板](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/Stickers.vue#L17>)、[超级表情正文](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Message/Message.vue#L278>) | 完整 | [普通与超级发送](<../ica-native/src/chat/composer/faces.rs#L266>)均有入口及协议意图，[超级表情](<../ica-native/src/chat/superface.rs#L1>)识别并用内置 APNG 呈现；不保证 Electron 的 Lottie 矢量、接龙结果帧或全屏特效。 |
+| C17 | P1 | 本地贴图收藏、分类整理与发送 | [本地贴图管理](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2306-L2371>)、[本地贴图发送](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/Stickers.vue#L126>) | 完整 | [本地贴图库](<../ica-native/src/chat/composer/stickers/view.rs#L197>)支持导入、收藏、分类移动/整理和应用到草稿，落盘并保留发送时的贴图属性。 |
+| C18 | P2 | 商城表情浏览导入 | [商城入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2215>)、[商城表情包](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/MarketEmoticonDialog.vue#L1>) | 缺失 | [表情管理菜单](<../ica-native/src/chat/composer/faces.rs#L623>)只有本地导入、漫游/同步与在线关键词搜索，无商城包浏览及整套导入。 |
+| C19 | P2 | 在线表情搜索与使用 | [在线表情入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2222>)、[在线搜索](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/StickerSearchDialog.vue#L1>) | 完整 | [在线表情](<../ica-native/src/chat/composer/stickers/view.rs#L725>)连接 Bridge 搜索并分页，加载结果缩略图后可取图、加到草稿或本地收藏。 |
+| C20 | P2 | 猜拳与骰子互动 | [猜拳及骰子](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2237-L2256>)、[经典与新版动画消息](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L1881-L1920>) | 部分 | [猜拳与骰子](<../ica-native/src/chat/message_ops/interact.rs#L91>)可提交经典 RPS/Dice 元素；未提供 Electron 可切换的新版 QLottie 版本。 |
+| C21 | P1 | 戳一戳 | [成员戳一戳](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2427>)、[戳自己](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2275>) | 部分 | [按私聊/群聊派发](<../ica-native/src/chat/message_ops/interact.rs#L185>)可戳群成员，没有「戳自己」入口；当前私聊发 `sendPoke`，对照 Bridge [只注册了 sendGroupPoke](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua-bridge-oicq/handlers/registerSocketHandlers.ts#L187-L193>)，不能据此把私聊子流程算作已接通。 |
+| C22 | P2 | 窗口抖动 | [发送窗口抖动](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2259>) | 完整 | [发送抖动](<../ica-native/src/chat/message_ops/interact.rs#L154>)提交 shake 元素；[接收抖动](<../ica-native/src/chat/message_ops/mod.rs#L193>)触发布局震动，尊重减少动态效果。 |
 
 ### D　消息操作、转发与媒体查看（19 项）
 
-原版锚点：`M:414,473,1466–2179`、`R/RoomForwardMessage.vue:11–42`、`V/ImageGalleryView:7–54`、`V/OpenForward:3`、`V/HistoryView:64`、`R/Message/Message.vue:241,525`。
-
-| 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
-| --- | --- | --- | --- | --- |
-| D01 | P0 | 文本选区/正文/回复及消息 ID 复制 | 待核 | [正文复制](../ica-native/src/chat/history/tests/history.rs)、[多选复制](../ica-native/src/chat/message_ops/tests/mod.rs)。 |
-| D02 | P1 | 复制消息到编辑区 | 待核 | — |
-| D03 | P0 | 撤回（单条、批量、延时） | 待核 | — |
-| D04 | P0 | 删除消息（单条及批量） | 待核 | — |
-| D05 | P1 | 隐藏/恢复显示 | 待核 | — |
-| D06 | P1 | 表情回应及查看 | 待核 | — |
-| D07 | P0 | 复读 +1（文字、媒体与卡片） | 待核 | — |
-| D08 | P0 | 单条/多选逐条转发到目标 | 待核 | — |
-| D09 | P1 | 合并转发含隐藏发送者 | 待核 | — |
-| D10 | P1 | 查看合并记录（卡片及资源 ID） | 待核 | — |
-| D11 | P1 | 重新获取消息内容 | 待核 | — |
-| D12 | P1 | 富文本链接、Markdown/卡片展示与源码查看 | 待核 | — |
-| D13 | P0 | 聊天图片加载、缩放与切换 | 待核 | [远图来源与刷新](../ica-native/src/media/tests/nt.rs)、[同条消息切图](../ica-native/src/media/viewer/tests/viewer.rs)。 |
-| D14 | P1 | 会话相册分类、月份、定位 | 待核 | — |
-| D15 | P0 | 图片复制、保存与批量存图 | 待核 | [复制选中图片](../ica-native/src/media/viewer/tests/viewer.rs)。 |
-| D16 | P0 | 附件/回复文件复制地址与下载另存 | 待核 | — |
-| D17 | P1 | 语音解码播放 | 待核 | — |
-| D18 | P1 | 视频播放、独立窗口与地址刷新 | 待核 | — |
-| D19 | P2 | 按会话自动下载文件与路径 | 待核 | — |
+| 编号 | 优先级 | 对照流程 | Electron 源码 | 状态 | CPUI 实现证据或关键缺口 |
+| --- | --- | --- | --- | --- | --- |
+| D01 | P0 | 文本选区/正文/回复及消息 ID 复制 | [复制选区、正文及消息 ID](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1646-L1717>) | 完整 | [正文选区](<../ica-native/src/chat/history/body.rs#L88>)可选中后复制；[复制菜单](<../ica-native/src/chat/history/actions.rs#L252>)支持正文、回复原文及消息 ID。 |
+| D02 | P1 | 复制消息到编辑区 | [复制至编辑区](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2130-L2146>) | 完整 | [消息菜单](<../ica-native/src/chat/history/actions.rs#L242>)和多选操作可把正文与可转用的引用/图像准备到当前编辑区，不直接发送。 |
+| D03 | P0 | 撤回（单条、批量、延时） | [撤回与延时](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1945-L1970>)、[批量撤回](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/RoomForwardMessage.vue#L23-L29>) | 完整 | [撤回流程](<../ica-native/src/chat/message_ops/recall.rs#L19>)覆盖单条、批量与延时，执行前按账号、会话、消息所有者及管理员权限重新校验。 |
+| D04 | P0 | 删除消息（单条及批量） | [单条删除](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2166>)、[批量删除](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/RoomForwardMessage.vue#L30-L35>) | 完整 | [确认删除](<../ica-native/src/chat/message_ops/recall.rs#L155>)支持单条和批量；[删除回包](<../ica-native/src/chat/message_ops/events.rs#L498>)只更新同账号、会话及已确认的消息，失败不会冒充已删。 |
+| D05 | P1 | 隐藏/恢复显示 | [隐藏消息](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2039>)、[恢复显示](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L866>) | 完整 | [消息隐藏/恢复](<../ica-native/src/chat/message_ops/recall.rs#L293>)与 Bridge 互动并同步本地镜像；[恢复原文](<../ica-native/src/chat/message_ops/events.rs#L795>)处理需重新获取的正文及失败回滚。 |
+| D06 | P1 | 表情回应及查看 | [添加回应](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2051>)、[表情人数和已回应状态](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Message/MessageReactions.vue#L2-L24>) | 完整 | [添加或撤销回应](<../ica-native/src/chat/message_ops/interact.rs#L10>)处理群消息；[回应展示](<../ica-native/src/chat/history/card.rs#L781>)显示种类、数量和自己是否已点。 |
+| D07 | P0 | 复读 +1（文字、媒体与卡片） | [复用原消息发送](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2090-L2127>)、[批量 +1](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/RoomForwardMessage.vue#L44-L49>) | 完整 | [+1](<../ica-native/src/chat/message_ops/repeat.rs#L20>)及批量入口支持正文、图片等媒体与卡片，优先保留原始元素，并对待加载原图做身份/版本检查。 |
+| D08 | P0 | 单条/多选逐条转发到目标 | [单条转发](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2083>)、[逐条转发](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/RoomForwardMessage.vue#L5-L12>) | 完整 | [选择目标并提交](<../ica-native/src/chat/message_ops/dialogs/forward.rs#L159>)对单条或多选按历史顺序逐条发送，同账号选目标，区分全部、部分和未入队。 |
+| D09 | P1 | 合并转发含隐藏发送者 | [合并及匿名](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/RoomForwardMessage.vue#L13-L21>) | 完整 | [多选操作](<../ica-native/src/chat/message_ops/menu.rs#L113>)提供普通、隐藏发送者两种合并转发；[节点载荷](<../ica-native/src/chat/message_ops/dialogs/forward_payload.rs#L20>)构造节点内容并替换匿名身份。 |
+| D10 | P1 | 查看合并记录（卡片及资源 ID） | [资源 ID 入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1163>)、[打开合并记录](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/OpenForward.vue#L1>) | 完整 | [合并卡片与手输 ID](<../ica-native/src/chat/forward/mod.rs#L201>)二者均可进入记录窗；支持嵌套返回、源会话绑定及记录过期提示。 |
+| D11 | P1 | 重新获取消息内容 | [重新获取消息内容](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2158>) | 完整 | [消息定点重新获取](<../ica-native/src/chat/history/actions.rs#L658>)凭完整协议 ID 向 Bridge 提交续取；[增量补丁](<../ica-native/src/bridge/patch.rs#L1>)处理字段替换，缺协议数据给出提示。 |
+| D12 | P1 | 富文本链接、Markdown/卡片展示与源码查看 | [Markdown](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Message/MessageMarkdown.vue#L1>)、[查看源码](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1687>) | 完整 | [正文与链接](<../ica-native/src/chat/history/body.rs#L1>)渲染 Markdown/链接及卡片摘要，[卡片源码](<../ica-native/src/chat/message_ops/dialogs/inspect.rs#L9>)可查看/复制原始 JSON/XML。 |
+| D13 | P0 | 聊天图片加载、缩放与切换 | [本地查看器入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1811>)、[图片浏览](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ImageGalleryView.vue#L7>) | 完整 | [图片查看器](<../ica-native/src/media/viewer/mod.rs#L1>)接入聊天图，先缩略图再原图，支持缩放及同会话切换；显式确认外部源，不把预览当原图。 |
+| D14 | P1 | 会话相册分类、月份、定位 | [会话相册分类](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ImageGalleryView.vue#L7-L54>) | 完整 | [聚合相册条目](<../ica-native/src/media/gallery/mod.rs#L303>)结合本地和 Bridge 分页，按分类、月份过滤，[相册操作](<../ica-native/src/media/gallery/view/mod.rs#L127>)可定位回历史原消息。 |
+| D15 | P0 | 图片复制、保存与批量存图 | [复制图片](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1779>)、[单图保存](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L3013>)、[批量存图](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Room/RoomForwardMessage.vue#L37-L42>) | 完整 | [逐图右键操作](<../ica-native/src/chat/history/actions.rs#L406>)复制或保存指定图；[原图保存](<../ica-native/src/media/original_save/mod.rs#L1>)支持批量、原图下载、同名防覆盖；可复制已显示预览但会区分原图。 |
+| D16 | P0 | 附件/回复文件复制地址与下载另存 | [回复文件操作](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1731-L1759>)、[附件操作](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1840-L1861>) | 部分 | [附件菜单](<../ica-native/src/chat/history/actions.rs#L282>)可复制地址、下载及另存普通附件，引用文件可复制已有 URL，但缺直接对回复文件下载/另存为的入口。 |
+| D17 | P1 | 语音解码播放 | [语音播放器](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Message/MessageAudio.vue#L252>)、[直连语音解码回调](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/adapters/oicqAdapter.ts#L1317>) | 部分 | [语音地址](<../ica-native/src/media/voice/source.rs#L12>)解析 Bridge 转换后的 Ogg/HTTP，[播放端解码](<../ica-native/src/media/voice/sound.rs#L219>)使用本机支持的格式；无本地 SILK/AMR 解码流程，依赖 Bridge 转码。 |
+| D18 | P1 | 视频播放、独立窗口与地址刷新 | [视频组件](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/vac-mod/ChatWindow/Message/MessageVideo.vue#L1>)、[刷新地址](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1825>) | 部分 | [视频详情](<../ica-native/src/media/transfers/video.rs#L78>)有地址刷新、浏览器直链播放和下载后系统打开；没有聊天内嵌播放器或 CPUI 独立原生播放窗。 |
+| D19 | P2 | 按会话自动下载文件与路径 | [会话自动下载与路径](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L473-L493>) | 完整 | [按会话设置](<../ica-native/src/media/transfers/view.rs#L95>)持久化下载开关和独立路径，[自动入队规则](<../ica-native/src/media/transfers/queue.rs#L488>)在收到附件事件时按账号和房间应用。 |
 
 ### E　群、成员与好友操作（26 项）
 
-原版锚点：`M:561–1058,1216,1265,1977,1999,2482,2544,2581,2701`、`V/FriendRequest.vue:16–35`。
-
-| 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
-| --- | --- | --- | --- | --- |
-| E01 | P1 | 验证消息查看及处理好友/入群/邀请 | 待核 | — |
-| E02 | P0 | 群成员浏览、搜索与发起私聊 | 待核 | — |
-| E03 | P1 | 修改本人群名片 | 待核 | — |
-| E04 | P1 | 成员禁言/解禁 | 待核 | — |
-| E05 | P1 | 全员禁言/解禁 | 待核 | — |
-| E06 | P1 | 移出群成员 | 待核 | — |
-| E07 | P1 | 退群/群主解散 | 待核 | — |
-| E08 | P1 | 群打卡 | 待核 | — |
-| E09 | P1 | 查看群公告 | 待核 | — |
-| E10 | P1 | 查看与获取群文件 | 待核 | — |
-| E11 | P1 | 群相册浏览 | 待核 | — |
-| E12 | P1 | 查看群精华 | 待核 | — |
-| E13 | P1 | 设为精华与移出 | 待核 | — |
-| E14 | P2 | 导出群成员 | 待核 | — |
-| E15 | P2 | QQ 群/成员管理网页 | 待核 | — |
-| E16 | P2 | 群荣誉 | 待核 | — |
-| E17 | P2 | 群作业 | 待核 | — |
-| E18 | P2 | 群幸运字符 | 待核 | — |
-| E19 | P2 | 群成员活跃数据 | 待核 | — |
-| E20 | P2 | 自己或好友的 QQ 空间 | 待核 | — |
-| E21 | P2 | 好友资料页 | 待核 | — |
-| E22 | P2 | 匿名提问 | 待核 | — |
-| E23 | P2 | 建立好友关系 | 待核 | — |
-| E24 | P2 | 好友互动标识 | 待核 | — |
-| E25 | P2 | 好友幸运字符 | 待核 | — |
-| E26 | P2 | 好友照片墙 | 待核 | — |
+| 编号 | 优先级 | 对照流程 | Electron 源码 | 状态 | CPUI 实现证据或关键缺口 |
+| --- | --- | --- | --- | --- | --- |
+| E01 | P1 | 验证消息查看及处理好友/入群/邀请 | [好友、入群、邀请列表](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/FriendRequest.vue#L16-L35>) | 完整 | [验证窗口](<../ica-native/src/features/resources/view/requests.rs#L1>)按账号自动订阅/刷新；[处理请求](<../ica-native/src/features/resources/mod.rs#L669>)确认后按请求归属同意/拒绝，失败可重试。 |
+| E02 | P0 | 群成员浏览、搜索与发起私聊 | [群成员入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L728>)、[成员查询](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/TheGroupMemberPanel.vue#L1>) | 完整 | [成员列表](<../ica-native/src/directory/panel/tabs.rs#L87>)接入所选群的真实成员名单，支持刷新、搜索和从成员发起私聊。 |
+| E03 | P1 | 修改本人群名片 | [群名片编辑](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/GroupNickEdit.vue#L1>) | 完整 | [本人群名片](<../ica-native/src/directory/panel/members.rs#L165>)按当前群和账号派发新名片，[操作反馈](<../ica-native/src/directory/events.rs#L163>)处理返回。 |
+| E04 | P1 | 成员禁言/解禁 | [成员禁言](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2544>)、[禁言与解禁](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/MuteUser.vue#L1>) | 完整 | [群权限校验与操作](<../ica-native/src/directory/manage.rs#L40>)先校验本人及对方角色，禁言时长有限制；支持时长为零的解禁。 |
+| E05 | P1 | 全员禁言/解禁 | [全员禁言](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L736>) | 完整 | [全员禁言权限与请求](<../ica-native/src/directory/manage.rs#L60>)管理员/群主可在群资料中打开、关闭全员禁言，协议用目标 0 区分全员。 |
+| E06 | P1 | 移出群成员 | [移出成员](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2581>)、[确认及拒绝再入](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/KickAndExit.vue#L1>) | 完整 | [移出请求](<../ica-native/src/directory/manage.rs#L86>)复核权限，确认后提交移出并传递是否拒绝再次入群。 |
+| E07 | P1 | 退群/群主解散 | [退群或解散](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2701>) | 完整 | [退出/解散请求](<../ica-native/src/directory/manage.rs#L102>)按角色确认退群或解散，群主才可提交解散。 |
+| E08 | P1 | 群打卡 | [群打卡](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L720>) | 完整 | [群签到入口](<../ica-native/src/directory/panel/members.rs#L113>)确认后走[群签到请求](<../ica-native/src/directory/manage.rs#L67>)，不把提交提示当作远端打卡成功。 |
+| E09 | P1 | 查看群公告 | [群公告网页](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/groupWebApps.ts#L72>) | 部分 | [群公告页](<../ica-native/src/directory/board.rs#L155>)加载标题、正文、置顶等字段并可刷新；有配图时仅能复制链接，未在公告中展示配图。 |
+| E10 | P1 | 查看与获取群文件 | [群文件入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/groupWebApps.ts#L115>)、[菜单](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L576>) | 完整 | [群文件页](<../ica-native/src/directory/files.rs#L519>)通过 Bridge 浏览目录和元数据，支持下载、取链接及适配器允许的管理操作；目录切换不误用迟到回包。 |
+| E11 | P1 | 群相册浏览 | [群相册官方网页](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/groupWebApps.ts#L42-L69>) | 部分 | [打开官方群相册](<../ica-native/src/chat/shell/actions.rs#L527>)可从独立聊天窗交给系统浏览器，需浏览器另行登录；不复用 Electron 从 QQ 会话带入的登录态。聊天图片归档是 D14，不是 QQ 群相册。 |
+| E12 | P1 | 查看群精华 | [群精华窗口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/groupWebApps.ts#L16>)、[精华入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L564>) | 部分 | [群精华页](<../ica-native/src/directory/essence.rs#L228>)可向支持协议查询的 Bridge 取分页，例如 OneBot/Milky；[OICQ Bridge 不支持协议查询](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua-bridge-oicq/adapters/oicqAdapter.ts#L1514-L1519>)，原生缺 Electron 的网页登录降级。 |
+| E13 | P1 | 设为精华与移出 | [设为精华及移出](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1977-L2015>) | 完整 | [修改精华](<../ica-native/src/directory/essence.rs#L75>)识别实际群消息及序号，按权限发设为/移出请求。 |
+| E14 | P2 | 导出群成员 | [成员导出](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L838-L840>) | 完整 | [导出成员入口](<../ica-native/src/directory/panel/members.rs#L145>)将当前群已取的成员名单交给[导出写入](<../ica-native/src/directory/export.rs#L65>)存档。 |
+| E15 | P2 | QQ 群/成员管理网页 | [新旧版群成员网页管理](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L770-L833>) | 部分 | [群管理网页入口](<../ica-native/src/directory/panel/members.rs#L116>)可打开系统浏览器的群管理页；无 Electron 的新版/旧版成员管理入口及 QQ 会话登录态接续。 |
+| E16 | P2 | 群荣誉 | [群荣誉官方入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L582-L600>) | 部分 | [群荣誉榜数据](<../ica-native/src/directory/honor.rs#L51>)可显示 OneBot Bridge 返回的五类榜单和当前龙王，每类至多十条；[OICQ Bridge 不提供该数据](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua-bridge-oicq/adapters/oicqAdapter.ts#L1521-L1523>)，Milky 也不支持，且无官方网页登录降级。 |
+| E17 | P2 | 群作业 | [群作业网页](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L611-L636>) | 缺失 | [群资料功能](<../ica-native/src/directory/panel/members.rs#L113>)无作业入口、作业列表或打开官方作业页的动作。 |
+| E18 | P2 | 群幸运字符 | [群幸运字符](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L642>) | 缺失 | [群资料页签](<../ica-native/src/directory/panel/tabs.rs#L1>)无幸运字符数据源或网页入口。 |
+| E19 | P2 | 群成员活跃数据 | [群成员活跃数据](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L697>) | 缺失 | [成员列表](<../ica-native/src/directory/panel/tabs.rs#L87>)可看成员，未提供 QQ 活跃统计或相应网页。 |
+| E20 | P2 | 自己或好友的 QQ 空间 | [好友空间](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L876>)、[自己空间](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1265>) | 缺失 | [好友操作](<../ica-native/src/directory/panel/members.rs#L340>)与[账户菜单](<../ica-native/src/chat/shell/rail.rs#L345>)均无 QQ 空间入口；自己的私聊不等于 QQ 空间。 |
+| E21 | P2 | 好友资料页 | [好友网页入口已注释](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L898-L923>) | 部分 | [好友资料请求](<../ica-native/src/directory/panel/mod.rs#L63>)已接 Bridge 数据，[原生资料卡](<../ica-native/src/directory/panel/members.rs#L421>)展示基本资料及部分扩展字段；无原对照项中的 QQ 会员资料页。 |
+| E22 | P2 | 匿名提问 | [匿名提问网页已注释](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L924-L948>) | 缺失 | 当前 Electron 源码保留注释入口，原生[好友操作](<../ica-native/src/directory/panel/members.rs#L340>)也无该流程；保留固定编号，不将匿名合并转发算入。 |
+| E23 | P2 | 建立好友关系 | [建立关系网页](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L949-L969>) | 缺失 | 原版指 QQ 亲密关系网页，不是接受加好友申请。[好友操作](<../ica-native/src/directory/panel/members.rs#L340>)无对应动作；验证请求单计 E01。 |
+| E24 | P2 | 好友互动标识 | [好友互动标识](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L975>) | 缺失 | [好友资料](<../ica-native/src/directory/panel/members.rs#L421>)无 QQ 互动标识查询或页面；消息表情回应不是该功能。 |
+| E25 | P2 | 好友幸运字符 | [好友幸运字符](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L999>) | 缺失 | [好友资料](<../ica-native/src/directory/panel/members.rs#L421>)无好友幸运字符数据或网页入口。 |
+| E26 | P2 | 好友照片墙 | [好友照片墙](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1021>) | 缺失 | [好友操作](<../ica-native/src/directory/panel/members.rs#L340>)无 QQ 照片墙入口或列表；头像显示不等同照片墙。 |
 
 ### F　收藏、闪传、通知与桌面集成（15 项）
 
-原版锚点：`V/FavoritesManager.vue:4–162,210,324`、`V/FlashTransferManager.vue:9–161`、`V/FlashTransferDetail.vue:59–204`、`M:291–373,1126,1198,1331`、`main/utils/trayManager.ts:56–183`、`main/utils/protocolHandler.ts:26–37`、`V/SettingsView.vue:52,470–562,766,799`。
-
-| 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
-| --- | --- | --- | --- | --- |
-| F01 | P1 | 收藏浏览、检索、详情与筛选 | 待核 | — |
-| F02 | P1 | 收藏新增与删除 | 待核 | — |
-| F03 | P2 | 收藏分组、移动与星标 | 待核 | — |
-| F04 | P2 | 闪传创建上传、分享给会话 | 待核 | — |
-| F05 | P2 | 打开闪传及目录批量下载 | 待核 | — |
-| F06 | P2 | 本机闪传列表保存检索移除 | 待核 | — |
-| F07 | P1 | 托盘常驻、恢复及未读直达 | 待核 | — |
-| F08 | P1 | 桌面通知、@全体策略与通知操作 | 待核 | — |
-| F09 | P1 | 会话通知模式、群助手折叠及屏蔽 | 待核 | — |
-| F10 | P1 | 通知优先级过滤与排序 | 待核 | — |
-| F11 | P1 | 同步 QQ 通知设置 | 待核 | — |
-| F12 | P2 | 检查与提示更新 | 待核 | — |
-| F13 | P2 | 网页/表情缓存清理 | 待核 | — |
-| F14 | P2 | 加载用户插件 | 待核 | — |
-| F15 | P2 | 版本、运行信息和项目主页 | 待核 | — |
+| 编号 | 优先级 | 对照流程 | Electron 源码 | 状态 | CPUI 实现证据或关键缺口 |
+| --- | --- | --- | --- | --- | --- |
+| F01 | P1 | 收藏浏览、检索、详情与筛选 | [收藏浏览、筛选、排序](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/FavoritesManager.vue#L80-L162>) | 部分 | [收藏窗口](<../ica-native/src/features/resources/view/favorites.rs#L21>)打开时读取，支持分页、关键词、类型及分栏详情；搜索只扫已加载条目，类型档较少，未提供最早/最新切换。 |
+| F02 | P1 | 收藏新增与删除 | [新建类型](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/components/favorites/FavoriteEditor.vue#L22-L28>)、[批量删除](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/FavoritesManager.vue#L132-L145>) | 部分 | [收藏写入](<../ica-native/src/features/resources/browse.rs#L598>)可新建文本、链接、HTML 笔记和单条删除，处理失败及回滚；无批量删，也不能在新建时选择收藏分组。 |
+| F03 | P2 | 收藏分组、移动与星标 | [星标、移动和分组](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/FavoritesManager.vue#L210-L337>) | 缺失 | [收藏列表](<../ica-native/src/features/resources/view/favorites.rs#L148>)有类型筛选，未提供收藏分组创建/改名/删除、移动和星标修改。 |
+| F04 | P2 | 闪传创建上传、分享给会话 | [创建闪传及发送](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/FlashTransferManager.vue#L156-L241>) | 缺失 | [闪传窗口](<../ica-native/src/features/resources/view/flash.rs#L1>)只消费已有分享，不支持创建文件集、选择/上传文件，或把新分享发给好友/群聊。 |
+| F05 | P2 | 打开闪传及目录批量下载 | [打开、浏览与批量下载](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/FlashTransferDetail.vue#L13-L235>) | 完整 | [解析分享](<../ica-native/src/features/resources/mod.rs#L214>)可从聊天官方链接或手输入口打开，按原账号读目录；[目录与预览](<../ica-native/src/features/resources/view/flash/directory.rs#L1>)可切四档、连看官方缩略图，目录或所选文件由[队列入队](<../ica-native/src/features/resources/mod.rs#L349>)提交批量下载，关窗口后继续。真实分享只验证浏览与缩略图，不验证远端下载完成。 |
+| F06 | P2 | 本机闪传列表保存检索移除 | [本机闪传记录](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/FlashTransferManager.vue#L513-L581>) | 缺失 | [闪传窗口](<../ica-native/src/features/resources/view/flash.rs#L1>)没有按 QQ 账号落盘的本机历史、历史搜索和移除；输入栏撤销不是闪传历史。 |
+| F07 | P1 | 托盘常驻、恢复及未读直达 | [托盘与未读直达](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/trayManager.ts#L56-L123>) | 部分 | [托盘接入](<../ica-native/src/app/desktop/mod.rs#L140>)和[托盘未读菜单](<../ica-native/src/app/desktop/tray.rs#L175>)在 Windows 可常驻、恢复窗口及进入未读会话；未接 Linux/macOS 系统托盘。 |
+| F08 | P1 | 桌面通知、@全体策略与通知操作 | [通知及 @全体](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L537-L554>)、[通知操作](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/winToast.ts#L53>) | 部分 | [提醒内容与过滤](<../ica-native/src/app/desktop/notice.rs#L151>)应用账号、优先级、@全体/隐私等策略；Windows 托盘气泡点击回会话，无系统通知按钮、内联回复及其它桌面平台的系统通知。 |
+| F09 | P1 | 会话通知模式、群助手折叠及屏蔽 | [QQ 会话通知模式](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L283-L326>)、[通知模式](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L480-L491>) | 完整 | [会话模式切换](<../ica-native/src/chat/shell/actions.rs#L633>)按适配器能力提交提醒、群助手/仅提及、免打扰、屏蔽；[群助手聚合](<../ica-native/src/chat/shell/assistant.rs#L40>)折叠并按账号记住展开。 |
+| F10 | P1 | 通知优先级过滤与排序 | [优先级阈值与排序](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L494-L518>) | 完整 | [阈值设置](<../ica-native/src/preferences/dialog/notifications.rs#L35>)按 1–5 档过滤，[会话排序](<../ica-native/src/chat/groups/mod.rs#L230>)可按优先级排列；仅提及/屏蔽另按 F09 的通知模式约束。 |
+| F11 | P1 | 同步 QQ 通知设置 | [同步 QQ 通知设置](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L521-L535>) | 完整 | [手动同步入口](<../ica-native/src/chat/shell/manage.rs#L717>)向支持该能力的 Bridge 提交，[同步回执](<../ica-native/src/chat/shell/actions.rs#L859>)按账号/代际匹配，设置以服务端快照为准。 |
+| F12 | P2 | 检查与提示更新 | [启动检查设置](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L52-L57>)、[检查更新](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/updateChecker.ts#L15>) | 部分 | [手动检查与提示](<../ica-native/src/app/updater/mod.rs#L97>)在关于页查询 GitHub 发布，支持范围内可下载安装或访问发布页；未提供启动自动检查及启动提示开关。 |
+| F13 | P2 | 网页/表情缓存清理 | [清网页/表情缓存](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1198-L1214>) | 缺失 | [只读缓存概览](<../ica-native/src/preferences/dialog/cache_overview.rs#L74>)查看聊天图缓存及留存策略，不是用户主动清理网页/表情缓存的入口；本地贴图也不是网页表情缓存。 |
+| F14 | P2 | 加载用户插件 | [启用用户插件](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L766-L770>) | 缺失 | 没有桌面用户插件加载器、插件目录或开关；[应用模块入口](<../ica-native/src/app/mod.rs#L1>)中的内置功能不等价。 |
+| F15 | P2 | 版本、运行信息和项目主页 | [版本和项目主页](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1124-L1131>)、[运行信息](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L799>) | 完整 | [关于页](<../ica-native/src/preferences/dialog/about.rs#L32>)展示/复制版本、架构、构建形态、运行方式（Bridge/离线类），能打开项目主页和更新日志。 |
 
 ### G　外观、偏好与同步（18 项）
 
-原版锚点：`V/SettingsView.vue:62,97–349,389–447,586–691,710–739`。
-
-| 编号 | 优先级 | 原版流程及主要变体 | 基线 | 基线证据或缺口 |
-| --- | --- | --- | --- | --- |
-| G01 | P0 | 主题选择与保存 | 待核 | — |
-| G02 | P1 | 缩放及菜单栏/标题栏配置 | 待核 | — |
-| G03 | P1 | 窄屏自适应单面板 | 待核 | — |
-| G04 | P0 | 选择发送快捷键并生效 | 待核 | — |
-| G05 | P1 | 图片加载偏好（隐藏/缩略、查看器、切图与手势） | 待核 | — |
-| G06 | P1 | 视频显示/播放偏好 | 待核 | — |
-| G07 | P1 | URL 高亮和中英 Pangu 排版偏好 | 待核 | — |
-| G08 | P1 | 分组红点、@计数与群名清理偏好 | 待核 | — |
-| G09 | P1 | 表情面板布局、排序和超级表情偏好 | 待核 | — |
-| G10 | P1 | 媒体发送偏好（文件识别、压图、高清语音） | 待核 | — |
-| G11 | P2 | 群匿名发送 | 待核 | — |
-| G12 | P1 | 会话切换/启动自动拉取历史与静默模式 | 待核 | — |
-| G13 | P2 | 选择历史分页/预加载策略 | 待核 | — |
-| G14 | P1 | Bridge 同步本地数据库 | 待核 | — |
-| G15 | P1 | Bridge 双向同步表情 | 待核 | — |
-| G16 | P1 | 配置下载目录 | 待核 | — |
-| G17 | P2 | Aria2 远程下载 | 待核 | — |
-| G18 | P2 | 防误触退出快捷键设置 | 待核 | — |
-
-### 基线后的连接进展（不回填基线分数）
-
-- **A01**：[启动入口](../ica-native/src/app/startup.rs) 默认沿用旧客户端的配置定位规则并连接，显式 `--offline` 使用离线体验；读取或解析失败可重选和重试。初始等待时可以停止并返回，[连接监督](../ica-native/src/bridge/transport.rs) 区分显式拒绝与短暂断线。未提供直连 QQ；启动页配置编辑器可直接编辑当前 TOML。
-
-### 基线后的会话与桌面进展（不回填基线分数）
-
-- **A04 / B01 / B04**：[账号菜单](../ica-native/src/chat/shell/rail.rs) 支持在线状态请求，分组可按未读会话或消息数量统计；[会话摘要](../ica-native/src/chat/shell/preview.rs) 解析提及、展示最后发言人；[历史](../ica-native/src/chat/history/mod.rs) 在可确定首条未读时标记并允许跳转。
-- **E01 / F01 / F05**：早期由[资源面板](../ica-native/src/features/resources/mod.rs) 提供验证消息确认处理、收藏和闪传目录查询；现行独立窗口、自动刷新与批量下载见下方「候选版进展」。
-- **E02 / E09–E12**：[群快捷工具](../ica-native/src/chat/shell/actions.rs) 直达群公告、文件、相册和精华。群相册在系统浏览器中打开，使用浏览器自身的 QQ 登录状态。[资料卡](../ica-native/src/directory/manage.rs) 分区显示成员与管理操作。
-- **F07**：[Windows 托盘](../ica-native/src/app/desktop/tray.rs) 支持连接后隐藏、原窗口恢复与彻底退出，未读会话直达和其他平台仍未覆盖。
-- [聊天图片](../ica-native/src/chat/history/media.rs) 默认按可见行自动请求，可关闭；纯文本和 QQ 2008 默认自己靠右。发图的候选回显与原图核对见[发送副本](../ica-native/src/bridge/outbox.rs)，不是服务端逐条 ACK。
-
-### 基线后的检索进展（不回填基线分数）
-
-- **C04 / C05**：[聊天记录窗口](../ica-native/src/chat/lookup/view/mod.rs) 可按关键词、日期或两者组合查找；全局检索限定当前账号，通过 `searchMessages(0, …)` 查询全部会话，包括列表外的存档。命中按返回的 `roomId` 定位到原会话。只读历史仅检索已加载内容。
-- **C06**：[发言人筛选](../ica-native/src/chat/lookup/view/toolbar.rs) 支持本会话或全部会话（含私聊），可叠加关键词和日期。输入 QQ 号或能唯一匹配的昵称才发起远端查询；其他昵称仅匹配本地消息。旧桥的本会话纯发言记录沿用 `fetchMessagesBySender`。
-- [分页](../ica-native/src/chat/lookup/archive/page.rs) 用原始末行生成 `searchCursor` 游标，旧桥按原始行数累计偏移。整页已在本地命中或均被过滤时仍可加载更多；结果按账号、房间和消息 ID 去重，隐藏、撤回、恢复和删除与会话同步。见[检索回归](../ica-native/src/chat/lookup/tests/mod.rs)。
-
-### 基线后的图片浏览进展（不回填基线分数）
-
-- **D13 / D14 / D15**：对照 Icalingua++ `5317e0a0`。[图片分类](../ica-native/src/media/visual.rs) 识别协议表情标记、表情地址及 GIF/WebP 尺寸；[相册](../ica-native/src/media/gallery/mod.rs) 的普通图片与表情分开筛选，动图分类仍可交叉查看。月份和分类也限制批量保存及相册翻页范围。
-- [查看器回归](../ica-native/src/media/viewer/tests/viewer.rs) 覆盖同一会话跨消息切换、重复图片定位和隐藏失效。翻页只使用已加载内容。
-- **G05 / D13 / D15**：对照 `c02537dd` 的 `qqImageUrl.ts` 与 `SettingsView.vue`。[下载器](../ica-native/src/media/nt.rs) 在原有 HTTPS 图源范围内优先请求 720，点开[大图](../ica-native/src/media/viewer/original.rs)后升级原图，表情和已标记 GIF 除外。消息偏好支持单图模式和触摸板开关；内置查看器默认启用，偏好页也提供「使用系统图片查看器」开关。
-
-### 基线后的外观进展（不回填基线分数）
-
-- **G01**：[外观页](../ica-native/src/preferences/dialog/mod.rs) 支持「系统、深色、浅色」。[偏好与快捷键](../ica-native/src/preferences/mod.rs) 沿用旧版深浅选择，并将系统模式交给 CPUI 随系统变化。
-- **G07**：「消息」页可分别设置网页链接高亮和中英文、数字间距。[历史正文](../ica-native/src/chat/history/body.rs) 读取偏好，消息原文和发送内容不变。
-- 偏好离屏回归分别覆盖[重启后切换系统深浅、调整字号与取消预览](../ica-native/src/preferences/tests/interaction.rs)，以及[旧版设置兼容与保存](../ica-native/src/preferences/tests/persistence.rs)。
-
-### 基线后的第三批进展（不回填基线分数）
-
-- **A03 / A08**：[账号注销](../ica-native/src/app/account/mod.rs) 按连接时绑定的配置指纹清除当前真实账号的私钥并断开，不影响外部重排或同号其它条目；最后账号注销后回到启动页。[口令锁定](../ica-native/src/app/lock/mod.rs) 用随机盐 PBKDF2 保存哈希，启动/手动锁定，记录损坏时保持锁定并给出恢复入口；锁定期间隐藏其它窗口、撤下托盘与系统通知摘要、不弹新通知，解锁只恢复原本可见的窗口。
-- **A07 / G14**：[本地历史库](../ica-native/src/app/storage/mod.rs) 在真实连接时把账号房间、分组快照和消息事件镜像进按 UIN 分的 SQLite（表形对齐 Electron dbVersion 27），`--offline` / `--read-only` 只读打开并支持翻页；跨页撤回/删除墓碑、旧页不复活、删除按同账号、会话范围和已确认 ID 或广播同步，清理引用和正在查看的图片，只读模式通过 `Chat::mode()` 拦截演示假动作。仅支持嵌入式 SQLite 只读，实时连接默认开启镜像，暂无偏好页开关，不自动定位 Electron 数据目录。带版本号的旧库请先用原版完成升级，CPUI 只读打开不负责迁移。
-- **C08**：[草稿持久化](../ica-native/src/chat/composer/drafts.rs) 按服务与登录身份及协议会话号落盘正文、@、引用、图片与文件附件、贴图属性与超级表情意图；原子替换、损坏容错，切换/关闭/注销前 flush，重启后恢复。
-- **C16**：[超级表情](../ica-native/src/chat/superface.rs) 解析 Bridge 归一化的整串 `[QLottie: …]`，历史用同 faceId 内置 APNG 播放，表情面板新增超级表情页签并发送真实 QLottie 文本；草稿、待核副本与引用保持意图，摘要显示 `[表情名]`，`disable_super_face` 全局门控。动画不是 Lottie 矢量，不呈现接龙结果帧与全屏动效。
-- **F02**：[收藏写操作](../ica-native/src/features/resources/browse.rs) 支持协议允许的文本、链接、HTML 笔记新建与单条删除，请求按账号隔离、提交中冻结表单、未确认回执恢复列表并刷新。
-- **F08**：[系统桌面通知](../ica-native/src/app/desktop/notice.rs) 在 Windows 用托盘气泡按共享提醒门槛通知，点击校验账号槽、UIN 与会话归宿后恢复窗口；支持锁屏屏蔽、托盘随 Chat 重建与通知去重。托盘气泡不含系统通知的按钮/内联回复，真机弹泡与点击未人工验证。
-- **B08 / F09 / F11**：[会话通知](../ica-native/src/chat/shell/assistant.rs) 批量清理改为 Bridge `removeChat` 并按账号/代际/超时回滚；群助手折叠 `notifyMode=2` 会话并按账号落盘展开状态，列表/导航/托盘/提醒共用屏蔽与仅提及（@我 或未被静音统计的 @全体）谓词；通知同步按账号、代际与请求号匹配，设置以权威推送为准；未读调整只回滚仍由原请求持有的临时标记。
-- **G02 / G05 / G06 / G09 / G12 / G13**：[偏好](../ica-native/src/preferences/mod.rs) 扩展缩放八档、系统图片查看器（只交真实原图并等原图加载）、视频直接交系统播放器、贴图三档排序与底部停靠布局、启动自动拉取与静默模式、历史加载策略（滚动加载或关闭，两档）；当前 `[cpui.<mode>]` 偏好运行时只接受现行字段与取值，旧字段走[显式迁移入口](../README.md#从-01-迁移配置)。CPUI 的独立自绘窗口没有系统菜单栏/标题栏开关，作为平台差异保留。
-- **G10 语音链路**：[共享 WAV 重采样](../ica-core/src/wav.rs) 以带抗混叠低通替代线性插值，CPUI 录音与 Bridge 复用同一份实现；Bridge 对已校验的 24 kHz 单声道 PCM WAV 直喂 SILK 编码器。SILK 封装不暴露码率/采样率档位，仍未提供可选的语音画质开关。
-- **A02 仍缺失**：CPUI 不内嵌 QQ 协议栈或浏览器，无法在 Rust 侧重写登录、T544 签名与滑块/设备验证；Bridge 的 `login-*` 接口属于已登录 Electron 驱动的代理登录，登录仍由 Bridge/原版承担。
-
-### 候选版进展（不回填基线分数）
-
-- **B01 / B02 / B14**：[分组栏头像](../ica-native/src/chat/shell/rail.rs) 显示当前 Bridge 账号，点击进入自己的私聊，已有会话和独立窗继续复用；打开会话后是否保留列表搜索由偏好控制。
-- **D03 / D04 / D07–D10**：[消息多选](../ica-native/src/chat/message_ops/mod.rs) 的底栏提供逐条转发、合并转发、批量撤回、批量删除、批量存图和「+1」。激活时点击图片、链接或引用只点选对应消息；[框选](../ica-native/src/chat/history/selection.rs) 只作用于聊天视口内可选消息，普通阅读不受影响。[转发目标](../ica-native/src/chat/message_ops/dialogs/forward.rs) 支持按最近/号码排序及拼音搜索，纯文本聊天中的合并转发显示可点击摘要。
-- **D13 / D15**：[图片右键菜单](../ica-native/src/chat/history/actions.rs) 直接操作被点图片；多图消息正文菜单中可逐张按编号选择，单图直接显示操作。预览可复制但不冒充原图；[原图保存](../ica-native/src/media/original_save/mod.rs) 保留逐张时间戳与不覆盖规则，Windows 单张原图与批量存图用现代文件夹选择器。
-- **E01 / F01 / F02**：[资源窗口](../ica-native/src/features/resources/mod.rs) 将验证请求、QQ 收藏、QQ 闪传分成三个同级入口和独立窗口。打开验证和收藏会自动读取一次，仍可手动刷新；验证按 Bridge 折叠，收藏支持搜索、类型筛选、分栏详情以及文本、链接、HTML 笔记的新建与单条删除。收藏分组、移动和修改星标不是这次新增能力。
-- **F04 / F05 / F06**：[QQ 闪传目录](../ica-native/src/features/resources/view/flash.rs) 可手动打开或从官方聊天分享进入，使用原会话的 Bridge。支持详细信息／小／中／大图，`Ctrl+滚轮` 局部缩放缩略图、`Ctrl++`／`Ctrl+-` 仍调全局字号；可连看当前目录的官方缩略图，不下载原图。[下载进度](../ica-native/src/media/transfers/view.rs) 显示整批及逐项状态，已入队任务关窗后继续。未提供创建上传、发送闪传或本机历史管理。
-- **G01 / G02 / G07**：[字体渲染页](../ica-native/src/preferences/dialog/font_rendering.rs) 提供跟随系统、灰阶、横向／纵向 RGB/BGR，沿用全局字号，并可调会话列表标题字重和时间字号。同一组深浅底试样支持「当前草稿／已保存设置」原位对照；点遮罩或按 Esc 关闭主窗偏好时，有未应用修改才确认。未提供实时切换字族、hinting 或系统 ClearType 对比度。
-
-这些是基线后的实现证据，不改变冻结的 126 项、权重或原基线状态。聊天、多选、工具自动刷新和闪传进度主要由离屏用例验证；单个授权分享曾验证真实根目录与两张缩略图，不能外推到所有 Bridge、分享或平台。Windows 现代目录选择器已有编译及保存流程回归，未作桌面实机验证。
+| 编号 | 优先级 | 对照流程 | Electron 源码 | 状态 | CPUI 实现证据或关键缺口 |
+| --- | --- | --- | --- | --- | --- |
+| G01 | P0 | 主题选择与保存 | [主题偏好](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L97-L116>) | 完整 | [外观主题](<../ica-native/src/preferences/dialog/display.rs#L31>)支持系统、浅色和深色，应用后保存；可配置对比度及字体渲染，但不因额外功能加分。 |
+| G02 | P1 | 缩放及菜单栏/标题栏配置 | [窗口和缩放选项](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L120-L160>) | 部分 | [缩放设置](<../ica-native/src/preferences/dialog/general.rs#L36>)提供八档全局缩放并持久化；CPUI 自绘外壳没有 Electron 的菜单栏/标题栏独立可见性开关。 |
+| G03 | P1 | 窄屏自适应单面板 | [自适应开关](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L318-L324>)、[单面板与窗口尺寸](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/ChatView.vue#L998-L1004>) | 完整 | [按窗口宽度布局](<../ica-native/src/chat/shell/mod.rs#L109>)窄窗在会话列表与聊天之间切换，宽窗回双栏；在 CPUI 中自动启用，没有单独开关。 |
+| G04 | P0 | 选择发送快捷键并生效 | [三种发送按键](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L389-L401>) | 完整 | [发送键设置](<../ica-native/src/preferences/dialog/chat.rs#L19>)提供 Enter、Ctrl+Enter、Shift+Enter；[输入消费](<../ica-native/src/chat/composer/mod.rs#L320>)按已应用偏好处理，保留换行/文本编辑路径。 |
+| G05 | P1 | 图片加载偏好（隐藏/缩略、查看器、切图与手势） | [图片、查看器及手势选项](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L178-L262>) | 完整 | [图片偏好](<../ica-native/src/preferences/dialog/media.rs#L11>)接到历史加载及查看器：隐藏/手动、缩略图、系统查看器、单图/连看及手势门控；未据源码宣称实际触摸板已验证。 |
+| G06 | P1 | 视频显示/播放偏好 | [视频隐藏及新窗偏好](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L199-L215>) | 部分 | [视频偏好](<../ica-native/src/preferences/dialog/media.rs#L70>)能隐藏视频并选择交系统播放器；实际路径是详情/外部播放或下载后交系统，不支持 Electron 的聊天内嵌与应用独立窗切换。 |
+| G07 | P1 | URL 高亮和中英 Pangu 排版偏好 | [URL 高亮](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L219>)、[收发 Pangu](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L436-L452>) | 完整 | [链接和排版设置](<../ica-native/src/preferences/dialog/chat.rs#L38>)分别控制可点链接、阅读补空格、手动发送补空格；[发送排版](<../ica-native/src/chat/composer/spacing.rs#L1>)不修改 +1 的原始载荷。 |
+| G08 | P1 | 分组红点、@计数与群名清理偏好 | [分组未读及 @](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L286-L313>)、[群名清理](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L328>) | 完整 | [分组和会话外观](<../ica-native/src/preferences/dialog/general.rs#L71>)开关分组栏、红点并清理群名表情；[@全体计数设置](<../ica-native/src/preferences/dialog/notifications.rs#L50>)控制群提醒/未读计入规则。 |
+| G09 | P1 | 表情面板布局、排序和超级表情偏好 | [表情布局和排序](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L338-L353>)、[超级表情开关](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L234-L242>) | 完整 | [表情偏好](<../ica-native/src/preferences/dialog/media.rs#L84>)控制侧边/底部布局、本地贴图排序、超级表情入口及显示；[表情面板绑定](<../ica-native/src/chat/composer/faces.rs#L887>)读取已提交配置。 |
+| G10 | P1 | 媒体发送偏好（文件识别、压图、高清语音） | [文件判型](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L264-L272>)、[语音与压图选项](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L414-L431>) | 部分 | [判型和图片质量](<../ica-native/src/preferences/dialog/chat.rs#L64>)有类型检测和图片质量三档；语音支持录制发送，但没有 Electron 的高清 SILK 发送开关。 |
+| G11 | P2 | 群匿名发送 | [群匿名发送](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L404-L412>) | 缺失 | [消息发送路径](<../ica-native/src/chat/composer/mod.rs#L436>)无匿名群发偏好/载荷；匿名合并转发仅计 D09。 |
+| G12 | P1 | 会话切换/启动自动拉取历史与静默模式 | [切房、启动与静默拉取](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L584-L612>) | 完整 | [三个历史偏好](<../ica-native/src/preferences/dialog/chat.rs#L111>)控制切房、启动近期队列及静默模式；[启动批次](<../ica-native/src/chat/history/auto_fetch.rs#L145>)按账号拉取，[保护异常会话](<../ica-native/src/bridge/mod.rs#L786>)只暂停触发首屏异常的会话，避免重连后自动重发。完整近期页实测范围见 A01、C01。 |
+| G13 | P2 | 选择历史分页/预加载策略 | [默认分页、滚动预加载、关闭](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L672-L692>) | 部分 | [历史加载选项](<../ica-native/src/preferences/dialog/chat.rs#L93>)只提供滚动预加载、关闭自动分页两档；没有与 Electron 默认分页单列对应的第三种策略。 |
+| G14 | P1 | Bridge 同步本地数据库 | [Bridge 本地镜像开关](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L632-L641>) | 部分 | [自动接入本地镜像](<../ica-native/src/main.rs#L116>)真实连接模式默认开启；[镜像更新](<../ica-native/src/app/storage/sync.rs#L154>)写入账号 SQLite。没有按偏好关闭的用户入口。 |
+| G15 | P1 | Bridge 双向同步表情 | [表情同步开关和手动触发](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L642-L655>) | 部分 | [手动同步菜单](<../ica-native/src/chat/composer/faces.rs#L646>)对有能力的 Bridge 提供[双向同步](<../ica-native/src/chat/composer/stickers/sync.rs#L228>)目录和贴图；缺持久的启用/自动同步偏好，漫游页不是该开关。 |
+| G16 | P1 | 配置下载目录 | [默认下载目录](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L710-L729>) | 完整 | [下载目录设置](<../ica-native/src/preferences/dialog/storage.rs#L13>)可用文件夹选择器修改、恢复默认，应用后持久化，下载队列读取生效值。 |
+| G17 | P2 | Aria2 远程下载 | [Aria2 入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L737-L739>)、[Aria2 远程配置](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/Aria2Settings.vue#L1>) | 缺失 | [本地下载队列](<../ica-native/src/media/transfers/queue.rs#L1>)仅在客户端处理，未接 Aria2 RPC 或远程下载配置。 |
+| G18 | P2 | 防误触退出快捷键设置 | [禁用退出快捷键](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/SettingsView.vue#L62-L67>)、[快捷键应用](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L1327>) | 缺失 | [退出按键](<../ica-native/src/main.rs#L241>)仍绑定 Command/Ctrl+Q，没有关闭此快捷键的可保存设置；关闭按钮的托盘偏好是另一个行为。 |
