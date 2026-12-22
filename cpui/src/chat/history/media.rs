@@ -31,6 +31,7 @@ pub struct Photo<'a> {
     pub images: &'a mut Thumbnails,
     pub viewer: &'a mut Viewer,
     pub requests: &'a mut Requests,
+    pub interactive: bool,
     /// 关闭后保留原有点按加载，不主动补图。
     pub auto: bool,
     /// 点击图片交给系统默认查看器，不开内置大图窗口。
@@ -93,6 +94,9 @@ impl Photo<'_> {
     }
 
     fn open_tile(&mut self, ui: &mut Ui<'_>, target: &Response, message: &Message, slot: usize) {
+        if !self.interactive {
+            return;
+        }
         if target.hovered() {
             ui.set_cursor(CursorIcon::ZoomIn);
         }
@@ -217,12 +221,14 @@ impl Photo<'_> {
                                     });
                                     self.viewer.note_tile(&photo);
                                     #[cfg(any(windows, target_os = "macos"))]
-                                    drag_tile(
-                                        ui,
-                                        &photo,
-                                        pic,
-                                        crate::media::viewer::stage_image_file,
-                                    );
+                                    if self.interactive {
+                                        drag_tile(
+                                            ui,
+                                            &photo,
+                                            pic,
+                                            crate::media::viewer::stage_image_file,
+                                        );
+                                    }
                                     self.open_tile(ui, &photo, message, slot);
                                     menu(ui, &photo, slot);
                                 });
@@ -238,7 +244,7 @@ impl Photo<'_> {
                                         self.download_limit,
                                     )
                                 });
-                                match action {
+                                match action.filter(|_| self.interactive) {
                                     Some(PlaceholderAction::Load) => {
                                         self.requests.clicked = Some((message.id, slot));
                                     }

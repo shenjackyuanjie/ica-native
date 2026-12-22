@@ -73,6 +73,12 @@ impl Selection {
         self.ids.contains(&id)
     }
 
+    pub fn toggle(&mut self, id: u64) {
+        if !self.ids.remove(&id) {
+            self.ids.insert(id);
+        }
+    }
+
     pub fn selectable(message: &Message) -> bool {
         !message.system
             && !message.hidden
@@ -104,12 +110,10 @@ impl Selection {
         }
         let mut selected = self.selected(message.id);
         let name = format!("选择消息：{} {}", message.author, message.time);
-        if ui.checkbox(&mut selected, "").aria_label(name).changed() {
-            if selected {
-                self.ids.insert(message.id);
-            } else {
-                self.ids.remove(&message.id);
-            }
+        let response = ui.checkbox(&mut selected, "").aria_label(name).response();
+        // 鼠标点击复选框也由消息列表统一判为点选或框选；保留键盘和触屏。
+        if response.changed() && (!response.released() || ui.input().touch) {
+            self.toggle(message.id);
         }
     }
 

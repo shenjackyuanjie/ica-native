@@ -147,6 +147,10 @@ pub struct Actions<'a> {
 }
 
 impl Actions<'_> {
+    pub fn body_interactive(&self) -> bool {
+        !self.selection.active()
+    }
+
     pub fn member(&self) -> bool {
         !self.preview && self.message.sender_id > 1 && (self.group || !self.message.mine)
     }
@@ -162,8 +166,11 @@ impl Actions<'_> {
             .ghost()
             .icon(IconName::More)
             .aria_label("消息操作")
+            .disabled(!self.body_interactive())
             .response();
-        ui.dropdown_menu(&more).children(|ui| self.menu(ui, None));
+        if self.body_interactive() {
+            ui.dropdown_menu(&more).children(|ui| self.menu(ui, None));
+        }
     }
 
     pub fn context(&mut self, ui: &mut Ui<'_>, target: &Response, slot: Option<usize>) {

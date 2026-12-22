@@ -11,6 +11,11 @@ pub enum BodyAction {
     OpenFlash(String),
 }
 
+pub struct BodyInteraction {
+    pub group: bool,
+    pub enabled: bool,
+}
+
 pub fn line_height(compact: bool) -> u32 {
     if compact { 20 } else { 23 }
 }
@@ -19,19 +24,20 @@ pub fn show(
     ui: &mut Ui<'_>,
     message: &Message,
     range: std::ops::Range<usize>,
-    group: bool,
+    interaction: BodyInteraction,
     reading: Reading,
     max_width: f32,
     mut menu: impl FnMut(&mut Ui<'_>, &Response),
 ) -> Option<BodyAction> {
     let text = &message.text[range.clone()];
+    let BodyInteraction { group, enabled } = interaction;
     let plain = reading.density.text_only();
     // 超级表情：整条正文就是一个 QLottie 标记且未关闭、非纯文本布局时按大图动画渲染；
     // 关闭偏好或纯文本布局降级为普通 QQ 表情标记，混在文字里的同形文本按原文显示。
     let downgraded;
     let text: &str = match superface::parse(text) {
         Some(face) if !plain && !reading.disable_super_face => {
-            super_face(ui, &face, text, &mut menu);
+            super_face(ui, &face, text, enabled, &mut menu);
             return None;
         }
         Some(face) => {
@@ -52,7 +58,7 @@ pub fn show(
     let size: u32 = if compact { 14 } else { 15 };
     let height = line_height(compact);
     if message.markdown && !plain {
-        return show_markdown(ui, message, range, reading, &mut menu);
+        return show_markdown(ui, message, range, reading, enabled, &mut menu);
     }
     let mut parts = content::parse_with(text, &message.mentions, !reading.disable_links);
     if plain {
@@ -79,7 +85,7 @@ pub fn show(
             .w(width)
             .text_size(size)
             .line_height(height)
-            .selectable()
+            .when(enabled, |text| text.selectable())
             .response();
         menu(ui, &body);
         return None;
@@ -122,10 +128,10 @@ pub fn show(
             .w(width)
             .text_size(size)
             .line_height(height)
-            .selectable()
+            .when(enabled, |text| text.selectable())
             .key_with_response();
         menu(ui, &body);
-        if let Some(index) = clicked {
+        if enabled && let Some(index) = clicked {
             match &runs[index] {
                 Part::At(id, _) => action = Some(BodyAction::Profile(*id)),
                 Part::Link(label) => {
@@ -202,6 +208,7 @@ fn show_markdown(
     message: &Message,
     range: std::ops::Range<usize>,
     reading: Reading,
+    enabled: bool,
     menu: &mut impl FnMut(&mut Ui<'_>, &Response),
 ) -> Option<BodyAction> {
     let compact = reading.density.compact();
@@ -234,7 +241,7 @@ fn show_markdown(
                     .children_with_response(|ui| {
                         ui.text(text_line.as_ref())
                             .text_sm()
-                            .selectable()
+                            .when(enabled, |text| text.selectable())
                             .response()
                     });
                 menu(ui, &r);
@@ -259,7 +266,7 @@ fn show_markdown(
                     .text(&display)
                     .text_size(line_size)
                     .line_height(height)
-                    .selectable();
+                    .when(enabled, |text| text.selectable());
                 if bold {
                     el = el.font_semibold();
                 }
@@ -273,7 +280,13 @@ fn show_markdown(
                 ui.flow().gap(6).children(|ui| {
                     for (b_idx, (label, url)) in row.iter().enumerate() {
                         ui.key(("md-btn", message.id, r_idx, b_idx), |ui| {
-                            if ui.button(label).outline().small().clicked() {
+                            if ui
+                                .button(label)
+                                .outline()
+                                .small()
+                                .disabled(!enabled)
+                                .clicked()
+                            {
                                 if url.is_empty() {
                                     ui.toast(format!("已触发按钮：{label}"));
                                 } else {
@@ -407,6 +420,7 @@ fn super_face(
     ui: &mut Ui<'_>,
     face: &SuperFace,
     raw: &str,
+    enabled: bool,
     menu: &mut impl FnMut(&mut Ui<'_>, &Response),
 ) {
     let frame =
@@ -416,7 +430,10 @@ fn super_face(
         None => faces::still(face.face_id),
     };
     let Some(bitmap) = bitmap else {
-        let body = ui.text(raw).selectable().response();
+        let body = ui
+            .text(raw)
+            .when(enabled, |text| text.selectable())
+            .response();
         menu(ui, &body);
         return;
     };

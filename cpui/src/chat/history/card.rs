@@ -4,7 +4,7 @@ mod quote;
 mod transcript;
 
 use chrono::{Datelike, Local};
-use cpui::{Bitmap, Color, CursorIcon, IconName, Ui};
+use cpui::{Bitmap, Color, CursorIcon, IconName, Response, Ui};
 
 use crate::chat::history::{
     actions::{Action, Actions},
@@ -32,7 +32,7 @@ pub fn show(
     avatar: Option<Bitmap>,
     photo: Option<Photo<'_>>,
     mut actions: Actions<'_>,
-) -> Option<Action> {
+) -> (Option<Action>, Response) {
     let Options {
         width,
         reading,
@@ -41,15 +41,17 @@ pub fn show(
         voices,
     } = opts;
     let msg = actions.message;
+    let interactive = actions.body_interactive();
     if msg.hidden || (msg.system && !msg.recalled()) {
-        ui.row()
+        let ((), row) = ui
+            .row()
             .w_fill()
             .px(20)
             .py(8)
             .gap(8)
             .items_center()
             .justify_center()
-            .children(|ui| {
+            .children_with_response(|ui| {
                 ui.text(if msg.hidden {
                     "消息已隐藏"
                 } else {
@@ -57,7 +59,7 @@ pub fn show(
                 })
                 .muted()
                 .text_sm()
-                .selectable();
+                .when(interactive, |text| text.selectable());
                 if msg.hidden {
                     let revealing = actions.selection.revealing(&msg.remote_id);
                     if ui
@@ -68,7 +70,7 @@ pub fn show(
                         })
                         .ghost()
                         .small()
-                        .disabled(revealing)
+                        .disabled(revealing || !interactive)
                         .clicked()
                     {
                         actions.pending = Some(Action::Reveal);
@@ -78,14 +80,9 @@ pub fn show(
                     ui.text(timestamp(msg)).muted().text_size(11);
                 }
             });
-        return actions.pending;
+        return (actions.pending, row);
     }
-    let width = width
-        - if actions.selection.active() {
-            44.0
-        } else {
-            0.0
-        };
+    let width = width - if interactive { 0.0 } else { 44.0 };
     let compact = reading.density.compact();
     let plain = reading.density.text_only();
     // 气泡布局本来就把自己的消息放右边；纯文本布局由偏好决定，默认也靠右。
@@ -119,7 +116,8 @@ pub fn show(
     } else {
         u32::from(reading.extra_gap.min(24))
     };
-    ui.row()
+    let ((), row) = ui
+        .row()
         .w_fill()
         .px(inset)
         // 留白主要放在新发言组之前，连发气泡间只留一条窄缝。
@@ -132,7 +130,7 @@ pub fn show(
         .gap(if plain { 7 } else { 10 })
         .items_start()
         .when(right, |row| row.justify_end())
-        .children(|ui| {
+        .children_with_response(|ui| {
             actions.selection.checkbox(ui, msg);
             if reading.show_avatar() && !right {
                 sender(
@@ -178,7 +176,7 @@ pub fn show(
                 sender(ui, &mut actions, avatar, size, joined, reading.avatar_shape);
             }
         });
-    actions.pending
+    (actions.pending, row)
 }
 
 /// 按 UTF-16 偏移稳定排序，返回 UTF-8 字节边界和原图槽位。缺字段、越界、
@@ -233,7 +231,10 @@ fn text_part(
         ui,
         actions.message,
         range,
-        actions.group,
+        body::BodyInteraction {
+            group: actions.group,
+            enabled: actions.body_interactive(),
+        },
         reading,
         max_width,
         |ui, target| {
@@ -264,10 +265,10 @@ fn sender(
         shape.show(ui, &msg.avatar, msg.color, size, image.as_ref());
     });
     if actions.member() {
-        if avatar.hovered() {
+        if actions.body_interactive() && avatar.hovered() {
             ui.set_cursor(CursorIcon::Pointer);
         }
-        if avatar.clicked() {
+        if actions.body_interactive() && avatar.clicked() {
             actions.pending = Some(Action::Profile(msg.sender_id));
         }
         // 头像右键只给成员操作，正文和气泡仍用消息菜单。
@@ -459,7 +460,7 @@ fn bubble(
                     });
                 }
                 if let Some(forward) = &msg.forward
-                    && forward.show(ui)
+                    && forward.show(ui, actions.body_interactive())
                 {
                     actions.pending = Some(Action::OpenForward);
                 }
@@ -486,7 +487,7 @@ fn bubble(
                             }
                         });
                 }
-                show_feed_cover(ui, msg, actions.hide_images, reading.disable_links);
+                show_feed_cover(ui, actions, reading.disable_links);
             }
             if mixed {
                 return;
@@ -498,7 +499,7 @@ fn bubble(
                     ui.text(recall_label(msg))
                         .text_size(if compact { 13 } else { 14 })
                         .text_color(ink)
-                        .selectable()
+                        .when(actions.body_interactive(), |text| text.selectable())
                         .response()
                 });
                 actions.context(ui, &label, None);
@@ -590,7 +591,7 @@ fn reply(
             }
             photo_target
         });
-    if locatable {
+    if locatable && actions.body_interactive() {
         if target.hovered() && !photo_target.as_ref().is_some_and(|p| p.hovered()) {
             ui.set_cursor(CursorIcon::Pointer);
         }
@@ -654,6 +655,7 @@ fn attachments_card(
 ) {
     let msg = actions.message;
     let theme = ui.theme();
+    let interactive = actions.body_interactive();
     for (slot, dl) in msg.downloads.iter().enumerate() {
         let kind = dl.file_type.to_ascii_lowercase();
         let name = dl.name.as_deref().unwrap_or("附件");
@@ -669,7 +671,7 @@ fn attachments_card(
                 .iter()
                 .find(|(index, _)| *index == slot)
                 .map(|(_, tile)| tile);
-            if voice_card(ui, tile) {
+            if voice_card(ui, tile, interactive) {
                 actions.pending = Some(Action::PlayVoice(slot));
             }
             continue;
@@ -724,6 +726,7 @@ fn attachments_card(
                         && let Some(url) = crate::media::transfers::video_link(&dl.url)
                         && ui
                             .button("浏览器播放")
+                            .disabled(!interactive)
                             .icon(IconName::Play)
                             .primary()
                             .small()
@@ -731,16 +734,42 @@ fn attachments_card(
                     {
                         actions.pending = Some(Action::PlayVideoLink(url));
                     }
-                    if is_video && ui.button("详情/播放").outline().small().clicked() {
+                    if is_video
+                        && ui
+                            .button("详情/播放")
+                            .disabled(!interactive)
+                            .outline()
+                            .small()
+                            .clicked()
+                    {
                         actions.pending = Some(Action::OpenVideo(slot));
                     }
-                    if ui.button("下载").outline().small().clicked() {
+                    if ui
+                        .button("下载")
+                        .disabled(!interactive)
+                        .outline()
+                        .small()
+                        .clicked()
+                    {
                         actions.pending = Some(Action::DownloadFile(slot));
                     }
-                    if ui.button("另存为").ghost().small().clicked() {
+                    if ui
+                        .button("另存为")
+                        .disabled(!interactive)
+                        .ghost()
+                        .small()
+                        .clicked()
+                    {
                         actions.pending = Some(Action::SaveFileAs(slot));
                     }
-                    if !dl.url.is_empty() && ui.button("复制链接").ghost().small().clicked() {
+                    if !dl.url.is_empty()
+                        && ui
+                            .button("复制链接")
+                            .disabled(!interactive)
+                            .ghost()
+                            .small()
+                            .clicked()
+                    {
                         ui.copy_text(&dl.url);
                         ui.toast("已复制文件地址");
                     }
@@ -759,7 +788,10 @@ fn reactions_bar(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
             let emoji = crate::chat::message_ops::dialogs::reaction_label(&r.id, r.kind);
             let label = format!("{emoji} {}", r.count);
             ui.key(("react", msg.id, i), |ui| {
-                let btn = ui.button(label).small();
+                let btn = ui
+                    .button(label)
+                    .small()
+                    .disabled(!actions.body_interactive());
                 let btn = if r.clicked {
                     btn.primary()
                 } else {
@@ -773,7 +805,7 @@ fn reactions_bar(ui: &mut Ui<'_>, actions: &mut Actions<'_>, cap: f32) {
     });
 }
 
-fn voice_card(ui: &mut Ui<'_>, tile: Option<&Tile>) -> bool {
+fn voice_card(ui: &mut Ui<'_>, tile: Option<&Tile>, interactive: bool) -> bool {
     let theme = ui.theme();
     let stage = tile.and_then(|tile| tile.stage);
     let duration = tile.and_then(|tile| tile.duration);
@@ -797,7 +829,13 @@ fn voice_card(ui: &mut Ui<'_>, tile: Option<&Tile>) -> bool {
         .bg(theme.muted)
         .children(|ui| {
             ui.row().w_fill().gap(8).items_center().children(|ui| {
-                clicked = ui.button(label).icon(icon).outline().small().clicked();
+                clicked = ui
+                    .button(label)
+                    .icon(icon)
+                    .outline()
+                    .small()
+                    .disabled(!interactive)
+                    .clicked();
                 let time = match duration {
                     Some(total) if stage.is_some() => format!(
                         "{} / {}",
@@ -906,14 +944,21 @@ pub fn feed_cover_target(msg: &Message) -> Option<reqwest::Url> {
     .then_some(url)
 }
 
-pub fn show_feed_cover(ui: &mut Ui<'_>, msg: &Message, hide_images: bool, disable_links: bool) {
-    if hide_images || disable_links {
+fn show_feed_cover(ui: &mut Ui<'_>, actions: &Actions<'_>, disable_links: bool) {
+    if actions.hide_images || disable_links {
         return;
     }
+    let msg = actions.message;
     if let Some(url) = feed_cover_target(msg) {
         let label = url.as_str();
         let key = ("url", msg.id, label);
-        if ui.button("打开卡片封面").small().ghost().clicked() {
+        if ui
+            .button("打开卡片封面")
+            .small()
+            .ghost()
+            .disabled(!actions.body_interactive())
+            .clicked()
+        {
             ui.open_dialog(key);
         }
         if ui.is_dialog_open(key) {

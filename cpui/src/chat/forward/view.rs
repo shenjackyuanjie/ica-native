@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     app::windows,
-    chat::history::{self, BodyAction, ImageRequests, show_body},
+    chat::history::{self, BodyAction, BodyInteraction, ImageRequests, show_body},
     media::{Quality, Request, Thumbnails, avatars, viewer},
     model::{Chat, Message, Room},
 };
@@ -18,7 +18,7 @@ const TITLE: &str = "查看转发的消息记录";
 const MAX_DEPTH: usize = 16;
 
 impl Card {
-    pub fn show_plain(&self, ui: &mut Ui<'_>, width: f32) -> bool {
+    pub fn show_plain(&self, ui: &mut Ui<'_>, width: f32, interactive: bool) -> bool {
         let label = crate::app::i18n::text(ui).plain_forward;
         let title = self.0.title.as_deref().unwrap_or(label);
         let ink = ui.theme().accent;
@@ -45,6 +45,7 @@ impl Card {
                 }
                 ui.button("")
                     .link()
+                    .disabled(!interactive)
                     .absolute()
                     .inset(0)
                     .aria_label(if title == label {
@@ -55,13 +56,13 @@ impl Card {
                     .response()
                     .clicked()
             });
-        if block.hovered() {
+        if interactive && block.hovered() {
             ui.set_cursor(CursorIcon::Pointer);
         }
-        activated || block.clicked()
+        interactive && (activated || block.clicked())
     }
 
-    pub fn show(&self, ui: &mut Ui<'_>) -> bool {
+    pub fn show(&self, ui: &mut Ui<'_>, interactive: bool) -> bool {
         let theme = ui.theme();
         let title = self.0.title.as_deref().unwrap_or("聊天记录");
         let footer = self.0.footer.as_deref().unwrap_or("聊天记录");
@@ -89,16 +90,17 @@ impl Card {
                 // 原生按钮保留键盘和辅助技术入口；指针其余热区由整卡容器响应。
                 ui.button("")
                     .link()
+                    .disabled(!interactive)
                     .absolute()
                     .inset(0)
                     .aria_label(format_args!("查看聊天记录：{title}"))
                     .response()
                     .clicked()
             });
-        if card.hovered() {
+        if interactive && card.hovered() {
             ui.set_cursor(CursorIcon::Pointer);
         }
-        activated || card.clicked()
+        interactive && (activated || card.clicked())
     }
 }
 
@@ -445,7 +447,7 @@ impl Page {
                                     });
                                 }
                                 if let Some(card) = &msg.forward
-                                    && card.show(ui)
+                                    && card.show(ui, true)
                                 {
                                     *action = Action::Enter(card.clone());
                                 }
@@ -533,8 +535,18 @@ fn content(
     let mut flash = None;
     let mut body = |ui: &mut Ui<'_>, range: std::ops::Range<usize>| {
         if !range.is_empty()
-            && let Some(BodyAction::OpenFlash(share)) =
-                show_body(ui, msg, range, false, reading, width, |_, _| {})
+            && let Some(BodyAction::OpenFlash(share)) = show_body(
+                ui,
+                msg,
+                range,
+                BodyInteraction {
+                    group: false,
+                    enabled: true,
+                },
+                reading,
+                width,
+                |_, _| {},
+            )
         {
             flash = Some(share);
         }

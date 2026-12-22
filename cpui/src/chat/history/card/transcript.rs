@@ -32,7 +32,7 @@ pub fn show(
                 ui.icon(IconName::Ban).size(15).text_color(ink);
                 ui.text(recall_label(msg))
                     .text_color(ink)
-                    .selectable()
+                    .when(actions.body_interactive(), |text| text.selectable())
                     .response()
             });
         actions.context(ui, &label, None);
@@ -217,7 +217,7 @@ fn body(
                         .text_sm()
                         .truncate()
                         .clicked_key();
-                    if clicked.is_some() {
+                    if actions.body_interactive() && clicked.is_some() {
                         actions.pending = Some(Action::LocateQuote);
                     }
                 } else {
@@ -245,6 +245,7 @@ fn body(
                     .button(format_args!("↓ {name}"))
                     .small()
                     .ghost()
+                    .disabled(!actions.body_interactive())
                     .clicked()
                 {
                     actions.pending = Some(Action::SaveFileAs(slot));
@@ -258,11 +259,11 @@ fn body(
                     .muted();
             }
             if let Some(forward) = &msg.forward
-                && forward.show_plain(ui, media_width)
+                && forward.show_plain(ui, media_width, actions.body_interactive())
             {
                 actions.pending = Some(Action::OpenForward);
             }
-            show_feed_cover(ui, msg, actions.hide_images, reading.disable_links);
+            show_feed_cover(ui, actions, reading.disable_links);
             if msg.text.is_empty() {
                 if msg.forward.is_none()
                     && let Some(title) = msg
@@ -272,7 +273,8 @@ fn body(
                         .map(|c| c.0)
                         .or_else(|| game_badge(msg))
                 {
-                    ui.text(title).selectable();
+                    ui.text(title)
+                        .when(actions.body_interactive(), |text| text.selectable());
                 }
             } else if !mixed {
                 message_text(ui, actions, reading, f32::INFINITY);

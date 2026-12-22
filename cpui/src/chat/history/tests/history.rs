@@ -1512,3 +1512,115 @@ fn short_reply_quote_keeps_compact_width_and_high_contrast_uses_theme_colors() {
         );
     }
 }
+
+#[test]
+fn multiselect_clicks_on_image_link_and_quote_pick_the_message_instead() {
+    let mut chat = Chat::connecting();
+    let source = Message {
+        text: "从这里激活多选".into(),
+        remote_id: "source".into(),
+        ..message(1)
+    };
+    let image = Message {
+        text: String::new(),
+        images: vec![quote_picture([41, 113, 223])],
+        ..message(2)
+    };
+    let link = "https://example.com/selection";
+    let link_message = Message {
+        text: link.into(),
+        ..message(3)
+    };
+    let mut quote = message(4);
+    set_quote(&mut quote, "不要跳转的引用", "只选中这一条回复");
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![source, image, link_message, quote],
+        ..Default::default()
+    });
+    let mut h = Harness::with(
+        Setup::new().size(900, 740),
+        crate::App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.secondary_click(Role::Label, "从这里激活多选");
+    h.click(Role::MenuItem, "多选");
+    h.settle();
+
+    let image_click = h.click(Role::Image, "消息图片");
+    assert!(image_click.open_windows.is_empty());
+    assert!(h.app.chat.viewer.latest().is_none());
+    h.click(Role::Link, link);
+    assert!(h.find(Role::Dialog, "打开外部链接？").is_none());
+    h.click(Role::Label, "不要跳转的引用");
+    let room = h.app.chat.room();
+    assert_eq!(room.selection.ordered(room), [1, 2, 3, 4]);
+    h.get(Role::Label, "已选 4 条");
+
+    h.secondary_click(Role::Image, "消息图片");
+    h.get(Role::MenuItem, "复制图片");
+    h.key(Key::Escape);
+    h.click(Role::Button, "取消多选");
+    h.click(Role::Image, "消息图片");
+    assert!(h.app.chat.viewer.latest().is_some());
+}
+
+#[test]
+fn multiselect_rectangle_adds_visible_rows_without_double_toggling_or_blocking_scroll() {
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: (1..=40)
+            .map(|id| Message {
+                text: format!("框选消息 {id:02}"),
+                time: format!("12:{id:02}"),
+                system: id == 36,
+                hidden: id == 38,
+                ..message(id)
+            })
+            .collect(),
+        ..Default::default()
+    });
+    let mut h = Harness::with(
+        Setup::new().size(900, 660),
+        crate::App {
+            chat,
+            ..Default::default()
+        },
+    );
+    let get =
+        |h: &Harness<crate::App>, id| h.get(Role::Label, &format!("框选消息 {id:02}")).center();
+
+    h.drag_at(get(&h, 35), get(&h, 39));
+    assert!(!h.app.chat.room().selection.active());
+    h.secondary_click(Role::Label, "框选消息 37");
+    h.click(Role::MenuItem, "多选");
+    h.settle();
+    let start = get(&h, 35);
+    let end = get(&h, 39);
+    let end = (end.0 + 24.0, end.1);
+    h.press_at(start);
+    h.move_to(get(&h, 37));
+    h.move_to(end);
+    h.release_at(end);
+    let picked = |h: &Harness<crate::App>| {
+        let room = h.app.chat.room();
+        assert_eq!(room.selection.ids.len(), room.selection.ordered(room).len());
+        room.selection.ordered(room)
+    };
+    assert_eq!(picked(&h), [35, 37, 39]);
+    h.get(Role::Label, "已选 3 条");
+
+    h.click_at(end);
+    assert_eq!(picked(&h), [35, 37]);
+    h.click(Role::CheckBox, "选择消息：Ali 12:37");
+    assert_eq!(picked(&h), [35]);
+    h.get(Role::Label, "已选 1 条");
+
+    h.scroll_at(get(&h, 37), 0.0, -360.0);
+    h.settle();
+    assert!(h.find(Role::Label, "框选消息 39").is_none());
+    assert_eq!(picked(&h), [35]);
+}

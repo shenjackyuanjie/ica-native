@@ -6,6 +6,7 @@ mod body;
 mod card;
 mod content;
 mod media;
+mod selection;
 #[cfg(test)]
 #[path = "tests/history.rs"]
 mod tests;
@@ -13,7 +14,7 @@ mod tests;
 // 会话列表的单行摘要与正文共用同一套 @ 标记解析；发送端复用同一套链接与排版判定。
 pub use actions::RecallPermission;
 pub use body::launch as launch_browser;
-pub use body::{BodyAction, show as show_body};
+pub use body::{BodyAction, BodyInteraction, show as show_body};
 pub use card::image_positions;
 pub use content::target as web_link_target;
 pub use content::{Part, face_safe_prefix, pangu_skipping, parse_with, readable};
@@ -453,11 +454,19 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             let highlighted = pos.highlight(ui);
             let highlight = ui.theme().accent.alpha(0.15);
             let width = ui.available_width();
+            let selection_active = room.selection.active();
+            let mut selectable_rows = Vec::new();
             let list = ui
                 .list(room.messages.len())
                 .estimated_row_height(96)
                 .fill()
-                .stick_to_end()
+                .stick_to_end();
+            let list = if selection_active {
+                list.scrollbar_gutter()
+            } else {
+                list
+            };
+            let list = list
                 .row_key(|index| room.messages[index].id)
                 .show(|ui, index| {
                     let message = &room.messages[index];
@@ -562,7 +571,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                             if unread_anchor == Some(message.id) {
                                 unread_separator(ui);
                             }
-                            if let Some(action) = card::show(
+                            let (action, row) = card::show(
                                 ui,
                                 card::Options {
                                     width,
@@ -585,6 +594,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                         message: message.id,
                                     },
                                     requests: &mut requests,
+                                    interactive: !selection_active,
                                     auto: auto_images,
                                     images: &mut chat.thumbnails,
                                     viewer: &mut chat.viewer,
@@ -606,8 +616,14 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     menu_open: &mut menu_open,
                                     pending: None,
                                 },
-                            ) {
+                            );
+                            if let Some(action) = action {
                                 command = Some((index, action));
+                            }
+                            if selection_active
+                                && crate::chat::message_ops::Selection::selectable(message)
+                            {
+                                selectable_rows.push((message.id, row.rect()));
                             }
                         });
                 });
@@ -622,6 +638,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 && !load;
             load |= pos.preload(ui, &list, auto_page);
             chat.viewer.finish_list(ui, &list);
+            selection::update(ui, &list, &selectable_rows, &mut room.selection, menu_open);
         });
     });
     // 话题面板只读：点“查看”后按本地行键定位根消息。
