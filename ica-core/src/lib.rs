@@ -60,6 +60,8 @@ const NAMESPACE_TIMEOUT: Duration = Duration::from_secs(15);
 const BRIDGE_AUTH_TIMEOUT: Duration = Duration::from_secs(30);
 // 握手后立即断开不是稳定恢复，不能每次把重连退避清回 1 秒。
 pub const BRIDGE_STABLE_AFTER: Duration = Duration::from_secs(10);
+// 保留协议库默认的整条消息上限；允许未分片的历史 ACK 达到同一上限。
+const BRIDGE_WEBSOCKET_RECEIVE_BYTES: usize = 64 * 1024 * 1024;
 
 struct MainConnection {
     client: Arc<Client>,
@@ -280,8 +282,9 @@ pub async fn run_bridge(
         let (connection_signal_tx, mut connection_signal_rx) =
             tokio::sync::mpsc::unbounded_channel::<ConnectionSignal>();
 
-        let mut builder =
-            ClientBuilder::new(bridge_cfg.url.clone()).transport_type(TransportType::Websocket);
+        let mut builder = ClientBuilder::new(bridge_cfg.url.clone())
+            .transport_type(TransportType::Websocket)
+            .max_websocket_receive_bytes(BRIDGE_WEBSOCKET_RECEIVE_BYTES);
 
         {
             // 鉴权回调在注册时就和当前 bridge 的私钥绑死，避免串 key。

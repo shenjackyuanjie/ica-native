@@ -15,7 +15,7 @@ ed25519-dalek = { version = "3.0" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
-rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", tag = "v0.9.1", default-features = false, features = [
+rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", rev = "dbc158ca2ad8dfb16adab6c907422148829dc157", default-features = false, features = [
     "async",
     "rustls-tls-native-roots",
 ] }
