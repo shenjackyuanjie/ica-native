@@ -15,6 +15,8 @@ mod tests;
 use crate::preferences::{Chat, DIALOG, Density, DisplayUi, Font, FontUi, Settings, SettingsExt};
 use cpui::{Key, Options, Place, Shortcut, Ui, Window};
 
+const CONFIRM_CLOSE: &str = "preferences-confirm-close";
+
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Page {
     #[default]
@@ -179,10 +181,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if ui.shortcut_pressed(Shortcut::command(',')) {
         open(ui);
     }
-    let current = Settings::current(chat);
     if ui.is_dialog_open(DIALOG) && chat.preferences.editor.is_none() {
         chat.preferences.editor = Some(Editor {
-            draft: current,
+            draft: Settings::current(chat),
             connected: chat.bridge.is_some(),
             ..Editor::default()
         });
@@ -220,6 +221,23 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         .unwrap_or(Choice::Keep);
         (before, choice)
     };
+    if ui.dialog_dismissed(DIALOG)
+        && chat
+            .preferences
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.draft != Settings::current(chat))
+    {
+        // 遮罩点击和 Esc 由 CPUI 消费；重开原面板以保留页签、草稿与实时预览。
+        ui.open_dialog(DIALOG);
+        ui.open_dialog(CONFIRM_CLOSE);
+        ui.request_repaint();
+    }
+    let choice = if ui.is_dialog_open(CONFIRM_CLOSE) {
+        confirm_close(ui)
+    } else {
+        choice
+    };
     if settle(ui, chat, choice) {
         ui.close_dialog(DIALOG);
     } else if !ui.is_dialog_open(DIALOG) {
@@ -229,6 +247,32 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     {
         editor.draft.display.apply(ui);
     }
+}
+
+fn confirm_close(ui: &mut Ui<'_>) -> Choice {
+    let tr = crate::app::i18n::text(ui);
+    let decision = ui
+        .dialog(CONFIRM_CLOSE)
+        .title(tr.preferences_unsaved_title)
+        .children(|ui| {
+            ui.text(tr.preferences_unsaved_hint).text_sm().muted();
+            ui.flow().w_fill().gap(8).children(|ui| {
+                if ui.button(tr.preferences_keep_editing).ghost().clicked() {
+                    Some(Choice::Keep)
+                } else if ui.button(tr.preferences_discard_and_close).clicked() {
+                    Some(Choice::Cancel)
+                } else if ui.button(tr.preferences_save_and_close).primary().clicked() {
+                    Some(Choice::Done)
+                } else {
+                    None
+                }
+            })
+        })
+        .flatten();
+    if decision.is_some() {
+        ui.close_dialog(CONFIRM_CLOSE);
+    }
+    decision.unwrap_or(Choice::Keep)
 }
 
 fn wide_modal<R>(

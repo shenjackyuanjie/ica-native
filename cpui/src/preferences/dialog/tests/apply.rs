@@ -105,6 +105,89 @@ fn apply_persists_and_keeps_editing_while_cancel_only_drops_unapplied_changes() 
 }
 
 #[test]
+fn clicking_outside_preferences_protects_unapplied_changes() {
+    let dir = isolated_dir("confirm-modal-close");
+    let mut h = Harness::with(Setup::new().size(1000, 900), app_with_config(&dir));
+    let outside = (32.0, 450.0);
+    let confirmation = "要保存偏好设置的修改吗？";
+    let open = |h: &mut Harness<crate::App>| {
+        h.click(Role::Button, "偏好设置");
+        h.settle();
+    };
+
+    // 改回原值并不算未保存；普通遮罩点击不再多弹一层。
+    open(&mut h);
+    h.click(Role::Switch, "隐藏会话预览");
+    h.click(Role::Switch, "隐藏会话预览");
+    h.click_at(outside);
+    h.settle();
+    assert!(h.app.chat.preferences.editor.is_none());
+    assert!(h.find(Role::Dialog, confirmation).is_none());
+
+    open(&mut h);
+    h.click(Role::Switch, "隐藏会话预览");
+    h.click(Role::Button, "应用");
+    h.click(Role::Button, "媒体");
+    h.click(Role::Switch, "隐藏聊天图片");
+    h.click_at(outside);
+    h.settle();
+    h.get(Role::Dialog, confirmation);
+    assert!(!h.app.chat.preferences.hide_images, "确认前不应用草稿");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::Dialog, confirmation).is_none());
+    h.get(Role::Switch, "隐藏聊天图片");
+    assert!(
+        h.app
+            .chat
+            .preferences
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .hide_images
+    );
+
+    // 换一个遮罩位置，模拟另一次点击而不是延续上次的双击。
+    h.click_at((48.0, 475.0));
+    h.settle();
+    h.click(Role::Button, "继续编辑");
+    h.settle();
+    assert!(h.find(Role::Dialog, confirmation).is_none());
+    assert!(
+        h.app
+            .chat
+            .preferences
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .hide_images
+    );
+
+    h.click_at(outside);
+    h.settle();
+    h.click(Role::Button, "不保存");
+    h.settle();
+    assert!(h.app.chat.preferences.editor.is_none());
+    let committed = saved(&dir).cpui.demo.unwrap();
+    assert!(committed.hide_previews && !committed.hide_images);
+
+    open(&mut h);
+    h.click(Role::Button, "媒体");
+    h.click(Role::Switch, "隐藏聊天图片");
+    h.click_at(outside);
+    h.settle();
+    h.click(Role::Button, "保存并关闭");
+    h.settle();
+    assert!(h.app.chat.preferences.editor.is_none());
+    assert!(h.app.chat.preferences.hide_images);
+    let committed = saved(&dir).cpui.demo.unwrap();
+    assert!(committed.hide_previews && committed.hide_images);
+    cleanup(&dir);
+}
+
+#[test]
 fn popped_window_apply_stays_open_and_escape_or_titlebar_only_drops_unapplied_changes() {
     for close in ["Esc", "标题栏"] {
         let dir = isolated_dir(&format!("apply-popped-{close}"));
