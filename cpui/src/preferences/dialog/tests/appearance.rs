@@ -47,7 +47,7 @@ fn about_changelog_can_collapse_and_expand_each_version() {
     h.settle();
     h.click(Role::Button, "关于");
     h.settle();
-    h.get(Role::Heading, "Added");
+    let opened = h.all(Role::Heading).len();
     let versions: Vec<_> = h
         .all(Role::Button)
         .iter()
@@ -63,11 +63,12 @@ fn about_changelog_can_collapse_and_expand_each_version() {
     let previous = &versions[1];
     h.click(Role::Button, latest);
     h.settle();
-    assert!(h.find(Role::Heading, "Added").is_none(), "旧版本默认收起");
+    let collapsed = h.all(Role::Heading).len();
+    assert!(collapsed < opened, "最新的非空章节默认展开");
 
     h.click(Role::Button, previous);
     h.settle();
-    h.get(Role::Heading, "Added");
+    assert!(h.all(Role::Heading).len() > collapsed, "旧版本可单独展开");
     h.key(Key::Escape);
     h.settle();
     assert!(h.find(Role::Button, previous).is_none());

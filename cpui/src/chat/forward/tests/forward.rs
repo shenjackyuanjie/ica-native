@@ -319,6 +319,7 @@ fn forwarded_images_load_on_view_and_respect_reading_preferences() {
     assert_eq!(forwarded(&h, false), (false, None));
 
     h.app.chat.preferences.hide_images = false;
+    h.app.chat.preferences.reading.density = crate::preferences::Density::Plain;
     h.app.chat.preferences.reading.manual_images = true;
     h.settle();
     h.get(Role::Button, "加载图片 1/2");
@@ -326,7 +327,11 @@ fn forwarded_images_load_on_view_and_respect_reading_preferences() {
 
     h.app.chat.preferences.reading.manual_images = false;
     h.frame();
-    assert_eq!(forwarded(&h, false), (true, None), "可见图片不需点按");
+    assert_eq!(
+        forwarded(&h, false),
+        (true, None),
+        "纯文本聊天不影响详情内可见图片的自动加载"
+    );
     assert_eq!(forwarded(&h, true), (false, None), "不预载远处行");
     assert_eq!(wait_for_failure(&mut h, false), "离线测试不访问图片服务");
     h.frame();

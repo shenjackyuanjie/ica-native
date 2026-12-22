@@ -483,7 +483,8 @@ fn content(
             let _ = show_body(ui, msg, range, false, reading, width, |_, _| {});
         }
     };
-    let hide_images = chat.preferences.hide_images || reading.density.text_only();
+    // 用户已主动打开独立记录；聊天排版不应代替独立的媒体设置。
+    let hide_images = chat.preferences.hide_images;
     let online = chat.bridge.is_some()
         || (chat.is_demo()
             && msg
