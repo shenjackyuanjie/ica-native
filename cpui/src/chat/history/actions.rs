@@ -213,6 +213,7 @@ impl Actions<'_> {
     fn menu(&mut self, ui: &mut Ui<'_>, slot: Option<usize>) {
         *self.menu_open = true;
         let msg = self.message;
+        self.picture_menu(ui, slot);
         if self.group && !msg.mine && !msg.system {
             *self.request_members = true;
         }
@@ -263,46 +264,6 @@ impl Actions<'_> {
             };
             ui.copy_text(id_str);
             ui.toast("已复制消息 ID");
-        }
-        if !msg.system
-            && !self.hide_images
-            && let Some(slot) = slot.or_else(|| (msg.images.len() == 1).then_some(0))
-            && let Some(bytes) = msg.images.get(slot).and_then(|p| p.bytes.as_deref())
-        {
-            if ui.menu_item("复制图片").icon(IconName::Image).clicked() {
-                media::copy(ui, bytes);
-            }
-            if ui.menu_item("保存图片").icon(IconName::Save).clicked() {
-                self.pending = Some(Action::SaveImage(slot));
-            }
-            if ui.menu_item("收藏表情").clicked() {
-                self.pending = Some(Action::Favorite(slot));
-            }
-        }
-        if !msg.system
-            && !self.hide_images
-            && let Some(slot) = slot.or_else(|| (msg.images.len() == 1).then_some(0))
-            && let Some(picture) = msg.images.get(slot).filter(|pic| pic.bytes.is_none())
-            && crate::media::original_save::eligible(picture)
-            && ui
-                .menu_item(crate::app::i18n::text(ui).chat_original_save_as)
-                .icon(IconName::Save)
-                .clicked()
-        {
-            self.pending = Some(Action::SaveChatOriginal(slot));
-        }
-        if !msg.system
-            && !self.hide_images
-            && let Some(slot) = slot.or_else(|| (msg.images.len() == 1).then_some(0))
-            && let Some(picture) = msg.images.get(slot)
-            && picture.remote.is_none()
-            && picture.external.is_some()
-            && ui
-                .menu_item("手动显示外链图片")
-                .icon(IconName::ExternalLink)
-                .clicked()
-        {
-            self.pending = Some(Action::LoadExternal(slot));
         }
         if !msg.system
             && let Some(file) = &msg.file
@@ -404,6 +365,83 @@ impl Actions<'_> {
         }
         if !msg.system {
             self.selection.menu(ui, msg);
+        }
+    }
+
+    fn picture_menu(&mut self, ui: &mut Ui<'_>, hit: Option<usize>) {
+        let msg = self.message;
+        if self.hide_images
+            || msg.system
+            || msg.hidden
+            || msg.visibility.redaction().is_some()
+            || msg.images.is_empty()
+        {
+            return;
+        }
+        let count = msg.images.len();
+        let direct = hit
+            .filter(|&slot| slot < count)
+            .or((count == 1).then_some(0));
+        if let Some(slot) = direct {
+            if count > 1 {
+                ui.menu_label(format!("图片 {} / {count}", slot + 1));
+            }
+            self.picture_items(ui, slot);
+        }
+        for slot in (0..count).filter(|slot| Some(*slot) != direct) {
+            ui.submenu(format!("图片 {}", slot + 1))
+                .icon(IconName::Image)
+                .children(|ui| self.picture_items(ui, slot));
+        }
+        ui.menu_separator();
+    }
+
+    fn picture_items(&mut self, ui: &mut Ui<'_>, slot: usize) {
+        let picture = &self.message.images[slot];
+        let bytes = picture.display_bytes();
+        let preview = picture.bytes.is_none() && picture.preview.is_some();
+        if ui
+            .menu_item(if preview {
+                "复制图片预览"
+            } else {
+                "复制图片"
+            })
+            .icon(IconName::Copy)
+            .disabled(bytes.is_none())
+            .clicked()
+            && let Some(bytes) = bytes
+        {
+            media::copy(ui, bytes);
+        }
+        if picture.bytes.is_some() {
+            if ui.menu_item("保存图片").icon(IconName::Save).clicked() {
+                self.pending = Some(Action::SaveImage(slot));
+            }
+            if ui.menu_item("收藏表情").clicked() {
+                self.pending = Some(Action::Favorite(slot));
+            }
+        } else if ui
+            .menu_item(crate::app::i18n::text(ui).chat_original_save_as)
+            .icon(IconName::Save)
+            .disabled(!crate::media::original_save::eligible(picture))
+            .clicked()
+        {
+            self.pending = Some(Action::SaveChatOriginal(slot));
+        }
+        if let Some(url) = crate::media::viewer::source_url(picture).or(picture.external.as_deref())
+            && ui.menu_item("复制图片地址").icon(IconName::Link).clicked()
+        {
+            ui.copy_text(url);
+            ui.toast("已复制图片地址");
+        }
+        if picture.remote.is_none()
+            && picture.external.is_some()
+            && ui
+                .menu_item("手动显示外链图片")
+                .icon(IconName::ExternalLink)
+                .clicked()
+        {
+            self.pending = Some(Action::LoadExternal(slot));
         }
     }
 }

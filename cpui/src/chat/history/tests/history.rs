@@ -934,6 +934,56 @@ fn plain_history_draws_allowed_photos_and_keeps_explicit_hide_and_manual_loading
 }
 
 #[test]
+fn multi_image_menu_routes_each_picture_including_preview_only_tiles() {
+    let mut chat = Chat::connecting();
+    chat.preferences.reading.manual_images = true;
+    let mut msg = message(1);
+    msg.text = "带两张图的消息".into();
+    msg.images = vec![
+        quote_picture([41, 113, 223]),
+        Picture {
+            preview: quote_picture([223, 113, 41]).bytes,
+            remote: crate::media::Remote::parse(
+                "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=menu-fixture",
+            ),
+            ..Default::default()
+        },
+    ];
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![msg],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(850, 640), Timeline(chat));
+
+    // 点中第二张图片，菜单应直接操作已显示的预览，且仍有单独的原图保存入口。
+    h.secondary_click(Role::Image, "消息图片 2/2");
+    h.get(Role::MenuItem, "另存原图");
+    let copied = h.click(Role::MenuItem, "复制图片预览");
+    let bytes = copied.clipboard_image.expect("应复制第二张图片的预览");
+    let bitmap = cpui::Bitmap::from_png(bytes.png()).unwrap();
+    assert_eq!(&bitmap.rgba()[..3], &[223, 113, 41]);
+
+    // 从消息文本打开时，两张图片都必须能通过编号子菜单访问。
+    h.settle();
+    h.secondary_click(Role::Label, "带两张图的消息");
+    h.get(Role::MenuItem, "图片 1");
+    h.get(Role::MenuItem, "图片 2");
+    h.hover(Role::MenuItem, "图片 1");
+    h.settle();
+    let copied = h.click(Role::MenuItem, "复制图片");
+    let bytes = copied.clipboard_image.expect("应复制第一张原图");
+    let bitmap = cpui::Bitmap::from_png(bytes.png()).unwrap();
+    assert_eq!(&bitmap.rgba()[..3], &[41, 113, 223]);
+
+    h.app.0.room_mut().messages[0].images.truncate(1);
+    h.settle();
+    h.secondary_click(Role::Image, "消息图片");
+    h.get(Role::MenuItem, "复制图片");
+    assert!(h.find(Role::MenuItem, "图片 1").is_none());
+}
+
+#[test]
 fn plain_multiselect_keeps_own_photos_readable_at_minimum_width() {
     let mut chat = Chat::connecting();
     chat.preferences.reading.density = Density::Plain;
