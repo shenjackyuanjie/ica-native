@@ -26,7 +26,7 @@ use windows::{
             },
         },
     },
-    core::{Error, HRESULT, PCWSTR, Result, w},
+    core::{PCWSTR, Result, w},
 };
 
 use super::Outcome;
@@ -58,9 +58,7 @@ pub fn open(hwnd: isize, title: &'static str, wake: Waker) -> Receiver<Outcome> 
             }
             let outcome = match select(HWND(hwnd as _), title) {
                 Ok(path) => Outcome::Chosen(path),
-                Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => {
-                    Outcome::Cancelled
-                }
+                Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => Outcome::Cancelled,
                 Err(error) => {
                     tracing::warn!(code = ?error.code(), "无法选择原图保存目录");
                     Outcome::Unavailable
@@ -121,7 +119,7 @@ impl DialogOwner {
         unsafe {
             GetWindowRect(main, &raw mut rect)?;
             if !IsWindowEnabled(main).as_bool() {
-                return Err(Error::from_hresult(HRESULT::from_win32(ERROR_BUSY.0)));
+                return Err(ERROR_BUSY.into());
             }
             let window = CreateWindowExW(
                 WS_EX_TOOLWINDOW,

@@ -21,7 +21,7 @@ rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", 
 ] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 
-tokio = { version = "1.54", features = ["full"] }
+tokio = { version = "1.55", features = ["full"] }
 futures-util = "0.3"
 
 tracing = "0.1"
