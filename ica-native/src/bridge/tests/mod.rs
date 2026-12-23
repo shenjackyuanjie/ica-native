@@ -1177,6 +1177,39 @@ fn early_recall_then_removal_clears_snapshot_reply_and_retained_media() {
 }
 
 #[test]
+fn restoring_revealed_recall_returns_to_recalled_placeholder_without_hiding() {
+    let mut f = Fixture::new();
+    let mut body = wire("recall", 1);
+    body["_id"] = json!("recall");
+    body["content"] = json!("撤回前正文");
+    f.emit(1, "addMessage", json!([{"roomId":-7,"message":body}]));
+    f.emit(
+        1,
+        "renewMessage",
+        json!({"roomId":-7,"messageId":"recall","message":{"deleted":1,"reveal":0}}),
+    );
+    f.emit(
+        1,
+        "revealMessage",
+        json!({"roomId":-7,"messageId":"recall"}),
+    );
+    assert!(f.chat.room().messages[0].visibility.reveal);
+
+    let index = f.chat.selected;
+    let room = &mut f.chat.rooms[index];
+    assert!(
+        f.chat
+            .bridge
+            .as_mut()
+            .unwrap()
+            .restore_recalled(room, "recall")
+    );
+    let row = &f.chat.rooms[index].messages[0];
+    assert!(row.visibility.deleted && !row.visibility.reveal && !row.visibility.hide);
+    assert!(row.recalled());
+}
+
+#[test]
 fn failed_hide_retains_intervening_recall_and_resets_inflight_image() {
     let mut f = Fixture::new();
     let mut photo = wire("pic", 1);

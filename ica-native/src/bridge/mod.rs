@@ -491,6 +491,18 @@ impl Bridge {
         Some(reveal)
     }
 
+    /// 把已手动显示的撤回消息恢复为撤回占位，不发送 hideMessage。
+    pub fn restore_recalled(&mut self, room: &mut Room, id: &str) -> bool {
+        let Some(session) = self.sessions.get_mut(&room.account) else {
+            return false;
+        };
+        if !session.redactions.restore_recalled(room.remote_id, id) {
+            return false;
+        }
+        self.media_changed |= session.redactions.apply(room.remote_id, room);
+        true
+    }
+
     pub fn take_visibility(&mut self) -> Vec<(usize, Option<i64>, String, bool)> {
         let mut updates = Vec::new();
         for (&account, session) in &mut self.sessions {

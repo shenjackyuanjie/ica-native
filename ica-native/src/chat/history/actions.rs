@@ -113,6 +113,7 @@ pub enum Action {
     DelayRecall(u64),
     Delete,
     Hide,
+    HideRecalled,
     Reveal,
     React,
     ToggleReaction(String, u8),
@@ -337,7 +338,13 @@ impl Actions<'_> {
             self.pending = Some(Action::ViewSource);
         }
         if ui.menu_item("隐藏消息").icon(IconName::EyeOff).clicked() {
-            self.pending = Some(Action::Hide);
+            self.pending = Some(
+                if msg.visibility.deleted && msg.visibility.reveal && !msg.hidden {
+                    Action::HideRecalled
+                } else {
+                    Action::Hide
+                },
+            );
         }
         if self.can_recall
             && ui
@@ -692,6 +699,9 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         }
         Action::Hide => {
             message_ops::set_hidden(ui, chat, index, msg.id, true);
+        }
+        Action::HideRecalled => {
+            message_ops::hide_revealed_recall(ui, chat, index, row);
         }
         Action::Reveal => {
             message_ops::set_hidden(ui, chat, index, msg.id, false);

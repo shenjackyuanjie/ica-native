@@ -107,6 +107,22 @@ impl Redactions {
         Some(reveal)
     }
 
+    /// 恢复撤回占位：撤销本地显示决定，但保留服务端的 deleted 事实，不能把它升级成隐藏消息。
+    pub fn restore_recalled(&mut self, room: i64, id: &str) -> bool {
+        let Some(marker) = self
+            .rooms
+            .get_mut(&room)
+            .and_then(|items| items.get_mut(id))
+        else {
+            return false;
+        };
+        marker.pending = None;
+        marker.flags.hide = false;
+        marker.flags.reveal = false;
+        self.changed.insert((Some(room), id.to_owned()));
+        true
+    }
+
     /// 未携带 reveal 的迟到正文不改变已有显隐决定；显式 false 必须覆盖先前的 true。
     pub fn update(
         &mut self,

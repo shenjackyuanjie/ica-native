@@ -19,8 +19,8 @@ pub use interact::{
 };
 pub use menu::show;
 pub use recall::{
-    execute_delete_ids, mark_unread, recall_one, request_delete_one, request_recall_one,
-    reveal_recalled, schedule_recall, set_hidden,
+    execute_delete_ids, hide_revealed_recall, mark_unread, recall_one, request_delete_one,
+    request_recall_one, reveal_recalled, schedule_recall, set_hidden,
 };
 pub use repeat::show_batch as show_repeats;
 pub use repeat::{plus_one, poll as poll_repeats};

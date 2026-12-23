@@ -400,3 +400,46 @@ pub fn reveal_recalled(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usiz
         crate::bridge::messages::sync_subtitle(&mut chat.rooms[index]);
     }
 }
+
+/// 已显示的撤回消息再次隐藏时，只恢复“消息已撤回”占位，不发送 hideMessage。
+pub fn hide_revealed_recall(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize) {
+    let Some(message) = chat
+        .rooms
+        .get(index)
+        .and_then(|room| room.messages.get(row))
+    else {
+        return;
+    };
+    if !message.visibility.deleted || !message.visibility.reveal || message.hidden {
+        return;
+    }
+    if chat.is_read_only() {
+        ui.toast("只读历史库不能隐藏或恢复消息").warning();
+        return;
+    }
+    if chat.is_demo() {
+        if let Some(message) = chat.rooms[index].messages.get_mut(row) {
+            message.set_visibility(crate::model::Visibility {
+                deleted: true,
+                reveal: false,
+                hide: false,
+                ..message.visibility
+            });
+        }
+    } else {
+        let remote_id = message.remote_id.clone();
+        let Some(bridge) = chat.bridge.as_mut() else {
+            return;
+        };
+        let Some(room) = chat.rooms.get_mut(index) else {
+            return;
+        };
+        if !bridge.restore_recalled(room, &remote_id) {
+            ui.toast("无法恢复撤回占位，请稍后重试").warning();
+            return;
+        }
+    }
+    chat.rooms[index].lookup.invalidate();
+    crate::bridge::messages::sync_subtitle(&mut chat.rooms[index]);
+    ui.toast("已恢复为撤回消息");
+}
