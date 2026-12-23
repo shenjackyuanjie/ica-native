@@ -1,10 +1,9 @@
 use super::{AUTO_LABEL, DEMO_IMAGES, FILE_LABEL};
 use crate::App;
-use cpui::Key;
 use cpui_test::{Harness, Role, Setup};
 
 #[test]
-fn attachment_picker_and_drop_require_the_selected_type_before_sending() {
+fn attachment_picker_keeps_explicit_type_and_drop_uses_auto_detection() {
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join("synthetic.png");
     std::fs::write(&path, DEMO_IMAGES[0]).unwrap();
@@ -36,25 +35,39 @@ fn attachment_picker_and_drop_require_the_selected_type_before_sending() {
 
     let mut h = Harness::with(Setup::new().size(1280, 800), App::default());
     h.click(Role::Button, "白描开发组");
-    let before = h.app.chat.room().messages.len();
     h.click(Role::MultilineTextInput, "消息输入框");
     h.type_text("保留原草稿");
     h.ctx.input.dropped = vec![path.clone()];
     h.frame();
     h.ctx.input.dropped.clear();
     h.settle();
-    h.get(Role::Button, AUTO_LABEL);
-    h.key(Key::Enter);
-    assert_eq!(h.app.chat.room().messages.len(), before);
-    assert!(h.app.chat.room().draft.attachments.is_empty());
-    assert_eq!(h.app.chat.room().draft.text, "保留原草稿");
-    h.click(Role::Button, FILE_LABEL);
     let draft = &h.app.chat.room().draft;
-    assert_eq!(draft.attachments.file.as_ref().unwrap().path, path);
-    assert!(draft.attachments.images.is_empty());
-    assert_eq!(
-        h.app.chat.room().messages.len(),
-        before,
-        "选择类型不是发送操作"
-    );
+    let [picture] = draft.attachments.images.as_slice() else {
+        panic!("拖入图片应直接进入图片草稿")
+    };
+    assert_eq!(picture.bytes.as_ref(), DEMO_IMAGES[0]);
+    assert!(draft.attachments.file.is_none());
+    assert_eq!(h.app.chat.room().draft.text, "保留原草稿");
+
+    // 非图片拖入同样走自动识别，但只保留普通文件元数据；只有回形针菜单的
+    // “作为普通文件”入口才会强制把图片当普通文件。
+    let text_path = temporary.path().join("notes.txt");
+    std::fs::write(&text_path, b"dragged text").unwrap();
+    let mut h = Harness::with(Setup::new().size(1280, 800), App::default());
+    h.click(Role::Button, "白描开发组");
+    h.ctx.input.dropped = vec![text_path.clone()];
+    h.frame();
+    h.ctx.input.dropped.clear();
+    h.settle();
+    let file = h
+        .app
+        .chat
+        .room()
+        .draft
+        .attachments
+        .file
+        .as_ref()
+        .expect("拖入普通文件应直接进入文件草稿");
+    assert_eq!(file.path, text_path);
+    assert_eq!(file.file_type, "text/plain");
 }

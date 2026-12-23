@@ -264,7 +264,6 @@ impl Draft {
     fn sendable(&self) -> bool {
         !self.composing
             && !self.picking
-            && !self.attachments.choosing_drop()
             && self.queued_mention.is_none()
             && !self.editing.as_ref().is_some_and(|e| e.sending)
             && (!self.attachments.is_empty()
@@ -330,7 +329,6 @@ fn keyboard(ui: &mut Ui<'_>, room: &mut Room, send_key: SendKey) -> bool {
     };
     // CPUI 将 IME 提交并入 text，并在同一帧清空 preedit。不能仅判断当前 preedit。
     let blocked = room.draft.composing
-        || room.draft.attachments.choosing_drop()
         || !ui.input().preedit.is_empty()
         || !ui.input().text.is_empty()
         || !ui.window_focused();
@@ -414,11 +412,6 @@ pub fn height(room: &Room) -> f32 {
             0.0
         }
         + if room.reply.is_some() { 40.0 } else { 0.0 }
-        + if room.draft.attachments.choosing_drop() {
-            34.0
-        } else {
-            0.0
-        }
         + if room.draft.attachments.is_empty() {
             0.0
         } else {
@@ -465,8 +458,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         focus = true;
         received = true;
     }
-    let choosing_drop = room.draft.attachments.choosing_drop();
-    let mut send = !room.draft.picking && keyboard(ui, room, mode) && !received && !choosing_drop;
+    let mut send = !room.draft.picking && keyboard(ui, room, mode) && !received;
     let theme = ui.theme();
     let colors = chat.preferences.colors(theme);
     ui.key(("composer", id), |ui| {
@@ -484,10 +476,6 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     let room = &mut chat.rooms[index];
                     focus |= previews(ui, room, &mut chat.favorites);
                     let draft = &mut room.draft;
-                    if let Some(result) = draft.attachments.drop_choice(ui, auto_detect_type) {
-                        draft.attached(ui, result);
-                        focus = true;
-                    }
                     let editor = ui.key("editor", |ui| {
                         let mut field = ui
                             .textarea(&mut draft.text)
@@ -519,7 +507,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                     let (requested, restore_focus, menu_open) =
                         toolbar::show(ui, chat, index, editor);
                     focus |= restore_focus;
-                    send = (send || requested) && !restore_focus && !choosing_drop && !received;
+                    send = (send || requested) && !restore_focus && !received;
                     // 已聚焦的输入框只走 CPUI 自带的 pasted()。窗口回退仅接收未被其他
                     // 编辑控件或模态框处理的纯图片粘贴，普通文本始终留给框架。
                     let draft = &mut chat.rooms[index].draft;

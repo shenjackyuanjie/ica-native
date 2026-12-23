@@ -1,4 +1,7 @@
 //! 将一次选择或拖入视作一个批次；任意一张失败时保留原草稿，不隐式发送部分图片。
+//!
+//! 拖入沿用“自动识别类型”路径：图片直接进入图片草稿，其他单个文件进入普通文件
+//! 草稿。普通文件发送只由回形针菜单中的显式入口触发，不在拖入聊天图片时额外弹出确认。
 #[cfg(test)]
 #[path = "tests/attachment.rs"]
 mod tests;
@@ -72,8 +75,6 @@ impl Pending {
 pub struct Attachments {
     pub images: Vec<Pending>,
     pub file: Option<crate::model::PendingFile>,
-    // 未确认的拖入不属于草稿内容，也不得随草稿跨会话生效。
-    dropped: Option<(i64, Vec<PathBuf>)>,
 }
 
 impl Attachments {
@@ -191,10 +192,6 @@ impl Attachments {
         Ok(())
     }
 
-    pub fn choosing_drop(&self) -> bool {
-        self.dropped.is_some()
-    }
-
     fn load_selection(
         &mut self,
         paths: &[PathBuf],
@@ -211,7 +208,7 @@ impl Attachments {
         )
     }
 
-    /// 对话框结果和待确认的拖入都按原会话寻址；选择类型前不会改变草稿。
+    /// 对话框结果按原会话寻址；拖入默认走自动判型，不弹出发送类型确认。
     pub fn incoming(
         &mut self,
         ui: &mut Ui<'_>,
@@ -219,13 +216,9 @@ impl Attachments {
         auto_detect_type: bool,
         editing: bool,
     ) -> Option<Result<(), &'static str>> {
-        if self.dropped.as_ref().is_some_and(|(room, _)| *room != id) {
-            self.dropped = None;
-        }
         for selection in [Selection::Pictures, Selection::Auto, Selection::File] {
             match ui.file_dialog_outcome(("composer", id, selection)) {
                 Some(FileDialogOutcome::Chosen(paths)) => {
-                    self.dropped = None;
                     return Some(self.load_selection(paths, selection, auto_detect_type));
                 }
                 Some(FileDialogOutcome::Unavailable) => {
@@ -236,49 +229,16 @@ impl Attachments {
         }
         let paths = &ui.input().dropped;
         if !paths.is_empty() {
-            // 编辑重发只允许补图；沿用原图重发的直接拖入路径。
-            if editing {
-                return Some(self.load_selection(paths, Selection::Pictures, auto_detect_type));
-            }
-            if paths.len() > MAX_IMAGES {
-                return Some(Err("一次最多拖入 9 个文件"));
-            }
-            self.dropped = Some((id, paths.clone()));
-            ui.request_repaint();
+            // 编辑重发只允许补图；普通草稿则默认自动识别，避免从聊天记录拖图时
+            // 误显示“选择发送类型”并把图片当成待确认的普通文件。
+            let selection = if editing {
+                Selection::Pictures
+            } else {
+                Selection::Auto
+            };
+            return Some(self.load_selection(paths, selection, auto_detect_type));
         }
         None
-    }
-
-    pub fn drop_choice(
-        &mut self,
-        ui: &mut Ui<'_>,
-        auto_detect_type: bool,
-    ) -> Option<Result<(), &'static str>> {
-        let (_, paths) = self.dropped.as_ref()?;
-        let mut choice = None;
-        ui.row().gap(5).items_center().children(|ui| {
-            ui.text(format!("为拖入的 {} 项选择发送类型", paths.len()))
-                .text_sm();
-            if ui.button(AUTO_LABEL).small().outline().clicked() {
-                choice = Some(Some(Selection::Auto));
-            }
-            if ui
-                .button(FILE_LABEL)
-                .small()
-                .outline()
-                .disabled(paths.len() != 1)
-                .clicked()
-            {
-                choice = Some(Some(Selection::File));
-            }
-            if ui.button("取消拖入").small().ghost().clicked() {
-                choice = Some(None);
-            }
-        });
-        let selection = choice?;
-        let (_, paths) = self.dropped.take()?;
-        ui.request_repaint();
-        selection.map(|selection| self.load_selection(&paths, selection, auto_detect_type))
     }
 }
 
