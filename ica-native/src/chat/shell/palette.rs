@@ -71,6 +71,57 @@ pub fn ica_theme(dark: bool) -> Theme {
     }
 }
 
+/// Winc 官方公开色板的独立颜色重实现；只迁移颜色意图，不复制 Winc 的 GPL 源码。
+#[allow(clippy::too_many_arguments)]
+fn winc_palette(
+    dark: bool,
+    background: u32,
+    surface: u32,
+    foreground: u32,
+    muted: u32,
+    muted_foreground: u32,
+    border: u32,
+    accent: u32,
+) -> Theme {
+    let base = if dark { Theme::dark() } else { Theme::light() };
+    Theme {
+        background: Color::hex(background),
+        surface: Color::hex(surface),
+        foreground: Color::hex(foreground),
+        muted: Color::hex(muted),
+        muted_foreground: Color::hex(muted_foreground),
+        border: Color::hex(border),
+        ..base
+            .with_base_color(BaseColor::Slate)
+            .with_radius(9)
+            .with_accent(Color::hex(accent))
+    }
+}
+
+pub fn winc_day_theme() -> Theme {
+    winc_palette(
+        false, 0xe9ebef, 0xfbfbfc, 0x24272e, 0xc9dcfa, 0x5c6370, 0xe1e4e8, 0x2b66d2,
+    )
+}
+
+pub fn winc_paper_theme() -> Theme {
+    winc_palette(
+        false, 0xeae6de, 0xf7f4ee, 0x2a2824, 0xd6e0ee, 0x5f5a52, 0xe2ded5, 0x2a62c8,
+    )
+}
+
+pub fn winc_night_theme() -> Theme {
+    winc_palette(
+        true, 0x15171c, 0x1b1e24, 0xd4d8df, 0x2c4468, 0x959ca8, 0x2c3038, 0x78aef2,
+    )
+}
+
+pub fn winc_slate_theme() -> Theme {
+    winc_palette(
+        true, 0x1e2127, 0x252930, 0xced3db, 0x35496b, 0x99a0ac, 0x363b44, 0x7db2f2,
+    )
+}
+
 pub struct ChatColors {
     pub rail: Color,
     pub sidebar: Color,
@@ -135,7 +186,10 @@ impl ChatColors {
     /// 作者与正文颜色，高对比度保留主题派生的作者色与正文色以保证可读性。
     pub fn for_display(t: Theme, display: ica_config::cpui::Display) -> Self {
         let dark = t.is_dark();
-        let mut colors = Self::new(t, display.ica(dark));
+        let mut colors = Self::new(
+            t,
+            display.palette(dark) == ica_config::cpui::ThemePalette::Ica,
+        );
         if !display.high_contrast {
             colors.reply_author = Color::hex(if dark { 0xffffff } else { 0x0a0a0a });
             colors.reply_text = Color::hex(if dark { 0xd6d6d6 } else { 0x6e6e6e });

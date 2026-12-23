@@ -343,6 +343,11 @@ fn display_theme_font_shortcuts_persist_through_restart_and_cancel() {
     h.click(Role::RadioButton, "外观");
     h.click(Role::Button, "深色配色");
     h.settle();
+    h.click(Role::MenuItem, "Winc 夜航");
+    h.settle();
+    assert_eq!(h.ctx.theme().background, cpui::Color::hex(0x15171c));
+    h.click(Role::Button, "深色配色");
+    h.settle();
     h.click(Role::MenuItem, "ICA 黑");
     h.settle();
     let black = h.ctx.theme().background;

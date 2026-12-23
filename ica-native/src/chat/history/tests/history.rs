@@ -1271,8 +1271,8 @@ fn set_ica_reply_display(chat: &mut Chat, dark: bool) {
     use crate::preferences::Display;
     chat.preferences.display = Display {
         dark: Some(dark),
-        ica_black: true,
-        ica_white: true,
+        dark_palette: crate::preferences::ThemePalette::Ica,
+        light_palette: crate::preferences::ThemePalette::Ica,
         ..Default::default()
     };
 }
@@ -1486,8 +1486,8 @@ fn short_reply_quote_keeps_compact_width_and_high_contrast_uses_theme_colors() {
 
     let contrast = Display {
         high_contrast: true,
-        ica_black: true,
-        ica_white: true,
+        dark_palette: crate::preferences::ThemePalette::Ica,
+        light_palette: crate::preferences::ThemePalette::Ica,
         ..Default::default()
     };
     for dark in [false, true] {

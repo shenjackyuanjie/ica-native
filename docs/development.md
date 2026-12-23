@@ -35,3 +35,7 @@ release 但不是正式版本标签的构建显示「测试版本」，并附带
 只有名称与 `Cargo.toml` 版本一致的 Git 标签构建才显示正式版本。CI 通过
 `GITHUB_REF_NAME`、`GITHUB_SHA` 和 `ICA_BUILD_TIME` 写入这些信息；本地构建缺少变量时
 显示 `local`，不会把未确认的分支或提交伪装成正式版。
+
+外观还提供 Winc 官方公开色板的独立颜色重实现：Winc 晴昼、Winc 宣纸、Winc 夜航和
+Winc 远山。实现只采用公开的配色数值与名称，不复制 [Winc 官方仓库](https://github.com/DEEIX-AI/Winc)
+的 GPL 源代码；Winc 原项目的许可证仍以其仓库为准。

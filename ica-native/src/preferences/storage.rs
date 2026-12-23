@@ -77,9 +77,22 @@ fn bind_paths(chat: &mut Chat, path: PathBuf, connected: bool) {
             return;
         }
     };
-    let Ok(cfg) = toml::from_str::<IcaCfg>(&source) else {
+    let Ok((migrated, _)) = ica_config::cpui::migrate_theme_source(&source) else {
         bind_memory(chat, connected, Some(WARN_BROKEN_CONFIG));
         return;
+    };
+    let Ok(cfg) = toml::from_str::<IcaCfg>(&migrated) else {
+        bind_memory(chat, connected, Some(WARN_BROKEN_CONFIG));
+        return;
+    };
+    let source = if migrated != source {
+        if fs::write(&path, &migrated).is_err() {
+            bind_memory(chat, connected, Some(SAVE_FAILED));
+            return;
+        }
+        migrated
+    } else {
+        source
     };
     if crate::bridge::config::validate_cfg(&cfg).is_err() {
         bind_memory(chat, connected, Some(WARN_INVALID_CONFIG));

@@ -111,7 +111,9 @@ fn connections(cfg: &IcaCfg) -> Result<Vec<Connection>, &'static str> {
 
 /// 解析一份完整 TOML 配置（测试与内存场景不接触磁盘）。
 pub fn parse(source: &str) -> Result<Parsed, &'static str> {
-    let cfg: IcaCfg = toml::from_str(source).map_err(|_| "Bridge 配置格式无效")?;
+    let (source, _) =
+        ica_config::cpui::migrate_theme_source(source).map_err(|_| "Bridge 配置格式无效")?;
+    let cfg: IcaCfg = toml::from_str(&source).map_err(|_| "Bridge 配置格式无效")?;
     validate_cfg(&cfg)?;
     let bridges = connections(&cfg)?;
     Ok(Parsed { cfg, bridges })
@@ -119,6 +121,11 @@ pub fn parse(source: &str) -> Result<Parsed, &'static str> {
 
 /// 以已读取的同一份源文本生成校验后的配置、共享存储与连接列表。
 pub fn from_source(path: &Path, source: String) -> Result<Loaded, &'static str> {
+    let (source, changed) =
+        ica_config::cpui::migrate_theme_source(&source).map_err(|_| "Bridge 配置格式无效")?;
+    if changed {
+        std::fs::write(path, &source).map_err(|_| "配置迁移后无法写回")?;
+    }
     let parsed = parse(&source)?;
     let store = ConfigStore::from_config(parsed.cfg.clone(), path);
     Ok(Loaded {

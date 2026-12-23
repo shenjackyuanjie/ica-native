@@ -33,7 +33,10 @@ pub use actions::{event, ignore_sender, mark_read, options};
 pub use avatar::{
     AvatarShape, AvatarShapeUi, contact_avatar, room_avatar, room_avatar_with_speaker,
 };
-pub use palette::{ChatColors, high_contrast_theme, ica_theme, theme};
+pub use palette::{
+    ChatColors, high_contrast_theme, ica_theme, theme, winc_day_theme, winc_night_theme,
+    winc_paper_theme, winc_slate_theme,
+};
 pub use room_row::list_preview as room_list_preview;
 
 #[derive(Default)]

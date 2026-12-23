@@ -10,6 +10,7 @@ mod tests;
 
 use crate::RelationNetworkSetting;
 use serde::{Deserialize, Serialize};
+use toml::{Table, Value};
 
 /// 会话列表“清理”按钮的默认清理范围。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -529,15 +530,29 @@ pub fn normalize_notify_level(level: u8) -> u8 {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemePalette {
+    #[default]
+    Default,
+    Ica,
+    WincDay,
+    WincPaper,
+    WincNight,
+    WincSlate,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Display {
     // 固定深浅布尔值，null 表示由系统决定；TOML 中省略即 None。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dark: Option<bool>,
+    /// Winc 官方色系的浅色选择；Default 保持原有标准/ICA 布尔配置兼容。
     #[serde(default)]
-    pub ica_black: bool,
+    pub light_palette: ThemePalette,
+    /// Winc 官方色系的深色选择；Default 保持原有标准/ICA 布尔配置兼容。
     #[serde(default)]
-    pub ica_white: bool,
+    pub dark_palette: ThemePalette,
     pub zoom: Zoom,
     pub font: Font,
     #[serde(skip_serializing_if = "FontAntialias::is_system")]
@@ -553,9 +568,12 @@ pub struct Display {
 }
 
 impl Display {
-    /// 当前明暗档位是否使用 ICA 配色。
-    pub fn ica(self, dark: bool) -> bool {
-        if dark { self.ica_black } else { self.ica_white }
+    pub fn palette(self, dark: bool) -> ThemePalette {
+        if dark {
+            self.dark_palette
+        } else {
+            self.light_palette
+        }
     }
 
     pub const ROOM_TIME_MIN: u8 = 10;
@@ -565,6 +583,52 @@ impl Display {
         self.room_time_size
             .unwrap_or(11)
             .clamp(Self::ROOM_TIME_MIN, Self::ROOM_TIME_MAX)
+    }
+}
+
+/// 把旧 `[cpui.*.display]` 中的 `ica_black`/`ica_white` 一次性迁移为主题枚举。
+/// 返回迁移后的 TOML 与是否发生变化；未命中旧字段时原样返回，避免无意义重排配置。
+pub fn migrate_theme_source(source: &str) -> anyhow::Result<(String, bool)> {
+    let mut root: Table = toml::from_str(source)?;
+    let mut changed = false;
+    if let Some(cpui) = root.get_mut("cpui").and_then(Value::as_table_mut) {
+        for mode in ["demo", "bridge"] {
+            let Some(display) = cpui
+                .get_mut(mode)
+                .and_then(Value::as_table_mut)
+                .and_then(|settings| settings.get_mut("display"))
+                .and_then(Value::as_table_mut)
+            else {
+                continue;
+            };
+            let old_dark = display
+                .remove("ica_black")
+                .and_then(|value| value.as_bool());
+            let old_light = display
+                .remove("ica_white")
+                .and_then(|value| value.as_bool());
+            if let Some(true) = old_dark {
+                display
+                    .entry("dark_palette")
+                    .or_insert_with(|| Value::String("ica".into()));
+                changed = true;
+            } else if old_dark.is_some() {
+                changed = true;
+            }
+            if let Some(true) = old_light {
+                display
+                    .entry("light_palette")
+                    .or_insert_with(|| Value::String("ica".into()));
+                changed = true;
+            } else if old_light.is_some() {
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        Ok((toml::to_string(&root)?, true))
+    } else {
+        Ok((source.to_owned(), false))
     }
 }
 

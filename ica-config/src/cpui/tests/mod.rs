@@ -72,6 +72,33 @@ fn cpui_sections_are_independent_and_keep_current_values() {
 }
 
 #[test]
+fn display_palette_keeps_legacy_ica_flags_and_accepts_winc_choices() {
+    let mut display = Display::default();
+    assert_eq!(display.palette(true), ThemePalette::Default);
+    display.dark_palette = ThemePalette::Ica;
+    assert_eq!(display.palette(true), ThemePalette::Ica);
+    display.dark_palette = ThemePalette::Default;
+    display.dark_palette = ThemePalette::WincNight;
+    assert_eq!(display.palette(true), ThemePalette::WincNight);
+    display.light_palette = ThemePalette::WincPaper;
+    assert_eq!(display.palette(false), ThemePalette::WincPaper);
+}
+
+#[test]
+fn old_ica_palette_flags_are_migrated_to_named_theme_fields() {
+    let old = "[cpui.bridge.display]\nica_black = true\nica_white = false\n";
+    let (migrated, changed) = migrate_theme_source(old).unwrap();
+    assert!(changed);
+    assert!(migrated.contains("dark_palette = \"ica\""), "{migrated}");
+    assert!(!migrated.contains("ica_black"), "{migrated}");
+    let cfg: IcaCfg = toml::from_str(&migrated).unwrap();
+    assert_eq!(
+        cfg.cpui.get(true).unwrap().display.palette(true),
+        ThemePalette::Ica
+    );
+}
+
+#[test]
 fn room_list_density_preserves_old_layout_and_accepts_an_independent_override() {
     let cfg: IcaCfg = toml::from_str(
         "[cpui.demo.reading]\n density = \"Qq2008\"\n[cpui.bridge.reading]\n density = \"Plain\"\n room_list_density = \"Comfortable\"",

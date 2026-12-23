@@ -2,7 +2,7 @@
 
 use crate::chat::shell::AvatarShape;
 use crate::preferences::dialog::Editor;
-use crate::preferences::{Density, Display, RoomListDensity};
+use crate::preferences::{Density, Display, RoomListDensity, ThemePalette};
 use cpui::{Align, IconName, Ui};
 
 impl Editor {
@@ -13,29 +13,40 @@ impl Editor {
             if dark {
                 (
                     tr.preferences_dark_palette,
-                    tr.preferences_dark_slate,
-                    tr.preferences_dark_black,
+                    [
+                        (ThemePalette::Default, tr.preferences_dark_slate),
+                        (ThemePalette::Ica, tr.preferences_dark_black),
+                        (ThemePalette::WincNight, tr.preferences_winc_night),
+                        (ThemePalette::WincSlate, tr.preferences_winc_slate),
+                    ],
                 )
             } else {
                 (
                     tr.preferences_light_palette,
-                    tr.preferences_light_default,
-                    tr.preferences_light_white,
+                    [
+                        (ThemePalette::Default, tr.preferences_light_default),
+                        (ThemePalette::Ica, tr.preferences_light_white),
+                        (ThemePalette::WincDay, tr.preferences_winc_day),
+                        (ThemePalette::WincPaper, tr.preferences_winc_paper),
+                    ],
                 )
             }
         };
         let dark = d.dark.unwrap_or(system_dark);
-        let (_, standard, ica) = palette(dark);
+        let (_, options) = palette(dark);
+        let current = d.palette(dark);
+        let current_label = options
+            .iter()
+            .find(|(palette, _)| *palette == current)
+            .map_or(options[0].1, |(_, label)| *label);
         let contrast = tr.preferences_high_contrast;
         ui.row().w_fill().items_center().children(|ui| {
             ui.text(tr.preferences_theme).font_medium();
             ui.spacer();
             ui.text(if d.high_contrast {
                 contrast
-            } else if d.ica(dark) {
-                ica
             } else {
-                standard
+                current_label
             })
             .text_sm()
             .muted();
@@ -69,7 +80,7 @@ impl Editor {
                     continue;
                 }
                 let dark = mode.unwrap_or(system_dark);
-                let (label, standard, ica) = palette(dark);
+                let (label, options) = palette(dark);
                 let name = if mode.is_none() {
                     format!("{} · {label}", tr.preferences_theme_system)
                 } else {
@@ -110,17 +121,17 @@ impl Editor {
                     let anchor = if use_segment { &segment } else { &trigger };
                     ui.dropdown_menu(anchor).align(Align::End).children(|ui| {
                         ui.menu_label(label);
-                        for (use_ica, title) in [(false, standard), (true, ica)] {
+                        for (choice, title) in options {
                             if ui
                                 .menu_item(title)
-                                .when(d.ica(dark) == use_ica, |item| item.icon(IconName::Check))
+                                .when(d.palette(dark) == choice, |item| item.icon(IconName::Check))
                                 .clicked()
                             {
                                 d.dark = mode;
                                 if dark {
-                                    d.ica_black = use_ica;
+                                    d.dark_palette = choice;
                                 } else {
-                                    d.ica_white = use_ica;
+                                    d.light_palette = choice;
                                 }
                             }
                         }

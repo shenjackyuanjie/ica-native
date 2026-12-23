@@ -27,7 +27,7 @@ use ica_config::cpui::ImageFilename;
 pub use ica_config::cpui::{
     Alerts, ClearRoomsBehavior, Density, Display, Font, FontAntialias, ImageQuality, Language,
     OptimizeMethod, Reading, RoomListDensity, RoomTitleWeight, SendKey, Settings,
-    StickerPanelLayout, StickerSort, Zoom,
+    StickerPanelLayout, StickerSort, ThemePalette, Zoom,
 };
 pub use image_filename::image_filename_stem;
 pub use storage::{load, load_connected};
@@ -109,10 +109,15 @@ impl DisplayUi for Display {
     fn theme(self, dark: bool) -> Theme {
         let mut theme = if self.high_contrast {
             shell::high_contrast_theme(dark)
-        } else if self.ica(dark) {
-            shell::ica_theme(dark)
         } else {
-            shell::theme(dark)
+            match self.palette(dark) {
+                ThemePalette::Default => shell::theme(dark),
+                ThemePalette::Ica => shell::ica_theme(dark),
+                ThemePalette::WincDay => shell::winc_day_theme(),
+                ThemePalette::WincPaper => shell::winc_paper_theme(),
+                ThemePalette::WincNight => shell::winc_night_theme(),
+                ThemePalette::WincSlate => shell::winc_slate_theme(),
+            }
         };
         if self.reduce_motion {
             theme.motion = 0.0;

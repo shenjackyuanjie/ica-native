@@ -70,9 +70,14 @@ impl ConfigStore {
             anyhow::ensure!(path.is_file(), "配置路径不是文件: {}", path.display());
             let content = std::fs::read_to_string(&path)
                 .with_context(|| format!("读取配置文件失败: {}", path.display()))?;
-            let config: IcaCfg = toml::from_str(&content)
+            let (migrated, changed) = super::cpui::migrate_theme_source(&content)
+                .with_context(|| format!("迁移 TOML 配置失败: {}", path.display()))?;
+            let config: IcaCfg = toml::from_str(&migrated)
                 .with_context(|| format!("解析 TOML 配置失败: {}", path.display()))?;
             config.validate_private_keys()?;
+            if changed {
+                write_config(&path, &config)?;
+            }
             config
         } else {
             let config = IcaCfg::default();
@@ -134,10 +139,17 @@ impl ConfigStore {
     pub fn reload(&self) -> Result<()> {
         let content = std::fs::read_to_string(self.paths.config_file())
             .with_context(|| format!("读取配置文件失败: {}", self.paths.config_file().display()))?;
-        let config: IcaCfg = toml::from_str(&content).with_context(|| {
+        let (migrated, changed) =
+            super::cpui::migrate_theme_source(&content).with_context(|| {
+                format!("迁移 TOML 配置失败: {}", self.paths.config_file().display())
+            })?;
+        let config: IcaCfg = toml::from_str(&migrated).with_context(|| {
             format!("解析 TOML 配置失败: {}", self.paths.config_file().display())
         })?;
         config.validate_private_keys()?;
+        if changed {
+            write_config(self.paths.config_file(), &config)?;
+        }
         self.update(|current| *current = config);
         Ok(())
     }
