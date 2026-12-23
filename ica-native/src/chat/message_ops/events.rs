@@ -107,7 +107,11 @@ pub fn disconnect(chat: &mut Chat, account: usize) {
             }
         }
         if let Some(editing) = &mut room.draft.editing {
+            let was_sending = editing.sending;
             editing.sending = false;
+            if was_sending {
+                room.draft.set_manual_retry(true);
+            }
         }
     }
     for (room_id, remote_id, rollback) in rollbacks {
@@ -272,9 +276,7 @@ pub fn event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
         return;
     }
     if pending.action != action {
-        if !failure && action == Action::Recall && pending.action == Action::Edit {
-            ops.extra.pending.remove(id);
-        }
+        // 撤回广播可能先于编辑回执。保留在途编辑，由匹配的回执解除发送锁。
         return;
     }
     let Some(pending) = ops.extra.pending.remove(id) else {
@@ -300,6 +302,7 @@ pub fn event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                 room.draft.editing = None;
                 room.draft.text.clear();
                 room.draft.clear_attachments();
+                room.draft.set_manual_retry(false);
                 room.reply = None;
             }
             if data["error"].is_null() {
@@ -328,6 +331,7 @@ pub fn event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                 && editing.local_id == message_id
             {
                 editing.sending = false;
+                room.draft.set_manual_retry(true);
             }
             "编辑重发未确认，请先核对记录；再次编辑可取回草稿"
         }

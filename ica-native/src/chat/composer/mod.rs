@@ -66,6 +66,8 @@ impl SendKeyExt for SendKey {
 pub struct Editing {
     pub local_id: u64,
     pub remote_id: String,
+    pub source_version: u64,
+    pub has_original_images: bool,
     pub sending: bool,
 }
 
@@ -119,6 +121,10 @@ impl Draft {
 
     pub fn message_parts(&self) -> Message {
         self.message()
+    }
+
+    pub fn set_manual_retry(&mut self, required: bool) {
+        self.retry = required;
     }
 
     /// 记下从表情面板插入的超级表情；标记文本已经替换进正文。
@@ -260,7 +266,9 @@ impl Draft {
             && !self.picking
             && self.queued_mention.is_none()
             && !self.editing.as_ref().is_some_and(|e| e.sending)
-            && (!self.attachments.is_empty() || !self.text.trim().is_empty())
+            && (!self.attachments.is_empty()
+                || !self.text.trim().is_empty()
+                || self.editing.as_ref().is_some_and(|e| e.has_original_images))
     }
 
     pub fn composing(&self) -> bool {
@@ -350,10 +358,13 @@ fn keyboard(ui: &mut Ui<'_>, room: &mut Room, send_key: SendKey) -> bool {
             && ui.key_pressed_on(&editor, Key::Escape)
             && ui.take_key(Key::Escape)
         {
-            room.draft.editing = None;
-            room.draft.text.clear();
-            room.draft.clear_attachments();
-            room.reply = None;
+            if !room.draft.editing.as_ref().is_some_and(|edit| edit.sending) {
+                room.draft.editing = None;
+                room.draft.text.clear();
+                room.draft.clear_attachments();
+                room.draft.set_manual_retry(false);
+                room.reply = None;
+            }
             return false;
         }
         if room.draft.text.is_empty()

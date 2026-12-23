@@ -451,6 +451,12 @@ fn repeat_chat() -> (App, tokio::sync::mpsc::UnboundedReceiver<IcaCommand>) {
 
 #[test]
 fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
+    const FIRST: &[u8] = include_bytes!("../../../app/demo/city.png");
+    const SECOND: &[u8] = include_bytes!("../../../app/demo/lake.png");
+    const EXTRA: &[u8] = include_bytes!("../../../app/demo/summit.png");
+    let dir = tempfile::tempdir().unwrap();
+    let extra = dir.path().join("追加.png");
+    std::fs::write(&extra, EXTRA).unwrap();
     let (bridge, mut cmds) = Bridge::simulated(1);
     let mut chat = Chat::new(Some(bridge));
     {
@@ -492,6 +498,7 @@ fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
         author: "我".into(),
         mine: true,
         text: "原文".into(),
+        images: [FIRST, SECOND].map(crate::model::Picture::local).into(),
         quote_id: Some("未加载的原消息".into()),
         quote_author: Some("原发言人".into()),
         quote: Some("原发言人：原消息摘要".into()),
@@ -518,21 +525,37 @@ fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
     h.key(Key::Up);
     h.shortcut(Shortcut::command('a'));
     h.type_text("改后");
+    h.ctx.input.dropped = vec![extra];
+    h.frame();
+    h.ctx.input.dropped.clear();
     h.key(Key::Enter);
     let IcaCommand::EditAndResendMessage {
         message,
+        images,
         message_id,
-        ..
     } = cmds[0].try_recv().unwrap()
     else {
         panic!("应提交编辑重发命令");
     };
     assert_eq!(message_id, "m1");
     assert_eq!(message.content, "改后");
+    assert_eq!(
+        images
+            .iter()
+            .map(|(mime, data)| (mime.as_str(), data.as_ref()))
+            .collect::<Vec<_>>(),
+        [
+            ("image/png", FIRST),
+            ("image/png", SECOND),
+            ("image/png", EXTRA)
+        ],
+    );
     let reply = message.reply_to.expect("编辑重发应携带引用");
     assert_eq!(reply.msg_id, "未加载的原消息");
     assert_eq!(reply.sender_name, "原发言人");
     assert_eq!(reply.content, "原消息摘要");
+    h.key(Key::Enter);
+    assert!(cmds[0].try_recv().is_err(), "在途编辑不能重复提交");
 
     // 提交失败时应恢复草稿到 edits
     events::event(
@@ -553,6 +576,8 @@ fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
             .map(String::as_str),
         Some("改后")
     );
+    h.key(Key::Enter);
+    assert!(cmds[0].try_recv().is_err(), "结果未确认时不能自动重试");
 
     // 显隐与反应
     h.app.chat.rooms[0].selection.extra.pending.insert(
@@ -577,6 +602,66 @@ fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
         ),
     );
     assert!(!h.app.chat.rooms[0].selection.revealing("m1"));
+}
+
+#[test]
+fn image_edit_waits_for_the_original_without_automatically_submitting() {
+    use crate::media::{ChatImageLimit, Remote};
+    use crate::model::Picture;
+
+    const ORIGINAL: &[u8] = include_bytes!("../../../app/demo/city.png");
+    let (mut app, mut commands) = repeat_chat();
+    let limit = app
+        .chat
+        .preferences
+        .committed_reading()
+        .chat_image_limit_bytes();
+    app.chat.room_mut().messages.push(Message {
+        id: 7,
+        remote_id: "图片消息".into(),
+        mine: true,
+        images: vec![Picture {
+            remote: Remote::parse("https://gchat.qpic.cn/download?fileid=fixture"),
+            preview: Some((&include_bytes!("../../../app/demo/lake.png")[..]).into()),
+            loading: true, // 合成原图任务仍在途，不访问 QQ 图片服务。
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(980, 720), app);
+    while commands.try_recv().is_ok() {}
+    h.click(Role::MultilineTextInput, "消息输入框");
+    h.key(Key::Up);
+    assert!(h.app.chat.room().draft.editing.is_some());
+    h.key(Key::Enter);
+    assert!(commands.try_recv().is_err(), "只有预览时不得重发或撤回");
+
+    let pic = &mut h.app.chat.room_mut().messages[0].images[0];
+    pic.loading = false;
+    pic.image_limit = Some(ChatImageLimit::Configured(limit));
+    h.click(Role::Button, "发送消息");
+    assert!(commands.try_recv().is_err(), "原图超限时不得重发或撤回");
+
+    let pic = &mut h.app.chat.room_mut().messages[0].images[0];
+    pic.image_limit = None;
+    pic.bytes = Some(ORIGINAL.into());
+    h.settle();
+    h.key(Key::Enter);
+    assert!(
+        commands.try_recv().is_err(),
+        "原图就绪不应恢复之前的按键提交"
+    );
+    h.click(Role::Button, "发送消息");
+    let IcaCommand::EditAndResendMessage {
+        message, images, ..
+    } = commands.try_recv().unwrap()
+    else {
+        panic!("显式提交后应重发纯图片消息");
+    };
+    assert!(message.content.is_empty());
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].1.as_ref(), ORIGINAL);
+    assert!(commands.try_recv().is_err(), "提交命令外不应另发撤回");
 }
 
 #[test]
