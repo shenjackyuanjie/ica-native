@@ -194,29 +194,23 @@ fn devices_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
                         }
                     }
                 }
-                if let Some(index) = confirm {
-                    if let Some(device) = chat
+                if let Some(index) = confirm
+                    && let Some(device) = chat
                         .shell
                         .navigation
                         .devices
                         .devices
                         .as_ref()
                         .and_then(|list| list.get(index))
-                    {
-                        if ui
-                            .alert_dialog(
-                                (DEVICE_DIALOG, "confirm", index),
-                                tr.account_device_confirm,
-                            )
-                            .description(&device.name)
-                            .cancel(tr.preferences_cancel)
-                            .confirm(tr.account_device_remove)
-                            .danger()
-                            .confirmed()
-                        {
-                            remove = Some(device.flag.clone());
-                        }
-                    }
+                    && ui
+                        .alert_dialog((DEVICE_DIALOG, "confirm", index), tr.account_device_confirm)
+                        .description(&device.name)
+                        .cancel(tr.preferences_cancel)
+                        .confirm(tr.account_device_remove)
+                        .danger()
+                        .confirmed()
+                {
+                    remove = Some(device.flag.clone());
                 }
                 ui.row().w_fill().children(|ui| {
                     if ui.button(tr.account_devices_refresh).small().clicked() {

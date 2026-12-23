@@ -963,8 +963,7 @@ fn login_devices(data: &serde_json::Value) -> Option<Vec<crate::chat::shell::man
             .map(|value| {
                 value
                     .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| value.to_string())
+                    .map_or_else(|| value.to_string(), str::to_owned)
             })
             .filter(|value| !value.trim().is_empty())
         else {
