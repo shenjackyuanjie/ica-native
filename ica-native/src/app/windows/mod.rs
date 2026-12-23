@@ -171,8 +171,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 ui.set_title(name.as_ref());
                 shell::room_avatar(ui, chat, room, 36.0);
                 ui.column().w_fill().gap(3).children(|ui| {
-                    ui.text(name.as_ref()).font_semibold().truncate();
-                    ui.text(subtitle).text_sm().muted().truncate();
+                    ui.text(name.as_ref()).font_semibold().truncate().w_fill();
+                    ui.text(subtitle).text_sm().muted().truncate().w_fill();
                 });
                 shell::header_notice(ui, chat);
                 lookup::button(ui, chat);

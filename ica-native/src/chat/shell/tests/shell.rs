@@ -1,7 +1,7 @@
 use crate::App;
 use crate::ica::IcaCommand;
 use crate::model::{Chat, Message, Room};
-use cpui::{Key, Shortcut};
+use cpui::{Key, Shortcut, Window};
 use cpui_test::{Harness, Role, Setup};
 
 #[test]
@@ -1842,4 +1842,21 @@ fn restored_quick_shortcut_loads_before_room_menu_and_removes_from_disk() {
     h.secondary_click(Role::Button, "甲");
     assert!(h.find(Role::MenuItem, "加入快捷会话").is_some());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn narrow_detached_group_header_hides_inline_tools() {
+    let mut h = Harness::with(Setup::new().size(760, 640), crate::App::default());
+    let pop = h.click(Role::Button, "独立窗口打开").open_windows[0].0;
+    h.ctx.set_windows(pop, &[Window::MAIN, pop]);
+    h.resize(578, 640);
+    assert!(
+        h.find(Role::Button, "群文件").is_none(),
+        "窄独立窗应将群工具收进会话选项"
+    );
+    h.resize(760, 640);
+    assert!(
+        h.find(Role::Button, "群文件").is_some(),
+        "宽独立窗仍应显示群工具快捷入口"
+    );
 }

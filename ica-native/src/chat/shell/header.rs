@@ -39,8 +39,9 @@ pub fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
                 ui.text(name.as_ref())
                     .text_size(17)
                     .font_semibold()
-                    .truncate();
-                ui.text(subtitle).text_sm().muted().truncate();
+                    .truncate()
+                    .w_fill();
+                ui.text(subtitle).text_sm().muted().truncate().w_fill();
             });
             ui.row().gap(2).children(|ui| {
                 header_notice(ui, chat);

@@ -87,13 +87,21 @@ fn group_tools(tr: &crate::app::i18n::Text) -> [(&'static str, IconName, Action)
     ]
 }
 
-fn inline_tools(ui: &Ui<'_>) -> bool {
-    let width = ui.window_size().0;
-    if ui.window() == Window::MAIN && width >= 720. {
+/// 群工具只在标题栏能稳定容纳它们时内联；独立窗在 640px 以下统一收进菜单，
+/// 避免长群名与工具按钮在临界宽度反复争抢布局空间而闪烁。
+const DETACHED_INLINE_TOOLS_WIDTH: f32 = 640.;
+
+/// 按窗口类型和逻辑宽度判定是否把群工具直接放进标题栏。
+pub fn inline_tools_for(window: Window, width: f32) -> bool {
+    if window == Window::MAIN && width >= 720. {
         width >= 880.
     } else {
-        width >= 570.
+        width >= DETACHED_INLINE_TOOLS_WIDTH
     }
+}
+
+fn inline_tools(ui: &Ui<'_>) -> bool {
+    inline_tools_for(ui.window(), ui.window_size().0)
 }
 
 /// 列表右键菜单里的快捷状态：按当前连接的账号键判断，不认列表下标。
