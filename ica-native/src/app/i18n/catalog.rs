@@ -13,6 +13,8 @@ translations! {
     preferences_page_storage: ["存储", "儲存", "Storage", "ストレージ", "저장소"],
 preferences_page_about: ["关于", "關於", "About", "情報", "정보"],
 about_version: ["版本", "版本", "Version", "バージョン", "버전"],
+about_build_debug: ["调试模式", "調試模式", "Development build", "デバッグビルド", "디버그 빌드"],
+about_build_test: ["测试版本", "測試版本", "Test build", "テスト版", "테스트 버전"],
 about_runtime: ["运行信息", "執行資訊", "Runtime", "実行環境", "실행 환경"],
 about_mode: ["连接方式", "連線方式", "Connection", "接続方法", "연결 방식"],
 about_homepage: ["项目主页", "專案首頁", "Homepage", "プロジェクトページ", "프로젝트 홈"],

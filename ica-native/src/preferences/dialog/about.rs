@@ -34,7 +34,7 @@ impl Editor {
         let tr = crate::app::i18n::text(ui);
         ui.text(tr.about_version).text_sm().muted();
         ui.row().w_fill().gap(6).items_center().children(|ui| {
-            ui.text(format!("ica-native {}", env!("CARGO_PKG_VERSION")))
+            ui.text(format!("ica-native {}", crate::app::build_info::VERSION))
                 .font_semibold();
             ui.spacer();
             if ui
@@ -44,10 +44,27 @@ impl Editor {
                 .icon(IconName::Copy)
                 .clicked()
             {
-                ui.copy_text(env!("CARGO_PKG_VERSION"));
+                ui.copy_text(crate::app::build_info::VERSION);
                 ui.toast(tr.about_copy_version).success();
             }
         });
+        match crate::app::build_info::channel() {
+            crate::app::build_info::Channel::Debug => {
+                ui.text(tr.about_build_debug).text_sm().muted();
+            }
+            crate::app::build_info::Channel::Test => {
+                ui.text(format!(
+                    "{}\nref: {}\ncommit: {}\nbuild: {}",
+                    tr.about_build_test,
+                    crate::app::build_info::reference(),
+                    crate::app::build_info::commit_short(),
+                    crate::app::build_info::build_time()
+                ))
+                .text_sm()
+                .muted();
+            }
+            crate::app::build_info::Channel::Production => {}
+        }
         ui.text(tr.about_runtime).text_sm().muted();
         ui.text(format!(
             "{} · {} · {}",

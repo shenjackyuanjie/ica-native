@@ -57,6 +57,7 @@ jobs:
         run: |
           cargo +stable test --locked --release --target $env:TARGET -p ica-native app::updater::
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:ICA_BUILD_TIME = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
           cargo +stable build --locked --release --target $env:TARGET -p ica-native
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $null = New-Item -ItemType Directory -Path dist

@@ -451,7 +451,8 @@ fn main() -> anyhow::Result<()> {
         "release"
     };
     tracing::info!(
-        version = env!("CARGO_PKG_VERSION"),
+        version = app::build_info::VERSION,
+        build_channel = ?app::build_info::channel(),
         exe = %exe,
         exe_bytes = ?exe_bytes,
         exe_mtime_unix = ?exe_mtime_unix,

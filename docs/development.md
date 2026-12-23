@@ -27,3 +27,11 @@ cargo clippy --workspace --all-targets --offline --locked -- -D warnings
 ```
 
 默认 `cargo test --offline --locked` 只运行 CPUI；`--workspace` 同时运行 CPUI、`ica-core`、`ica-config`。离线参数要求依赖已缓存；首次联网构建可去掉 `--offline`，保留 `--locked` 以匹配提交的锁文件。项目验证使用过 stable Rust 1.100.1。Linux 构建需 `pkg-config`、ALSA 和 Fontconfig 开发包，可参考[发布 CI](../.github/workflows/release.yml)安装依赖。CPUI 当前依赖与历史补丁记录见 [CPUI fork 补丁记录](cpui-fork.md)。
+
+## 开发、测试与正式版本
+
+关于页会区分三种构建：`cargo run` / `cargo test` 产生的调试构建显示「调试模式」；
+release 但不是正式版本标签的构建显示「测试版本」，并附带来源、短提交号和构建时间；
+只有名称与 `Cargo.toml` 版本一致的 Git 标签构建才显示正式版本。CI 通过
+`GITHUB_REF_NAME`、`GITHUB_SHA` 和 `ICA_BUILD_TIME` 写入这些信息；本地构建缺少变量时
+显示 `local`，不会把未确认的分支或提交伪装成正式版。
