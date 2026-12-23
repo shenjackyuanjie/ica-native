@@ -115,14 +115,17 @@ pub fn show(
     }
     let t = ui.theme();
     if chat.rooms.is_empty() || (chat.bridge.is_some() && chat.room().account == 0) {
-        ui.column().fill().center().gap(10).muted().children(|ui| {
-            ui.icon(IconName::MessageCircle).size(36);
-            ui.text(&chat.status);
-            if !chat.accounts().is_empty()
-                && ui.button(tr.shell_contacts).icon(IconName::Users).clicked()
-            {
-                directory::open(chat);
-            }
+        ui.column().fill().children(|ui| {
+            empty_status(ui, chat);
+            ui.column().fill().center().gap(10).muted().children(|ui| {
+                ui.icon(IconName::MessageCircle).size(36);
+                ui.text(&chat.status);
+                if !chat.accounts().is_empty()
+                    && ui.button(tr.shell_contacts).icon(IconName::Users).clicked()
+                {
+                    directory::open(chat);
+                }
+            });
         });
         return;
     }
@@ -242,6 +245,18 @@ fn conversation(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
 
 fn empty_status(ui: &mut Ui<'_>, chat: &Chat) {
     let tr = crate::app::i18n::text(ui);
+    let account = chat
+        .rooms
+        .get(chat.selected)
+        .map(|room| room.account)
+        .filter(|&account| account != 0)
+        .or_else(|| chat.accounts().into_iter().next())
+        .or_else(|| {
+            chat.bridge
+                .as_ref()
+                .and_then(|bridge| bridge.first_session_account())
+        })
+        .unwrap_or_default();
     ui.column()
         .w_fill()
         .px(14)
@@ -251,18 +266,20 @@ fn empty_status(ui: &mut Ui<'_>, chat: &Chat) {
         .children(|ui| {
             ui.text(format!(
                 "ica-native {} · {}/{}",
-                env!("CARGO_PKG_VERSION"),
+                crate::app::build_info::VERSION,
                 std::env::consts::OS,
                 std::env::consts::ARCH,
             ))
             .text_sm()
             .muted();
             if let Some(bridge) = &chat.bridge {
-                let account = chat.room().account;
                 ui.text(bridge.connection(account)).text_sm().muted();
                 if let Some((info, version)) = bridge.system_info(account) {
                     if let Some(version) = version {
                         ui.text(format_args!("Bridge {version}")).text_sm().muted();
+                    }
+                    if let Some(platform) = &info.platform {
+                        ui.text(format_args!("服务端 {platform}")).text_sm().muted();
                     }
                     ui.row().gap(8).children(|ui| {
                         if let Some(rss) = &info.rss {
@@ -272,6 +289,20 @@ fn empty_status(ui: &mut Ui<'_>, chat: &Chat) {
                             ui.text(format_args!("Heap {heap}")).text_sm().muted();
                         }
                     });
+                    ui.row().gap(8).children(|ui| {
+                        if let Some(load) = &info.load {
+                            ui.text(format_args!("Load {load}")).text_sm().muted();
+                        }
+                        if let Some(node) = &info.server_node {
+                            ui.text(format_args!("Node {node}")).text_sm().muted();
+                        }
+                        if let Some(clients) = info.clients {
+                            ui.text(format_args!("客户端 {clients}")).text_sm().muted();
+                        }
+                    });
+                }
+                if let Some(protocol) = bridge.protocol_version(account) {
+                    ui.text(format_args!("协议 {protocol}")).text_sm().muted();
                 }
             } else {
                 let mode = if chat.is_demo() {

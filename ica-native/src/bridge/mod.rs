@@ -118,16 +118,26 @@ struct Session {
     rooms: HashMap<i64, Conversation>,
 }
 
-/// 从现有 onlineData 中提取可公开显示的字段；不存放带主机名的系统行或账号数据。
+/// 从现有 onlineData 中提取可公开显示的字段；运行环境只保留操作系统名，不存放主机名。
 #[derive(Default)]
 pub struct SystemInfo {
     version: Option<String>,
+    pub platform: Option<String>,
     pub rss: Option<String>,
     pub heap: Option<String>,
+    pub load: Option<String>,
+    pub server_node: Option<String>,
+    pub clients: Option<u16>,
 }
 
 impl SystemInfo {
     fn from_wire(text: &str) -> Self {
+        fn safe_text(value: &str) -> Option<String> {
+            let value = value.trim();
+            (value.len() <= 80 && !value.is_empty() && !value.chars().any(char::is_control))
+                .then(|| value.to_owned())
+        }
+
         fn memory(value: &str) -> Option<String> {
             let number = value.strip_suffix("MB")?;
             (number.len() <= 16
@@ -141,10 +151,20 @@ impl SystemInfo {
         for line in text.lines() {
             if let Some(value) = line.strip_prefix("icalingua-bridge-oicq ") {
                 info.version = version_label(value).map(str::to_owned);
+            } else if let Some(value) = line.strip_prefix("Running on ") {
+                // Bridge 会把主机名和内核版本拼在这一行；只显示第一个操作系统字段，
+                // 避免把服务端主机标识带入空白页或日志。
+                info.platform = value.split_whitespace().next().and_then(safe_text);
             } else if let Some(value) = line.strip_prefix("Resident Set Size ") {
                 info.rss = memory(value);
             } else if let Some(value) = line.strip_prefix("Heap used ") {
                 info.heap = memory(value);
+            } else if let Some(value) = line.strip_prefix("Load ") {
+                info.load = safe_text(value);
+            } else if let Some(value) = line.strip_prefix("Server Node ") {
+                info.server_node = safe_text(value);
+            } else if let Some(value) = line.strip_suffix(" clients connected") {
+                info.clients = value.trim().parse().ok();
             }
         }
         info
@@ -425,6 +445,11 @@ impl Bridge {
     /// 状态窗口需要的连接地址；不要求已通过身份门禁。
     pub fn address(&self, account: usize) -> Option<&str> {
         self.sessions.get(&account)?.http_url.as_deref()
+    }
+
+    /// 没有会话时仍用于空白页显示“正在连接”，不代表该账号已经通过身份门禁。
+    pub fn first_session_account(&self) -> Option<usize> {
+        self.sessions.keys().min().copied()
     }
 
     pub fn bridge_version(&self, account: usize) -> Option<&str> {

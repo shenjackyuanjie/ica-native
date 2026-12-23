@@ -42,7 +42,7 @@ fn escape_returns_to_the_account_list_without_losing_draft_or_unreads() {
     ] {
         let account = account.to_string();
         let sys_info = format!(
-            "icalingua-bridge-oicq {version}\nRunning on Windows 不应显示的主机名\nResident Set Size {rss}"
+            "icalingua-bridge-oicq {version}\nRunning on Windows 不应显示的主机名\nResident Set Size {rss}\nHeap used 12.5MB\nLoad 0.57 0.48 0.57\nServer Node 24.22.3\n2 clients connected"
         );
         let json = serde_json::json!([{"uin": 23, "online": true, "sysInfo": sys_info}]);
         bridge.inject(crate::ica::BridgeEvent::from_protocol(
@@ -96,6 +96,11 @@ fn escape_returns_to_the_account_list_without_losing_draft_or_unreads() {
     h.get(Role::Label, "从列表选择会话");
     h.get(Role::Label, "Bridge 2.8.11");
     h.get(Role::Label, "RSS 43MB");
+    h.get(Role::Label, "服务端 Windows");
+    h.get(Role::Label, "Heap 12.5MB");
+    h.get(Role::Label, "Load 0.57 0.48 0.57");
+    h.get(Role::Label, "Node 24.22.3");
+    h.get(Role::Label, "客户端 2");
     assert!(h.find(Role::Label, "Bridge 3.7.26").is_none());
     assert!(h.find(Role::Label, "不应显示的主机名").is_none());
     assert!(h.find(Role::MultilineTextInput, "消息输入框").is_none());
@@ -103,6 +108,38 @@ fn escape_returns_to_the_account_list_without_losing_draft_or_unreads() {
     h.click(Role::Button, "合成甲会话");
     h.get(Role::MultilineTextInput, "消息输入框");
     assert_eq!(h.app.chat.rooms[first].draft.text, "保留这份草稿");
+}
+
+#[test]
+fn empty_live_page_shows_current_bridge_service_status() {
+    let (bridge, _) = crate::bridge::Bridge::simulated(1);
+    bridge.inject(crate::ica::BridgeEvent::from_protocol(
+        "1",
+        "onlineData",
+        serde_json::json!([{
+            "uin": 10001,
+            "online": true,
+            "sysInfo": "icalingua-bridge-oicq 2.26.10\nRunning on Linux private-host 6.8\nResident Set Size 309.68MB\nHeap used 140.82MB\nLoad 0.57 0.48 0.57\nServer Node 24.22.3\n2 clients connected"
+        }]),
+    ));
+    let mut chat = Chat::new(Some(bridge));
+    pump(&mut chat);
+    let h = Harness::with(
+        Setup::new().size(920, 600),
+        App {
+            chat,
+            ..Default::default()
+        },
+    );
+    h.get(Role::Label, "在线");
+    h.get(Role::Label, "Bridge 2.26.10");
+    h.get(Role::Label, "服务端 Linux");
+    h.get(Role::Label, "RSS 309.68MB");
+    h.get(Role::Label, "Heap 140.82MB");
+    h.get(Role::Label, "Load 0.57 0.48 0.57");
+    h.get(Role::Label, "Node 24.22.3");
+    h.get(Role::Label, "客户端 2");
+    assert!(h.find(Role::Label, "private-host").is_none());
 }
 
 #[test]
