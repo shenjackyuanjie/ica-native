@@ -90,11 +90,13 @@ fn group_tools(tr: &crate::app::i18n::Text) -> [(&'static str, IconName, Action)
 /// 群工具只在标题栏能稳定容纳它们时内联；独立窗在 640px 以下统一收进菜单，
 /// 避免长群名与工具按钮在临界宽度反复争抢布局空间而闪烁。
 const DETACHED_INLINE_TOOLS_WIDTH: f32 = 640.;
+/// 主窗在 880px 以下已经进入双栏/窄布局过渡，不再把四个群工具塞进标题栏。
+const MAIN_INLINE_TOOLS_WIDTH: f32 = 880.;
 
 /// 按窗口类型和逻辑宽度判定是否把群工具直接放进标题栏。
 pub fn inline_tools_for(window: Window, width: f32) -> bool {
-    if window == Window::MAIN && width >= 720. {
-        width >= 880.
+    if window == Window::MAIN {
+        width >= MAIN_INLINE_TOOLS_WIDTH
     } else {
         width >= DETACHED_INLINE_TOOLS_WIDTH
     }

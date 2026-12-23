@@ -1860,3 +1860,12 @@ fn narrow_detached_group_header_hides_inline_tools() {
         "宽独立窗仍应显示群工具快捷入口"
     );
 }
+
+#[test]
+fn main_window_keeps_group_tools_hidden_through_the_narrow_breakpoint() {
+    let main = Window::MAIN;
+    assert!(!super::actions::inline_tools_for(main, 719.0));
+    assert!(!super::actions::inline_tools_for(main, 720.0));
+    assert!(!super::actions::inline_tools_for(main, 879.0));
+    assert!(super::actions::inline_tools_for(main, 880.0));
+}
