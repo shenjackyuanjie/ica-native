@@ -44,8 +44,20 @@ pub fn show(
                 favorites::show(ui, resources, owner, accounts, online, actions);
             }
             Tool::Flash => {
-                let owner = resources.browse.owner();
-                flash::show(ui, resources, owner, accounts, online, actions);
+                if resources.flash_create.visible {
+                    let browse_ready =
+                        !resources.browse.pending() && resources.pending_flash.is_none();
+                    super::flash_create::view::show(
+                        ui,
+                        &mut resources.flash_create,
+                        &chat.rooms,
+                        browse_ready,
+                        actions,
+                    );
+                } else {
+                    let owner = resources.browse.owner();
+                    flash::show(ui, resources, owner, accounts, online, actions);
+                }
             }
         });
     });

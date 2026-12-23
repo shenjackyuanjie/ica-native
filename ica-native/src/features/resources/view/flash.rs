@@ -1,4 +1,4 @@
-//! QQ 闪传：分享输入、目录导航、缩略图和显式下载。
+//! QQ 闪传：分享输入、目录导航、缩略图、下载和新建入口。
 
 mod directory;
 mod preview;
@@ -28,6 +28,7 @@ pub fn show(
     let choosing = resources.pending_flash.is_some();
     let connected = online && owner.is_some();
     let ready = connected && !busy && !choosing;
+    let create_label = resources.flash_create.entry_label();
     let browse = &mut resources.browse;
     let mut mode = ui.local("flash-view-mode", Mode::default);
     let mut zoom = ui.local("flash-thumbnail-zoom", || 1.0_f32);
@@ -70,6 +71,11 @@ pub fn show(
                 .truncate();
         }
         ui.spacer();
+        if ui.button(create_label).outline().small().clicked() {
+            actions.push(Action::FlashCreate(
+                crate::features::resources::flash_create::Action::Show(true),
+            ));
+        }
         let status = if choosing {
             "等待选择保存目录…"
         } else if busy {

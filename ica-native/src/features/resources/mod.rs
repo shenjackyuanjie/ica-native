@@ -5,6 +5,7 @@
 //! 所有下发的动作都在窗口闭包结束后执行，渲染期间不改动对话状态。
 
 pub mod browse;
+mod flash_create;
 pub mod requests;
 mod view;
 
@@ -97,6 +98,7 @@ pub enum Action {
         prefix: String,
     },
     FlashDownloads,
+    FlashCreate(flash_create::Action),
     /// 提交新建收藏表单。
     FavoriteAdd,
     /// 用户已确认，删除当前选中的收藏。
@@ -125,6 +127,7 @@ pub struct Resources {
     pub browse: Browser,
     pub asking: Option<Asking>,
     pub pending_flash: Option<FlashPending>,
+    flash_create: flash_create::State,
     flash_dialog_key: u64,
     flash_share: Option<String>,
 }
@@ -134,6 +137,7 @@ impl Resources {
     ///
     /// 临时断线时，浏览器只保留身份绑定意图；正在选目录的下载按发起账号作废。
     pub fn reset(&mut self, account: usize, removed: bool) {
+        self.flash_create.disconnect(account);
         let dropped = self
             .pending_flash
             .as_ref()
@@ -166,6 +170,10 @@ pub fn open(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
     let owner = current_owner(chat);
     let waiting = current_account(chat).and_then(|account| disconnected_owner(chat, account));
     let mut rebound = false;
+    if tool == Tool::Flash && chat.resources.browse.owner() != owner {
+        // 重绑前仍可向原 socket 释放正在上传的任务。
+        flash_create::close(chat);
+    }
     if let Some(browser) = tool.browser(&mut chat.resources) {
         rebound = browser.owner() != owner;
         if owner.is_some() {
@@ -237,6 +245,7 @@ pub fn flash_share(url: &reqwest::Url) -> Option<String> {
 pub fn open_flash_share(ui: &mut Ui<'_>, chat: &mut Chat, account: usize, input: String) {
     let owner = chat.account_uid(account).map(|uin| Owner { account, uin });
     open_window(ui, Tool::Flash);
+    chat.resources.flash_create.visible = false;
     let browser = &chat.resources.browse;
     if owner.is_some()
         && browser.owner() == owner
@@ -247,7 +256,10 @@ pub fn open_flash_share(ui: &mut Ui<'_>, chat: &mut Chat, account: usize, input:
         return;
     }
     // 新分享顶替旧目录与待选保存位置；已进传输队列的任务不受影响。
-    close(chat, Tool::Flash);
+    if owner.is_none() || browser.owner() != owner {
+        flash_create::close(chat);
+    }
+    reset_flash_browser(&mut chat.resources);
     let Some(owner) = owner else {
         let waiting = disconnected_owner(chat, account);
         let browser = &mut chat.resources.browse;
@@ -267,11 +279,16 @@ pub fn close(chat: &mut Chat, tool: Tool) {
         Tool::Requests => chat.resources.asking = None,
         Tool::Favorites => chat.resources.favorites = Browser::default(),
         Tool::Flash => {
-            chat.resources.pending_flash = None;
-            chat.resources.flash_share = None;
-            chat.resources.browse = Browser::default();
+            flash_create::close(chat);
+            reset_flash_browser(&mut chat.resources);
         }
     }
+}
+
+fn reset_flash_browser(resources: &mut Resources) {
+    resources.pending_flash = None;
+    resources.flash_share = None;
+    resources.browse = Browser::default();
 }
 
 /// 只消费验证消息相关事件。连接序号直接定位账号，再用 UIN 核对当前登录身份：
@@ -324,6 +341,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool) {
             actions.push(Action::Query(Query::Favorites(0)));
         }
         poll(ui, browser, &mut actions);
+    }
+    if tool == Tool::Flash {
+        flash_create::tick(ui, chat);
     }
     view::show(ui, chat, tool, &accounts, &mut actions);
     for action in actions {
@@ -492,6 +512,12 @@ fn run(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, action: Action) {
         }
         Action::Flash { files, prefix } => begin_flash(ui, chat, files, prefix),
         Action::FlashDownloads => ui.open_dialog(transfers::FLASH_DIALOG),
+        Action::FlashCreate(action) => {
+            if let Some(query) = flash_create::run(ui, chat, action) {
+                chat.resources.flash_share = None;
+                send_query(ui, chat, Tool::Flash, query);
+            }
+        }
         Action::FavoriteAdd => {
             if submit_favorite_add(chat) {
                 ui.request_repaint_after(Duration::from_millis(120));
