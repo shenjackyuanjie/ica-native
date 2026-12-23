@@ -1,372 +1,358 @@
-//! Bridge 双向同步与远程贴图下载：结果只写回本账号的贴图状态。
+//! 当前 Bridge 表情库的自动/手动同步。只消费匹配连接、请求号和协议阶段的回执。
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::PathBuf;
-use std::sync::{Arc, mpsc};
+pub mod transfer;
 
-use cpui::Ui;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
+
 use serde_json::{Value, json};
 
-use crate::chat::composer::stickers::{RemoteSticker, StickerHub, make_thumb, stickers_dir};
 use crate::ica::{BridgeEvent, IcaCommand};
-use crate::model::{Chat, MAX_IMAGE_BYTES};
+use crate::model::Chat;
 
-impl StickerHub {
-    pub fn poll(&mut self) {
-        if let Some(rx) = &self.dl_rx {
-            let mut updates = Vec::new();
-            while let Ok(item) = rx.try_recv() {
-                updates.push(item);
-            }
-            for (url, res) in updates {
-                for entry in &mut self.online_results {
-                    if entry.url == url || entry.thumb_url == url {
-                        entry.loading = false;
-                        if let Ok(bytes) = &res {
-                            entry.thumb = make_thumb(bytes);
-                            entry.bytes = Some(bytes.clone());
-                        }
-                    }
-                }
-            }
+use super::{Scope, StickerHub, market, next_request_id};
+use transfer::{Completed, Plan};
+
+const TOKEN: &str = "stickerSync:requestToken";
+const MANIFEST: &str = "stickerSync:manifest";
+const MKDIR: &str = "stickerSync:mkdir";
+
+#[derive(Default)]
+pub struct Sync {
+    automatic: bool,
+    dirty: bool,
+    revision: Option<u64>,
+    flight: Option<Flight>,
+}
+
+struct Flight {
+    manual: bool,
+    alive: Arc<AtomicBool>,
+    phase: Phase,
+}
+
+enum Phase {
+    Token(u64),
+    Manifest(u64, String),
+    Dirs(u64, String, Plan),
+    Transfer(Receiver<Result<Completed, &'static str>>),
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Release);
+    }
+}
+
+impl Sync {
+    pub fn changed(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn automatic(&mut self, enabled: bool) {
+        if self.automatic == enabled {
+            return;
         }
-        if let Some(rx) = &self.sync_rx
-            && let Ok(res) = rx.try_recv()
+        self.automatic = enabled;
+        if enabled {
+            self.changed();
+        } else if let Some(flight) = &self.flight
+            && !flight.manual
         {
-            self.sync_busy = false;
-            self.sync_rx = None;
-            match res {
-                Ok(msg) => self.notice = Some(msg),
-                Err(err) => self.notice = Some(format!("同步失败：{err}")),
-            }
-            self.reload();
+            // 保留本次占位直到回执或 worker 收尾；快速重新开启也不会发出重复请求。
+            flight.alive.store(false, Ordering::Release);
         }
     }
 
-    pub fn fetch_remote(&mut self, ui: &Ui<'_>, url: &str) {
-        if self.dl_tx.is_none() {
-            let (tx, rx) = mpsc::channel();
-            self.dl_tx = Some(tx);
-            self.dl_rx = Some(rx);
+    pub fn busy(&self) -> bool {
+        self.flight.is_some()
+    }
+
+    fn cancel(&mut self) {
+        if let Some(flight) = &self.flight {
+            flight.alive.store(false, Ordering::Release);
         }
-        let Some(tx) = self.dl_tx.clone() else {
-            return;
-        };
-        let url_owned = url.to_owned();
-        let waker = ui.waker();
-        for entry in &mut self.online_results {
-            if entry.url == url_owned || entry.thumb_url == url_owned {
-                entry.loading = true;
-            }
+    }
+
+    pub fn begin(&mut self, supported: bool, manual: bool) -> Option<IcaCommand> {
+        if !supported || self.busy() || !manual && !(self.automatic && self.dirty) {
+            return None;
         }
-        let host = reqwest::Url::parse(&url_owned)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .unwrap_or_else(|| "unknown".into());
-        let worker_host = host.clone();
-        let spawned = std::thread::Builder::new()
-            .name("ica-native-sticker-dl".into())
-            .spawn(move || {
-                let res = (|| -> Result<Arc<[u8]>, String> {
-                    let parsed =
-                        reqwest::Url::parse(&url_owned).map_err(|_| "地址无效".to_owned())?;
-                    let rt = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .map_err(|_| "运行时创建失败".to_owned())?;
-                    let bytes = rt.block_on(async {
-                        let resp = reqwest::Client::builder()
-                            .timeout(std::time::Duration::from_secs(15))
-                            .build()
-                            .map_err(|_| "请求初始化失败".to_owned())?
-                            .get(parsed)
-                            .send()
-                            .await
-                            .map_err(|_| "下载失败".to_owned())?;
-                        let data = resp.bytes().await.map_err(|_| "读取失败".to_owned())?;
-                        if data.is_empty() || data.len() > MAX_IMAGE_BYTES {
-                            return Err("图片大小超出限制".to_owned());
-                        }
-                        Ok::<_, String>(Arc::from(data.to_vec()))
-                    })?;
-                    Ok(bytes)
-                })();
-                match &res {
-                    Ok(bytes) => tracing::debug!(
-                        host = %worker_host,
-                        bytes = bytes.len(),
-                        "表情图片下载完成"
-                    ),
-                    Err(error) => {
-                        tracing::warn!(host = %worker_host, error = %error, "表情图片下载失败");
-                    }
-                }
-                let _ = tx.send((url_owned, res));
-                waker.wake();
-            });
-        if let Err(error) = spawned {
-            tracing::error!(host = %host, error = %error, "无法启动表情下载线程");
+        self.dirty = false;
+        let id = next_request_id();
+        self.flight = Some(Flight {
+            manual,
+            alive: Arc::new(AtomicBool::new(true)),
+            phase: Phase::Token(id),
+        });
+        Some(command(TOKEN, id, vec![]))
+    }
+
+    fn remote_changed(&mut self, data: &Value) {
+        if let Some(revision) = data["revision"].as_u64()
+            && self.revision != Some(revision)
+        {
+            self.revision = Some(revision);
+            self.changed();
         }
     }
 }
 
-pub fn on_event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
-    let payload = event.payload();
-    let data = payload.get(0).unwrap_or(payload);
-    if event.name() == "commandFailed" && data["kind"].as_str() == Some("socketApiCall") {
-        match data["event"].as_str() {
-            Some("getRoamingStamp") => {
-                chat.favorites.stickers.roaming.list_failed(account);
-            }
-            Some("searchEmoticons") => {
-                chat.favorites.stickers.online_loading = false;
-                chat.favorites.stickers.notice = Some("搜索在线表情失败".into());
-            }
-            Some(s) if s.starts_with("stickerSync:") => {
-                chat.favorites.stickers.sync_busy = false;
-                chat.favorites.stickers.notice = Some("Bridge 表情同步失败".into());
-            }
-            _ => {}
+fn command(event: &str, id: u64, args: Vec<Value>) -> IcaCommand {
+    IcaCommand::SocketApiCallTracked {
+        event: event.into(),
+        args,
+        expect_ack: true,
+        request_id: id,
+    }
+}
+
+impl StickerHub {
+    pub fn sync_busy(&self) -> bool {
+        self.sync.busy()
+    }
+
+    pub fn manual_sync(&mut self, supported: bool) -> Option<IcaCommand> {
+        self.sync.begin(supported, true)
+    }
+
+    fn sync_reply(
+        &mut self,
+        base: &str,
+        event: &str,
+        id: u64,
+        reply: Result<&Value, ()>,
+        waker: Option<cpui::Waker>,
+    ) -> Option<IcaCommand> {
+        if self
+            .sync
+            .flight
+            .as_ref()
+            .is_none_or(|flight| match &flight.phase {
+                Phase::Token(wait) => event != TOKEN || id != *wait,
+                Phase::Manifest(wait, _) => event != MANIFEST || id != *wait,
+                Phase::Dirs(wait, ..) => event != MKDIR || id != *wait,
+                Phase::Transfer(_) => true,
+            })
+        {
+            return None;
         }
+        let mut flight = self.sync.flight.take()?;
+        if !flight.alive.load(Ordering::Acquire) {
+            return None;
+        }
+        let result: Result<Option<IcaCommand>, &str> = (|| {
+            let ack = reply
+                .ok()
+                .and_then(|ack| ack.get(0))
+                .filter(|data| data["ok"] == true)
+                .ok_or("Bridge 未确认贴图同步请求")?;
+            // 先换出阶段，敏感凭证仅留在本次同步。
+            match std::mem::replace(&mut flight.phase, Phase::Token(0)) {
+                Phase::Token(_) => {
+                    let token = ack["token"]
+                        .as_str()
+                        .filter(|value| !value.is_empty() && value.len() <= 512)
+                        .ok_or("Bridge 未返回同步凭证")?;
+                    let id = next_request_id();
+                    flight.phase = Phase::Manifest(id, token.into());
+                    Ok(Some(command(MANIFEST, id, vec![])))
+                }
+                Phase::Manifest(_, token) => {
+                    self.ensure_loaded();
+                    let plan = Plan::new(self, ack)?;
+                    if self.sync.revision.is_none() {
+                        self.sync.revision = ack["revision"].as_u64();
+                    }
+                    if plan.has_remote_dirs() {
+                        let id = next_request_id();
+                        let command = command(MKDIR, id, vec![json!({"dirs": plan.remote_dirs()})]);
+                        flight.phase = Phase::Dirs(id, token, plan);
+                        Ok(Some(command))
+                    } else {
+                        flight.phase = Phase::Transfer(transfer::start(
+                            base,
+                            token,
+                            plan,
+                            flight.alive.clone(),
+                            waker,
+                        )?);
+                        Ok(None)
+                    }
+                }
+                Phase::Dirs(_, token, plan) => {
+                    flight.phase = Phase::Transfer(transfer::start(
+                        base,
+                        token,
+                        plan,
+                        flight.alive.clone(),
+                        waker,
+                    )?);
+                    Ok(None)
+                }
+                Phase::Transfer(_) => unreachable!(),
+            }
+        })();
+        match result {
+            Ok(command) => {
+                self.sync.flight = Some(flight);
+                command
+            }
+            Err(e) => {
+                self.notice = Some(format!("贴图同步失败：{e}"));
+                None
+            }
+        }
+    }
+
+    fn poll_sync(&mut self) {
+        let Some(flight) = &self.sync.flight else {
+            return;
+        };
+        let Phase::Transfer(rx) = &flight.phase else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("贴图传输中断"),
+            Ok(result) => result,
+        };
+        if flight.alive.load(Ordering::Acquire) {
+            self.notice = Some(match result.and_then(Completed::apply) {
+                Ok((downloaded, uploaded)) => {
+                    format!("双向同步完成：下载 {downloaded} 张，上传 {uploaded} 张")
+                }
+                Err(e) => format!("贴图未完全同步：{e}"),
+            });
+            self.reload();
+        }
+        self.sync.flight = None;
+    }
+}
+
+/// 每轮在原始事件前更新账号、连接代际与已保存开关；旧请求既不推进也不写入当前库。
+pub fn tick(chat: &mut Chat) {
+    let enabled = chat.preferences.committed_reading().auto_sticker_sync;
+    let current = chat
+        .main_room_index()
+        .and_then(|index| Scope::current(chat, chat.rooms[index].account));
+    let expired: Vec<_> = chat
+        .favorites
+        .stickers
+        .scopes
+        .keys()
+        .filter(|scope| Scope::current(chat, scope.account).as_ref() != Some(*scope))
+        .cloned()
+        .collect();
+    let public = &mut chat.favorites.stickers;
+    for scope in expired {
+        public.scopes.remove(&scope);
+    }
+    public.poll_market();
+    if public.active_scope != current {
+        if let Some(old) = &public.active_scope
+            && let Some(hub) = public.scopes.get_mut(old)
+        {
+            hub.sync.cancel();
+        }
+        public.active_scope = current.clone();
+    }
+    if enabled
+        && let Some(scope) = &current
+        && scope.supported
+    {
+        public.scoped_hub(scope);
+    }
+    let mut requests = Vec::new();
+    for (scope, hub) in &mut public.scopes {
+        hub.sync
+            .automatic(enabled && current.as_ref() == Some(scope) && scope.supported);
+        hub.poll_market();
+        hub.poll_sync();
+        if let Some(command) = hub.sync.begin(scope.supported, false) {
+            requests.push((scope.clone(), command));
+        }
+    }
+    for (scope, command) in requests {
+        send(chat, &scope, command);
+    }
+}
+
+pub fn command_failed(chat: &mut Chat, scope: &Scope, event: &str, id: u64) {
+    if let Some(hub) = chat.favorites.stickers.scopes.get_mut(scope) {
+        if event == market::SEARCH_EVENT {
+            hub.market.reply(id, Err(()));
+        } else {
+            hub.sync_reply("", event, id, Err(()), None);
+        }
+    }
+}
+
+fn send(chat: &mut Chat, scope: &Scope, command: IcaCommand) {
+    let IcaCommand::SocketApiCallTracked {
+        event, request_id, ..
+    } = &command
+    else {
+        return;
+    };
+    let (event, id) = (event.clone(), *request_id);
+    if chat.dispatch_account(scope.account, command).is_err() {
+        command_failed(chat, scope, &event, id);
+    }
+}
+
+pub fn on_event(chat: &mut Chat, account: usize, uin: i64, event: &BridgeEvent) {
+    let Some(bridge) = &chat.bridge else { return };
+    if bridge.account_uid(account) != Some(uin) {
         return;
     }
-    if event.name() != "socketApiResponse" {
+    let payload = event.payload();
+    let data = payload.get(0).unwrap_or(payload);
+    if event.name() == "stickerSyncUpdated" {
+        if let Some(scope) = Scope::current(chat, account)
+            && let Some(hub) = chat.favorites.stickers.scopes.get_mut(&scope)
+        {
+            hub.sync.remote_changed(data);
+            if let Some(waker) = &chat.favorites.stickers.waker {
+                waker.wake();
+            }
+        }
         return;
     }
     let api = data["event"].as_str().unwrap_or_default();
-    let ack = &data["ack"];
-    match api {
-        "getRoamingStamp" => {
-            chat.favorites.stickers.roaming.list_received(account, ack);
+    let result = match event.name() {
+        "commandFailed" if data["kind"] == "socketApiCall" => Err(()),
+        "socketApiResponse" => Ok(&data["ack"]),
+        _ => return,
+    };
+    if api == "getRoamingStamp" {
+        let roaming = &mut chat.favorites.stickers.roaming;
+        match result {
+            Ok(ack) => roaming.list_received(account, ack),
+            Err(()) => roaming.list_failed(account),
         }
-        "searchEmoticons" => {
-            chat.favorites.stickers.online_loading = false;
-            let page = ack.as_array().and_then(|a| a.first()).unwrap_or(ack);
-            if let Some(err) = page.get("error").and_then(Value::as_str) {
-                chat.favorites.stickers.notice = Some(format!("搜索失败：{err}"));
-                return;
-            }
-            if let Some(items) = page.get("items").and_then(Value::as_array) {
-                let mut rows = Vec::new();
-                for item in items {
-                    let Some(url) = item.get("url").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let thumb_url = item
-                        .get("thumbnail")
-                        .and_then(Value::as_str)
-                        .unwrap_or(url)
-                        .to_owned();
-                    rows.push(RemoteSticker {
-                        url: url.to_owned(),
-                        thumb_url,
-                        bytes: None,
-                        thumb: None,
-                        loading: false,
-                    });
-                }
-                if chat.favorites.stickers.online_cursor.is_empty() {
-                    chat.favorites.stickers.online_results = rows;
-                } else {
-                    chat.favorites.stickers.online_results.extend(rows);
-                }
-                chat.favorites.stickers.online_next_cursor = page
-                    .get("nextCursor")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-            }
-        }
-        "stickerSync:requestToken" => {
-            let res = ack.as_array().and_then(|a| a.first()).unwrap_or(ack);
-            if res.get("ok").and_then(Value::as_bool) == Some(true)
-                && let Some(token) = res.get("token").and_then(Value::as_str)
-            {
-                chat.favorites.stickers.sync_token = Some(token.to_owned());
-                if let Some(acc) = chat.favorites.stickers.sync_account {
-                    let _ = chat.dispatch_account(
-                        acc,
-                        IcaCommand::SocketApiCall {
-                            event: "stickerSync:manifest".into(),
-                            args: vec![],
-                            expect_ack: true,
-                        },
-                    );
-                }
-            } else {
-                chat.favorites.stickers.sync_busy = false;
-                chat.favorites.stickers.notice = Some("获取同步令牌失败".into());
-            }
-        }
-        "stickerSync:manifest" => {
-            let res = ack.as_array().and_then(|a| a.first()).unwrap_or(ack);
-            let Some(token) = chat.favorites.stickers.sync_token.clone() else {
-                chat.favorites.stickers.sync_busy = false;
-                return;
-            };
-            let Some(acc) = chat.favorites.stickers.sync_account else {
-                chat.favorites.stickers.sync_busy = false;
-                return;
-            };
-            let Some(base_url) = chat
-                .bridge
-                .as_ref()
-                .and_then(|b| b.http_url(acc))
-                .map(str::to_owned)
-            else {
-                chat.favorites.stickers.sync_busy = false;
-                chat.favorites.stickers.notice = Some("无法确定 Bridge HTTP 地址".into());
-                return;
-            };
-            start_bidirectional_sync(chat, acc, &base_url, &token, res);
-        }
-        _ => {}
+        return;
     }
-}
-
-fn start_bidirectional_sync(
-    chat: &mut Chat,
-    account: usize,
-    base_url: &str,
-    token: &str,
-    manifest: &Value,
-) {
-    let hub = &mut chat.favorites.stickers;
-    hub.ensure_loaded();
-    let Some(root) = hub.dir.clone().or_else(stickers_dir) else {
-        hub.sync_busy = false;
-        hub.notice = Some("无法定位本地贴图目录".into());
+    let Some(id) = data["requestId"].as_u64() else {
         return;
     };
-
-    let remote_files: Vec<(String, String)> = manifest
-        .get("files")
-        .and_then(Value::as_array)
-        .map_or_default(|arr| {
-            arr.iter()
-                .filter_map(|f| {
-                    let p = f.get("path").and_then(Value::as_str)?;
-                    let sha = f.get("sha256").and_then(Value::as_str).unwrap_or_default();
-                    Some((p.to_owned(), sha.to_owned()))
-                })
-                .collect()
-        });
-    let remote_dirs: HashSet<String> = manifest
-        .get("dirs")
-        .and_then(Value::as_array)
-        .map_or_default(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        });
-
-    let missing_dirs: Vec<String> = hub
-        .categories
-        .iter()
-        .filter(|c| !remote_dirs.contains(*c))
-        .cloned()
-        .collect();
-    if !missing_dirs.is_empty() {
-        let _ = chat.dispatch_account(
-            account,
-            IcaCommand::SocketApiCall {
-                event: "stickerSync:mkdir".into(),
-                args: vec![json!({ "dirs": missing_dirs })],
-                expect_ack: true,
-            },
-        );
+    let Some(scope) = Scope::current(chat, account) else {
+        return;
+    };
+    let base = bridge.http_url(account).unwrap_or_default().to_owned();
+    let waker = chat.favorites.stickers.waker.clone();
+    let Some(hub) = chat.favorites.stickers.scopes.get_mut(&scope) else {
+        return;
+    };
+    if api == market::SEARCH_EVENT {
+        hub.market.reply(id, result);
+    } else if let Some(next) = hub.sync_reply(&base, api, id, result, waker) {
+        send(chat, &scope, next);
     }
-
-    let local_map: HashMap<String, (PathBuf, String)> = chat
-        .favorites
-        .stickers
-        .locals
-        .iter()
-        .map(|l| (l.rel_path.clone(), (l.full_path.clone(), l.sha256.clone())))
-        .collect();
-    let remote_map: HashMap<String, String> = remote_files.into_iter().collect();
-
-    let to_download: Vec<String> = remote_map
-        .iter()
-        .filter(|(p, sha)| local_map.get(*p).is_none_or(|(_, lsha)| lsha != *sha))
-        .map(|(p, _)| p.clone())
-        .collect();
-    let to_upload: Vec<(String, PathBuf)> = local_map
-        .iter()
-        .filter(|(p, _)| !remote_map.contains_key(*p))
-        .map(|(p, (fp, _))| (p.clone(), fp.clone()))
-        .collect();
-
-    let (tx, rx) = mpsc::channel();
-    chat.favorites.stickers.sync_rx = Some(rx);
-    let base = base_url.trim_end_matches('/').to_owned();
-    let tok = token.to_owned();
-    std::thread::Builder::new()
-        .name("ica-native-sticker-sync".into())
-        .spawn(move || {
-            let res = (|| -> Result<String, String> {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|_| "同步运行时创建失败".to_owned())?;
-                rt.block_on(async {
-                    let client = reqwest::Client::builder()
-                        .timeout(std::time::Duration::from_secs(20))
-                        .build()
-                        .map_err(|_| "HTTP 客户端失败".to_owned())?;
-                    let mut downloaded = 0usize;
-                    let mut uploaded = 0usize;
-                    for rel in to_download {
-                        if rel.contains("..") || rel.contains('\\') {
-                            continue;
-                        }
-                        let url = format!(
-                            "{base}/api/sticker-sync/file?path={}",
-                            urlencoding::encode(&rel)
-                        );
-                        if let Ok(resp) = client
-                            .get(&url)
-                            .header("X-Sticker-Token", &tok)
-                            .send()
-                            .await
-                            && resp.status().is_success()
-                            && let Ok(bytes) = resp.bytes().await
-                        {
-                            let dest = root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
-                            if let Some(parent) = dest.parent() {
-                                let _ = fs::create_dir_all(parent);
-                            }
-                            if fs::write(&dest, &bytes).is_ok() {
-                                downloaded += 1;
-                            }
-                        }
-                    }
-                    for (rel, path) in to_upload {
-                        if let Ok(bytes) = fs::read(&path) {
-                            let url = format!(
-                                "{base}/api/sticker-sync/file?path={}",
-                                urlencoding::encode(&rel)
-                            );
-                            if let Ok(resp) = client
-                                .put(&url)
-                                .header("X-Sticker-Token", &tok)
-                                .body(bytes)
-                                .send()
-                                .await
-                                && resp.status().is_success()
-                            {
-                                uploaded += 1;
-                            }
-                        }
-                    }
-                    Ok(format!(
-                        "双向同步完成：下载 {downloaded} 张，上传 {uploaded} 张"
-                    ))
-                })
-            })();
-            let _ = tx.send(res);
-        })
-        .ok();
+    if matches!(api, TOKEN | MANIFEST | MKDIR)
+        && let Some(waker) = &chat.favorites.stickers.waker
+    {
+        waker.wake();
+    }
 }

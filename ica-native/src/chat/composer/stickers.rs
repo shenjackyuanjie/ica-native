@@ -5,13 +5,19 @@
 //! 两个面板在 `view`。
 
 mod library;
+mod market;
 pub mod roaming;
 mod sync;
 mod view;
 
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cpui::Bitmap;
 use sha2::{Digest, Sha256};
@@ -19,10 +25,10 @@ use sha2::{Digest, Sha256};
 use crate::model::MAX_IMAGE_BYTES;
 use crate::preferences::StickerSort;
 
-pub use sync::on_event;
+pub use sync::{command_failed, on_event, tick};
 pub use view::{
-    grid_metrics, handle_import_dialog, image_tile, show_local_stickers, show_online, show_roaming,
-    trigger_import,
+    drain_notice, grid_metrics, handle_import_dialog, image_tile, show_local_stickers, show_online,
+    show_roaming, trigger_import,
 };
 
 pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
@@ -42,13 +48,63 @@ pub struct LocalSticker {
 #[derive(Clone)]
 pub struct RemoteSticker {
     pub url: String,
-    pub thumb_url: String,
     pub bytes: Option<Arc<[u8]>>,
     pub thumb: Option<Bitmap>,
     pub loading: bool,
 }
 
-pub type StickerDownloadResult = (String, Result<Arc<[u8]>, String>);
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Scope {
+    pub account: usize,
+    generation: u64,
+    directory: String,
+    pub supported: bool,
+}
+
+impl Scope {
+    pub fn current(chat: &crate::model::Chat, account: usize) -> Option<Self> {
+        let bridge = chat.bridge.as_ref()?;
+        let key = bridge.gateway.status(account)?.bridge_key;
+        Some(Self::new(
+            account,
+            bridge.generation(account),
+            bridge.account_uid(account)?,
+            bridge.http_url(account).unwrap_or_default(),
+            &key,
+            bridge.capabilities(account).sticker_sync,
+        ))
+    }
+
+    fn new(
+        account: usize,
+        generation: u64,
+        uid: i64,
+        endpoint: &str,
+        key: &str,
+        supported: bool,
+    ) -> Self {
+        let mut digest = Sha256::new();
+        digest.update(uid.to_be_bytes());
+        digest.update((endpoint.len() as u64).to_be_bytes());
+        digest.update(endpoint.as_bytes());
+        digest.update(key.as_bytes());
+        Self {
+            account,
+            generation,
+            directory: hex::encode(digest.finalize()),
+            supported,
+        }
+    }
+
+    pub fn library(&self, root: &Path) -> PathBuf {
+        root.join(".bridge").join(&self.directory)
+    }
+}
+
+fn next_request_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 #[derive(Default)]
 pub struct StickerHub {
@@ -61,28 +117,20 @@ pub struct StickerHub {
     pub new_category: String,
     pub creating_category: bool,
     pub locals: Vec<LocalSticker>,
-    pub importing: bool,
+    import_dialog: Option<u64>,
     pub notice: Option<String>,
 
     pub roaming: roaming::Roaming,
 
-    // C19: 在线搜索
-    pub online_query: String,
-    pub online_cursor: String,
-    pub online_next_cursor: String,
-    pub online_loading: bool,
-    pub online_results: Vec<RemoteSticker>,
-
-    // 下载远程贴图结果通道
-    dl_tx: Option<mpsc::Sender<StickerDownloadResult>>,
-    dl_rx: Option<mpsc::Receiver<StickerDownloadResult>>,
-
-    // G15: Bridge 同步状态
+    market: market::Market,
+    sync: sync::Sync,
+    // 公共库容器持有在线账号的独立库；账号子库不向公共目录回退。
+    scopes: HashMap<Scope, StickerHub>,
+    active_scope: Option<Scope>,
+    scoped: bool,
+    // 工具栏沿用现有字段；同步本身只信任已确认的 Scope。
     pub sync_supported: bool,
-    pub sync_busy: bool,
-    pub sync_token: Option<String>,
-    pub sync_account: Option<usize>,
-    sync_rx: Option<mpsc::Receiver<Result<String, String>>>,
+    pub waker: Option<cpui::Waker>,
 }
 
 /// 本地贴图的唯一根目录：统一数据根下的 `stickers/`；旧 `ICA_CPUI_STICKERS_DIR` 仍可直接覆盖。
@@ -93,7 +141,24 @@ pub fn stickers_dir() -> Option<PathBuf> {
 }
 
 pub fn valid_segment(seg: &str) -> bool {
-    !seg.is_empty()
+    let device = seg
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let windows_device = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            device.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        });
+    !windows_device
+        && !seg.is_empty()
+        && !seg.ends_with(['.', ' '])
         && seg != "."
         && seg != ".."
         && !seg.starts_with('.')
@@ -122,8 +187,42 @@ pub fn make_thumb(bytes: &[u8]) -> Option<Bitmap> {
 }
 
 impl StickerHub {
+    pub fn library_for(&mut self, scope: Option<&Scope>) -> &mut Self {
+        match scope {
+            Some(scope) => self.scoped_hub(scope),
+            None => self,
+        }
+    }
+
+    pub fn scoped_hub(&mut self, scope: &Scope) -> &mut Self {
+        let root = self.library_root();
+        let waker = self.waker.clone();
+        self.scopes.entry(scope.clone()).or_insert_with(|| Self {
+            dir: root.map(|root| scope.library(&root)),
+            scoped: true,
+            waker,
+            ..Self::default()
+        })
+    }
+
+    pub fn library_root(&self) -> Option<PathBuf> {
+        self.dir
+            .clone()
+            .or_else(|| (!self.scoped).then(stickers_dir).flatten())
+    }
+
+    pub fn library_changed(&mut self) {
+        self.reload();
+        self.sync.changed();
+        if self.scoped
+            && let Some(waker) = &self.waker
+        {
+            waker.wake();
+        }
+    }
+
     pub fn current_dir(&self) -> Option<PathBuf> {
-        let root = self.dir.clone().or_else(stickers_dir)?;
+        let root = self.library_root()?;
         Some(if self.selected_category.is_empty() {
             root
         } else {
@@ -143,7 +242,7 @@ impl StickerHub {
         self.locals.clear();
         self.categories.clear();
         // 测试或调用方显式注入目录时沿用，不回落去扫描真实用户贴图目录。
-        let Some(root) = self.dir.clone().or_else(stickers_dir) else {
+        let Some(root) = self.library_root() else {
             return;
         };
         self.dir = Some(root.clone());
@@ -158,13 +257,16 @@ impl StickerHub {
             if !valid_segment(&name) {
                 continue;
             }
-            if path.is_dir() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
                 cats.push(name.clone());
                 if let Ok(sub) = fs::read_dir(&path) {
                     for item in sub.flatten() {
                         let sp = item.path();
                         let sname = item.file_name().to_string_lossy().into_owned();
-                        if sp.is_file()
+                        if item.file_type().is_ok_and(|kind| kind.is_file())
                             && valid_segment(&sname)
                             && is_supported_image(&sp)
                             && let Ok(bytes) = fs::read(&sp)
@@ -183,7 +285,7 @@ impl StickerHub {
                         }
                     }
                 }
-            } else if path.is_file()
+            } else if kind.is_file()
                 && is_supported_image(&path)
                 && let Ok(bytes) = fs::read(&path)
                 && bytes.len() <= MAX_IMAGE_BYTES

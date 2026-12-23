@@ -489,6 +489,7 @@ impl Chat {
                 }
             }
         }
+        crate::chat::composer::stickers::tick(self);
         for (account, uin, delivery) in raw_events {
             let event = match delivery {
                 crate::bridge::Delivery::Event(event) => event,
@@ -509,7 +510,7 @@ impl Chat {
             crate::media::transfers::on_event(self, uin, &event);
             crate::media::voice::on_event(self, uin, &event);
             crate::app::desktop::on_event(self, uin, &event);
-            crate::chat::composer::stickers::on_event(self, account, &event);
+            crate::chat::composer::stickers::on_event(self, account, uin, &event);
             // 本地历史库镜像（G14）：只写已确认账号自己的库，失败写状态栏。
             crate::app::storage::on_event(self, uin, &event);
         }

@@ -339,6 +339,9 @@ pub struct Reading {
     pub pangu_send: bool,
     /// 本地贴图排序。
     pub sticker_sort: StickerSort,
+    /// 仅自动同步当前已确认的 Bridge 账号图库；默认关闭。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_sticker_sync: bool,
     /// 表情面板布局：默认居中对话框，或停靠在窗口底部。
     pub sticker_panel: StickerPanelLayout,
     /// 历史分页/预加载策略。
@@ -446,6 +449,7 @@ impl Default for Reading {
             clean_group_names: false,
             pangu_send: false,
             sticker_sort: StickerSort::Default,
+            auto_sticker_sync: false,
             sticker_panel: StickerPanelLayout::Dialog,
             optimize_method: OptimizeMethod::Scroll,
             show_unread_badge: false,

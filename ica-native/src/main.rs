@@ -155,6 +155,7 @@ impl cpui::App for App {
         if previous != chat.rooms.get(chat.selected).map(|room| room.id) {
             chat.focus_composer = false;
         }
+        chat.favorites.stickers.waker = Some(app.waker());
         chat.route_updates();
         if let Some(bridge) = &mut chat.bridge {
             bridge.publish_large_images(&mut chat.rooms, chat.preferences.committed_reading());

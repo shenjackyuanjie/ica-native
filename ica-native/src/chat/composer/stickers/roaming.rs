@@ -118,7 +118,6 @@ impl Roaming {
             .map(|url| {
                 old.remove(url).unwrap_or_else(|| RemoteSticker {
                     url: url.to_owned(),
-                    thumb_url: url.to_owned(),
                     bytes: None,
                     thumb: None,
                     loading: self

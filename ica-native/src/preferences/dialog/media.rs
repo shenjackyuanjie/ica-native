@@ -101,6 +101,12 @@ impl Editor {
                     .aria_description(tr.preferences_sticker_sort_hint);
             });
         ui.text(tr.preferences_sticker_sort_hint).muted().text_sm();
+        Self::toggle(
+            ui,
+            &mut s.reading.auto_sticker_sync,
+            "自动双向同步贴图",
+            Some("仅同步当前 Bridge 账号的贴图库，不上传公共贴图；关闭后仍可手动同步。"),
+        );
         ui.text(tr.preferences_sticker_panel).font_medium();
         ui.segmented(&mut s.reading.sticker_panel)
             .w_fill()

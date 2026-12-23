@@ -181,6 +181,7 @@ struct Picker {
     tab: StickerTab,
     previous_tab: StickerTab,
     query: String,
+    public_library: bool,
 }
 
 fn face_tile(ui: &mut Ui<'_>, bitmap: &Bitmap, side: f32, title: &str) -> Response {
@@ -545,6 +546,7 @@ pub fn show_panel(
     ui: &mut Ui<'_>,
     account: usize,
     online_uid: Option<i64>,
+    scope: Option<&stickers::Scope>,
     store: &mut Favorites,
     draft: &mut Draft,
     editor: Option<Response>,
@@ -558,6 +560,9 @@ pub fn show_panel(
         t.surface
     };
     let mut picker = ui.local(("sticker-picker", window), Picker::default);
+    let sync_supported = scope.is_some_and(|scope| scope.supported);
+    let sync_busy = store.stickers.library_for(scope).sync_busy();
+    stickers::drain_notice(ui, store.stickers.library_for(scope));
     let mut pending_cmd = None;
     let mut closed = false;
     let mut request_import = false;
@@ -594,11 +599,18 @@ pub fn show_panel(
                     {
                         picker.tab = picker.previous_tab;
                     }
-                    ui.text("在线表情").text_size(14).font_semibold();
+                    ui.text("表情商城").text_size(14).font_semibold();
                     ui.spacer();
                 } else {
                     let tabs = [
-                        (StickerTab::Stickers, "贴图"),
+                        (
+                            StickerTab::Stickers,
+                            if picker.public_library && scope.is_some() {
+                                "公共贴图"
+                            } else {
+                                "贴图"
+                            },
+                        ),
                         (StickerTab::Faces, "表情"),
                         (StickerTab::Roaming, "漫游"),
                         (StickerTab::Emoji, "Emoji"),
@@ -633,29 +645,37 @@ pub fn show_panel(
                         picker.tab = StickerTab::Stickers;
                         request_new_cat = true;
                     }
-                    if ui
-                        .menu_item("搜索在线表情")
-                        .icon(IconName::Search)
-                        .clicked()
-                    {
+                    if ui.menu_item("表情商城").icon(IconName::Search).clicked() {
                         if picker.tab != StickerTab::Online {
                             picker.previous_tab = picker.tab;
                         }
                         picker.tab = StickerTab::Online;
                     }
-                    if store.stickers.sync_supported
-                        && online_uid.is_some()
+                    if sync_supported
                         && ui
-                            .menu_item(if store.stickers.sync_busy {
+                            .menu_item(if sync_busy {
                                 "同步中…"
                             } else {
                                 "同步 Bridge"
                             })
                             .icon(IconName::Sync)
-                            .disabled(store.stickers.sync_busy)
+                            .disabled(sync_busy)
                             .clicked()
                     {
                         request_sync = true;
+                    }
+                    if scope.is_some()
+                        && ui
+                            .menu_item(if picker.public_library {
+                                "切换到账号贴图库"
+                            } else {
+                                "使用公共贴图库"
+                            })
+                            .icon(IconName::FolderOpen)
+                            .clicked()
+                    {
+                        picker.public_library = !picker.public_library;
+                        picker.tab = StickerTab::Stickers;
                     }
                     ui.menu_separator();
                     if ui
@@ -663,8 +683,10 @@ pub fn show_panel(
                         .icon(IconName::FolderOpen)
                         .clicked()
                     {
-                        store.stickers.ensure_loaded();
-                        open_folder_dir = store.stickers.current_dir();
+                        open_folder_dir = store
+                            .stickers
+                            .library_for(scope.filter(|_| !picker.public_library))
+                            .current_dir();
                     }
                     if ui.menu_item("刷新贴图").icon(IconName::Refresh).clicked() {
                         request_reload = true;
@@ -685,48 +707,40 @@ pub fn show_panel(
             });
         ui.row().w_fill().h(1).bg(t.border);
 
-        if request_import {
-            stickers::trigger_import(ui, &mut store.stickers);
-        }
-        if request_new_cat {
-            store.stickers.creating_category = true;
-        }
-        if request_reload {
-            store.stickers.reload();
-        }
-        if request_sync {
-            store.stickers.sync_busy = true;
-            store.stickers.sync_account = Some(account);
-            pending_cmd = Some((
-                online_uid,
-                IcaCommand::SocketApiCall {
-                    event: "stickerSync:requestToken".into(),
-                    args: vec![],
-                    expect_ack: true,
-                },
-            ));
+        if request_sync
+            && let Some(cmd) = store
+                .stickers
+                .library_for(scope)
+                .manual_sync(sync_supported)
+        {
+            pending_cmd = Some((online_uid, cmd));
         }
         if let Some(dir) = open_folder_dir {
             crate::media::transfers::open_path_externally(&dir);
         }
-
-        // 若不在本地贴图标签页，依然轮询导入对话框结果，避免用户切走后丢失状态。
+        let sort = store.stickers.sticker_sort;
+        let library = store
+            .stickers
+            .library_for(scope.filter(|_| !picker.public_library));
+        library.sticker_sort = sort;
+        if request_import {
+            stickers::trigger_import(ui, library);
+        }
+        if request_new_cat {
+            library.creating_category = true;
+        }
+        if request_reload {
+            library.library_changed();
+        }
         if picker.tab != StickerTab::Stickers {
-            stickers::handle_import_dialog(ui, &mut store.stickers);
+            stickers::handle_import_dialog(ui, library);
         }
 
         let mut text = None;
         let mut picked_lottie = None;
         match picker.tab {
             StickerTab::Stickers => {
-                stickers::show_local_stickers(
-                    ui,
-                    &mut store.stickers,
-                    draft,
-                    bottom,
-                    panel_width,
-                    sidebar_bg,
-                );
+                stickers::show_local_stickers(ui, library, draft, bottom, panel_width, sidebar_bg);
             }
             StickerTab::Faces => {
                 (text, picked_lottie) =
@@ -758,14 +772,11 @@ pub fn show_panel(
                 );
             }
             StickerTab::Online => {
-                stickers::show_online(
-                    ui,
-                    &mut store.stickers,
-                    draft,
-                    online_uid,
-                    bottom,
-                    &mut pending_cmd,
-                );
+                if let Some(cmd) =
+                    stickers::show_online(ui, store.stickers.library_for(scope), scope.is_some())
+                {
+                    pending_cmd = Some((online_uid, cmd));
+                }
             }
         }
 
@@ -898,10 +909,7 @@ pub fn show_layout(
     // 偏好每帧同步：确保第一帧打开时布局、排序、超级表情和同步入口都已就绪。
     let reading = chat.preferences.reading();
     let account = chat.rooms[index].account;
-    chat.favorites.stickers.sync_supported = chat
-        .bridge
-        .as_ref()
-        .is_some_and(|bridge| bridge.capabilities(account).sticker_sync);
+    let scope = stickers::Scope::current(chat, account);
     chat.favorites.stickers.sticker_sort = reading.sticker_sort;
     chat.favorites.sticker_panel = reading.sticker_panel;
     chat.favorites.super_face = !reading.disable_super_face;
@@ -945,6 +953,7 @@ pub fn show_layout(
                         ui,
                         account,
                         online_uid,
+                        scope.as_ref(),
                         &mut chat.favorites,
                         &mut chat.rooms[index].draft,
                         editor,
@@ -968,6 +977,7 @@ pub fn show_layout(
                         ui,
                         account,
                         online_uid,
+                        scope.as_ref(),
                         &mut chat.favorites,
                         &mut chat.rooms[index].draft,
                         editor,
@@ -1011,6 +1021,7 @@ pub fn show_layout(
                         ui,
                         account,
                         online_uid,
+                        scope.as_ref(),
                         &mut chat.favorites,
                         &mut chat.rooms[index].draft,
                         editor,
@@ -1034,6 +1045,7 @@ pub fn show_layout(
                         ui,
                         account,
                         online_uid,
+                        scope.as_ref(),
                         &mut chat.favorites,
                         &mut chat.rooms[index].draft,
                         editor,
@@ -1053,8 +1065,19 @@ pub fn show_layout(
     if let Some((_, cmd)) = pending_cmd {
         let roaming =
             matches!(&cmd, IcaCommand::SocketApiCall { event, .. } if event == "getRoamingStamp");
-        if chat.dispatch_account(account, cmd).is_err() && roaming {
-            chat.favorites.stickers.roaming.list_failed(account);
+        let tracked = match &cmd {
+            IcaCommand::SocketApiCallTracked {
+                event, request_id, ..
+            } => Some((event.clone(), *request_id)),
+            _ => None,
+        };
+        if chat.dispatch_account(account, cmd).is_err() {
+            if roaming {
+                chat.favorites.stickers.roaming.list_failed(account);
+            }
+            if let (Some(scope), Some((event, id))) = (&scope, tracked) {
+                stickers::command_failed(chat, scope, &event, id);
+            }
             ui.request_repaint();
         }
     }

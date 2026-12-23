@@ -5,19 +5,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cpui::{Align, Bitmap, Color, FileDialog, FileDialogOutcome, IconName, Key, Response, Ui};
-use serde_json::json;
 
 use crate::chat::composer::Draft;
-use crate::chat::composer::stickers::{EXTENSIONS, RemoteSticker, StickerHub, stickers_dir};
+use crate::chat::composer::stickers::{EXTENSIONS, RemoteSticker, StickerHub};
 use crate::ica::IcaCommand;
 
 const RAIL_WIDTH: f32 = 32.0;
 const RAIL_DIVIDER: f32 = 1.0;
 
 pub fn trigger_import(ui: &mut Ui<'_>, hub: &mut StickerHub) {
-    hub.importing = true;
+    let request = super::next_request_id();
+    hub.import_dialog = Some(request);
     ui.show_file_dialog(
-        "sticker-import-files",
+        ("sticker-import-files", request),
         FileDialog::open_files()
             .title("选择贴图图片")
             .filter("图片", EXTENSIONS),
@@ -25,12 +25,12 @@ pub fn trigger_import(ui: &mut Ui<'_>, hub: &mut StickerHub) {
 }
 
 pub fn handle_import_dialog(ui: &mut Ui<'_>, hub: &mut StickerHub) {
-    if !hub.importing {
+    let Some(request) = hub.import_dialog else {
         return;
-    }
-    match ui.file_dialog_outcome("sticker-import-files") {
+    };
+    match ui.file_dialog_outcome(("sticker-import-files", request)) {
         Some(FileDialogOutcome::Chosen(paths)) => {
-            hub.importing = false;
+            hub.import_dialog = None;
             match hub.import_files(paths) {
                 Ok(n) => {
                     ui.toast(format!("已导入 {n} 张本地贴图")).success();
@@ -41,7 +41,7 @@ pub fn handle_import_dialog(ui: &mut Ui<'_>, hub: &mut StickerHub) {
             }
         }
         Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
-            hub.importing = false;
+            hub.import_dialog = None;
         }
         Some(_) | None => {}
     }
@@ -203,7 +203,7 @@ pub fn show_local_stickers(
     sidebar_bg: Color,
 ) -> bool {
     hub.ensure_loaded();
-    hub.poll();
+    hub.poll_market();
     handle_import_dialog(ui, hub);
     drain_notice(ui, hub);
 
@@ -221,7 +221,7 @@ pub fn show_local_stickers(
     let sel_cat = hub.selected_category.clone();
     let sort = hub.sticker_sort;
     let visible = hub.picker_items(sort);
-    let root_dir = hub.dir.clone().or_else(stickers_dir);
+    let root_dir = hub.library_root();
     let grid_width = if bottom {
         panel_width
     } else {
@@ -392,7 +392,7 @@ pub fn show_local_stickers(
         hub.creating_category = true;
     }
     if request_reload {
-        hub.reload();
+        hub.library_changed();
     }
     if let Some(dir) = open_folder_dir {
         crate::media::transfers::open_path_externally(&dir);
@@ -463,7 +463,7 @@ fn category_rail_vertical(
 ) {
     let t = ui.theme();
     let cats = hub.categories.clone();
-    let root_dir = hub.dir.clone().or_else(stickers_dir);
+    let root_dir = hub.library_root();
     let mut selected: Option<String> = None;
 
     ui.column().w(RAIL_DIVIDER).h_fill().bg(t.border);
@@ -593,7 +593,7 @@ fn category_bar_horizontal(
 ) {
     let t = ui.theme();
     let cats = hub.categories.clone();
-    let root_dir = hub.dir.clone().or_else(stickers_dir);
+    let root_dir = hub.library_root();
     let mut selected: Option<String> = None;
 
     ui.row().w_fill().h(1).bg(t.border);
@@ -722,20 +722,10 @@ fn remote_placeholder_tile(
         })
 }
 
-pub fn show_online(
-    ui: &mut Ui<'_>,
-    hub: &mut StickerHub,
-    draft: &mut Draft,
-    online_uid: Option<i64>,
-    bottom: bool,
-    pending_cmd: &mut Option<(Option<i64>, IcaCommand)>,
-) {
-    hub.poll();
-    drain_notice(ui, hub);
-    let mut actions = RemoteActions::default();
-    let mut search_now = false;
-    let mut load_more = false;
-    let border = ui.theme().border;
+pub fn show_online(ui: &mut Ui<'_>, hub: &mut StickerHub, online: bool) -> Option<IcaCommand> {
+    hub.poll_market();
+    let mut search = false;
+    let busy = hub.market.busy();
     ui.row()
         .w_fill()
         .px(8)
@@ -743,90 +733,73 @@ pub fn show_online(
         .gap(4)
         .items_center()
         .children(|ui| {
-            let inp = ui
-                .text_input(&mut hub.online_query)
-                .placeholder("输入关键词搜索在线表情")
-                .aria_label("搜索在线表情")
+            let input = ui
+                .text_input(&mut hub.market.query)
+                .placeholder("输入关键词或表情包编号")
+                .aria_label("商城关键词或表情包编号")
                 .clearable()
                 .w_fill()
                 .response();
-            if (inp.submitted()
-                || ui
-                    .button("搜索")
-                    .icon(IconName::Search)
-                    .primary()
-                    .small()
-                    .clicked())
-                && !hub.online_query.trim().is_empty()
-            {
-                search_now = true;
-            }
+            let clicked = ui
+                .button("查询")
+                .icon(IconName::Search)
+                .primary()
+                .small()
+                .disabled(busy)
+                .clicked();
+            search = !busy && (input.submitted() || clicked);
         });
-    ui.row().w_fill().h(1).bg(border);
-    if search_now {
-        if let Some(uid) = online_uid {
-            hub.online_cursor.clear();
-            hub.online_loading = true;
-            *pending_cmd = Some((
-                Some(uid),
-                IcaCommand::SocketApiCall {
-                    event: "searchEmoticons".into(),
-                    args: vec![json!(hub.online_query.trim()), json!("")],
-                    expect_ack: true,
-                },
-            ));
-        } else {
-            ui.toast("需要连接 Bridge 才能搜索在线表情").warning();
-        }
+    if search && let Some(command) = hub.market.request(false, online) {
+        return Some(command);
     }
-    if !hub.online_next_cursor.is_empty() && !hub.online_loading {
-        load_more = true;
-    }
-    let items = &hub.online_results;
-    if items.is_empty() {
-        let muted_fg = ui.theme().muted_foreground;
-        ui.column().fill().center().gap(8).p(16).children(|ui| {
-            ui.icon(IconName::Search).size(28).text_color(muted_fg);
-            ui.text(if hub.online_loading {
-                "正在搜索…"
-            } else {
-                "输入关键词搜索 QQ 在线表情"
-            })
+    if let Some(notice) = &hub.market.notice {
+        ui.text(notice).text_sm().muted();
+    } else if hub.market.busy() {
+        ui.text("正在查询商城…").text_sm().muted();
+    } else if hub.market.rows.is_empty() {
+        ui.text("按编号可直接添加；关键词搜索需支持该功能的 Bridge。")
             .text_sm()
             .muted();
-        });
-        return;
     }
-    let avail = ui.available_width();
-    let (cols, side) = grid_metrics(avail, bottom);
-    let mut clicked_more = false;
+    let mut selected = None;
+    let mut more = false;
     ui.scroll().fill().children(|ui| {
-        ui.column().w_fill().py(6).gap(4).children(|ui| {
-            for (row, items) in items.chunks(cols).enumerate() {
-                render_remote_row(ui, items, row * cols, side, &mut actions);
+        ui.column().w_fill().p(8).gap(6).children(|ui| {
+            for row in &hub.market.rows {
+                ui.key(("market-pack", row.key.id, row.key.small), |ui| {
+                    ui.row().w_fill().gap(6).items_center().children(|ui| {
+                        ui.column().w_fill().children(|ui| {
+                            ui.text(&row.name).text_sm();
+                            ui.text(format!("编号 {}", row.key.id)).text_sm().muted();
+                        });
+                        if ui.button("导入整包").small().disabled(busy).clicked() {
+                            selected = Some(row.key);
+                        }
+                    });
+                });
             }
-            if load_more && ui.button("加载更多").outline().small().w_fill().clicked() {
-                clicked_more = true;
+            if hub.market.has_next() {
+                more = ui
+                    .button("加载更多")
+                    .outline()
+                    .small()
+                    .disabled(busy)
+                    .clicked();
             }
         });
     });
-    if clicked_more && let Some(uid) = online_uid {
-        let cursor = hub.online_next_cursor.clone();
-        hub.online_cursor = cursor.clone();
-        hub.online_loading = true;
-        *pending_cmd = Some((
-            Some(uid),
-            IcaCommand::SocketApiCall {
-                event: "searchEmoticons".into(),
-                args: vec![json!(hub.online_query.trim()), json!(cursor)],
-                expect_ack: true,
-            },
-        ));
+    if let Some(key) = selected {
+        if let Some(root) = hub.library_root() {
+            hub.market.start_import(ui, root, key);
+        } else {
+            hub.market.notice = Some("无法定位本地贴图库".into());
+        }
     }
-    if let Some(url) = actions.download.take() {
-        hub.fetch_remote(ui, &url);
+    if more {
+        hub.market.request(true, online)
+    } else {
+        None
     }
-    actions.apply(ui, hub, draft);
 }
 
 pub fn show_roaming(
@@ -838,7 +811,7 @@ pub fn show_roaming(
     automatic: bool,
     bottom: bool,
 ) -> Option<IcaCommand> {
-    hub.poll();
+    hub.poll_market();
     hub.roaming.poll();
     drain_notice(ui, hub);
     let library = hub.roaming.library(account);
@@ -949,10 +922,10 @@ impl RemoteActions {
         }
         if let Some((name, bytes)) = self.save {
             hub.ensure_loaded();
-            if let Some(root) = hub.dir.clone().or_else(stickers_dir) {
+            if let Some(root) = hub.library_root() {
                 let _ = fs::create_dir_all(&root);
                 if fs::write(root.join(name), &bytes).is_ok() {
-                    hub.reload();
+                    hub.library_changed();
                     ui.toast("已保存到本地贴图").success();
                 } else {
                     ui.toast("保存失败").warning();
