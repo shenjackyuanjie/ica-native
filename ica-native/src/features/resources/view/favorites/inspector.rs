@@ -198,13 +198,12 @@ fn delete_footer(ui: &mut Ui<'_>, browse: &mut Browser, ready: bool, actions: &m
                     .small()
                     .disabled(!ready)
                     .clicked()
+                    && let Some(cid) = browse.selected.clone()
                 {
-                    if let Some(cid) = browse.selected.clone() {
-                        let batch = Batch::new([cid], None);
-                        actions.push(Action::Query(Query::FavoriteWrite(FavoriteWrite::Batch(
-                            batch,
-                        ))));
-                    }
+                    let batch = Batch::new([cid], None);
+                    actions.push(Action::Query(Query::FavoriteWrite(FavoriteWrite::Batch(
+                        batch,
+                    ))));
                 }
             } else {
                 if let Some(detail) = &browse.detail {

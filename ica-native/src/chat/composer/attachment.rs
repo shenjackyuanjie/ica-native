@@ -226,7 +226,7 @@ impl Attachments {
             match ui.file_dialog_outcome(("composer", id, selection)) {
                 Some(FileDialogOutcome::Chosen(paths)) => {
                     self.dropped = None;
-                    return Some(self.load_selection(&paths, selection, auto_detect_type));
+                    return Some(self.load_selection(paths, selection, auto_detect_type));
                 }
                 Some(FileDialogOutcome::Unavailable) => {
                     return Some(Err("无法打开文件选择器，可尝试拖入文件"));

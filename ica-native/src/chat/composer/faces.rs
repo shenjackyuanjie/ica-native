@@ -542,6 +542,8 @@ fn header_tab(ui: &mut Ui<'_>, label: &str, active: bool, height: f32) -> bool {
 }
 
 /// 渲染表情与贴图面板主体，并处理向输入框插入文本/超级表情及关闭动作。
+/// 面板同时需要共享收藏库、草稿、编辑器响应和布局方向；保持显式参数比再包一层临时结构更直观。
+#[allow(clippy::too_many_arguments)]
 pub fn show_panel(
     ui: &mut Ui<'_>,
     account: usize,
