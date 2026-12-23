@@ -261,6 +261,7 @@ pub struct Loader {
     max_bytes: usize,
     max_images: usize,
     /// 当前 Loader 允许的并发任务数；普通聊天可动态调整，其他窗口保持默认值。
+    /// 除信号量外，[`Self::request_with_scope`] 还用该值约束已登记但尚未轮询的 `pending` 任务。
     limit: usize,
 }
 
@@ -291,17 +292,20 @@ impl Loader {
         }
     }
 
-    /// 调整普通聊天图片的并发上限。正在下载的任务不被打断，降低上限时只收回尚未使用的许可，
-    /// 因而自动加载与手动点击共享同一安全边界；闪传、转发和查看器各自持有独立 Loader。
+    /// 调整普通聊天图片的并发上限。正在下载的任务不被打断，新任务改从按新上限创建的信号量取许可，
+    /// 避免在途任务完成后的旧许可重新抬高上限。自动加载与手动点击
+    /// 共享同一安全边界；闪传、转发和查看器各自持有独立 Loader。
     pub fn set_chat_concurrency(&mut self, concurrency: i64) {
         let target = concurrency.clamp(1, 20) as usize;
-        if target > self.limit {
-            self.slots.add_permits(target - self.limit);
-        } else {
-            self.slots
-                .forget_permits((self.limit - target).min(self.slots.available_permits()));
+        if target != self.limit {
+            // 在途任务持有的是旧信号量的 OwnedSemaphorePermit，替换 self.slots 不会取消它们，
+            // 也不会让它们在结束时回报到新许可池。新任务从按新上限创建的信号量取许可，
+            // 因此无论旧任务何时结束、是否已被取消，后续并发都稳定受 target 约束。
+            // 这里不能对旧信号量 add/forget_permits：forget_permits 只能收回空闲许可，无法
+            // 抵消旧任务完成后释放的许可，缩容后实际许可总量会大于新上限。
+            self.slots = Arc::new(Semaphore::new(target));
+            self.limit = target;
         }
-        self.limit = target;
     }
 
     pub fn request(

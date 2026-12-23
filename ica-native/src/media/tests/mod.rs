@@ -34,6 +34,19 @@ fn chat_loader_applies_shared_concurrency_limit_without_affecting_default_loader
     chat.set_chat_concurrency(20);
     assert_eq!(chat.slots.available_permits(), 20);
 
+    // 降低上限不会打断在途任务，但它们随后归还的旧许可不能让新上限回涨。
+    let old_slots = chat.slots.clone();
+    let in_flight: Vec<_> = (0..10)
+        .map(|_| old_slots.clone().try_acquire_owned().unwrap())
+        .collect();
+    chat.set_chat_concurrency(5);
+    assert_eq!(chat.slots.available_permits(), 5);
+    assert_eq!(old_slots.available_permits(), 10);
+    drop(in_flight);
+    assert_eq!(chat.slots.available_permits(), 5);
+    chat.set_chat_concurrency(12);
+    assert_eq!(chat.slots.available_permits(), 12);
+
     let ordinary = Loader::default();
     assert_eq!(ordinary.slots.available_permits(), MAX_PENDING);
 }
