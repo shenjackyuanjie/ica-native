@@ -312,6 +312,8 @@ pub async fn fetch_forward_messages(
 /// `nodes` 为待转发消息节点，`direct_message` 表示按私聊发送，`origin` 为
 /// 来源会话（群聊转发时透传），`target_room_id` 为目标会话。Bridge 接收后
 /// 发 `forwardSendRequested`，实际发送结果由后续消息事件驱动。
+const MAX_MAKE_FORWARD_BYTES: usize = 8 * 1024 * 1024;
+
 pub async fn send_merged_forward(
     client: &Client,
     event_tx: &Option<UnboundedSender<BridgeEvent>>,
@@ -328,6 +330,30 @@ pub async fn send_merged_forward(
         origin.map_or(JsonValue::Null, |value| json!(value)),
         json!(target_room_id),
     ];
+    let payload_bytes = serde_json::to_vec(&args).map_or(usize::MAX, |bytes| bytes.len());
+    if payload_bytes > MAX_MAKE_FORWARD_BYTES {
+        tracing::warn!(
+            bridge = %bridge_key,
+            stage = "send",
+            channel = "socket",
+            command = "makeForward",
+            category = "payload_too_large",
+            payload_bytes,
+            limit_bytes = MAX_MAKE_FORWARD_BYTES,
+            "合并转发载荷超过 Socket.IO 安全上限，未发送"
+        );
+        emit_ui_event(
+            event_tx,
+            bridge_key,
+            "commandFailed",
+            json!({
+                "kind": "makeForward",
+                "roomId": target_room_id,
+                "message": "合并转发内容过大，未提交；请减少图片或分批转发",
+            }),
+        );
+        return;
+    }
     if let Err(error) = client.emit("makeForward", args).await {
         tracing::warn!(
             bridge = %bridge_key,

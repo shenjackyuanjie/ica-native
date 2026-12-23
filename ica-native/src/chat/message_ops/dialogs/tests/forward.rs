@@ -116,7 +116,7 @@ fn confirmation_dispatches_in_room_order_and_only_through_the_source_account() {
         h.type_text(if anonymous { "beian" } else { "bads" });
         h.settle();
         assert!(h.find(Role::CheckBox, "来源（群 8）").is_none());
-        h.click(Role::CheckBox, "北岸读书社（QQ 17）");
+        h.click(Role::CheckBox, "选择转发目标：北岸读书社（QQ 17）");
         assert!(
             h.app.chat.rooms[source]
                 .selection

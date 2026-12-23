@@ -90,22 +90,25 @@ fn trusted_image_url(source: &str) -> Option<String> {
 }
 
 pub fn checked_image(sources: &[Option<&str>], pic: Option<&Picture>) -> Option<Value> {
-    pic.and_then(|p| p.bytes.as_deref())
-        .and_then(image_bytes)
+    // 合并转发通过 Socket.IO 的 makeForward 发送；优先复用已核验的 QQ HTTPS
+    // 地址，避免把整张图片展开成 base64 后撑大单次 Socket.IO 帧。只有没有
+    // 可复用地址时才退回内嵌图片，且仍受单图 16 MiB 限制。
+    sources
+        .iter()
+        .copied()
+        .flatten()
+        .chain(pic.and_then(|p| p.remote.as_ref()).map(Remote::source_url))
+        .find_map(trusted_image_url)
+        .map(|url| media_element("image", &url))
         .or_else(|| {
-            sources
-                .iter()
-                .flatten()
-                .find_map(|s| image_bytes(&inline_bytes(s, "image/", MAX_IMAGE_BYTES)?))
-        })
-        .or_else(|| {
-            sources
-                .iter()
-                .copied()
-                .flatten()
-                .chain(pic.and_then(|p| p.remote.as_ref()).map(Remote::source_url))
-                .find_map(trusted_image_url)
-                .map(|url| media_element("image", &url))
+            pic.and_then(|p| p.bytes.as_deref())
+                .and_then(image_bytes)
+                .or_else(|| {
+                    sources
+                        .iter()
+                        .flatten()
+                        .find_map(|s| image_bytes(&inline_bytes(s, "image/", MAX_IMAGE_BYTES)?))
+                })
         })
 }
 

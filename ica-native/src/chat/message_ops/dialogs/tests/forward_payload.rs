@@ -70,7 +70,7 @@ fn forwarding_never_sends_unverified_media_sources_as_bridge_attachments() {
     let expected = [
         text(UNAVAILABLE_IMAGE),
         json!({"type":"image", "data":{"file":qq,"type":"image"}}),
-        json!({"type":"image", "data":{"file":format!("base64://{PNG}"),"type":"image"}}),
+        json!({"type":"image", "data":{"file":qq,"type":"image"}}),
         text(UNAVAILABLE_IMAGE),
         text(UNSUPPORTED),
     ];

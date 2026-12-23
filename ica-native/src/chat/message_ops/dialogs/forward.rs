@@ -23,6 +23,8 @@ use crate::model::{Chat, Message, Room};
 const MAX_FORWARD_BYTES: usize = 48 * 1024 * 1024;
 const MAX_FORWARD_COMMANDS: usize = 64;
 const MAX_MERGED_MESSAGES: usize = 100;
+// makeForward 只能走 Socket.IO；超出此值时改用逐条 raw 或普通图片上传，避免断开主连接。
+const MAX_FORWARD_SOCKET_BYTES: usize = 8 * 1024 * 1024;
 
 struct Remaining(usize);
 
@@ -156,6 +158,53 @@ fn targets(chat: &Chat, account: usize, sort: ForwardSort) -> Vec<(usize, &Room)
     rooms
 }
 
+/// 合并转发载荷太大时仍然发送：可复用的短链走逐条 raw，超大的内嵌图片走普通上传。
+/// 这会牺牲合并卡片和匿名节点外观，但不把用户的消息静默丢掉。
+fn fallback_large_forward(
+    chat: &mut Chat,
+    messages: &[Message],
+    targets: &[usize],
+) -> ForwardOutcome {
+    let attempted = messages.len().saturating_mul(targets.len());
+    let mut queued = 0usize;
+    for &target_idx in targets {
+        for message in messages {
+            let raw = Value::Array(elements(message, false));
+            let raw_bytes = serde_json::to_vec(&raw).map_or(usize::MAX, |bytes| bytes.len());
+            let submitted = if raw_bytes <= MAX_FORWARD_SOCKET_BYTES
+                && chat.submit_to_room(
+                    target_idx,
+                    IcaCommand::SendRawMessage {
+                        room_id: chat.rooms[target_idx].remote_id,
+                        content: raw,
+                    },
+                ) {
+                true
+            } else {
+                let mut upload = message.clone();
+                upload.id = 0;
+                upload.remote_id.clear();
+                upload.forward = None;
+                upload.code = None;
+                upload.raw_msg = None;
+                upload.downloads.clear();
+                upload.reply_files.clear();
+                upload.file = None;
+                upload.pending_file = None;
+                upload.quote = None;
+                upload.quote_author = None;
+                upload.quote_id = None;
+                let reply = chat.rooms[target_idx].reply.take();
+                let submitted = chat.send_at(target_idx, upload);
+                chat.rooms[target_idx].reply = reply;
+                submitted
+            };
+            queued += usize::from(submitted);
+        }
+    }
+    ForwardOutcome::classify(queued, attempted)
+}
+
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let Some(mut dlg) = chat.rooms[index].selection.forward.take() else {
         if ui.is_dialog_open(FORWARD_DIALOG) {
@@ -216,10 +265,29 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                         let mut checked = dlg.targets.contains(&room.id);
                         let tag = if room.group { "群" } else { "QQ" };
                         ui.key(("forward-target", room.id), |ui| {
-                            if ui
-                                .checkbox(&mut checked, format!("{name}（{tag} {number}）"))
-                                .changed()
-                            {
+                            let mut changed = false;
+                            let accent = ui.theme().accent;
+                            let row = ui.row().w_fill().p(6).gap(8).items_center().rounded(8);
+                            let row = if checked {
+                                row.bg(accent.alpha(0.10))
+                            } else {
+                                row.hover(|style| style.bg(accent.alpha(0.08)))
+                            };
+                            row.children(|ui| {
+                                changed = ui
+                                    .checkbox(&mut checked, "")
+                                    .aria_label(format!("选择转发目标：{name}（{tag} {number}）"))
+                                    .changed();
+                                crate::chat::shell::room_avatar(ui, chat, room, 34.0);
+                                ui.column().w_fill().gap(2).children(|ui| {
+                                    ui.text(&name).font_medium().truncate().w_fill();
+                                    ui.text(format!("{tag} · {number}"))
+                                        .text_sm()
+                                        .muted()
+                                        .truncate();
+                                });
+                            });
+                            if changed {
                                 if checked {
                                     dlg.targets.insert(room.id);
                                 } else {
@@ -373,6 +441,16 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
                 .warning();
             return false;
         };
+        let payload_bytes = serde_json::to_vec(&nodes).map_or(usize::MAX, |bytes| bytes.len());
+        if payload_bytes > MAX_FORWARD_SOCKET_BYTES {
+            let fallback_messages: Vec<Message> =
+                messages.iter().map(|message| (*message).clone()).collect();
+            let outcome = fallback_large_forward(chat, &fallback_messages, &targets);
+            ui.toast("合并转发载荷较大，已改为逐条发送；图片将改走普通上传通道")
+                .warning();
+            notify(ui, false, outcome);
+            return true;
+        }
         let origin = (source_group && !dlg.hide_sender).then(|| source_remote.saturating_abs());
         let mut sent_targets = 0usize;
         for &target_idx in &targets {
