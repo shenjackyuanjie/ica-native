@@ -10,8 +10,9 @@ use crate::chat::history::{can_force_preview, force_button};
 use crate::media::motion::Motion;
 use crate::media::viewer::archived;
 use crate::media::viewer::opened::{Opened, Swipe};
+use crate::media::viewer::rotation::Rotation;
 use crate::media::viewer::{
-    BAR, Origin, Source, button,
+    BAR, Origin, Source,
     placement::{MIN_HEIGHT, MIN_WIDTH},
     source_url,
     zoom::{Request as ZoomRequest, Zoom},
@@ -28,6 +29,7 @@ pub struct ImageWindow {
     offset: Duration,
     // 自动适配或用户显式倍率；位移相对视口中心。
     zoom: Zoom,
+    rotation: Rotation,
     shift: (f32, f32),
     drag: Option<(f32, f32)>,
     pending_save: bool,
@@ -167,15 +169,28 @@ impl ImageWindow {
             }
             Some(bitmap)
         });
-        let bitmap = self
+        let original_bitmap = self
             .archived
             .bitmap()
             .or(animated.as_ref())
             .unwrap_or(&opened.bitmap);
+        let bitmap = self.rotation.display(original_bitmap);
+        let tr = crate::app::i18n::text(ui);
+        let mut turn = None;
         let mut switch = None;
         let mut swipe = 0.0;
         let (iw, ih) = bitmap.size();
         let (w, h) = ui.window_size();
+        let compact = w < 580.0;
+        let button = |ui: &mut Ui<'_>, label, icon| {
+            let b = ui
+                .button(label)
+                .ghost()
+                .icon(icon)
+                .icon_only()
+                .tooltip(label);
+            (if compact { b.small() } else { b }).clicked()
+        };
         let h = (h - BAR).max(1.0);
         let fit = (w.max(1.0) / iw as f32).min(h / ih as f32).min(1.0);
         let scale = self.zoom.scale(fit);
@@ -240,10 +255,10 @@ impl ImageWindow {
                 .h(BAR)
                 .bg_surface()
                 .items_center()
-                .gap(6)
-                .px(12)
+                .gap(if compact { 2 } else { 6 })
+                .px(if compact { 6 } else { 12 })
                 .children(|ui| {
-                    if w >= 580.0 {
+                    if !compact {
                         ui.text(format_args!("{iw} × {ih}")).text_sm().muted();
                     }
                     ui.spacer();
@@ -265,7 +280,7 @@ impl ImageWindow {
                     if ui
                         .button(format_args!("{:.0}%", scale * 100.0))
                         .ghost()
-                        .w(72)
+                        .w(if compact { 48 } else { 72 })
                         .tooltip("原始大小")
                         .clicked()
                     {
@@ -284,6 +299,22 @@ impl ImageWindow {
                         } else {
                             ZoomRequest::Fit
                         });
+                    }
+                    for (clockwise, glyph, label) in [
+                        (false, "↺", tr.viewer_rotate_left),
+                        (true, "↻", tr.viewer_rotate_right),
+                    ] {
+                        if ui
+                            .button(glyph)
+                            .ghost()
+                            .small()
+                            .w(28)
+                            .aria_label(label)
+                            .tooltip(label)
+                            .clicked()
+                        {
+                            turn = Some(clockwise);
+                        }
                     }
                     ui.spacer();
                     if let Some(preview) = &opened.preview {
@@ -320,7 +351,7 @@ impl ImageWindow {
                     } else {
                         if (button(ui, "复制图片", IconName::Copy)
                             || ui.shortcut_pressed(Shortcut::command('c')))
-                            && let Some(image) = ClipboardImage::from_bitmap(bitmap)
+                            && let Some(image) = ClipboardImage::from_bitmap(original_bitmap)
                         {
                             ui.copy_image(image);
                             ui.toast("已复制图片");
@@ -398,6 +429,11 @@ impl ImageWindow {
             } else {
                 ui.toast("此图片暂时无法显示");
             }
+        } else if let Some(clockwise) = turn {
+            self.rotation.turn(clockwise);
+            // 保留显式倍率，自动适配则按新的宽高计算；把图像中心移回视口中心。
+            self.shift = (0.0, 0.0);
+            ui.request_repaint();
         } else if let Some(request) = zoom {
             match request {
                 ZoomRequest::Fit => {

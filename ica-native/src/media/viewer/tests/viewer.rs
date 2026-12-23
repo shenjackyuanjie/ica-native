@@ -73,10 +73,38 @@ fn show_window(h: &mut Harness<Multi>, window: Window, open: &[Window]) {
 }
 
 #[test]
-fn saving_from_viewer_suggests_a_timestamp_but_respects_the_chosen_filename() {
-    let mut h = Harness::with(Setup::new().size(800, 760), Multi(gallery().app.0));
+fn rotating_viewer_changes_pixels_but_saving_writes_the_original() {
+    let mut data = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(80, 40, |x, _| {
+        image::Rgb(if x < 40 { [255, 0, 0] } else { [0, 0, 255] })
+    }))
+    .write_to(&mut data, image::ImageFormat::Png)
+    .unwrap();
+    let bytes = data.into_inner();
+    let mut chat = gallery().app.0;
+    chat.room_mut().messages[0].images[0] = Picture::local(bytes.clone());
+    let mut h = Harness::with(Setup::new().size(400, 460), Multi(chat));
     let window = h.click(Role::Image, "消息图片").open_windows[0].0;
     show_window(&mut h, window, &[Window::MAIN, window]);
+    let colors = |h: &Harness<Multi>| {
+        let rect = h.only(Role::Image).rect();
+        assert!(rect.h > rect.w, "矩形旋转后交换显示宽高");
+        let snap = h.snapshot();
+        let x = (rect.x + rect.w / 2.0) as usize;
+        [0.25, 0.75].map(|offset| {
+            let y = (rect.y + rect.h * offset) as usize;
+            snap.pixels[y * snap.width as usize + x] & 0xff_ff_ff
+        })
+    };
+    h.click(Role::Button, "Rotate right 90°");
+    h.settle();
+    assert_eq!(colors(&h), [0xff_00_00, 0x00_00_ff]);
+    h.click(Role::Button, "Rotate left 90°");
+    h.settle();
+    assert!(h.only(Role::Image).rect().w > h.only(Role::Image).rect().h);
+    h.click(Role::Button, "Rotate left 90°");
+    h.settle();
+    assert_eq!(colors(&h), [0x00_00_ff, 0xff_00_00]);
     let (id, dialog) = h.click(Role::Button, "保存图片").file_dialog.unwrap();
     let name = dialog.file_name.unwrap();
     let time = name
@@ -89,7 +117,7 @@ fn saving_from_viewer_suggests_a_timestamp_but_respects_the_chosen_filename() {
     let path = folder.path().join("自选图片.png");
     h.ctx.input.file_dialog = Some((id, vec![path.clone()]));
     h.settle();
-    assert_eq!(std::fs::read(path).unwrap(), LAKE);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
 }
 
 #[test]

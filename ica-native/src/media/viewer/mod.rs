@@ -4,6 +4,7 @@ mod archived;
 mod opened;
 mod original;
 mod placement;
+mod rotation;
 mod state;
 #[cfg(test)]
 #[path = "tests/viewer.rs"]
@@ -15,7 +16,7 @@ use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cpui::{IconName, Ui};
+use cpui::Ui;
 use image::{DynamicImage, ImageDecoder, ImageError, ImageReader, Limits, error::LimitErrorKind};
 
 use crate::media::CHAT_IMAGE_BUFFER_BYTES;
@@ -427,13 +428,4 @@ pub fn service_system_open(ui: &mut Ui<'_>, chat: &mut Chat) {
         return;
     }
     ui.request_repaint_after(std::time::Duration::from_millis(120));
-}
-
-pub fn button(ui: &mut Ui<'_>, name: &str, icon: IconName) -> bool {
-    ui.button(name)
-        .ghost()
-        .icon(icon)
-        .icon_only()
-        .tooltip(name)
-        .clicked()
 }
