@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 
 use crate::directory::manage::Action;
 use crate::directory::panel::{Panel, pages, request_user_profile, short};
-use crate::directory::{Key, avatar_url, demo, manage, roster, set_self_card};
+use crate::directory::{
+    Key, avatar_url, common_groups, demo, manage, remark, roster, set_self_card,
+};
 use crate::ica::IcaCommand;
 use crate::model::Chat;
 
@@ -94,21 +96,7 @@ impl Panel {
             if !offline && ui.button("复制头像").small().ghost().clicked() {
                 ui.copy_text(avatar_url(key.remote, true));
             }
-            if ui.button("存头像").small().ghost().clicked() {
-                chat.directory.extras.pending_save_avatar =
-                    Some((room_name.clone(), key.remote, true));
-                let dialog = FileDialog::save_file()
-                    .title("保存群头像")
-                    .file_name(format!("group-{}.png", key.remote.unsigned_abs()));
-                ui.show_file_dialog(
-                    ("dir-save-avatar", key.remote),
-                    if offline {
-                        dialog.filter("PNG 图片", &["png"])
-                    } else {
-                        dialog
-                    },
-                );
-            }
+            self.avatar.controls(ui, chat, key, true);
             ui.spacer();
             if chat.bridge.is_some() && ui.button("群签到").small().clicked() {
                 self.confirm = Some(Action::Sign);
@@ -162,7 +150,7 @@ impl Panel {
         index: usize,
         self_rank: u8,
     ) {
-        // 群名片(E03) / 群备注(B15) / 全员禁言(E05) / 退群解散(E07)
+        // 群名片(E03) / 全员禁言(E05) / 退群解散(E07)
         ui.flow().w_fill().gap(4).items_center().children(|ui| {
             ui.text_input(&mut self.nick_input)
                 .placeholder("本人新群名片")
@@ -194,36 +182,6 @@ impl Panel {
                     "已提交群名片修改"
                 });
             }
-            ui.text_input(&mut self.remark_input)
-                .placeholder("新群备注")
-                .aria_label("新群备注")
-                .w(110);
-            if ui
-                .button("改备注")
-                .small()
-                .outline()
-                .disabled(self.remark_input.trim().is_empty())
-                .clicked()
-            {
-                let remark = self.remark_input.trim().to_owned();
-                if chat.bridge.is_some() {
-                    let _ = chat.submit_to_room(
-                        index,
-                        IcaCommand::SocketApiCall {
-                            event: "setGroupRemark".into(),
-                            args: vec![json!(key.remote.unsigned_abs()), json!(remark)],
-                            expect_ack: false,
-                        },
-                    );
-                }
-                chat.rooms[index].name = remark;
-                self.remark_input.clear();
-                ui.toast(if chat.is_demo() {
-                    "已更新本次演示的群备注"
-                } else {
-                    "已更新群备注"
-                });
-            }
             if chat.bridge.is_some() && self_rank > 0 {
                 if ui.button("全员禁言").small().outline().clicked() {
                     self.confirm = Some(Action::WholeBan(true));
@@ -244,6 +202,9 @@ impl Panel {
                 }
             }
         });
+        if !chat.is_read_only() {
+            remark::show(ui, chat, key, &mut self.remark_input, true);
+        }
     }
 
     fn member_list(&mut self, ui: &mut Ui<'_>, chat: &mut Chat, key: Key, index: usize) {
@@ -299,7 +260,6 @@ impl Panel {
     pub fn friend(&mut self, ui: &mut Ui<'_>, chat: &mut Chat, key: Key, index: usize) -> bool {
         let mut jump_group: Option<(i64, String)> = None;
         let friend_name = chat.rooms[index].name.clone();
-        let mut save_remark = false;
 
         ui.scroll().fill().gap(8).children(|ui| {
             friend_header(ui, chat, key, index, &friend_name);
@@ -313,21 +273,17 @@ impl Panel {
                 friend_details(ui, prof);
             }
             self.friend_actions(ui, chat, key, &friend_name);
-            if chat.is_demo() {
+            if !chat.is_live() {
                 ui.text("离线通讯录仅供浏览；修改好友备注需要在线连接")
                     .text_sm()
                     .muted();
             } else {
-                save_remark = self.friend_remark(ui);
+                remark::show(ui, chat, key, &mut self.remark_input, false);
             }
             ui.text("文件").font_semibold().text_sm();
             crate::directory::panel::files::show_private_files(ui, chat, index);
-            jump_group = common_groups(ui, chat, key);
+            jump_group = common_groups::show(ui, chat, key, &mut self.common_groups);
         });
-
-        if save_remark {
-            self.save_friend_remark(ui, chat, key, index);
-        }
 
         if let Some((rid, name)) = jump_group
             && chat.open_room(key.account, rid, name).is_ok()
@@ -354,67 +310,12 @@ impl Panel {
             if !offline && ui.button("复制头像地址").small().clicked() {
                 ui.copy_text(avatar_url(key.remote, false));
             }
-            if ui.button("保存头像").small().clicked() {
-                chat.directory.extras.pending_save_avatar =
-                    Some((friend_name.to_owned(), key.remote, false));
-                let dialog = FileDialog::save_file()
-                    .title("保存好友头像")
-                    .file_name(format!("avatar-{id}.png"));
-                ui.show_file_dialog(
-                    ("dir-save-avatar", key.remote),
-                    if offline {
-                        dialog.filter("PNG 图片", &["png"])
-                    } else {
-                        dialog
-                    },
-                );
-            }
+            self.avatar.controls(ui, chat, key, false);
             if ui.button("刷新资料").small().clicked() {
                 self.fetch(chat, true);
                 request_user_profile(chat, key.account, key.remote);
             }
         });
-    }
-
-    fn friend_remark(&mut self, ui: &mut Ui<'_>) -> bool {
-        // 修改好友备注 (B15)
-        ui.row().w_fill().gap(6).items_center().children(|ui| {
-            let inp = ui
-                .text_input(&mut self.remark_input)
-                .placeholder("修改好友备注")
-                .aria_label("好友备注")
-                .w_fill()
-                .response();
-            (inp.submitted() || ui.button("保存备注").outline().small().clicked())
-                && !self.remark_input.trim().is_empty()
-        })
-    }
-
-    fn save_friend_remark(&mut self, ui: &mut Ui<'_>, chat: &mut Chat, key: Key, index: usize) {
-        let remark = self.remark_input.trim().to_owned();
-        if chat.bridge.is_some() {
-            let _ = chat.submit_to_room(
-                index,
-                IcaCommand::SocketApiCall {
-                    event: "setFriendRemark".into(),
-                    args: vec![json!(key.remote), json!(remark)],
-                    expect_ack: false,
-                },
-            );
-        }
-        chat.rooms[index].name = remark.clone();
-        if let Some(book) = chat.directory.contacts.get_mut(&key.account)
-            && let Some(entry) = book
-                .friends
-                .rows
-                .iter_mut()
-                .find(|c| c.remote == key.remote)
-        {
-            entry.remark = remark.clone();
-            entry.name = remark;
-        }
-        self.remark_input.clear();
-        ui.toast("已保存好友备注");
     }
 }
 
@@ -508,42 +409,4 @@ fn friend_details(ui: &mut Ui<'_>, prof: &Value) {
     if let Some(level) = prof.get("level").and_then(Value::as_i64) {
         ui.text(format!("等级：{level}")).text_sm().muted();
     }
-}
-
-fn common_groups(ui: &mut Ui<'_>, chat: &Chat, key: Key) -> Option<(i64, String)> {
-    let mut jump_group = None;
-    let id = if chat.is_demo() {
-        demo::member_id(key.remote)
-    } else {
-        key.remote
-    };
-    // 共同群聊 (B16)
-    ui.text("共同群聊").font_semibold().text_sm();
-    let common: Vec<(i64, String)> = chat
-        .rooms
-        .iter()
-        .filter(|r| {
-            r.account == key.account
-                && r.group
-                && (r.messages.iter().any(|m| m.sender_id == id)
-                    || chat
-                        .directory
-                        .groups
-                        .get(&Key::of(r))
-                        .is_some_and(|roster| roster.find(id).is_some()))
-        })
-        .map(|r| (r.remote_id, r.name.clone()))
-        .collect();
-    if common.is_empty() {
-        ui.text("暂未在已加载群聊中发现共同群").text_sm().muted();
-    } else {
-        ui.flow().gap(4).children(|ui| {
-            for (rid, name) in &common {
-                if ui.button(name).outline().small().clicked() {
-                    jump_group = Some((*rid, name.clone()));
-                }
-            }
-        });
-    }
-    jump_group
 }

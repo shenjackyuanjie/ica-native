@@ -10,8 +10,12 @@ use crate::directory::files::{
     apply_list, extract_download_error, extract_first_string, fetch_files, write_notice,
 };
 use crate::directory::honor::parse_honor_rows;
+use crate::directory::remark;
 
 pub fn on_event(chat: &mut Chat, account: usize, name: &str, data: &Value) {
+    if remark::socket_response(chat, account, name, data) {
+        return;
+    }
     match name {
         "fileManagerResponse" => {
             let gin = data["gin"].as_i64().unwrap_or_default();
@@ -160,8 +164,7 @@ pub fn on_event(chat: &mut Chat, account: usize, name: &str, data: &Value) {
                             .insert((account, uin), ack.clone());
                     }
                 }
-                "setGroupNick" | "setFriendRemark" | "setGroupRemark" | "setGroupKick"
-                | "setGroupLeave" => {
+                "setGroupNick" | "setGroupKick" | "setGroupLeave" => {
                     if ack.get("ok").and_then(Value::as_bool) == Some(false)
                         && let Some(err) = ack.get("error").and_then(Value::as_str)
                     {

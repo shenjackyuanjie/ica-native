@@ -3,16 +3,27 @@
 use cpui::Ui;
 
 use crate::directory::panel::{GroupTab, Panel};
-use crate::directory::{Key, board, essence, files, honor, load_members, loading, members};
+use crate::directory::{
+    Key, board, contacts, essence, files, honor, load_members, loading, members,
+};
 use crate::model::Chat;
 
 impl Panel {
     pub fn switch_tab(&mut self, chat: &mut Chat, index: usize, tab: GroupTab) {
         let key = Key::of(&chat.rooms[index]);
+        if self.tab != tab {
+            self.notice_images = board::NoticeImages::default();
+        }
         self.tab = tab;
         self.error = None;
         match tab {
-            GroupTab::Members => self.error = load_members(chat, index, false).err(),
+            GroupTab::Members => {
+                self.error = load_members(chat, index, false).err();
+                if chat.is_live() {
+                    // 旧备注接口没有 ACK，尽早读取原名及当前备注用于后续核对。
+                    let _ = contacts::fetch(chat, key.account, false);
+                }
+            }
             GroupTab::Notices if !chat.directory.boards.contains_key(&key) => {
                 self.error = board::fetch(chat, key).err().map(String::from);
             }
@@ -49,7 +60,7 @@ impl Panel {
         self.tab_bar(ui, chat, index);
         match self.tab {
             GroupTab::Members => self.members(ui, chat, key, index),
-            GroupTab::Notices => board::show(ui, chat, key),
+            GroupTab::Notices => board::show(ui, chat, key, &mut self.notice_images),
             GroupTab::Files => files::show_files_tab(ui, chat, key),
             GroupTab::Essence => essence::show_essence_tab(ui, chat, key),
             GroupTab::Honor => honor::show_honor_tab(ui, chat, key),

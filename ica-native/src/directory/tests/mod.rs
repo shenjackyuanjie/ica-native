@@ -2,6 +2,7 @@
 mod demo;
 mod group_files;
 mod group_info;
+mod profile_parity;
 
 use super::*;
 use crate::{App, bridge::Bridge};

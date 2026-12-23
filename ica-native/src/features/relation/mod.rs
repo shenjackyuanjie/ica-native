@@ -20,8 +20,6 @@ use state::RelationNetworkState;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-/// 同时进行的群成员请求上限。
-pub const RELATION_MEMBER_LOAD_CONCURRENCY: usize = 12;
 /// 加载全部时每新加载多少个群重建一次图谱。
 pub const RELATION_REBUILD_GROUP_STEP: usize = 12;
 /// 侧栏批量按钮一次排队的群数。
@@ -272,8 +270,7 @@ impl Relation {
 
     /// 从目录 Roster 状态与房间列表收集进度；只读/演示同样基于当前缓存。
     fn continue_loading(&mut self, chat: &mut Chat, account: usize) {
-        let progress = collect_progress(chat, account);
-        let slots = RELATION_MEMBER_LOAD_CONCURRENCY.saturating_sub(progress.loading_groups);
+        let slots = directory::member_load_slots(chat, account);
         if slots == 0 {
             return;
         }
@@ -358,10 +355,8 @@ impl Relation {
             self.notice = "该账号当前未连接，无法加载群成员".into();
             return;
         }
-        let progress = collect_progress(chat, account);
-        let slots = RELATION_MEMBER_LOAD_CONCURRENCY
-            .saturating_sub(progress.loading_groups)
-            .min(limit);
+        let available = directory::member_load_slots(chat, account);
+        let slots = available.min(limit);
         let mut candidates = if slots > 0 {
             self.unattempted_candidates(chat, account, slots)
         } else {
@@ -376,7 +371,7 @@ impl Relation {
         if queued > 0 && !failed {
             self.notice = format!("关系网已开始加载 {queued} 个群的成员列表");
         } else if !failed {
-            if slots == 0 && progress.loading_groups >= RELATION_MEMBER_LOAD_CONCURRENCY {
+            if available == 0 {
                 self.notice = "当前加载请求已达并发上限，请稍后再试".into();
             } else {
                 self.notice = "关系网没有需要加载的群成员列表".into();

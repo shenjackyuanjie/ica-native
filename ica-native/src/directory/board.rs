@@ -1,12 +1,15 @@
 //! 群公告仅在用户切换到公告页时加载；读写请求各自匹配账号、会话和请求号。
 use crate::ica::types::announcement::{
-    GroupAnnouncement, GroupAnnouncementDraft as Draft, parse_announcement_list,
+    GroupAnnouncement, GroupAnnouncementDraft as Draft, GroupAnnouncementImage,
+    parse_announcement_list,
 };
-use cpui::Ui;
+use cpui::{Bitmap, Ui};
 
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
-use crate::directory::{Key, panel};
+use crate::directory::{Key, images, panel};
 use crate::ica::IcaCommand;
 use crate::model::Chat;
 
@@ -42,10 +45,12 @@ pub fn fetch(chat: &mut Chat, key: Key) -> Result<(), &'static str> {
         let board = chat.directory.boards.entry(key).or_default();
         board.items = parse_announcement_list(&json!({
             "feeds": [{"fid":"demo-welcome","u":10001,"pinned":1,"read_num":4,
-                "msg":{"title":"本周安排","text":"活动前请查看群文件里的备忘。改期时在群内留言。"}}],
+                "msg":{"title":"本周安排","text":"活动前请查看群文件里的备忘。改期时在群内留言。",
+                    "pics":[{"id":"demo-bridge"}]}}],
             "inst": [{"fid":"demo-new","u":10001,
                 "msg":{"title":"欢迎新成员","text":"可按备注或头衔搜索群成员。"}}]
-        })).unwrap_or_default();
+        }))
+        .unwrap_or_default();
         return Ok(());
     }
     let request_id = chat.directory.request();
@@ -152,7 +157,99 @@ fn submit(chat: &mut Chat, key: Key, change: Change) -> Result<(), &'static str>
     Ok(())
 }
 
-pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
+enum PictureState {
+    Loading(images::Job<Bitmap>),
+    Ready(Bitmap),
+    Failed,
+}
+
+#[derive(Default)]
+pub struct NoticeImages(HashMap<String, PictureState>);
+
+const DISPLAY_IMAGES_PER_NOTICE: usize = 6;
+
+impl NoticeImages {
+    fn prepare(&mut self, items: &[GroupAnnouncement]) {
+        let visible: HashSet<_> = items
+            .iter()
+            .flat_map(|a| a.images.iter().take(DISPLAY_IMAGES_PER_NOTICE))
+            .map(|picture| picture.id.as_str())
+            .collect();
+        self.0.retain(|id, _| visible.contains(id.as_str()));
+        for state in self.0.values_mut() {
+            if let PictureState::Loading(job) = state
+                && let Some(result) = job.poll()
+            {
+                *state = result.map_or(PictureState::Failed, PictureState::Ready);
+            }
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui<'_>, picture: &GroupAnnouncementImage, label: &str, demo: bool) {
+        if demo {
+            static SAMPLE: OnceLock<Option<Bitmap>> = OnceLock::new();
+            if picture.id == "demo-bridge"
+                && let Some(image) = SAMPLE.get_or_init(|| {
+                    images::announcement_bitmap(
+                        crate::app::demo::images::Sample::RepeatBridge.original(),
+                    )
+                })
+            {
+                show_picture(ui, image, label);
+            }
+            return;
+        }
+        let Some(url) = images::announcement(picture) else {
+            ui.text("配图标识不受支持").text_sm().muted();
+            return;
+        };
+        let busy = self
+            .0
+            .values()
+            .filter(|state| matches!(state, PictureState::Loading(_)))
+            .count();
+        if !self.0.contains_key(&picture.id) && busy < 2 {
+            let state = images::load(url, ui.waker(), |bytes| {
+                images::announcement_bitmap(&bytes).ok_or("无法解码公告图片")
+            })
+            .map_or(PictureState::Failed, PictureState::Loading);
+            self.0.insert(picture.id.clone(), state);
+        }
+        match self.0.get(&picture.id) {
+            Some(PictureState::Ready(image)) => show_picture(ui, image, label),
+            Some(PictureState::Failed) => {
+                if ui.button("重试配图").small().outline().clicked() {
+                    self.0.remove(&picture.id);
+                    ui.waker().wake();
+                }
+            }
+            Some(PictureState::Loading(_)) | None => {
+                ui.text("正在加载配图…").text_sm().muted();
+            }
+        }
+        if ui
+            .button(format!("复制{label}链接"))
+            .ghost()
+            .small()
+            .clicked()
+        {
+            ui.copy_text(picture.original_url());
+        }
+    }
+}
+
+fn show_picture(ui: &mut Ui<'_>, image: &Bitmap, label: &str) {
+    let (width, height) = image.size();
+    let width_limit = (ui.window_size().0 - 96.0).clamp(120.0, 320.0);
+    let scale = (width_limit / width as f32)
+        .min(220.0 / height as f32)
+        .min(1.0);
+    ui.image(image)
+        .size(width as f32 * scale, height as f32 * scale)
+        .alt(label);
+}
+
+pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, key: Key, images: &mut NoticeImages) {
     let can_write = allowed(chat, key);
     let demo = chat.is_demo();
     let b = chat.directory.boards.entry(key).or_default();
@@ -257,6 +354,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
             .small()
             .clicked()
     }) {
+        *images = NoticeImages::default();
         if let Err(e) = fetch(chat, key) {
             ui.toast(e).warning();
         }
@@ -273,9 +371,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
         return;
     }
     let range = panel::pages(ui, &mut b.page, b.items.len(), 5);
+    let page_items = &b.items[range];
+    images.prepare(page_items);
     ui.key(("announcements", key, b.page), |ui| {
         ui.scroll().fill().gap(6).children(|ui| {
-            for a in &b.items[range] {
+            for a in page_items {
                 let when = chrono::DateTime::from_timestamp(a.publish_time, 0)
                     .filter(|_| a.publish_time > 0)
                     .map_or_default(|t| {
@@ -295,15 +395,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, key: Key) {
                 if let Some(count) = a.read_count {
                     ui.text(format!("{count} 人已读")).text_sm().muted();
                 }
-                for (i, picture) in a.images.iter().enumerate() {
-                    if ui
-                        .button(format!("复制配图 {} 链接", i + 1))
-                        .ghost()
-                        .small()
-                        .clicked()
-                    {
-                        ui.copy_text(picture.original_url());
-                    }
+                for (i, picture) in a.images.iter().take(DISPLAY_IMAGES_PER_NOTICE).enumerate() {
+                    images.show(ui, picture, &format!("公告配图 {}", i + 1), demo);
+                }
+                if a.images.len() > DISPLAY_IMAGES_PER_NOTICE {
+                    ui.text("还有配图，未在此页展开").text_sm().muted();
                 }
                 ui.row().gap(6).children(|ui| {
                     if ui.button("复制正文").small().clicked() {

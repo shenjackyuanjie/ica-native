@@ -1,5 +1,7 @@
 //! 通讯录与群资料。查询结果属于账号和协议房间，不属于当前选中的列表下标。
+mod avatar;
 mod board;
+mod common_groups;
 mod contacts;
 mod demo;
 pub mod essence;
@@ -8,9 +10,11 @@ pub mod export;
 pub mod files;
 mod group_info;
 pub mod honor;
+mod images;
 mod manage;
 mod member;
 mod panel;
+mod remark;
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -35,6 +39,7 @@ pub struct Directory {
     contacts: HashMap<usize, contacts::Book>,
     groups: HashMap<Key, Roster>,
     boards: HashMap<Key, board::Board>,
+    remarks: HashMap<Key, remark::State>,
     group_info: group_info::GroupInfo,
     pub extras: GroupExtras,
     next: u64,
@@ -49,6 +54,7 @@ impl Directory {
         self.contacts.remove(&account);
         self.groups.retain(|key, _| key.account != account);
         self.boards.retain(|key, _| key.account != account);
+        self.remarks.retain(|key, _| key.account != account);
         self.group_info.reset(account);
         self.extras.reset(account);
         self.panels.retain(|_, p| p.account != account);
@@ -101,7 +107,6 @@ pub struct GroupExtras {
     pub pending_upload: Option<Key>,
     pub pending_export_members: Option<Key>,
     pub pending_export_contacts: Option<(usize, bool)>,
-    pub pending_save_avatar: Option<(String, i64, bool)>,
     pub pending_essence_refresh: Option<Key>,
 }
 
@@ -120,7 +125,7 @@ impl GroupExtras {
     }
 }
 
-/// 群级缓存或窗口的完整归属键：账号下标、协议房间号和 CPUI 稳定本地房间 ID 三者缺一不可。
+/// 群级缓存或窗口的归属键：账号下标、协议房间号和 CPUI 稳定本地房间 ID。
 /// 单独的群号不足以区分重新登录后的新本地会话，因此跨事件结算和面板关闭都先核对整个键。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Key {
@@ -129,6 +134,14 @@ pub struct Key {
     pub local: i64,
 }
 impl Key {
+    /// 尚未建立聊天会话的通讯录群。只用于只读成员名单，不可交给会话写操作。
+    fn directory_group(account: usize, remote: i64) -> Self {
+        Self {
+            account,
+            remote,
+            local: 0,
+        }
+    }
     /// 从当前房间模型拍下归属快照；之后用它查缓存，不随所选下标或列表重排变化。
     pub fn of(room: &Room) -> Self {
         Self {
@@ -264,7 +277,26 @@ impl Roster {
 
 fn roster(chat: &Chat, index: usize) -> Option<&Roster> {
     let room = chat.rooms.get(index)?;
-    chat.directory.groups.get(&Key::of(room))
+    roster_at(chat, Key::of(room))
+}
+fn roster_at(chat: &Chat, key: Key) -> Option<&Roster> {
+    chat.directory.groups.get(&key).or_else(|| {
+        chat.directory
+            .groups
+            .get(&Key::directory_group(key.account, key.remote))
+    })
+}
+
+/// 共同群查询和关系网共用每账号的成员请求名额，包括尚未打开的群。
+pub const MEMBER_LOAD_CONCURRENCY: usize = 12;
+pub fn member_load_slots(chat: &Chat, account: usize) -> usize {
+    let in_flight = chat
+        .directory
+        .groups
+        .iter()
+        .filter(|(key, roster)| key.account == account && (roster.loading || roster.ban.is_some()))
+        .count();
+    MEMBER_LOAD_CONCURRENCY.saturating_sub(in_flight)
 }
 /// 只读返回该下标当前群已缓存的成员，不触发加载；未请求或无对应群会话时为空，刷新失败时仍可能保留旧行。
 /// 空切片无法区分未请求、失败无缓存与有效空名单，需要状态时使用 [`roster_view`]。
@@ -276,7 +308,7 @@ pub fn loading(chat: &Chat, index: usize) -> bool {
 }
 /// 按缓存键读取群成员状态与成员行；不会触发请求。
 pub fn roster_view(chat: &Chat, key: Key) -> RosterView<'_> {
-    match chat.directory.groups.get(&key) {
+    match roster_at(chat, key) {
         Some(roster) => RosterView {
             rows: &roster.rows,
             state: roster.state(),
@@ -312,6 +344,10 @@ pub fn load_members(chat: &mut Chat, index: usize, refresh: bool) -> Result<(), 
         .filter(|r| r.group)
         .ok_or("仅群聊可加载成员")?;
     let key = Key::of(room);
+    let detached = Key::directory_group(key.account, key.remote);
+    if let Some(roster) = chat.directory.groups.remove(&detached) {
+        chat.directory.groups.entry(key).or_insert(roster);
+    }
     if let Some(r) = chat.directory.groups.get(&key)
         && (!refresh || r.loading || r.ban.is_some())
     {
@@ -333,10 +369,20 @@ pub fn load_members(chat: &mut Chat, index: usize, refresh: bool) -> Result<(), 
         chat.directory.changed();
         return Ok(());
     }
-    if key.remote >= 0 || key.remote == i64::MIN {
+    fetch_members(chat, key, Some(index))
+}
+
+fn fetch_members(chat: &mut Chat, key: Key, index: Option<usize>) -> Result<(), String> {
+    if group_gin(key.remote).is_none() {
         return Err("群号无效".into());
     }
-    let result = chat.dispatch(index, |room_id| IcaCommand::FetchGroupMembers { room_id });
+    let command = IcaCommand::FetchGroupMembers {
+        room_id: key.remote,
+    };
+    let result = match index {
+        Some(index) => chat.dispatch(index, |_| command),
+        None => chat.dispatch_account(key.account, command),
+    };
     chat.directory.changed();
     let r = chat.directory.groups.entry(key).or_default();
     r.loading = result.is_ok();
@@ -367,13 +413,17 @@ pub fn retry_members(chat: &mut Chat, index: usize, retry_failed: bool) -> Resul
 /// 结算已认证账号的目录与管理回包；事件只在这里分发到缓存，不发送新命令。
 ///
 /// 联系人分页、群资料、文件管理分别按请求号或归属键更新；其余群事件要求负协议房间号能对到该账号
-/// 的现有群。成员名单只接受在途请求，禁言成功只认匹配的目标与时长；无法定位账号群的载荷忽略，
+/// 的现有群，或者共同群查询正在读取的尚未建立会话的通讯录群。成员名单只接受在途请求，
+/// 禁言成功只认匹配的目标与时长；无法定位账号群的载荷忽略，
 /// 不能用当前选中项代替来源房间。失败回执只写对应群的提示，不在无匹配群时凭空创建目录缓存。
 pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
     let name = event.name();
     let payload = event.payload();
     let data = payload.get(0).unwrap_or(payload);
     if matches!(name, "contactsPartResponse" | "contactsPartFailed") {
+        if remark::contacts_response(chat, account, name, data) {
+            return;
+        }
         let request_id = data["requestId"].as_u64();
         let groups = chat
             .directory
@@ -420,14 +470,26 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
     let Some(remote) = data["roomId"].as_i64().filter(|n| *n < 0) else {
         return;
     };
-    let Some(room) = chat
-        .rooms
-        .iter()
-        .find(|r| r.account == account && r.remote_id == remote && r.group)
-    else {
-        return;
+    let detached = Key::directory_group(account, remote);
+    let detached_response = (name == "groupMembersResponse"
+        || (name == "commandFailed" && data["kind"] == "fetchGroupMembers"))
+        && chat
+            .directory
+            .groups
+            .get(&detached)
+            .is_some_and(|r| r.loading);
+    let key = if detached_response {
+        detached
+    } else {
+        let Some(room) = chat
+            .rooms
+            .iter()
+            .find(|r| r.account == account && r.remote_id == remote && r.group)
+        else {
+            return;
+        };
+        Key::of(room)
     };
-    let key = Key::of(room);
     if name.starts_with("groupAnnouncement") {
         board::receive(chat, key, name, data);
         return;

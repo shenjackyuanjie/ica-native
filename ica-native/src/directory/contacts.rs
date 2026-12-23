@@ -34,7 +34,18 @@ impl Contact {
     pub fn matches(&self, query: &str) -> bool {
         self.search.contains(query)
     }
-    fn parse(value: &Value, groups: bool) -> Option<Self> {
+    pub fn set_remark(&mut self, remark: String) {
+        *self = Self {
+            member_count: self.member_count,
+            ..Self::new(
+                self.remote,
+                display_name(self.remote, &self.original, &remark),
+                self.original.clone(),
+                remark,
+            )
+        };
+    }
+    pub fn parse(value: &Value, groups: bool) -> Option<Self> {
         if groups {
             let g = GroupContact::deserialize(value).ok()?;
             if g.group_id <= 0 {
@@ -57,6 +68,13 @@ impl Contact {
     }
 }
 
+pub fn display_name(remote: i64, original: &str, remark: &str) -> String {
+    [remark.trim(), original.trim()]
+        .into_iter()
+        .find(|value| !value.is_empty())
+        .map_or_else(|| remote.unsigned_abs().to_string(), str::to_owned)
+}
+
 #[derive(Default)]
 pub struct Part {
     pub rows: Vec<Contact>,
@@ -72,6 +90,13 @@ pub struct Book {
 impl Book {
     pub fn part(&self, groups: bool) -> &Part {
         if groups { &self.groups } else { &self.friends }
+    }
+    pub fn part_mut(&mut self, groups: bool) -> &mut Part {
+        if groups {
+            &mut self.groups
+        } else {
+            &mut self.friends
+        }
     }
     /// 成功收到群列表时返回各群的成员数（缺失为 None），供目录缓存更新；
     /// 好友部件、失败或过期请求返回 None。

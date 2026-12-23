@@ -9,8 +9,11 @@ use cpui::{FileDialogOutcome, Ui, Window};
 use serde_json::json;
 
 use crate::app::windows;
+use crate::directory::avatar::Avatar;
+use crate::directory::board::NoticeImages;
+use crate::directory::common_groups::Query;
 use crate::directory::manage::Action;
-use crate::directory::{Key, avatar_url, demo, export, members as group_members};
+use crate::directory::{Key, export, members as group_members};
 use crate::ica::IcaCommand;
 use crate::model::Chat;
 
@@ -37,6 +40,9 @@ pub struct Panel {
     query: String,
     page: usize,
     remark_input: String,
+    common_groups: Option<Query>,
+    notice_images: NoticeImages,
+    avatar: Avatar,
     nick_input: String,
     error: Option<String>,
     confirm: Option<Action>,
@@ -210,93 +216,6 @@ fn handle_file_dialogs(ui: &mut Ui<'_>, chat: &mut Chat) {
             }
             Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
                 chat.directory.extras.pending_export_members = None;
-            }
-            Some(_) | None => {}
-        }
-    }
-
-    if let Some((_name, remote, is_group)) = chat.directory.extras.pending_save_avatar.clone() {
-        match ui.file_dialog_outcome(("dir-save-avatar", remote)) {
-            Some(FileDialogOutcome::Chosen(paths)) => {
-                chat.directory.extras.pending_save_avatar = None;
-                if let Some(path) = paths.first() {
-                    if chat.is_demo() {
-                        match demo::save_avatar(path, remote, is_group) {
-                            Ok(()) => ui.toast("已保存本地演示头像").success(),
-                            Err(error) => ui.toast(error).warning(),
-                        };
-                        return;
-                    }
-                    let url = avatar_url(remote, is_group);
-                    let dest = path.clone();
-                    let waker = ui.waker();
-                    let host = if is_group {
-                        "p.qlogo.cn"
-                    } else {
-                        "q1.qlogo.cn"
-                    };
-                    let kind = if is_group { "group" } else { "user" };
-                    std::thread::spawn(move || {
-                        let result = (|| -> Result<Vec<u8>, String> {
-                            let parsed =
-                                reqwest::Url::parse(&url).map_err(|_| "头像地址无效".to_owned())?;
-                            let rt = tokio::runtime::Builder::new_current_thread()
-                                .enable_all()
-                                .build()
-                                .map_err(|_| "无法启动头像下载运行时".to_owned())?;
-                            rt.block_on(async {
-                                let client = reqwest::Client::builder()
-                                    .timeout(std::time::Duration::from_secs(15))
-                                    .build()
-                                    .map_err(crate::app::logging::request_error)?;
-                                let response = client
-                                    .get(parsed)
-                                    .send()
-                                    .await
-                                    .map_err(crate::app::logging::request_error)?;
-                                let status = response.status();
-                                if !status.is_success() {
-                                    return Err(format!("HTTP {}", status.as_u16()));
-                                }
-                                let bytes = response
-                                    .bytes()
-                                    .await
-                                    .map_err(crate::app::logging::request_error)?;
-                                if bytes.is_empty() {
-                                    return Err("头像响应为空".to_owned());
-                                }
-                                Ok(bytes.to_vec())
-                            })
-                        })();
-                        match result {
-                            Ok(bytes) => match std::fs::write(&dest, &bytes) {
-                                Ok(()) => tracing::info!(
-                                    host,
-                                    kind,
-                                    bytes = bytes.len(),
-                                    "头像已保存到本地"
-                                ),
-                                Err(error) => tracing::warn!(
-                                    host,
-                                    kind,
-                                    error = %error,
-                                    "头像保存写入失败"
-                                ),
-                            },
-                            Err(error) => tracing::warn!(
-                                host,
-                                kind,
-                                error = %error,
-                                "保存头像下载失败"
-                            ),
-                        }
-                        waker.wake();
-                    });
-                    ui.toast("已开始保存头像到本地");
-                }
-            }
-            Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
-                chat.directory.extras.pending_save_avatar = None;
             }
             Some(_) | None => {}
         }
