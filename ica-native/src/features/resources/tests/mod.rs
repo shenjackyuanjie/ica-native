@@ -1,5 +1,7 @@
 //! 只通过内存命令通道与合成事件验证列表、提交与分页规则。
 
+mod favorites;
+
 use super::*;
 use crate::App;
 use crate::bridge::Bridge;
@@ -811,71 +813,6 @@ fn panel_asks_before_submitting_the_request() {
     // 提交后同一条请求不再出现操作按钮，避免重复处理。
     assert!(h.find(Role::Button, "同意").is_none());
 }
-#[test]
-fn favorite_search_and_type_filter_only_narrow_loaded_items() {
-    let mut browser = Browser::default();
-    browser.apply_page(
-        0,
-        browse::FavoritePage {
-            collection_list: vec![
-                browse::Favorite {
-                    cid: "c1".into(),
-                    status: Some(1),
-                    kind: Some(1),
-                    summary: json!({"text_summary": {"brief": "旅行计划"}}),
-                    author: Some(browse::Author {
-                        num_id: Some(json!(1001)),
-                        str_id: None,
-                        group_name: None,
-                    }),
-                    ..Default::default()
-                },
-                browse::Favorite {
-                    cid: "c2".into(),
-                    status: Some(1),
-                    kind: Some(3),
-                    summary: json!({"gallery_summary": {"notes": "海边日落"}}),
-                    author: Some(browse::Author {
-                        num_id: None,
-                        str_id: Some("摄影群".into()),
-                        group_name: None,
-                    }),
-                    ..Default::default()
-                },
-                browse::Favorite {
-                    cid: "c3".into(),
-                    status: Some(1),
-                    kind: Some(6),
-                    summary: json!({"file_summary": {"file_info": {"name": "报表.xlsx"}}}),
-                    ..Default::default()
-                },
-            ],
-            total_count: Some(3),
-            result: None,
-        },
-    );
-    let pages = (browser.next_offset, browser.has_more);
-
-    assert_eq!(browser.visible_count(), 3);
-    browser.query = "旅行".into();
-    assert_eq!(browser.visible_count(), 1, "摘要命中");
-    browser.query = "摄影群".into();
-    assert_eq!(browser.visible_count(), 1, "发送者命中");
-    browser.query = "1001".into();
-    assert_eq!(browser.visible_count(), 1, "数字 QQ 命中");
-
-    browser.query.clear();
-    browser.filter = browse::FavoriteFilter::File;
-    assert_eq!(browser.visible_count(), 1);
-    assert!(browser.visible().all(|item| item.cid == "c3"));
-
-    // 没有命中：靠 filtering() 与空集合区分「没加载」和「筛没了」。
-    browser.filter = browse::FavoriteFilter::Audio;
-    assert_eq!(browser.visible_count(), 0);
-    assert!(browser.filtering());
-    // 筛选不碰分页游标。
-    assert_eq!((browser.next_offset, browser.has_more), pages);
-}
 
 #[test]
 fn flash_flow_trims_resolve_id_and_keeps_missing_urls_for_failure_details() {
@@ -1163,31 +1100,6 @@ fn flash_batch_progress_remains_scrollable_and_outlives_its_window() {
     h.get(Role::Label, "总计已处理 2/15 项 · 完成 1 · 失败 1");
 }
 
-fn favorite_page(items: &[(&str, u32, &str)]) -> browse::FavoritePage {
-    browse::FavoritePage {
-        collection_list: items
-            .iter()
-            .map(|(cid, kind, brief)| browse::Favorite {
-                cid: (*cid).into(),
-                status: Some(1),
-                kind: Some(*kind),
-                summary: json!({"text_summary": {"brief": brief}}),
-                ..Default::default()
-            })
-            .collect(),
-        total_count: Some(items.len()),
-        result: None,
-    }
-}
-
-fn favorite_detail(cid: &str, text: &str) -> browse::Detail {
-    serde_json::from_value(json!({
-        "collection": {"cid": cid, "status": 1, "type": 1},
-        "content": {"text_content": {"data": text}}
-    }))
-    .expect("详情形状有效")
-}
-
 #[test]
 fn favorite_draft_validates_and_builds_add_payloads() {
     let mut text = browse::FavoriteDraft {
@@ -1251,82 +1163,6 @@ fn favorite_draft_validates_and_builds_add_payloads() {
             "type": "rich", "html": "<p>笔记</p>",
             "title": "笔记", "brief": "b", "custom_group_id": 0
         }})
-    );
-}
-
-#[test]
-fn favorite_delete_rolls_back_on_failed_receipt_and_refreshes_on_success() {
-    let owner = Owner {
-        account: 1,
-        uin: 101,
-    };
-    let mut browser = Browser::default();
-    browser.rebind(Some(owner));
-    browser.apply_page(
-        0,
-        favorite_page(&[("c1", 1, "一"), ("c2", 1, "二"), ("c3", 1, "三")]),
-    );
-    browser.selected = Some("c2".into());
-    browser.detail = Some(favorite_detail("c2", "二"));
-    let ids = |browser: &Browser| -> Vec<String> {
-        browser
-            .favorites
-            .iter()
-            .map(|item| item.cid.clone())
-            .collect()
-    };
-
-    // 失败回执：乐观摘除的内容按原位置放回，选中与详情一并恢复。
-    let (tx, rx) = oneshot::channel();
-    browser.begin_delete(owner, "c2", rx).expect("可发起删除");
-    assert_eq!(ids(&browser), ["c1", "c3"], "确认后先乐观移除");
-    assert!(browser.selected.is_none() && browser.detail.is_none());
-    assert!(browser.mutating());
-    tx.send(Err("当前协议库不支持收藏管理".into()))
-        .expect("回执通道存活");
-    assert!(browser.poll().is_none());
-    assert!(!browser.mutating());
-    assert_eq!(ids(&browser), ["c1", "c2", "c3"], "失败必须回滚到原位置");
-    assert_eq!(browser.selected.as_deref(), Some("c2"));
-    assert_eq!(browser.detail.as_ref().and_then(|d| d.text()), Some("二"));
-    assert!(
-        browser
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("不支持收藏管理"))
-    );
-
-    // 结果码非 0 也算失败。
-    let (tx, rx) = oneshot::channel();
-    browser.error = None;
-    browser.begin_delete(owner, "c2", rx).expect("可重试删除");
-    tx.send(Ok(json!({"results": [{"id": "c2", "result": -10001}]})))
-        .expect("回执通道存活");
-    assert!(browser.poll().is_none());
-    assert_eq!(ids(&browser), ["c1", "c2", "c3"]);
-    assert!(
-        browser
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("-10001"))
-    );
-
-    // 成功：保持已删状态并发出首页刷新，重新对齐游标。
-    let (tx, rx) = oneshot::channel();
-    browser.error = None;
-    browser.begin_delete(owner, "c2", rx).expect("可再次删除");
-    tx.send(Ok(json!({"results": [{"id": "c2", "result": 0}]})))
-        .expect("回执通道存活");
-    assert!(matches!(browser.poll(), Some(Query::Favorites(0))));
-    assert_eq!(ids(&browser), ["c1", "c3"]);
-    assert!(browser.error.is_none());
-
-    // 读查询在途时不允许再开写操作，避免旧游标与乐观摘除互相覆盖。
-    let (_read_tx, read_rx) = oneshot::channel();
-    browser.begin(owner, Query::Favorites(0), read_rx);
-    assert_eq!(
-        browser.begin_delete(owner, "c1", oneshot::channel().1),
-        Err("正在处理上一个请求，请稍候")
     );
 }
 
@@ -1510,103 +1346,6 @@ fn favorite_add_lifecycle_keeps_draft_and_selects_created_item() {
                 .error
                 .as_deref()
                 .is_some_and(|error| error.contains("ACK 等待超时"))
-        );
-    }
-}
-
-#[test]
-fn favorite_mutation_state_is_dropped_when_the_account_changes() {
-    let first = Owner {
-        account: 1,
-        uin: 101,
-    };
-    let second = Owner {
-        account: 2,
-        uin: 102,
-    };
-    let mut browser = Browser::default();
-    browser.rebind(Some(first));
-    browser.apply_page(0, favorite_page(&[("c1", 1, "一")]));
-    browser.selected = Some("c1".into());
-    let (tx, rx) = oneshot::channel();
-    browser.begin_delete(first, "c1", rx).expect("可发起删除");
-    assert!(browser.favorites.is_empty());
-
-    // 切到另一个账号：旧账号的乐观删除与回执槽一起丢弃，新账号从干净状态开始。
-    browser.rebind(Some(second));
-    assert!(browser.favorites.is_empty());
-    assert!(browser.selected.is_none() && browser.detail.is_none());
-    assert!(!browser.mutating());
-    assert!(browser.error.is_none() && browser.note.is_none());
-    assert!(browser.poll().is_none());
-    // 旧回执到达时接收端已经不在，不能污染新账号的列表。
-    assert!(
-        tx.send(Ok(json!({"results": [{"id": "c1", "result": 0}]})))
-            .is_err()
-    );
-    assert!(browser.poll().is_none());
-    assert!(browser.favorites.is_empty());
-    assert!(browser.note.is_none());
-}
-#[test]
-fn favorite_delete_without_receipt_data_restores_and_reconciles_by_refresh() {
-    let owner = Owner {
-        account: 1,
-        uin: 101,
-    };
-    let mut browser = Browser::default();
-    browser.rebind(Some(owner));
-
-    // 网关回 ok 却给不出可核对的结果：不能当作已删除，先恢复列表再刷新首页核对。
-    for receipt in [
-        Value::Null,
-        json!({"success": true}),
-        json!({"results": []}),
-    ] {
-        browser.apply_page(0, favorite_page(&[("c1", 1, "一"), ("c2", 1, "二")]));
-        browser.selected = Some("c2".into());
-        browser.detail = Some(favorite_detail("c2", "二"));
-        let (tx, rx) = oneshot::channel();
-        browser.error = None;
-        browser.begin_delete(owner, "c2", rx).expect("可发起删除");
-        tx.send(Ok(receipt.clone())).expect("回执通道存活");
-        let next = browser.poll();
-        assert!(
-            matches!(next, Some(Query::Favorites(0))),
-            "未确认时要刷新核对：{receipt}"
-        );
-        assert_eq!(
-            browser.favorites.len(),
-            2,
-            "未确认时先恢复，不误删：{receipt}"
-        );
-        assert_eq!(browser.selected.as_deref(), Some("c2"));
-        assert!(browser.error.is_none());
-
-        // 首页回包以服务端为准：服务端确实删掉了，列表随之收敛。
-        let (page_tx, page_rx) = oneshot::channel();
-        browser.begin(owner, Query::Favorites(0), page_rx);
-        page_tx
-            .send(Ok(json!({
-                "collection_list": [{"cid": "c1", "status": 1, "type": 1}],
-                "total_count": 1
-            })))
-            .expect("回包通道存活");
-        assert!(browser.poll().is_none());
-        assert_eq!(
-            browser
-                .favorites
-                .iter()
-                .map(|item| item.cid.as_str())
-                .collect::<Vec<_>>(),
-            ["c1"],
-            "刷新后以服务端为准：{receipt}"
-        );
-        assert!(
-            browser
-                .note
-                .as_deref()
-                .is_some_and(|note| note.contains("核对"))
         );
     }
 }

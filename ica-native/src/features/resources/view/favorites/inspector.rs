@@ -1,9 +1,10 @@
-//! 收藏详情及编辑器：正文只读、删除二次确认与按类型编辑草稿。
+//! 收藏详情及编辑器：正文只读、星标、删除确认与按类型编辑草稿。
 
-use super::{empty, secondary_summary, type_icon};
+use super::{empty, groups, secondary_summary, type_icon};
 use crate::features::resources::Action;
+use crate::features::resources::browse::favorites::{Batch, FavoriteWrite};
 use crate::features::resources::browse::{
-    BRIEF_MAX, Browser, Detail, DraftKind, FavoriteDraft, TITLE_MAX,
+    BRIEF_MAX, Browser, Detail, DraftKind, FavoriteDraft, Query, TITLE_MAX,
 };
 use cpui::{IconName, Ui};
 
@@ -34,8 +35,15 @@ pub fn show(
                     return;
                 }
                 if let Some(detail) = &browse.detail {
+                    let group_id = detail.collection.custom_group_id.unwrap_or_default();
+                    let group = browse
+                        .catalog
+                        .groups
+                        .iter()
+                        .find(|group| group.id == group_id)
+                        .map(|group| group.name.as_str());
                     ui.key((&detail.collection.cid, "detail"), |ui| {
-                        detail_body(ui, detail);
+                        detail_body(ui, detail, group);
                     });
                 }
                 delete_footer(ui, browse, ready, actions);
@@ -73,7 +81,7 @@ fn heading(ui: &mut Ui<'_>, title: &str, back_button: bool) -> bool {
     back
 }
 
-fn detail_body(ui: &mut Ui<'_>, detail: &Detail) {
+fn detail_body(ui: &mut Ui<'_>, detail: &Detail, group: Option<&str>) {
     let theme = ui.theme();
     let item = &detail.collection;
     ui.scroll()
@@ -96,6 +104,16 @@ fn detail_body(ui: &mut Ui<'_>, detail: &Detail) {
                         }
                     });
                     let author = item.author_text();
+                    let group_id = item.custom_group_id.unwrap_or_default();
+                    let group_name = if group_id == 0 {
+                        "未分组".into()
+                    } else {
+                        group.map_or_else(|| format!("分组 #{group_id}"), str::to_owned)
+                    };
+                    ui.text(format!("分组：{group_name}"))
+                        .text_sm()
+                        .muted()
+                        .w_fill();
                     if !author.is_empty() {
                         ui.text(format!("来源：{author}"))
                             .text_sm()
@@ -181,17 +199,44 @@ fn delete_footer(ui: &mut Ui<'_>, browse: &mut Browser, ready: bool, actions: &m
                     .disabled(!ready)
                     .clicked()
                 {
-                    actions.push(Action::FavoriteDelete);
+                    if let Some(cid) = browse.selected.clone() {
+                        let batch = Batch::new([cid], None);
+                        actions.push(Action::Query(Query::FavoriteWrite(FavoriteWrite::Batch(
+                            batch,
+                        ))));
+                    }
                 }
-            } else if ui
-                .button("删除这条收藏")
-                .icon(IconName::Trash)
-                .outline()
-                .small()
-                .disabled(!ready)
-                .clicked()
-            {
-                browse.confirm_delete = true;
+            } else {
+                if let Some(detail) = &browse.detail {
+                    let starred = detail.collection.star_mark == Some(true);
+                    if ui
+                        .button(if starred {
+                            "取消星标"
+                        } else {
+                            "添加星标"
+                        })
+                        .icon(IconName::Star)
+                        .outline()
+                        .small()
+                        .disabled(!ready)
+                        .clicked()
+                    {
+                        actions.push(Action::Query(Query::FavoriteWrite(FavoriteWrite::Star {
+                            cid: detail.collection.cid.clone(),
+                            value: !starred,
+                        })));
+                    }
+                }
+                if ui
+                    .button("删除这条收藏")
+                    .icon(IconName::Trash)
+                    .outline()
+                    .small()
+                    .disabled(!ready)
+                    .clicked()
+                {
+                    browse.confirm_delete = true;
+                }
             }
         });
     });
@@ -222,6 +267,27 @@ fn composer(ui: &mut Ui<'_>, browse: &mut Browser, ready: bool, actions: &mut Ve
                             group.item(kind, kind.label());
                         }
                     });
+            }
+            ui.row().w_fill().gap(6).items_center().children(|ui| {
+                let mut choices = browse.catalog.group_choices();
+                if !choices.iter().any(|(id, _)| *id == browse.draft.group) {
+                    choices.push((browse.draft.group, "原分组不可用"));
+                }
+                ui.select(&mut browse.draft.group, &choices)
+                    .w_fill()
+                    .disabled(!ready)
+                    .aria_label("新建收藏分组");
+                if !browse.catalog.groups_loaded {
+                    groups::read_button(ui, ready, actions);
+                }
+            });
+            if let Some(error) = &browse.catalog.group_error {
+                ui.text(error)
+                    .text_sm()
+                    .text_color(theme.danger)
+                    .w_fill()
+                    .line_clamp(2)
+                    .tooltip(error);
             }
             let draft = &mut browse.draft;
             match draft.kind {

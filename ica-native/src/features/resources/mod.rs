@@ -1,7 +1,7 @@
 //! QQ 验证请求、收藏与闪传。
 //!
 //! 三扇原生窗口分别显示验证请求、QQ 收藏与 QQ 闪传；验证操作只发给该请求所属账号。
-//! 收藏是只读查询、正文只按纯文本显示；闪传下载按用户选的目录复用文件传输队列落盘。
+//! 收藏正文只按纯文本显示；闪传下载按用户选的目录复用文件传输队列落盘。
 //! 所有下发的动作都在窗口闭包结束后执行，渲染期间不改动对话状态。
 
 pub mod browse;
@@ -18,7 +18,7 @@ use crate::ica::{BridgeEvent, IcaCommand, types::files::MessageFile};
 use crate::media::transfers;
 use crate::model::Chat;
 use cpui::{FileDialog, FileDialogOutcome, IconName, Key, Ui, Window};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::time::Duration;
 use tokio::sync::oneshot;
 
@@ -101,8 +101,8 @@ pub enum Action {
     FlashCreate(flash_create::Action),
     /// 提交新建收藏表单。
     FavoriteAdd,
-    /// 用户已确认，删除当前选中的收藏。
-    FavoriteDelete,
+    /// 已由用户选择跨页加载；每次限定页数并可停止。
+    FavoriteScan,
 }
 
 /// 等用户选目录的一次闪传下载。
@@ -523,9 +523,9 @@ fn run(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, action: Action) {
                 ui.request_repaint_after(Duration::from_millis(120));
             }
         }
-        Action::FavoriteDelete => {
-            if submit_favorite_delete(chat) {
-                ui.request_repaint_after(Duration::from_millis(120));
+        Action::FavoriteScan => {
+            if let Some(query) = chat.resources.favorites.start_scan() {
+                send_query(ui, chat, Tool::Favorites, query);
             }
         }
     }
@@ -549,6 +549,15 @@ fn submit_favorite_add(chat: &mut Chat) -> bool {
         chat.resources.favorites.form_error = Some("请先打开一个已连接的账号".into());
         return false;
     };
+    if chat.account_uid(owner.account) != Some(owner.uin) {
+        chat.resources.favorites.form_error = Some("账号已变更，收藏未提交".into());
+        return false;
+    }
+    let favorites = &mut chat.resources.favorites;
+    if !favorites.catalog.known_group(favorites.draft.group) {
+        favorites.form_error = Some("所选分组不可用，请重新读取分组或选择未分组".into());
+        return false;
+    }
     let (result_tx, rx) = oneshot::channel();
     if let Err(error) = chat.resources.favorites.begin_add(owner, rx) {
         chat.resources.favorites.form_error = Some(error.to_owned());
@@ -568,46 +577,6 @@ fn submit_favorite_add(chat: &mut Chat) -> bool {
         chat.resources
             .favorites
             .reject_mutation("命令通道已关闭，收藏未提交");
-        return false;
-    }
-    true
-}
-
-/// 删除当前选中的收藏：先乐观摘除，回执失败时按快照回滚（见 `Browser::poll_mutation`）。
-fn submit_favorite_delete(chat: &mut Chat) -> bool {
-    if chat.bridge.is_none() {
-        chat.resources.favorites.error = Some("离线演示不连接 Bridge，无法删除收藏".into());
-        return false;
-    }
-    let Some(cid) = chat.resources.favorites.selected.clone() else {
-        chat.resources.favorites.error = Some("请先选择一条收藏".into());
-        return false;
-    };
-    let Some(owner) = chat.resources.favorites.owner() else {
-        chat.resources.favorites.error = Some("请先打开一个已连接的账号".into());
-        return false;
-    };
-    let (result_tx, rx) = oneshot::channel();
-    if let Err(error) = chat.resources.favorites.begin_delete(owner, &cid, rx) {
-        chat.resources.favorites.error = Some(error.to_owned());
-        return false;
-    }
-    // 与 Electron 一致：批量删除按数组发送，回执里逐条给出结果码。
-    let request = json!({"action": "delete", "cid": [cid]});
-    if chat
-        .dispatch_account(
-            owner.account,
-            IcaCommand::QueryResource {
-                event: "favoritesRequest",
-                request,
-                result_tx,
-            },
-        )
-        .is_err()
-    {
-        chat.resources
-            .favorites
-            .reject_mutation("命令通道已关闭，收藏未提交删除");
         return false;
     }
     true
@@ -721,6 +690,12 @@ fn send_query(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, query: Query) {
     if tool == Tool::Favorites && (browser.pending() || browser.mutating()) {
         return;
     }
+    if let Query::FavoriteWrite(action) = &query
+        && let Err(error) = action.validate(browser)
+    {
+        browser.error = Some(error.into());
+        return;
+    }
     let Some(owner) = browser.owner() else {
         browser.fail("请先打开一个已连接的账号");
         return;
@@ -732,7 +707,11 @@ fn send_query(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, query: Query) {
 fn send_query_as(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, owner: Owner, query: Query) {
     if chat.account_uid(owner.account) != Some(owner.uin) {
         if let Some(browser) = tool.browser(&mut chat.resources) {
-            browser.fail("账号已断开，查询未提交");
+            if tool == Tool::Favorites {
+                browser.fail_favorite(query, "账号已断开，请求未提交");
+            } else {
+                browser.fail("账号已断开，查询未提交");
+            }
         }
         return;
     }
@@ -752,6 +731,8 @@ fn send_query_as(ui: &mut Ui<'_>, chat: &mut Chat, tool: Tool, owner: Owner, que
         if sent {
             browser.begin(owner, query, rx);
             ui.request_repaint_after(Duration::from_millis(120));
+        } else if tool == Tool::Favorites {
+            browser.fail_favorite(query, "命令通道已关闭，请求未提交");
         } else {
             browser.fail("命令通道已关闭，查询未提交");
         }

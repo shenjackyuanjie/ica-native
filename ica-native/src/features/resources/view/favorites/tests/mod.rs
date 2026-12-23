@@ -59,7 +59,9 @@ fn narrow_favorites_returns_to_the_filtered_list_after_viewing_details() {
     let note_row = "[文本] 露营清单";
     let body = "手电、帐篷与饮用水";
     h.get(Role::Button, file_row);
-    h.click(Role::RadioButton, "文字");
+    h.click(Role::ComboBox, "收藏筛选类型");
+    h.settle();
+    h.click(Role::ListBoxOption, "文字");
     h.settle();
     assert!(h.find(Role::Button, file_row).is_none());
     h.click(Role::Button, note_row);
