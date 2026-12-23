@@ -1888,3 +1888,17 @@ fn main_header_uses_chat_column_width_for_group_tools() {
         "同一主窗宽度下聊天栏足够宽时仍应内联群工具"
     );
 }
+
+#[test]
+fn main_narrow_header_keeps_group_tools_in_the_menu() {
+    let mut h = Harness::with(Setup::new().size(719, 640), crate::App::default());
+    assert!(
+        h.find(Role::Button, "群文件").is_none(),
+        "主窗窄布局应保持群工具菜单入口，避免 720px 响应断点前后反复切换"
+    );
+    h.click(Role::Button, "会话选项");
+    assert!(
+        h.find(Role::MenuItem, "群文件").is_some(),
+        "收进窄布局菜单的群工具仍应可从会话选项触达"
+    );
+}

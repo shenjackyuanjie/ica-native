@@ -59,7 +59,7 @@ pub fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
                         windows::open(ui, chat);
                     }
                 }
-                options_at_width(ui, chat, chat.selected, header_width);
+                options_at_width(ui, chat, chat.selected, header_width, !narrow);
                 // 演示菜单（模拟来信等）只属于内存演示；只读历史库不能出现这些假动作。
                 if chat.is_demo() {
                     demo_menu(ui, chat);

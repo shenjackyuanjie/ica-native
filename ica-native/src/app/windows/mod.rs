@@ -177,7 +177,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 });
                 shell::header_notice(ui, chat);
                 lookup::button(ui, chat);
-                shell::options_at_width(ui, chat, index, header_width);
+                shell::options_at_width(ui, chat, index, header_width, true);
                 if ui
                     .button(tr.windows_merge_main)
                     .ghost()
