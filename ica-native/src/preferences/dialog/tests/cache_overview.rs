@@ -24,7 +24,7 @@ fn cache_overview_opens_in_narrow_preferences_without_applying_draft() {
     open_popped(&mut h);
     h.resize(380, 620);
     h.settle();
-    h.click(Role::Button, "存储");
+    h.click(Role::RadioButton, "存储");
     h.settle();
     let entry = h.get(Role::Button, "查看聊天图片磁盘缓存");
     let cache_setting = h.get(Role::SpinButton, "聊天图片缓存天数");

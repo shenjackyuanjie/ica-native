@@ -420,81 +420,108 @@ impl Editor {
             if self.cache_overview.show(ui) {
                 return Choice::Keep;
             }
-            // 只收紧分类按钮的水平内距，不缩字号或点击高度；窄窗仍自动折行。
-            let mut navigation = ui.theme();
-            navigation.spacing *= 0.5;
-            ui.with_theme(navigation, |ui| {
-                ui.flow().w_fill().gap(4).items_center().children(|ui| {
-                    for (page, label, tip) in [
-                        (
-                            Page::General,
-                            tr.preferences_page_general,
-                            tr.preferences_page_general_tip,
-                        ),
-                        (
-                            Page::Display,
-                            tr.preferences_page_display,
-                            tr.preferences_page_display_tip,
-                        ),
-                        (
-                            Page::FontRendering,
-                            tr.preferences_page_font_rendering,
-                            tr.preferences_page_font_rendering_tip,
-                        ),
-                        (
-                            Page::Chat,
-                            tr.preferences_page_chat,
-                            tr.preferences_page_chat_tip,
-                        ),
-                        (
-                            Page::Notifications,
-                            tr.preferences_page_notifications,
-                            tr.preferences_page_notifications_tip,
-                        ),
-                        (
-                            Page::Media,
-                            tr.preferences_page_media,
-                            tr.preferences_page_media_tip,
-                        ),
-                        (
-                            Page::Storage,
-                            tr.preferences_page_storage,
-                            tr.preferences_page_storage_tip,
-                        ),
-                        (
-                            Page::About,
-                            tr.preferences_page_about,
-                            tr.preferences_page_about_tip,
-                        ),
-                    ] {
-                        let button = ui.button(label).small().tooltip(tip);
-                        let clicked = if self.page == page {
-                            button.primary().clicked()
-                        } else {
-                            button.ghost().clicked()
-                        };
-                        if clicked && self.page != page {
-                            self.page = page;
-                            self.compare_draft();
-                        }
-                    }
-                    if !popped
-                        && ui
-                            .button(tr.preferences_popout)
+            let pages = [
+                (
+                    Page::General,
+                    tr.preferences_page_general,
+                    tr.preferences_page_general_tip,
+                ),
+                (
+                    Page::Display,
+                    tr.preferences_page_display,
+                    tr.preferences_page_display_tip,
+                ),
+                (
+                    Page::FontRendering,
+                    tr.preferences_page_font_rendering,
+                    tr.preferences_page_font_rendering_tip,
+                ),
+                (
+                    Page::Chat,
+                    tr.preferences_page_chat,
+                    tr.preferences_page_chat_tip,
+                ),
+                (
+                    Page::Notifications,
+                    tr.preferences_page_notifications,
+                    tr.preferences_page_notifications_tip,
+                ),
+                (
+                    Page::Media,
+                    tr.preferences_page_media,
+                    tr.preferences_page_media_tip,
+                ),
+                (
+                    Page::Storage,
+                    tr.preferences_page_storage,
+                    tr.preferences_page_storage_tip,
+                ),
+                (
+                    Page::About,
+                    tr.preferences_page_about,
+                    tr.preferences_page_about_tip,
+                ),
+            ];
+            let theme = ui.theme();
+            // 等宽分段按最长标签估算最小宽度；窄窗换成上下两条，不压缩文字或点击区。
+            let label_width = pages
+                .iter()
+                .map(|(_, label, _)| {
+                    label
+                        .chars()
+                        .map(|c| {
+                            if c == ' ' {
+                                0.33
+                            } else if c.is_ascii() {
+                                0.60
+                            } else {
+                                1.0
+                            }
+                        })
+                        .sum::<f32>()
+                        * theme.font_size_sm
+                })
+                .fold(0.0, f32::max);
+            let popout_width = if popped { 0.0 } else { 40.0 };
+            let navigation_width = ui.available_width() - popout_width;
+            let per_row = [8, 4, 3, 2]
+                .into_iter()
+                .find(|&count| navigation_width >= count as f32 * (label_width + 12.0))
+                .unwrap_or(2);
+            let previous = self.page;
+            ui.row().w_fill().gap(6).items_start().children(|ui| {
+                ui.column().w_fill().gap(4).children(|ui| {
+                    for row in pages.chunks(per_row) {
+                        ui.segmented(&mut self.page)
+                            .w_fill()
                             .small()
-                            .ghost()
-                            .icon(IconName::ExternalLink)
-                            .icon_only()
-                            .tooltip(tr.preferences_popout)
-                            .clicked()
-                    {
-                        // 先保留模态；窗口确认存在后由 show 收起，建窗失败仍可继续编辑。
-                        self.popped = true;
-                        let options = options(ui);
-                        ui.open_window(window(), options);
+                            .aria_label(tr.preferences_title)
+                            .children(|group| {
+                                for &(page, label, tip) in row {
+                                    group.item(page, label).aria_description(tip).tooltip(tip);
+                                }
+                            });
                     }
                 });
+                if !popped
+                    && ui
+                        .button(tr.preferences_popout)
+                        .small()
+                        .ghost()
+                        .icon(IconName::ExternalLink)
+                        .icon_only()
+                        .tooltip(tr.preferences_popout)
+                        .clicked()
+                {
+                    // 先保留模态；窗口确认存在后由 show 收起，建窗失败仍可继续编辑。
+                    self.popped = true;
+                    let options = options(ui);
+                    ui.open_window(window(), options);
+                }
             });
+            if self.page != previous {
+                self.compare_draft();
+            }
             if let Some(warning) = warning {
                 ui.text(warning).text_sm();
             }

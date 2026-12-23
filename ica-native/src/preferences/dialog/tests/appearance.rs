@@ -8,7 +8,7 @@ fn selected_theme_opens_its_palette_without_requiring_the_arrow() {
     let mut h = Harness::with(Setup::new().size(960, 900), App::default());
     h.shortcut(Shortcut::command(','));
     h.settle();
-    h.click(Role::Button, "外观");
+    h.click(Role::RadioButton, "外观");
     h.click(Role::RadioButton, "深色");
     h.settle();
     assert!(
@@ -45,7 +45,7 @@ fn about_changelog_can_collapse_and_expand_each_version() {
     let mut h = Harness::with(Setup::new().size(1100, 900), App::default());
     h.shortcut(Shortcut::command(','));
     h.settle();
-    h.click(Role::Button, "关于");
+    h.click(Role::RadioButton, "关于");
     h.settle();
     let opened = h.all(Role::Heading).len();
     let versions: Vec<_> = h

@@ -30,7 +30,7 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     let mut h = start(false);
     h.shortcut(Shortcut::command(','));
     h.click(Role::RadioButton, "110%");
-    h.click(Role::Button, "媒体");
+    h.click(Role::RadioButton, "媒体");
     h.click(Role::Switch, "隐藏聊天图片");
     h.click(Role::Button, "取消");
     h.settle();
@@ -45,7 +45,7 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     h.click(Role::Button, "偏好设置");
     h.settle();
     h.click(Role::RadioButton, "未读消息数");
-    h.click(Role::Button, "外观");
+    h.click(Role::RadioButton, "外观");
     h.click(Role::RadioButton, "深色");
     h.click(Role::RadioButton, "紧凑");
     h.settle();
@@ -55,7 +55,7 @@ fn cancel_reverts_preview_and_saved_send_key_only_affects_the_same_mode() {
     h.settle();
     h.click(Role::Switch, "紧凑、纯文本和 QQ 2008 显示小头像");
     assert!(h.app.chat.preferences.reading().compact_avatars);
-    h.click(Role::Button, "消息");
+    h.click(Role::RadioButton, "消息");
     h.click(Role::RadioButton, "Ctrl+Enter");
     h.click(Role::Button, "完成");
     let mut restarted = start(false);
@@ -100,7 +100,7 @@ fn opening_a_search_result_respects_the_committed_global_preference() {
     let toggle = |h: &mut Harness<App>, button| {
         h.click(Role::Button, "偏好设置");
         h.settle();
-        h.click(Role::Button, "消息");
+        h.click(Role::RadioButton, "消息");
         h.click(Role::Switch, "打开会话后清除聊天列表搜索");
         h.click(Role::Button, button);
         h.settle();
@@ -141,7 +141,7 @@ fn room_list_density_updates_its_own_preview_and_applies_separately() {
     h.settle();
     h.ctx.set_windows(pop, &both);
     h.settle();
-    h.click(Role::Button, "外观");
+    h.click(Role::RadioButton, "外观");
     h.settle();
     let first = h.get(Role::Label, "周末小组").rect();
     let second = h.get(Role::Label, "小林").rect();
@@ -250,7 +250,7 @@ fn download_folder_applies_only_after_done_and_survives_restart() {
         h.settle();
         h.ctx.set_windows(pop, &both);
         h.settle();
-        h.click(Role::Button, "存储");
+        h.click(Role::RadioButton, "存储");
         h.settle();
     };
     // 只走系统文件夹选择器：把宿主的返回值当作对话框结果交回。
@@ -340,7 +340,7 @@ fn display_theme_font_shortcuts_persist_through_restart_and_cancel() {
     assert!(h.app.chat.preferences.reading().merge);
     assert!(!h.app.chat.preferences.reading().compact_avatars);
     h.shortcut(Shortcut::command(','));
-    h.click(Role::Button, "外观");
+    h.click(Role::RadioButton, "外观");
     h.click(Role::Button, "深色配色");
     h.settle();
     h.click(Role::MenuItem, "ICA 黑");
@@ -355,7 +355,7 @@ fn display_theme_font_shortcuts_persist_through_restart_and_cancel() {
     h.click(Role::MenuItem, "ICA 白");
     h.settle();
     let white = h.ctx.theme().background;
-    h.click(Role::Button, "字体渲染");
+    h.click(Role::RadioButton, "字体渲染");
     let antialias = h.get(Role::ComboBox, "文字抗锯齿").center();
     h.scroll_at(antialias, 0.0, 270.0);
     h.settle();
@@ -379,7 +379,7 @@ fn display_theme_font_shortcuts_persist_through_restart_and_cancel() {
     assert!(h.ctx.theme().is_dark());
     assert_eq!(h.ctx.theme().background, black);
     h.shortcut(Shortcut::command(','));
-    h.click(Role::Button, "外观");
+    h.click(Role::RadioButton, "外观");
     h.click(Role::Button, "系统 · 深色配色");
     h.settle();
     h.click(Role::MenuItem, "蓝灰");
@@ -460,7 +460,7 @@ fn font_rendering_compares_real_glyphs_without_saving_then_applies_across_restar
     };
     let open_page = |h: &mut Harness<App>| {
         h.shortcut(Shortcut::command(','));
-        h.click(Role::Button, "字体渲染");
+        h.click(Role::RadioButton, "字体渲染");
         h.settle();
     };
     let saved_config = config_text(dir);

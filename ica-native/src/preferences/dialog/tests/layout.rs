@@ -181,16 +181,21 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
         let mut h = Harness::with(Setup::new().size(width as u32, height as u32), app);
         h.shortcut(Shortcut::command(','));
         h.settle();
-        let modal: Vec<_> = labels
+        let modal: Vec<_> = categories
             .iter()
-            .map(|label| h.get(Role::Button, label).rect())
+            .map(|label| h.get(Role::RadioButton, label).rect())
             .collect();
-        assert_eq!(
-            rows(&modal),
-            1,
-            "{language:?}: 模态的八个分类和独立窗口入口应在同一行，实际 {modal:?}"
+        let popup = h.get(Role::Button, popout).rect();
+        let navigation_right = modal.iter().map(|r| r.x + r.w).fold(0.0, f32::max);
+        assert!(navigation_right <= popup.x && popup.w < 40.0);
+        assert!(
+            popup.x - navigation_right < 12.0,
+            "导航铺满弹出按钮左边的剩余空间"
         );
-        for (label, rect) in labels.iter().zip(&modal) {
+        if language == Language::Simplified {
+            assert_eq!(rows(&modal), 1, "简体中文在默认宽度应排满一行");
+        }
+        for (label, rect) in categories.iter().zip(&modal) {
             assert!(
                 rect.w > 0.0 && rect.h > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= width,
                 "{language:?}: 模态中的「{label}」应在窗口内可见，实际 {rect:?}"
@@ -212,7 +217,7 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
         h.settle();
         let wide: Vec<_> = categories
             .iter()
-            .map(|label| h.get(Role::Button, label).rect())
+            .map(|label| h.get(Role::RadioButton, label).rect())
             .collect();
         for (label, rect) in categories.iter().zip(&wide) {
             assert!(
@@ -220,13 +225,16 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
                 "{language:?}: 宽窗分类「{label}」应在窗口内可见，实际 {rect:?}"
             );
         }
-        assert_eq!(rows(&wide), 1, "{language:?}: 默认宽度下八个分类应排在一行");
+        assert!(
+            h.find(Role::Button, popout).is_none(),
+            "独立窗不重复显示弹出按钮"
+        );
 
         h.resize(380, 620);
         h.settle();
         let narrow: Vec<_> = categories
             .iter()
-            .map(|label| h.get(Role::Button, label).rect())
+            .map(|label| h.get(Role::RadioButton, label).rect())
             .collect();
         for (label, rect) in categories.iter().zip(&narrow) {
             assert!(
@@ -239,7 +247,7 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
         h.settle();
         let wrapped: Vec<_> = categories
             .iter()
-            .map(|label| h.get(Role::Button, label).rect())
+            .map(|label| h.get(Role::RadioButton, label).rect())
             .collect();
         assert!(rows(&wrapped) >= 2, "{language:?}: 极窄视口分类应折成多行");
         for (label, rect) in categories.iter().zip(&wrapped) {
@@ -252,8 +260,13 @@ fn categories_fit_and_wrap_at_wide_and_narrow_sizes_in_every_locale() {
         h.resize(380, 620);
         h.settle();
         for label in categories {
-            h.click(Role::Button, label);
+            h.click(Role::RadioButton, label);
             h.settle();
+            let checked: Vec<_> = categories
+                .iter()
+                .filter(|name| h.get(Role::RadioButton, name).node.toggled() == Some(true.into()))
+                .collect();
+            assert_eq!(checked, [label], "切页后仅当前页保持选中");
             for role in [
                 Role::Label,
                 Role::Button,

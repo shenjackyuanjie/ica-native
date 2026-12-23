@@ -251,7 +251,7 @@ fn forwarded_body_renders_markdown_and_keeps_images_at_their_text_offset() {
     h.ctx.set_windows(Window::MAIN, &windows);
     h.settle();
     h.click(Role::Button, "偏好设置");
-    h.click(Role::Button, "媒体");
+    h.click(Role::RadioButton, "媒体");
     h.click(Role::Switch, "隐藏聊天图片");
     h.click(Role::Button, "完成");
     h.ctx.set_windows(window, &windows);

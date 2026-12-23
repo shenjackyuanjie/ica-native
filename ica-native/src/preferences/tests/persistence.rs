@@ -277,7 +277,7 @@ fn viewer_and_preference_saves_share_the_latest_config_without_changing_main_geo
     assert!(!table["screen"].as_table().unwrap().contains_key("height"));
 
     h.click(Role::Button, "偏好设置");
-    h.click(Role::Button, "外观");
+    h.click(Role::RadioButton, "外观");
     h.click(Role::RadioButton, "深色");
     h.click(Role::Button, "完成");
     let saved: ica_config::IcaCfg = toml::from_str(&config_text(dir)).unwrap();

@@ -38,7 +38,7 @@ fn about_update_result_survives_closing_and_reopening_preferences() {
 
     let mut h = Harness::with(Setup::new().size(1160, 800), crate::App::default());
     h.shortcut(Shortcut::command(','));
-    h.click(Role::Button, "关于");
+    h.click(Role::RadioButton, "关于");
     h.get(Role::Label, "尚未检查更新");
     h.get(Role::Button, "检查更新");
     assert!(h.app.chat.preferences.updater.pending.is_none());
@@ -50,11 +50,11 @@ fn about_update_result_survives_closing_and_reopening_preferences() {
     updater.pending = Some(receive);
     h.click(Role::Button, "取消");
     h.settle();
-    assert!(h.find(Role::Button, "关于").is_none());
+    assert!(h.find(Role::RadioButton, "关于").is_none());
     send.send(Ok(super::Event::Checked(None))).unwrap();
     h.shortcut(Shortcut::command(','));
     h.settle();
-    h.click(Role::Button, "关于");
+    h.click(Role::RadioButton, "关于");
     h.get(Role::Label, "当前已是本通道的最新版本");
     h.get(Role::Button, "检查更新");
     assert!(h.app.chat.preferences.updater.pending.is_none());
