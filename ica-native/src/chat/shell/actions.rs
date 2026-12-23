@@ -87,23 +87,17 @@ fn group_tools(tr: &crate::app::i18n::Text) -> [(&'static str, IconName, Action)
     ]
 }
 
-/// 群工具只在标题栏能稳定容纳它们时内联；独立窗在 640px 以下统一收进菜单，
-/// 避免长群名与工具按钮在临界宽度反复争抢布局空间而闪烁。
-const DETACHED_INLINE_TOOLS_WIDTH: f32 = 640.;
-/// 主窗在 880px 以下已经进入双栏/窄布局过渡，不再把四个群工具塞进标题栏。
-const MAIN_INLINE_TOOLS_WIDTH: f32 = 880.;
+/// 群工具只在当前聊天栏能稳定容纳它们时内联；可用宽度不足 620px 时统一收进菜单，
+/// 避免主窗会话列表、独立窗边距或长群名把标题栏挤到临界状态。
+const INLINE_TOOLS_WIDTH: f32 = 620.;
 
-/// 按窗口类型和逻辑宽度判定是否把群工具直接放进标题栏。
-pub fn inline_tools_for(window: Window, width: f32) -> bool {
-    if window == Window::MAIN {
-        width >= MAIN_INLINE_TOOLS_WIDTH
-    } else {
-        width >= DETACHED_INLINE_TOOLS_WIDTH
-    }
+/// 按标题栏实际可用宽度判定是否把群工具直接放进标题栏。
+pub fn inline_tools_for(width: f32) -> bool {
+    width >= INLINE_TOOLS_WIDTH
 }
 
 fn inline_tools(ui: &Ui<'_>) -> bool {
-    inline_tools_for(ui.window(), ui.window_size().0)
+    inline_tools_for(ui.window_size().0)
 }
 
 /// 列表右键菜单里的快捷状态：按当前连接的账号键判断，不认列表下标。
@@ -112,10 +106,12 @@ pub fn is_quick(chat: &Chat, room: &Room) -> bool {
     chat.shell.navigation.quick(&key, room.remote_id)
 }
 
-pub fn options(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
+/// 在标题栏已经测得聊天栏宽度时复用同一菜单逻辑，避免把整个窗口宽度误当成正文宽度。
+pub fn options_at_width(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, width: f32) {
     chat.shell.navigation.ensure_loaded(&chat.groups);
     let tr = crate::app::i18n::text(ui);
-    if chat.rooms[index].group && inline_tools(ui) {
+    let inline = inline_tools_for(width);
+    if chat.rooms[index].group && inline {
         for (label, icon, action) in group_tools(tr) {
             let tip = if matches!(action, Action::Album) && chat.bridge.is_some() {
                 tr.group_album_hint
@@ -147,7 +143,7 @@ pub fn options(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         .quick(&key, chat.rooms[index].remote_id);
     let action = ui
         .dropdown_menu(&trigger)
-        .children(|ui| menu(ui, &chat.rooms[index], false, quick))
+        .children(|ui| menu_inner(ui, &chat.rooms[index], false, quick, false, Some(width)))
         .flatten();
     if let Some(action) = action {
         apply(ui, chat, index, action);
@@ -356,12 +352,12 @@ pub enum Action {
 }
 
 pub fn menu(ui: &mut Ui<'_>, room: &Room, context: bool, quick: bool) -> Option<Action> {
-    menu_inner(ui, room, context, quick, false)
+    menu_inner(ui, room, context, quick, false, None)
 }
 
 /// 顶栏当前会话菜单：同时提供列表右键的窗口/检索入口、群工具和会话资料。
 pub fn topbar_menu(ui: &mut Ui<'_>, room: &Room, quick: bool) -> Option<Action> {
-    menu_inner(ui, room, true, quick, true)
+    menu_inner(ui, room, true, quick, true, None)
 }
 
 fn menu_inner(
@@ -370,6 +366,7 @@ fn menu_inner(
     context: bool,
     quick: bool,
     topbar: bool,
+    inline_width: Option<f32>,
 ) -> Option<Action> {
     let mut result = None;
     let mut picked_priority = None;
@@ -438,7 +435,8 @@ fn menu_inner(
                 });
         });
     }
-    if room.group && !context && !inline_tools(ui) {
+    let inline = inline_width.map_or_else(|| inline_tools(ui), inline_tools_for);
+    if room.group && !context && !inline {
         for (label, icon, action) in group_tools(crate::app::i18n::text(ui)) {
             item(ui, label, icon, action);
         }

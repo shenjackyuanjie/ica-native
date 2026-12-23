@@ -1862,10 +1862,29 @@ fn narrow_detached_group_header_hides_inline_tools() {
 }
 
 #[test]
-fn main_window_keeps_group_tools_hidden_through_the_narrow_breakpoint() {
-    let main = Window::MAIN;
-    assert!(!super::actions::inline_tools_for(main, 719.0));
-    assert!(!super::actions::inline_tools_for(main, 720.0));
-    assert!(!super::actions::inline_tools_for(main, 879.0));
-    assert!(super::actions::inline_tools_for(main, 880.0));
+fn inline_group_tools_requires_sufficient_chat_header_width() {
+    assert!(!super::actions::inline_tools_for(619.0));
+    assert!(super::actions::inline_tools_for(620.0));
+}
+
+#[test]
+fn main_header_uses_chat_column_width_for_group_tools() {
+    // 固定显式会话栏宽度，避免首帧 load_layout 在测试中把它重置为自适应宽度。
+    let mut app = crate::App::default();
+    app.chat.shell.layout_loaded = true;
+    app.chat.shell.list_width = Some(520.0);
+    let h = Harness::with(Setup::new().size(1000, 640), app);
+    assert!(
+        h.find(Role::Button, "群文件").is_none(),
+        "会话栏较宽、聊天栏不足 620px 时应把群工具收进会话选项"
+    );
+
+    let mut app = crate::App::default();
+    app.chat.shell.layout_loaded = true;
+    app.chat.shell.list_width = Some(220.0);
+    let h = Harness::with(Setup::new().size(1000, 640), app);
+    assert!(
+        h.find(Role::Button, "群文件").is_some(),
+        "同一主窗宽度下聊天栏足够宽时仍应内联群工具"
+    );
 }

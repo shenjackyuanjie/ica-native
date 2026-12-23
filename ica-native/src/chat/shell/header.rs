@@ -3,7 +3,7 @@
 use cpui::{IconName, Ui};
 
 use crate::chat::groups;
-use crate::chat::shell::actions::{self, Action, options};
+use crate::chat::shell::actions::{self, Action, options_at_width};
 use crate::chat::shell::{demo_guide, header_notice, room_avatar};
 use crate::model::Chat;
 use crate::{app::windows, chat::lookup, directory};
@@ -19,6 +19,7 @@ pub fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
         .gap(if narrow { 6 } else { 10 })
         .bg(t.surface)
         .children(|ui| {
+            let header_width = ui.available_width();
             if narrow
                 && ui
                     .button(tr.shell_back_to_list)
@@ -58,7 +59,7 @@ pub fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
                         windows::open(ui, chat);
                     }
                 }
-                options(ui, chat, chat.selected);
+                options_at_width(ui, chat, chat.selected, header_width);
                 // 演示菜单（模拟来信等）只属于内存演示；只读历史库不能出现这些假动作。
                 if chat.is_demo() {
                     demo_menu(ui, chat);

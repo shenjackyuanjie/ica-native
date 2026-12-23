@@ -165,6 +165,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             .gap(10)
             .bg(t.surface)
             .children(|ui| {
+                let header_width = ui.available_width();
                 let room = &chat.rooms[index];
                 let name = groups::room_name(room, chat.preferences.reading().clean_group_names);
                 let subtitle = directory::room_subtitle(chat, room, tr);
@@ -176,7 +177,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 });
                 shell::header_notice(ui, chat);
                 lookup::button(ui, chat);
-                shell::options(ui, chat, index);
+                shell::options_at_width(ui, chat, index, header_width);
                 if ui
                     .button(tr.windows_merge_main)
                     .ghost()
