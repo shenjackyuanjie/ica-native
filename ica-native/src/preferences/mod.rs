@@ -49,6 +49,10 @@ pub struct Preferences {
     pub display: Display,
     alerts: Alerts,
     quiet_nights: bool,
+    /// 是否在启动后后台检查更新。
+    pub update_check: bool,
+    /// 是否禁用 Ctrl+Q / Cmd+Q 完全退出快捷键。
+    pub disable_quit_shortcut: bool,
     pending: usize,
     store: storage::Store,
     editor: Option<dialog::Editor>,
@@ -76,6 +80,8 @@ impl Default for Preferences {
             display: Display::default(),
             alerts: Alerts::default(),
             quiet_nights: false,
+            update_check: false,
+            disable_quit_shortcut: false,
             pending: 0,
             store: storage::Store::default(),
             editor: None,
@@ -230,6 +236,8 @@ impl SettingsExt for Settings {
             quiet_nights: p.quiet_nights,
             download_dir: p.download_dir.clone(),
             relation_network: p.relation_network.clone(),
+            update_check: p.update_check,
+            disable_quit_shortcut: p.disable_quit_shortcut,
         }
     }
 
@@ -249,6 +257,7 @@ impl SettingsExt for Settings {
         if let Some(bridge) = &mut chat.bridge {
             bridge.avatars.set_enabled(!self.hide_avatars);
             bridge.fetch_history_on_open = self.reading.fetch_history_on_open;
+            bridge.set_chat_image_concurrency(self.reading.chat_image_concurrency);
         }
         if !self.hide_rail {
             chat.groups.disable_chat_group = false;
@@ -258,8 +267,21 @@ impl SettingsExt for Settings {
         chat.groups.count_messages = self.count_messages;
         p.alerts = self.alerts;
         p.quiet_nights = self.quiet_nights;
+        p.update_check = self.update_check;
+        p.disable_quit_shortcut = self.disable_quit_shortcut;
         p.download_dir = self.download_dir.clone();
         p.relation_network = self.relation_network.clone();
+        if chat.bridge.is_some() {
+            if self.reading.local_database_mirror {
+                if chat.storage.mirror.is_none()
+                    && let Err(error) = crate::app::storage::enable(chat)
+                {
+                    chat.status = format!("本地历史同步未启用：{error}");
+                }
+            } else {
+                crate::app::storage::disable(chat);
+            }
+        }
         // 发送侧只认已保存的档位：草稿预览不会影响下一次发送。
         IMAGE_QUALITY.store(self.reading.image_quality.code(), Ordering::Relaxed);
     }

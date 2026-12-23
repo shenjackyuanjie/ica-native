@@ -92,6 +92,11 @@ pub fn enable(chat: &mut Chat) -> Result<(), String> {
     Ok(())
 }
 
+/// 关闭实时镜像并释放账号 SQLite 连接；离线只读历史不受影响。
+pub fn disable(chat: &mut Chat) {
+    chat.storage.mirror = None;
+}
+
 /// 指定目录开启镜像；仅测试用，隔离到临时目录，生产入口只走 `enable`。
 #[cfg(test)]
 pub fn enable_at(chat: &mut Chat, dir: PathBuf) {

@@ -56,6 +56,18 @@ impl Editor {
                 });
         }
         ui.text(tr.preferences_zoom_tip).w_fill().text_sm().muted();
+        Self::toggle(
+            ui,
+            &mut s.update_check,
+            tr.preferences_update_check,
+            Some(tr.preferences_update_check_hint),
+        );
+        Self::toggle(
+            ui,
+            &mut s.disable_quit_shortcut,
+            tr.preferences_disable_quit_shortcut,
+            Some(tr.preferences_disable_quit_shortcut_hint),
+        );
         if connected && cfg!(windows) {
             let mut tray = !s.reading.quit_on_close;
             Self::toggle(

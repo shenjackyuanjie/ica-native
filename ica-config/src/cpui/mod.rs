@@ -115,6 +115,12 @@ pub struct Settings {
     pub download_dir: String,
     /// QQ 关系网渲染与布局设置；物理参数在布局时钳制到安全范围。
     pub relation_network: RelationNetworkSetting,
+    /// 启动后后台检查 GitHub 发布并在有新版本时提示；默认关闭，避免离线启动等待网络。
+    #[serde(default)]
+    pub update_check: bool,
+    /// 是否响应 Ctrl+Q / Cmd+Q 完全退出快捷键；关闭后仍可从托盘或窗口菜单退出。
+    #[serde(default)]
+    pub disable_quit_shortcut: bool,
 }
 
 impl Settings {
@@ -382,6 +388,12 @@ pub struct Reading {
     pub system_image_viewer: bool,
     /// 点击聊天视频时直接下载并交给系统默认播放器打开，不先弹视频预览。
     pub system_video_player: bool,
+    /// 普通聊天图片自动与手动加载共用的并发上限（1–20，默认 5）。
+    #[serde(skip_serializing_if = "is_default_chat_image_concurrency")]
+    pub chat_image_concurrency: i64,
+    /// 是否把当前 Bridge 账号的已确认事件镜像到本地 SQLite 历史库。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub local_database_mirror: bool,
 }
 
 impl Reading {
@@ -391,6 +403,8 @@ impl Reading {
     const DEFAULT_CHAT_IMAGE_LIMIT_MIB: i64 = 32;
     pub const CHAT_IMAGE_CACHE_DAYS: std::ops::RangeInclusive<i64> = 1..=30;
     pub const DEFAULT_CHAT_IMAGE_CACHE_DAYS: i64 = 7;
+    pub const CHAT_IMAGE_CONCURRENCY: std::ops::RangeInclusive<i64> = 1..=20;
+    pub const DEFAULT_CHAT_IMAGE_CONCURRENCY: i64 = 5;
 
     fn normalized_chat_image_limit_mib(self) -> i64 {
         self.chat_image_limit_mib.clamp(
@@ -426,6 +440,10 @@ impl Reading {
             chat_image_cache_days: self.chat_image_cache_days.clamp(
                 *Self::CHAT_IMAGE_CACHE_DAYS.start(),
                 *Self::CHAT_IMAGE_CACHE_DAYS.end(),
+            ),
+            chat_image_concurrency: self.chat_image_concurrency.clamp(
+                *Self::CHAT_IMAGE_CONCURRENCY.start(),
+                *Self::CHAT_IMAGE_CONCURRENCY.end(),
             ),
             ..self
         }
@@ -478,6 +496,8 @@ impl Default for Reading {
             clear_rooms_behavior: ClearRoomsBehavior::default(),
             system_image_viewer: false,
             system_video_player: false,
+            chat_image_concurrency: Self::DEFAULT_CHAT_IMAGE_CONCURRENCY,
+            local_database_mirror: false,
         }
     }
 }
@@ -489,6 +509,10 @@ fn is_default_chat_image_limit(value: &i64) -> bool {
 
 fn is_default_chat_image_cache_days(value: &i64) -> bool {
     *value == Reading::DEFAULT_CHAT_IMAGE_CACHE_DAYS
+}
+
+fn is_default_chat_image_concurrency(value: &i64) -> bool {
+    *value == Reading::DEFAULT_CHAT_IMAGE_CONCURRENCY
 }
 
 fn is_true(value: &bool) -> bool {

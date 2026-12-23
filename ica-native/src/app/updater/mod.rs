@@ -1,4 +1,4 @@
-//! 关于页的软件更新状态。只在用户按下对应的按钮后检查、下载或安装。
+//! 关于页的软件更新状态。按偏好可在启动后后台检查，下载和安装仍必须由用户确认。
 
 mod github;
 mod install;
@@ -53,6 +53,8 @@ pub struct Panel {
     state: State,
     pending: Option<Receiver<Result<Event, &'static str>>>,
     install_requested: bool,
+    startup_checked: bool,
+    startup_notice: Option<String>,
 }
 
 impl Panel {
@@ -84,14 +86,52 @@ impl Panel {
     fn poll(&mut self) {
         let Some(receive) = &self.pending else { return };
         self.state = match receive.try_recv() {
-            Ok(Ok(Event::Checked(Some(available)))) => State::Available(available),
-            Ok(Ok(Event::Checked(None))) => State::Latest,
+            Ok(Ok(Event::Checked(Some(available)))) => {
+                if self.startup_checked {
+                    self.startup_notice = Some(format!(
+                        "发现新版本 {}，可在偏好设置 → 关于中更新",
+                        available.version
+                    ));
+                }
+                self.startup_checked = false;
+                State::Available(available)
+            }
+            Ok(Ok(Event::Checked(None))) => {
+                self.startup_checked = false;
+                State::Latest
+            }
             Ok(Ok(Event::Downloaded(file))) => State::Ready(file),
-            Ok(Err(error)) => State::Failed(error),
-            Err(TryRecvError::Disconnected) => State::Failed("更新任务意外结束"),
+            Ok(Err(error)) => {
+                self.startup_checked = false;
+                State::Failed(error)
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.startup_checked = false;
+                State::Failed("更新任务意外结束")
+            }
             Err(TryRecvError::Empty) => return,
         };
         self.pending = None;
+    }
+
+    /// 按偏好在首个可用界面帧后台检查一次更新；网络失败只保留日志/状态，不阻塞启动。
+    pub fn start_if_enabled(&mut self, ui: &mut Ui<'_>, enabled: bool) {
+        self.poll();
+        if enabled
+            && !self.startup_checked
+            && self.pending.is_none()
+            && matches!(self.state, State::Idle)
+        {
+            self.startup_checked = true;
+            self.begin(ui, State::Checking, async {
+                github::check().await.map(Event::Checked)
+            });
+        }
+    }
+
+    /// 取出启动检查发现的新版本提示；手动检查不会产生启动提示。
+    pub fn take_startup_notice(&mut self) -> Option<String> {
+        self.startup_notice.take()
     }
 
     pub fn show(&mut self, ui: &mut Ui<'_>) {

@@ -66,6 +66,12 @@ impl Editor {
             .text_sm();
         Self::toggle(
             ui,
+            &mut s.reading.local_database_mirror,
+            tr.preferences_local_database_mirror,
+            Some(tr.preferences_local_database_mirror_hint),
+        );
+        Self::toggle(
+            ui,
             &mut s.reading.archive_large_chat_images,
             tr.chat_archive_large,
             Some(tr.chat_archive_large_hint),
@@ -89,6 +95,21 @@ impl Editor {
             ui.text("MiB").muted().text_sm();
         });
         ui.text(tr.preferences_chat_image_limit_hint)
+            .muted()
+            .text_sm();
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.text(tr.preferences_chat_image_concurrency)
+                .font_medium()
+                .w_fill();
+            ui.number_input(
+                &mut s.reading.chat_image_concurrency,
+                ica_config::cpui::Reading::CHAT_IMAGE_CONCURRENCY,
+            )
+            .w(112)
+            .aria_label(tr.preferences_chat_image_concurrency)
+            .aria_description(tr.preferences_chat_image_concurrency_hint);
+        });
+        ui.text(tr.preferences_chat_image_concurrency_hint)
             .muted()
             .text_sm();
     }

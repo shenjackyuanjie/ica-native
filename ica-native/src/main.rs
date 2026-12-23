@@ -113,8 +113,10 @@ impl cpui::App for App {
                             {
                                 chat.status = format!("Noticer 未启动：{message}");
                             }
-                            // 只有真实连接才把 Bridge 数据镜像进本地历史库；失败只提示，不影响聊天。
-                            if let Err(error) = app::storage::enable(chat) {
+                            // 只有用户打开 G14 偏好时才把 Bridge 数据镜像进本地历史库；失败只提示，不影响聊天。
+                            if chat.preferences.committed_reading().local_database_mirror
+                                && let Err(error) = app::storage::enable(chat)
+                            {
                                 tracing::warn!(error = %error, "本地历史同步未启用");
                                 chat.status = format!("本地历史同步未启用：{error}");
                             }
@@ -239,7 +241,9 @@ impl cpui::App for App {
             return;
         }
         // Ctrl+Q / Cmd+Q 是显式完全退出，不受主窗关闭后驻留托盘影响。
-        if ui.shortcut_pressed(cpui::Shortcut::command('q')) {
+        if !self.chat.preferences.disable_quit_shortcut
+            && ui.shortcut_pressed(cpui::Shortcut::command('q'))
+        {
             self.chat
                 .viewer
                 .persist_observed_window(&mut self.chat.preferences);
@@ -287,6 +291,14 @@ impl cpui::App for App {
             return;
         }
         preferences::sync(ui, &mut self.chat);
+        let update_check = self.chat.preferences.update_check;
+        self.chat
+            .preferences
+            .updater
+            .start_if_enabled(ui, update_check);
+        if let Some(notice) = self.chat.preferences.updater.take_startup_notice() {
+            ui.toast(notice).success();
+        }
         media::original_save::show(ui, &mut self.chat);
         chat::message_ops::show_repeats(ui, &mut self.chat);
         app::desktop::show(ui, &mut self.chat);
