@@ -109,14 +109,23 @@ impl Redactions {
 
     /// 恢复撤回占位：撤销本地显示决定，但保留服务端的 deleted 事实，不能把它升级成隐藏消息。
     pub fn restore_recalled(&mut self, room: i64, id: &str) -> bool {
-        let Some(marker) = self
-            .rooms
-            .get_mut(&room)
-            .and_then(|items| items.get_mut(id))
-        else {
+        if self.entry(room, id).is_none() {
             return false;
-        };
+        }
+        // 新协议按房间保存标记；旧协议撤回可能只有 account 表中的账号级标记，entry() 两种
+        // 作用域都能找到。恢复时把结果落到房间级覆盖项：后续同账号的账号级事件只遍历已有
+        // 房间项合并，这样它们不会覆盖本次“恢复为撤回占位”的本地决定。
+        let inherited = self.account.get(id).cloned();
+        let marker = self
+            .rooms
+            .entry(room)
+            .or_default()
+            .entry(id.to_owned())
+            .or_insert_with(|| inherited.unwrap_or_default());
         marker.pending = None;
+        // restore_recalled 只撤销本地的显示选择：服务端已撤回的事实和会话内其他状态保持不变，
+        // 不能遗留 hide 标志，否则占位会被解释为「消息已隐藏」。
+        marker.flags.deleted = true;
         marker.flags.hide = false;
         marker.flags.reveal = false;
         self.changed.insert((Some(room), id.to_owned()));

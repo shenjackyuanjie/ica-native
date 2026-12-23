@@ -428,6 +428,20 @@ pub fn hide_revealed_recall(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row:
         }
     } else {
         let remote_id = message.remote_id.clone();
+        // 「显示」会先通过 stage_visibility 乐观显示，再等待服务端 messageVisibilityResult。
+        // 若此时恢复占位会清掉 Redactions 的 pending，确认回执便无法提交显示决定；服务端却
+        // 已记住 reveal=true，后续刷新可能重新显示。因此把该操作视同对同一条消息的显隐更新，
+        // 等在途请求结算后再允许恢复。
+        if chat.rooms[index]
+            .selection
+            .extra
+            .pending
+            .get(&remote_id)
+            .is_some_and(|p| matches!(p.action, Action::Hide | Action::Reveal))
+        {
+            ui.toast("正在更新此消息，请稍后再试").warning();
+            return;
+        }
         let Some(bridge) = chat.bridge.as_mut() else {
             return;
         };
