@@ -389,6 +389,15 @@ fn handle_around_response(chat: &mut Chat, account: usize, data: &Value) {
         fallback_after_around(chat, index);
         return;
     };
+    let gap_reached_after = chat.rooms[index]
+        .lookup
+        .seek
+        .as_ref()
+        .and_then(|seek| seek.gap.as_ref())
+        .is_some_and(|gap| {
+            page.iter()
+                .any(|message| message.msg_id == gap.after_remote)
+        });
     if page.is_empty()
         || !page
             .iter()
@@ -420,11 +429,7 @@ fn handle_around_response(chat: &mut Chat, account: usize, data: &Value) {
         let Some(mut seek) = chat.rooms[index].lookup.seek.take() else {
             return;
         };
-        if chat.rooms[index]
-            .messages
-            .iter()
-            .any(|message| message.remote_id == gap.after_remote)
-        {
+        if gap_reached_after {
             chat.rooms[index].lookup.clear_gap_before(gap.marker_local);
             seek.gap = None;
             return;

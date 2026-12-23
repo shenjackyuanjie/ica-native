@@ -467,3 +467,95 @@ fn around_context_outside_loaded_history_is_merged_with_gap_marker() {
     assert!(!room.lookup.gap_before(1));
     assert!(!room.lookup.gap_before(2));
 }
+
+#[test]
+fn gap_fill_requests_successive_context_pages_until_loaded_history_connects() {
+    let (mut chat, mut commands) = live_search(false);
+    chat.rooms[0].messages = vec![Message {
+        id: 100,
+        remote_id: "new1".into(),
+        timestamp_ms: 1_700_000_003_000,
+        text: "当前窗口最新消息".into(),
+        ..Default::default()
+    }];
+    let around = |rows| -> Vec<crate::ica::types::message::Message> {
+        serde_json::from_value(json!(rows)).expect("合成上下文页应可解析")
+    };
+    let local_room_id = chat.rooms[0].id;
+    assert!(chat.bridge.as_mut().unwrap().merge_around(
+        &mut chat.rooms,
+        1,
+        local_room_id,
+        -10,
+        around([
+            json!({"_id":"old1","username":"甲","content":"旧一","time":1_700_000_001_000i64}),
+            json!({"_id":"old2","username":"乙","content":"旧二","time":1_700_000_002_000i64})
+        ])
+    ));
+    assert!(chat.rooms[0].lookup.gap_before(100));
+
+    assert!(super::seek::start_gap(&mut chat, 0));
+    let IcaCommand::SocketApiCallTracked {
+        event,
+        args,
+        request_id,
+        ..
+    } = commands.try_recv().expect("缺口补拉应发出定点请求")
+    else {
+        panic!("缺口补拉应使用带关联号的 Socket API 请求")
+    };
+    assert_eq!(event, "fetchMessagesAround");
+    assert_eq!(args[1], "old2");
+
+    super::on_event(
+        &mut chat,
+        1001,
+        &BridgeEvent::from_protocol(
+            "1",
+            "socketApiResponse",
+            json!([{
+                "event":"fetchMessagesAround",
+                "requestId":request_id,
+                "ack":[[
+                    {"_id":"old2","username":"乙","content":"旧二","time":1_700_000_002_000i64},
+                    {"_id":"old3","username":"甲","content":"旧三","time":1_700_000_002_500i64},
+                    {"_id":"old4","username":"乙","content":"旧四","time":1_700_000_002_700i64}
+                ]]
+            }]),
+        ),
+    );
+    assert!(
+        chat.rooms[0].lookup.seek.is_some(),
+        "第一段回包后定位状态应继续存在，status={}",
+        chat.status
+    );
+    let IcaCommand::SocketApiCallTracked {
+        args, request_id, ..
+    } = commands
+        .try_recv()
+        .expect("未接上当前历史时应继续请求下一段")
+    else {
+        panic!("应继续使用定点请求补齐缺口")
+    };
+    assert_eq!(args[1], "old4");
+
+    super::on_event(
+        &mut chat,
+        1001,
+        &BridgeEvent::from_protocol(
+            "1",
+            "socketApiResponse",
+            json!([{
+                "event":"fetchMessagesAround",
+                "requestId":request_id,
+                "ack":[[
+                    {"_id":"old4","username":"乙","content":"旧四","time":1_700_000_002_700i64},
+                    {"_id":"old5","username":"甲","content":"旧五","time":1_700_000_002_800i64},
+                    {"_id":"new1","username":"甲","content":"当前窗口最新消息","time":1_700_000_003_000i64}
+                ]]
+            }]),
+        ),
+    );
+    assert!(!chat.rooms[0].lookup.gap_before(100));
+    assert!(chat.rooms[0].lookup.seek.is_none());
+}
