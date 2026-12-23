@@ -9,6 +9,7 @@ use crate::{app::windows, chat::group_editor, chat::groups::Filter, ica::IcaComm
 
 pub const WIDTH: f32 = 68.;
 const ROW: f32 = 62.;
+const DEVICE_DIALOG: &str = "logged-in-devices";
 
 const ONLINE_STATUSES: [(u8, &str); 6] = [
     (11, "在线"),
@@ -42,7 +43,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>, reset: bo
     let tr = crate::app::i18n::text(ui);
     let t = ui.theme();
     let base = chat.preferences.colors(t).rail;
-    ui.column().w(WIDTH).h_fill().bg(base).children(|ui| {
+    let changed = ui.column().w(WIDTH).h_fill().bg(base).children(|ui| {
         let account = chat.room().account;
         own_avatar(ui, chat, account);
         let selected = chat.groups.selected(account);
@@ -128,7 +129,159 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, shortcut: Option<usize>, reset: bo
             chat.groups.select(account, category(index));
         }
         reset || choice.is_some()
-    })
+    });
+    devices_dialog(ui, chat);
+    changed
+}
+
+fn devices_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
+    if !chat.shell.navigation.devices.open {
+        if ui.is_dialog_open(DEVICE_DIALOG) {
+            ui.close_dialog(DEVICE_DIALOG);
+        }
+        return;
+    }
+    let tr = crate::app::i18n::text(ui);
+    let mut close = false;
+    let mut refresh = false;
+    let mut remove = None;
+    let mut confirm = None;
+    ui.dialog(DEVICE_DIALOG)
+        .title(tr.account_devices)
+        .children(|ui| {
+            ui.column().w(560).gap(8).children(|ui| {
+                if chat.shell.navigation.devices.request.is_some() {
+                    ui.text(tr.account_devices_loading).muted();
+                } else if let Some(error) = &chat.shell.navigation.devices.error {
+                    let danger = ui.theme().danger;
+                    ui.text(error).text_color(danger);
+                } else if let Some(devices) = &chat.shell.navigation.devices.devices {
+                    if devices.is_empty() {
+                        ui.text(tr.account_devices_empty).muted();
+                        ui.text(tr.account_devices_unsupported).text_sm().muted();
+                    } else {
+                        for (index, device) in devices.iter().enumerate() {
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.column().w_fill().gap(2).children(|ui| {
+                                    let name = if device.name.is_empty() {
+                                        tr.account_device_unknown
+                                    } else {
+                                        &device.name
+                                    };
+                                    ui.text(name).font_medium();
+                                    let mut detail = Vec::new();
+                                    if !device.platform.is_empty() {
+                                        detail.push(device.platform.clone());
+                                    }
+                                    if !device.active.is_empty() {
+                                        detail.push(device.active.clone());
+                                    }
+                                    if detail.is_empty() {
+                                        detail.push(tr.account_device_unknown.to_owned());
+                                    }
+                                    ui.text(detail.join(" · ")).text_sm().muted();
+                                });
+                                if ui
+                                    .button(tr.account_device_remove)
+                                    .small()
+                                    .danger()
+                                    .clicked()
+                                {
+                                    confirm = Some(index);
+                                }
+                            });
+                            ui.separator();
+                        }
+                    }
+                }
+                if let Some(index) = confirm {
+                    if let Some(device) = chat
+                        .shell
+                        .navigation
+                        .devices
+                        .devices
+                        .as_ref()
+                        .and_then(|list| list.get(index))
+                    {
+                        if ui
+                            .alert_dialog(
+                                (DEVICE_DIALOG, "confirm", index),
+                                tr.account_device_confirm,
+                            )
+                            .description(&device.name)
+                            .cancel(tr.preferences_cancel)
+                            .confirm(tr.account_device_remove)
+                            .danger()
+                            .confirmed()
+                        {
+                            remove = Some(device.flag.clone());
+                        }
+                    }
+                }
+                ui.row().w_fill().children(|ui| {
+                    if ui.button(tr.account_devices_refresh).small().clicked() {
+                        refresh = true;
+                    }
+                    ui.spacer();
+                    if ui.button(tr.account_devices_close).ghost().clicked() {
+                        close = true;
+                    }
+                });
+            });
+        });
+    if refresh {
+        let account = chat.shell.navigation.devices.account;
+        let generation = chat
+            .bridge
+            .as_ref()
+            .map_or(0, |bridge| bridge.generation(account));
+        let request = chat.shell.navigation.request(account, generation);
+        let request_id = request.request_id;
+        chat.shell.navigation.devices.request = Some(request);
+        if let Err(error) = chat.dispatch_account(
+            account,
+            IcaCommand::SocketApiCallTracked {
+                event: "getLoginDevices".into(),
+                args: Vec::new(),
+                expect_ack: true,
+                request_id,
+            },
+        ) {
+            chat.shell.navigation.devices.fail(error);
+        }
+    }
+    if let Some(flag) = remove {
+        let account = chat.shell.navigation.devices.account;
+        let generation = chat
+            .bridge
+            .as_ref()
+            .map_or(0, |bridge| bridge.generation(account));
+        let request = chat.shell.navigation.request(account, generation);
+        let request_id = request.request_id;
+        chat.shell.navigation.devices.begin_delete(flag, request);
+        if let Err(error) = chat.dispatch_account(
+            account,
+            IcaCommand::SocketApiCallTracked {
+                event: "deleteLoginDevice".into(),
+                args: vec![serde_json::json!(
+                    chat.shell.navigation.devices.deleting.as_ref().unwrap().0
+                )],
+                expect_ack: true,
+                request_id,
+            },
+        ) {
+            chat.shell
+                .navigation
+                .devices
+                .complete_delete(false, Some(error.to_owned()));
+        } else {
+            ui.toast(tr.account_device_remove_done);
+        }
+    }
+    if close || !ui.is_dialog_open(DEVICE_DIALOG) {
+        chat.shell.navigation.devices.close();
+        ui.close_dialog(DEVICE_DIALOG);
+    }
 }
 
 /// 头像固定在分组滚动区上方；只使用当前 Bridge 已确认的本人身份。
@@ -344,6 +497,7 @@ pub fn account_button(
     });
     let mut next = None;
     let mut status = None;
+    let mut open_devices = false;
     ui.dropdown_menu(&trigger).children(|ui| {
         // 账号列表放在最上面，切换账号不必先跨过在线状态选项。
         for (number, index) in accounts {
@@ -360,6 +514,13 @@ pub fn account_button(
         if chat.bridge.is_some() {
             let ready = chat.account_uid(account).is_some();
             ui.menu_separator();
+            if ui
+                .menu_item(crate::app::i18n::text(ui).account_devices)
+                .disabled(!ready)
+                .clicked()
+            {
+                open_devices = true;
+            }
             ui.submenu("在线状态").children(|ui| {
                 ui.menu_label(format!("仅作用于 {}", label(account)));
                 for (code, name) in ONLINE_STATUSES {
@@ -402,6 +563,34 @@ pub fn account_button(
             Err(error) => {
                 ui.toast(error).warning();
             }
+        }
+    }
+    if open_devices {
+        let generation = chat
+            .bridge
+            .as_ref()
+            .map_or(0, |bridge| bridge.generation(account));
+        let request = chat.shell.navigation.request(account, generation);
+        chat.shell.navigation.devices.begin(account, request);
+        ui.open_dialog(DEVICE_DIALOG);
+        let request_id = chat
+            .shell
+            .navigation
+            .devices
+            .request
+            .as_ref()
+            .unwrap()
+            .request_id;
+        if let Err(error) = chat.dispatch_account(
+            account,
+            IcaCommand::SocketApiCallTracked {
+                event: "getLoginDevices".into(),
+                args: Vec::new(),
+                expect_ack: true,
+                request_id,
+            },
+        ) {
+            chat.shell.navigation.devices.fail(error);
         }
     }
     if let Some(index) = next {

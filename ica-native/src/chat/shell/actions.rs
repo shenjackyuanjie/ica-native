@@ -15,6 +15,56 @@ pub const NOTIFY_MODES: [(u8, &str); 4] =
 /// 私聊协议只区分提醒与不提醒，其余两档由 Bridge 归并为不提醒。
 pub const PRIVATE_NOTIFY_MODES: [(u8, &str); 2] = [(1, "全部提醒"), (4, "免打扰")];
 
+fn group_web_url(action: Action, group_id: i64) -> Option<(&'static str, String)> {
+    let group_id = group_id.unsigned_abs();
+    match action {
+        Action::GroupHomework => Some((
+            "group_homework",
+            format!("https://qun.qq.com/homework/p/features/#?gid={group_id}"),
+        )),
+        Action::GroupLuckyWord => Some((
+            "group_lucky_word",
+            format!("https://qun.qq.com/v2/luckyword/index?qunid={group_id}"),
+        )),
+        Action::GroupActiveData => Some((
+            "group_active_data",
+            format!("https://qun.qq.com/m/qun/activedata/active.html?gc={group_id}"),
+        )),
+        Action::GroupMemberManageNew => Some((
+            "group_member_manage_new",
+            format!("https://qun.qq.com/manage.html#/member-manage/base-manage?gc={group_id}"),
+        )),
+        Action::GroupMemberManageOld => Some((
+            "group_member_manage_old",
+            format!("https://qun.qq.com/member.html#gid={group_id}"),
+        )),
+        _ => None,
+    }
+}
+
+fn open_group_web(ui: &mut Ui<'_>, room: &Room, action: Action) -> Result<(), &'static str> {
+    if !room.group || room.remote_id >= 0 {
+        return Err("该功能仅适用于群聊");
+    }
+    let Some((title_key, address)) = group_web_url(action, room.remote_id) else {
+        return Err("群网页功能无效");
+    };
+    let tr = crate::app::i18n::text(ui);
+    let title = match title_key {
+        "group_homework" => tr.group_homework,
+        "group_lucky_word" => tr.group_lucky_word,
+        "group_active_data" => tr.group_active_data,
+        "group_member_manage_new" => tr.group_member_manage_new,
+        "group_member_manage_old" => tr.group_member_manage_old,
+        _ => return Err("群网页功能无效"),
+    };
+    let url = reqwest::Url::parse(&address).map_err(|_| "群网页地址无效")?;
+    crate::chat::history::launch_browser(&url).map_err(|_| "无法启动浏览器")?;
+    ui.toast(tr.group_browser_opened.replace("{}", title))
+        .success();
+    Ok(())
+}
+
 fn group_tools(tr: &crate::app::i18n::Text) -> [(&'static str, IconName, Action); 4] {
     use directory::GroupTab;
     [
@@ -158,6 +208,40 @@ pub fn ignore(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) -> Result<(), &'st
 
 /// 恢复被忽略的会话：让 Bridge 停止忽略，本机同步取消隐藏；会话若已被移出列表，
 /// 等下一次消息或列表下发再出现。
+/// 从群消息发言人菜单屏蔽用户；Bridge 的忽略名单按 ID 统一作用于该用户的消息。
+pub fn ignore_sender(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    index: usize,
+    sender_id: i64,
+    sender_name: &str,
+) -> Result<(), &'static str> {
+    if chat.is_read_only() {
+        return Err(crate::app::i18n::text(ui).chat_ignore_sender_read_only);
+    }
+    let room = chat.rooms.get(index).ok_or("会话已失效")?;
+    if !room.group
+        || sender_id <= 0
+        || sender_id == chat.account_uid(room.account).unwrap_or_default()
+    {
+        return Err(crate::app::i18n::text(ui).chat_ignore_sender_invalid);
+    }
+    let account = room.account;
+    if chat.bridge.is_some() {
+        chat.dispatch(index, |_| IcaCommand::IgnoreChat {
+            room_id: sender_id,
+            room_name: sender_name.to_owned(),
+        })?;
+        ui.toast(crate::app::i18n::text(ui).chat_ignore_sender_requested);
+    } else {
+        ui.toast(crate::app::i18n::text(ui).chat_ignore_sender_demo);
+    }
+    chat.shell
+        .navigation
+        .ignore(account, sender_id, sender_name.to_owned());
+    Ok(())
+}
+
 pub fn unignore(
     ui: &mut Ui<'_>,
     chat: &mut Chat,
@@ -238,6 +322,11 @@ pub enum Action {
     Tools,
     ForwardById,
     Gallery,
+    GroupHomework,
+    GroupLuckyWord,
+    GroupActiveData,
+    GroupMemberManageNew,
+    GroupMemberManageOld,
     Transfers,
     UnreadPosition,
     Pin,
@@ -303,6 +392,40 @@ fn menu_inner(
                     picked_group = Some(action);
                 }
             }
+            ui.menu_separator();
+            if ui
+                .menu_item(crate::app::i18n::text(ui).group_homework)
+                .clicked()
+            {
+                picked_group = Some(Action::GroupHomework);
+            }
+            if ui
+                .menu_item(crate::app::i18n::text(ui).group_lucky_word)
+                .clicked()
+            {
+                picked_group = Some(Action::GroupLuckyWord);
+            }
+            if ui
+                .menu_item(crate::app::i18n::text(ui).group_active_data)
+                .clicked()
+            {
+                picked_group = Some(Action::GroupActiveData);
+            }
+            ui.submenu(crate::app::i18n::text(ui).group_member_manage)
+                .children(|ui| {
+                    if ui
+                        .menu_item(crate::app::i18n::text(ui).group_member_manage_new)
+                        .clicked()
+                    {
+                        picked_group = Some(Action::GroupMemberManageNew);
+                    }
+                    if ui
+                        .menu_item(crate::app::i18n::text(ui).group_member_manage_old)
+                        .clicked()
+                    {
+                        picked_group = Some(Action::GroupMemberManageOld);
+                    }
+                });
         });
     }
     if room.group && !context && !inline_tools(ui) {
@@ -524,6 +647,11 @@ fn execute(
         }
         Action::Details => directory::details(ui, chat, index),
         Action::Tab(tab) => directory::open_tab(ui, chat, index, tab),
+        Action::GroupHomework
+        | Action::GroupLuckyWord
+        | Action::GroupActiveData
+        | Action::GroupMemberManageNew
+        | Action::GroupMemberManageOld => open_group_web(ui, room, action)?,
         Action::Album => {
             if !connected {
                 gallery::open(chat, index);
@@ -817,6 +945,65 @@ pub fn ignored_chats(data: &serde_json::Value) -> Option<Vec<(i64, String)>> {
     Some(list)
 }
 
+fn login_devices(data: &serde_json::Value) -> Option<Vec<crate::chat::shell::manage::LoginDevice>> {
+    let ack = data.get("ack")?.as_array()?;
+    let rows = match ack.as_slice() {
+        [only] if only.is_array() => only.as_array()?,
+        _ => ack,
+    };
+    let mut devices = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(object) = row.as_object() else {
+            continue;
+        };
+        let Some(flag) = object
+            .get("flag")
+            .or_else(|| object.get("id"))
+            .or_else(|| object.get("device"))
+            .map(|value| {
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string())
+            })
+            .filter(|value| !value.trim().is_empty())
+        else {
+            continue;
+        };
+        let text = |keys: &[&str]| {
+            keys.iter()
+                .find_map(|key| object.get(*key).and_then(serde_json::Value::as_str))
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        devices.push(crate::chat::shell::manage::LoginDevice {
+            flag,
+            name: text(&["name", "deviceName", "nickname"]),
+            platform: text(&["platform", "kind", "app"]),
+            active: text(&["last_active", "lastActive", "lastTime", "time"]),
+        });
+    }
+    Some(devices)
+}
+
+fn login_device_delete_reply(data: &serde_json::Value) -> (bool, Option<String>) {
+    let Some(ack) = data.get("ack").and_then(first_object) else {
+        return (true, None);
+    };
+    let ok = ack
+        .get("ok")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    let message = ack
+        .get("error")
+        .or_else(|| ack.get("message"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    (ok, message)
+}
+
 /// 回包换成权威名单；形状不认识时保留内存列表并留一次可读提示。
 fn apply_ignored_chats(chat: &mut Chat, account: usize, payload: &serde_json::Value) {
     let data = payload.get(0).unwrap_or(payload);
@@ -837,6 +1024,34 @@ fn apply_ignored_chats(chat: &mut Chat, account: usize, payload: &serde_json::Va
     }
     if event == "syncNotificationSettings" {
         apply_notification_sync(chat, account, data);
+        return;
+    }
+    let generation = chat.bridge.as_ref().map_or(0, |b| b.generation(account));
+    if event == "getLoginDevices" {
+        if chat
+            .shell
+            .navigation
+            .devices
+            .matches(account, generation, data)
+        {
+            if let Some(devices) = login_devices(data) {
+                chat.shell.navigation.devices.complete(devices);
+            } else {
+                chat.shell.navigation.devices.fail("设备列表回包无法解析");
+            }
+        }
+        return;
+    }
+    if event == "deleteLoginDevice" {
+        if chat
+            .shell
+            .navigation
+            .devices
+            .delete_matches(account, generation, data)
+        {
+            let (ok, message) = login_device_delete_reply(data);
+            chat.shell.navigation.devices.complete_delete(ok, message);
+        }
         return;
     }
     if event != "getIgnoredChats" {
@@ -968,6 +1183,36 @@ pub fn event(chat: &mut Chat, account: usize, event: &crate::ica::BridgeEvent) {
                     && chat.shell.navigation.finish_ignored(account, request_id)
                 {
                     chat.status = format!("账号 {account} · 忽略名单同步失败，已保留本地列表");
+                }
+            }
+            "getLoginDevices" => {
+                let generation = chat.bridge.as_ref().map_or(0, |b| b.generation(account));
+                if chat
+                    .shell
+                    .navigation
+                    .devices
+                    .request
+                    .as_ref()
+                    .is_some_and(|request| request.matches(account, generation, data))
+                {
+                    chat.shell
+                        .navigation
+                        .devices
+                        .fail(data["message"].as_str().unwrap_or("读取设备列表失败"));
+                }
+            }
+            "deleteLoginDevice" => {
+                let generation = chat.bridge.as_ref().map_or(0, |b| b.generation(account));
+                if chat
+                    .shell
+                    .navigation
+                    .devices
+                    .delete_matches(account, generation, data)
+                {
+                    chat.shell
+                        .navigation
+                        .devices
+                        .complete_delete(false, data["message"].as_str().map(str::to_owned));
                 }
             }
             "syncNotificationSettings" => {
