@@ -1,4 +1,8 @@
 //! 将一次选择或拖入视作一个批次；任意一张失败时保留原草稿，不隐式发送部分图片。
+#[cfg(test)]
+#[path = "tests/attachment.rs"]
+mod tests;
+
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,6 +21,16 @@ const DEMO_IMAGES: [&[u8]; 3] = [
 
 /// 待入队的一张图：编码数据，以及发送时是否按表情走 QQ 的 as_sticker 通道。
 pub type Queued = Result<(Arc<[u8]>, bool), &'static str>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Selection {
+    Pictures,
+    Auto,
+    File,
+}
+
+pub const AUTO_LABEL: &str = "自动识别类型";
+pub const FILE_LABEL: &str = "作为普通文件";
 
 /// 已通过解码校验、等待发送的一张内存图片；缩略图只用于输入区预览，发送层从原始编码字节准备副本。
 /// `as_sticker` 由入口来源决定，不根据格式或尺寸猜测，恢复时也不能丢失该语义。
@@ -58,6 +72,8 @@ impl Pending {
 pub struct Attachments {
     pub images: Vec<Pending>,
     pub file: Option<crate::model::PendingFile>,
+    // 未确认的拖入不属于草稿内容，也不得随草稿跨会话生效。
+    dropped: Option<(i64, Vec<PathBuf>)>,
 }
 
 impl Attachments {
@@ -175,22 +191,42 @@ impl Attachments {
         Ok(())
     }
 
-    /// 收取当前会话的文件对话框结果或拖入路径，并交给 [`Attachments::load`] 校验。
-    ///
-    /// 对话框键带房间本地 ID，切房后不会把返回结果装进另一个会话。拖入项全部是受支持图片扩展名时
-    /// 按图片批次处理，否则按普通文件处理（多文件或混有图片会因单文件限制失败）。无输入返回 `None`。
+    pub fn choosing_drop(&self) -> bool {
+        self.dropped.is_some()
+    }
+
+    fn load_selection(
+        &mut self,
+        paths: &[PathBuf],
+        selection: Selection,
+        auto_detect_type: bool,
+    ) -> Result<(), &'static str> {
+        let pictures = selection == Selection::Pictures
+            || (selection == Selection::Auto && paths.iter().all(|path| is_picture(path)));
+        self.load(
+            paths,
+            pictures,
+            false,
+            selection == Selection::Auto && auto_detect_type,
+        )
+    }
+
+    /// 对话框结果和待确认的拖入都按原会话寻址；选择类型前不会改变草稿。
     pub fn incoming(
         &mut self,
-        ui: &Ui<'_>,
+        ui: &mut Ui<'_>,
         id: i64,
-        offline: bool,
         auto_detect_type: bool,
+        editing: bool,
     ) -> Option<Result<(), &'static str>> {
-        // 对话框按原会话寻址，切房后绝不把附件加到另一个会话。
-        for pictures in [true, false] {
-            match ui.file_dialog_outcome(("composer", id, pictures)) {
+        if self.dropped.as_ref().is_some_and(|(room, _)| *room != id) {
+            self.dropped = None;
+        }
+        for selection in [Selection::Pictures, Selection::Auto, Selection::File] {
+            match ui.file_dialog_outcome(("composer", id, selection)) {
                 Some(FileDialogOutcome::Chosen(paths)) => {
-                    return Some(self.load(paths, pictures, offline, auto_detect_type));
+                    self.dropped = None;
+                    return Some(self.load_selection(&paths, selection, auto_detect_type));
                 }
                 Some(FileDialogOutcome::Unavailable) => {
                     return Some(Err("无法打开文件选择器，可尝试拖入文件"));
@@ -199,16 +235,57 @@ impl Attachments {
             }
         }
         let paths = &ui.input().dropped;
-        if paths.is_empty() {
-            return None;
+        if !paths.is_empty() {
+            // 编辑重发只允许补图；沿用原图重发的直接拖入路径。
+            if editing {
+                return Some(self.load_selection(paths, Selection::Pictures, auto_detect_type));
+            }
+            if paths.len() > MAX_IMAGES {
+                return Some(Err("一次最多拖入 9 个文件"));
+            }
+            self.dropped = Some((id, paths.clone()));
+            ui.request_repaint();
         }
-        let pictures = paths.iter().all(|p| {
-            p.extension()
-                .and_then(|s| s.to_str())
-                .is_some_and(|ext| EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)))
-        });
-        Some(self.load(paths, pictures, offline, auto_detect_type))
+        None
     }
+
+    pub fn drop_choice(
+        &mut self,
+        ui: &mut Ui<'_>,
+        auto_detect_type: bool,
+    ) -> Option<Result<(), &'static str>> {
+        let (_, paths) = self.dropped.as_ref()?;
+        let mut choice = None;
+        ui.row().gap(5).items_center().children(|ui| {
+            ui.text(format!("为拖入的 {} 项选择发送类型", paths.len()))
+                .text_sm();
+            if ui.button(AUTO_LABEL).small().outline().clicked() {
+                choice = Some(Some(Selection::Auto));
+            }
+            if ui
+                .button(FILE_LABEL)
+                .small()
+                .outline()
+                .disabled(paths.len() != 1)
+                .clicked()
+            {
+                choice = Some(Some(Selection::File));
+            }
+            if ui.button("取消拖入").small().ghost().clicked() {
+                choice = Some(None);
+            }
+        });
+        let selection = choice?;
+        let (_, paths) = self.dropped.take()?;
+        ui.request_repaint();
+        selection.map(|selection| self.load_selection(&paths, selection, auto_detect_type))
+    }
+}
+
+fn is_picture(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)))
 }
 
 fn guess_mime(path: &Path) -> String {
@@ -227,10 +304,8 @@ fn guess_mime(path: &Path) -> String {
         "mov" => "video/quicktime",
         "mkv" => "video/x-matroska",
         "webm" => "video/webm",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "ogg" => "audio/ogg",
-        "flac" => "audio/flac",
+        // Bridge 将 audio/* 当成内嵌语音，不会从普通上传的 hash 取原文件。
+        // 导入的音频目前保留为真正的普通文件；录音面板走独立语音通道。
         _ => "application/octet-stream",
     }
     .into()
@@ -251,14 +326,13 @@ fn read_image(path: &Path) -> Result<Arc<[u8]>, &'static str> {
 }
 
 /// 为指定房间发起原生选择对话框；结果不在此处装载，由该房间下一帧的 `incoming` 取回。
-/// 图片模式允许多选并使用图片过滤，普通文件模式只选一个。
-pub fn choose(ui: &mut Ui<'_>, id: i64, picture: bool) {
-    let dialog = if picture {
-        FileDialog::open_files()
+pub fn choose(ui: &mut Ui<'_>, id: i64, selection: Selection) {
+    let dialog = match selection {
+        Selection::Pictures => FileDialog::open_files()
             .title("添加图片")
-            .filter("图片", EXTENSIONS)
-    } else {
-        FileDialog::open_file().title("添加文件（最大 64 MiB）")
+            .filter("图片", EXTENSIONS),
+        Selection::Auto => FileDialog::open_files().title("添加附件（自动识别类型）"),
+        Selection::File => FileDialog::open_file().title("添加普通文件（最大 64 MiB）"),
     };
-    ui.show_file_dialog(("composer", id, picture), dialog);
+    ui.show_file_dialog(("composer", id, selection), dialog);
 }

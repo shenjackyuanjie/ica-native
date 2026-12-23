@@ -124,6 +124,7 @@ pub enum Action {
     PlayVoice(usize),
     DownloadFile(usize),
     SaveFileAs(usize),
+    QuotedAttachment(usize, transfers::QuotedAttachment, bool),
     OpenVideo(usize),
     PlayVideoLink(reqwest::Url),
     SetEssence(bool),
@@ -132,6 +133,7 @@ pub enum Action {
 
 pub struct Actions<'a> {
     pub message: &'a Message,
+    pub room_messages: &'a [Message],
     pub selection: &'a mut message_ops::Selection,
     pub group: bool,
     pub hide_images: bool,
@@ -296,20 +298,8 @@ impl Actions<'_> {
                 ui.copy_text(url);
                 ui.toast("已复制文件地址");
             }
-        } else if !msg.system
-            && let Some(url) = msg
-                .reply_files
-                .iter()
-                .find(|f| !f.url.is_empty())
-                .map(|f| f.url.as_str())
-            && ui
-                .menu_item("复制回复文件地址")
-                .icon(IconName::Link)
-                .clicked()
-        {
-            ui.copy_text(url);
-            ui.toast("已复制文件地址");
         }
+        self.quoted_menu(ui);
         ui.menu_separator();
         if ui
             .menu_item("从此条标为未读")
@@ -401,6 +391,52 @@ impl Actions<'_> {
                 .children(|ui| self.picture_items(ui, slot));
         }
         ui.menu_separator();
+    }
+
+    fn quoted_menu(&mut self, ui: &mut Ui<'_>) {
+        let msg = self.message;
+        let original = msg.quote_id.as_deref().and_then(|id| {
+            self.room_messages
+                .iter()
+                .find(|message| message.remote_id == id)
+        });
+        let files = transfers::quoted_attachments(msg, original);
+        if files.is_empty() {
+            return;
+        }
+        ui.menu_separator();
+        let many = files.len() > 1;
+        for (slot, file) in files.into_iter().enumerate() {
+            if many {
+                let name = file
+                    .file
+                    .name
+                    .as_deref()
+                    .filter(|name| transfers::storage::safe_name(name))
+                    .unwrap_or("附件");
+                ui.submenu(format!("引用 {}：{name}", slot + 1))
+                    .icon(IconName::File)
+                    .children(|ui| {
+                        self.quoted_items(ui, slot, file);
+                    });
+            } else {
+                self.quoted_items(ui, slot, file);
+            }
+        }
+    }
+
+    fn quoted_items(&mut self, ui: &mut Ui<'_>, slot: usize, file: transfers::QuotedAttachment) {
+        let download = ui
+            .menu_item("下载引用附件")
+            .icon(IconName::Download)
+            .clicked();
+        let save_as = ui
+            .menu_item("引用附件另存为")
+            .icon(IconName::Save)
+            .clicked();
+        if download || save_as {
+            self.pending = Some(Action::QuotedAttachment(slot, file, save_as));
+        }
     }
 
     fn picture_items(&mut self, ui: &mut Ui<'_>, slot: usize) {
@@ -708,6 +744,9 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
                     FileDialog::open_folder().title("选择保存附件的文件夹"),
                 );
             }
+        }
+        Action::QuotedAttachment(slot, expected, save_as) => {
+            transfers::request_quoted_attachment(ui, chat, index, msg.id, slot, expected, save_as);
         }
         Action::OpenVideo(slot) => {
             if let Some(dl) = msg.downloads.get(slot).cloned() {

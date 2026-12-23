@@ -2,6 +2,7 @@
 
 mod browser_player;
 mod queue;
+mod quoted;
 mod rules;
 pub mod storage;
 #[cfg(test)]
@@ -19,6 +20,10 @@ use serde::{Deserialize, Serialize};
 use crate::ica::types::files::MessageFile;
 
 pub use queue::{enqueue_flash_batch, on_event, on_renewal, start_download};
+pub use quoted::{
+    Attachment as QuotedAttachment, attachments as quoted_attachments,
+    request as request_quoted_attachment,
+};
 pub use rules::{default_download_dir, ensure_rules_loaded, resolve_download_dir};
 pub use video::{open_path_externally, play_video, play_video_link, video_link};
 pub use view::{FLASH_DIALOG, open_manager, show, show_flash_downloads};
@@ -132,6 +137,7 @@ pub struct Transfers {
     pub video: Option<VideoPreview>,
     pub rules: HashMap<(usize, i64), RoomDownloadRule>,
     pub pending_save_as: Option<(usize, i64, MessageFile)>,
+    pending_quoted_save: Option<quoted::Save>,
     pub pending_room_dir: Option<(usize, i64)>,
     pub rules_loaded: bool,
 }

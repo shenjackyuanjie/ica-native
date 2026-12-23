@@ -1,3 +1,5 @@
+mod quoted;
+
 use super::storage::{safe_name, save, source, validate};
 use std::fs;
 use std::path::PathBuf;

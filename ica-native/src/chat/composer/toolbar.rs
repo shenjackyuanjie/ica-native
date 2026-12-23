@@ -87,17 +87,28 @@ pub fn show(
                     .align(Align::Start)
                     .children(|ui| {
                         if ui.menu_item("选择本地图片…").clicked() {
-                            attachment::choose(ui, id, true);
+                            attachment::choose(ui, id, attachment::Selection::Pictures);
                         }
                         add_demo_images = ui.menu_item("添加三张演示图片").clicked();
                     })
                     .is_some();
             } else if images.clicked() {
-                attachment::choose(ui, id, true);
+                attachment::choose(ui, id, attachment::Selection::Pictures);
             }
-            if icon(ui, IconName::Paperclip, tr.composer_add_file).clicked() {
-                attachment::choose(ui, id, false);
-            }
+            let files = icon(ui, IconName::Paperclip, tr.composer_add_file);
+            menu_open |= ui
+                .dropdown_menu(&files)
+                .side(Side::Top)
+                .align(Align::Start)
+                .children(|ui| {
+                    if ui.menu_item(attachment::AUTO_LABEL).clicked() {
+                        attachment::choose(ui, id, attachment::Selection::Auto);
+                    }
+                    if ui.menu_item(attachment::FILE_LABEL).clicked() {
+                        attachment::choose(ui, id, attachment::Selection::File);
+                    }
+                })
+                .is_some();
             if icon(ui, IconName::Mic, tr.composer_record_voice).clicked() {
                 open_voice = true;
             }

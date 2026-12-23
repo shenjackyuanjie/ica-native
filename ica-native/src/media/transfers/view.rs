@@ -26,6 +26,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if ui.shortcut_pressed(Shortcut::command('d').shift()) {
         open_manager(chat);
     }
+    super::quoted::show_save(ui, chat);
 
     if let Some((acc, rid, file)) = chat.transfers.pending_save_as.clone()
         && let Some(index) = chat

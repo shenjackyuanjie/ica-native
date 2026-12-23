@@ -377,6 +377,7 @@ pub fn preview(
             None,
             actions::Actions {
                 message: &message,
+                room_messages: &[],
                 selection: &mut selection,
                 group: false,
                 hide_images: true,
@@ -621,6 +622,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                 actions::Actions {
                                     preview: false,
                                     message,
+                                    room_messages: &room.messages,
                                     selection: &mut room.selection,
                                     group: room.group,
                                     hide_images: chat.preferences.hide_images,

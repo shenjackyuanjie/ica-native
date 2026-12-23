@@ -27,14 +27,8 @@ pub fn start_download(
     };
     let account = room.account;
     let is_group = room.group;
-    let room_path = room.download_path.clone();
     let explicit_folder = folder.is_some();
-    let target_dir = folder.unwrap_or_else(|| {
-        room_path
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map_or_else(|| default_download_dir(chat), PathBuf::from)
-    });
+    let target_dir = destination(chat, index, folder);
     let file_name = download_name(file);
 
     if let Some(bytes) = crate::app::demo::bundled_demo_file(chat.mode(), file) {
@@ -44,7 +38,7 @@ pub fn start_download(
         }
         chat.transfers.next_id += 1;
         let job_id = chat.transfers.next_id;
-        save_bundled_demo(ui, chat, job_id, account, file_name, target_dir, bytes);
+        save_local(ui, chat, job_id, account, file_name, target_dir, bytes);
         return;
     }
 
@@ -93,6 +87,30 @@ pub fn start_download(
         group: is_group,
     };
     ui.toast(resolve_download(chat, request));
+}
+
+pub fn destination(chat: &Chat, index: usize, folder: Option<PathBuf>) -> PathBuf {
+    folder.unwrap_or_else(|| {
+        chat.rooms[index]
+            .download_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map_or_else(|| default_download_dir(chat), PathBuf::from)
+    })
+}
+
+pub fn save_quoted_image(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    index: usize,
+    file: &MessageFile,
+    folder: PathBuf,
+    bytes: &[u8],
+) {
+    chat.transfers.next_id += 1;
+    let job = chat.transfers.next_id;
+    let account = chat.rooms[index].account;
+    save_local(ui, chat, job, account, download_name(file), folder, bytes);
 }
 
 /// 已解析的下载地址可以直接入队，不借用当前会话来推断归属。
@@ -199,24 +217,24 @@ fn download_name(file: &MessageFile) -> String {
         .unwrap_or_else(|| "ica-download.bin".into())
 }
 
-/// 把已精确识别的演示文档交给现有排他保存，不经过网络、URL 解析或外部打开。
-fn save_bundled_demo(
+/// 保存已有的原始字节，不经过网络、URL 解析或外部打开。
+fn save_local(
     ui: &mut Ui<'_>,
     chat: &mut Chat,
     job_id: u64,
     account: usize,
     file_name: String,
     folder: PathBuf,
-    bytes: &'static [u8],
+    bytes: &[u8],
 ) {
     let total = bytes.len() as u64;
     let (status, saved_name, error) = match storage::save(&folder, &file_name, bytes) {
         Ok(saved_name) => {
-            tracing::info!(job_id, account, bytes = total, "离线演示附件已保存");
+            tracing::info!(job_id, account, bytes = total, "本地附件已保存");
             (JobStatus::Done, Some(saved_name), None)
         }
         Err(error) => {
-            tracing::warn!(job_id, account, error, "离线演示附件保存失败");
+            tracing::warn!(job_id, account, error, "本地附件保存失败");
             (JobStatus::Failed, None, Some(error))
         }
     };
@@ -392,12 +410,12 @@ fn spawn_download(job: &mut TransferJob, waker: Waker) {
         .name("ica-native-download".into())
         .spawn(move || {
             let res = (|| -> Result<String> {
-                std::fs::create_dir_all(&folder).map_err(|_| "无法创建下载目录")?;
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .map_err(|_| "无法启动下载运行时")?;
                 let bytes = rt.block_on(storage::fetch(&url, expected, &progress))?;
+                std::fs::create_dir_all(&folder).map_err(|_| "无法创建下载目录")?;
                 storage::save(&folder, &name, &bytes)
             })();
             match &res {
@@ -435,12 +453,12 @@ fn spawn_download_silent(job: &mut TransferJob) {
         .name("ica-native-autodl".into())
         .spawn(move || {
             let res = (|| -> Result<String> {
-                std::fs::create_dir_all(&folder).map_err(|_| "无法创建下载目录")?;
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .map_err(|_| "无法启动下载运行时")?;
                 let bytes = rt.block_on(storage::fetch(&url, expected, &progress))?;
+                std::fs::create_dir_all(&folder).map_err(|_| "无法创建下载目录")?;
                 storage::save(&folder, &name, &bytes)
             })();
             match &res {
