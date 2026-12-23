@@ -151,6 +151,44 @@ pub fn send_dice(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, value: u8) {
     }
 }
 
+/// 发送新版 QLottie 互动表情；经典协议元素仍由 `send_rps`/`send_dice` 保留。
+///
+/// 114 是新版猜拳，358 是新版骰子。结果编号由超级表情映射按 Electron 的
+/// `randomList` 规则生成，Bridge 收到整串标记后再还原为市场表情元素。
+pub fn send_superface(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, face_id: u16, label: &str) {
+    let Some(content) = crate::chat::superface::content(face_id) else {
+        ui.toast("当前互动表情不可用").warning();
+        return;
+    };
+    if chat.bridge.is_some() {
+        let remote_id = chat.rooms[index].remote_id;
+        let payload = json!([{"type": "text", "data": {"text": content}}]);
+        if chat.submit_to_room(
+            index,
+            IcaCommand::SendRawMessage {
+                room_id: remote_id,
+                content: payload,
+            },
+        ) {
+            ui.toast(format!("已请求发送{label}"));
+        } else {
+            ui.toast(format!("{label}请求未提交")).warning();
+        }
+    } else if chat.is_demo() {
+        let raw = content.clone();
+        chat.send_at(
+            index,
+            Message {
+                text: content,
+                raw_msg: Some(json!([{"type": "text", "data": {"text": raw}}])),
+                ..Default::default()
+            },
+        );
+    } else {
+        ui.toast("只读历史库不能发送消息").warning();
+    }
+}
+
 pub fn send_shake(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     if chat.bridge.is_some() {
         let remote_id = chat.rooms[index].remote_id;
@@ -194,23 +232,14 @@ pub fn send_poke(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, target_id: i64,
         ui.toast(format!("已戳一戳 {name}（演示）"));
         return;
     }
-    let room = &chat.rooms[index];
-    let ok = if room.group {
-        chat.dispatch(index, |room_id| IcaCommand::SendGroupPoke {
+    // Bridge 的统一戳一戳命令同时覆盖群聊和私聊：私聊由核心层把会话号
+    // 归一为两个相同的正用户号，不能绕过命令直接调用未注册的 `sendPoke`。
+    let ok = chat
+        .dispatch(index, |room_id| IcaCommand::SendGroupPoke {
             room_id,
             target_id,
         })
-        .is_ok()
-    } else {
-        chat.submit_to_room(
-            index,
-            IcaCommand::SocketApiCall {
-                event: "sendPoke".into(),
-                args: vec![json!(target_id), json!(target_id)],
-                expect_ack: false,
-            },
-        )
-    };
+        .is_ok();
     if ok {
         ui.toast(format!("已请求戳一戳 {name}"));
     } else {

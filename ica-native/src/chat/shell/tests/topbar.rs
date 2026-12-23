@@ -874,6 +874,22 @@ fn own_avatar_opens_or_creates_only_the_current_accounts_self_chat() {
             .count(),
         1
     );
+
+    // 本人头像的戳一戳入口应沿用私聊路由，不能只打开会话而不发送动作。
+    while commands[1].try_recv().is_ok() {}
+    h.secondary_click(Role::Button, avatar);
+    h.click(Role::MenuItem, "戳一戳");
+    let poke_commands: Vec<_> = std::iter::from_fn(|| commands[1].try_recv().ok()).collect();
+    assert!(
+        poke_commands.iter().any(|cmd| matches!(
+            cmd,
+            IcaCommand::SendGroupPoke {
+                room_id: 1002,
+                target_id: 1002
+            }
+        )),
+        "本人头像应向当前账号的私聊发送戳一戳，实际命令：{poke_commands:?}"
+    );
 }
 
 #[test]

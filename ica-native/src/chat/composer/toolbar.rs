@@ -143,6 +143,12 @@ pub fn show(
                     if ui.menu_item(tr.composer_dice).clicked() {
                         game_action = Some(20);
                     }
+                    if ui.menu_item(tr.composer_superface_rps).clicked() {
+                        game_action = Some(40);
+                    }
+                    if ui.menu_item(tr.composer_superface_dice).clicked() {
+                        game_action = Some(41);
+                    }
                     if ui.menu_item(tr.composer_shake).clicked() {
                         game_action = Some(30);
                     }
@@ -220,6 +226,20 @@ pub fn show(
                     + 1) as u8;
                 crate::chat::message_ops::send_dice(ui, chat, index, val);
             }
+            40 => crate::chat::message_ops::send_superface(
+                ui,
+                chat,
+                index,
+                114,
+                tr.composer_superface_rps,
+            ),
+            41 => crate::chat::message_ops::send_superface(
+                ui,
+                chat,
+                index,
+                358,
+                tr.composer_superface_dice,
+            ),
             30 => crate::chat::message_ops::send_shake(ui, chat, index),
             _ => {}
         }

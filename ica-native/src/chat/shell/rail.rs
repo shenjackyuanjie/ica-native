@@ -287,44 +287,61 @@ fn own_avatar(ui: &mut Ui<'_>, chat: &mut Chat, account: usize) {
         .bridge
         .as_ref()
         .and_then(|bridge| bridge.account_display_name(account))
-        .unwrap_or(tr.rail_me);
+        .unwrap_or(tr.rail_me)
+        .to_owned();
     let tip = identity.map_or_else(
         || tr.rail_self_unavailable.to_owned(),
         |_| format!("{name} · {}", tr.rail_open_self),
     );
-    let clicked = ui.key(("rail-own-avatar", account, identity), |ui| {
-        ui.row().w_fill().h(58).center().children(|ui| {
-            ui.stack()
-                .size(48, 48)
-                .center()
-                .rounded_full()
-                .hover(|style| style.bg(theme.accent.alpha(0.14)))
-                .children(|ui| {
-                    contact_avatar(
-                        ui,
-                        chat,
-                        account,
-                        identity.unwrap_or_default(),
-                        false,
-                        name,
-                        40.0,
-                    );
-                    ui.button("")
-                        .link()
-                        .absolute()
-                        .inset(0)
-                        .aria_label(tr.rail_open_self)
-                        .tooltip(&tip)
-                        .disabled(identity.is_none())
-                        .clicked()
-                })
-        })
-    });
-    if let Some(uid) = identity.filter(|_| clicked) {
+    let (clicked, double_clicked, poke_menu) =
+        ui.key(("rail-own-avatar", account, identity), |ui| {
+            ui.row().w_fill().h(58).center().children(|ui| {
+                ui.stack()
+                    .size(48, 48)
+                    .center()
+                    .rounded_full()
+                    .hover(|style| style.bg(theme.accent.alpha(0.14)))
+                    .children(|ui| {
+                        contact_avatar(
+                            ui,
+                            chat,
+                            account,
+                            identity.unwrap_or_default(),
+                            false,
+                            &name,
+                            40.0,
+                        );
+                        let response = ui
+                            .button("")
+                            .link()
+                            .absolute()
+                            .inset(0)
+                            .aria_label(tr.rail_open_self)
+                            .tooltip(&tip)
+                            .disabled(identity.is_none())
+                            .response();
+                        let mut poke_menu = false;
+                        if identity.is_some() {
+                            ui.context_menu(&response).children(|ui| {
+                                if ui.menu_item("戳一戳").clicked() {
+                                    poke_menu = true;
+                                }
+                            });
+                        }
+                        (response.clicked(), response.double_clicked(), poke_menu)
+                    })
+            })
+        });
+    if let Some(uid) = identity.filter(|_| clicked || double_clicked || poke_menu) {
         // 与通讯录共用打开方式，已有会话和草稿不会被重建，首次打开可直接拉取历史。
         let previous = chat.selected;
-        match chat.open_room(account, uid, name.to_owned()) {
+        match chat.open_room(account, uid, name.clone()) {
             Ok(index) => {
+                if double_clicked || poke_menu {
+                    // Electron 的本人头像双击入口发送私聊戳一戳；先打开本人会话，
+                    // 让统一命令继续按当前账号和连接代际派发，避免跨账号串用。
+                    crate::chat::message_ops::send_poke(ui, chat, index, uid, &name);
+                }
                 chat.shell
                     .navigation
                     .visit(&chat.rooms[previous], &chat.rooms[index]);
