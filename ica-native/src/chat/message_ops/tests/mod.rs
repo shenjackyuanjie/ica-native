@@ -1,9 +1,9 @@
-use super::{Action, begin_edit, dialogs, events};
+use super::{Action, dialogs, events};
 use crate::App;
 use crate::bridge::Bridge;
 use crate::ica::{BridgeEvent, IcaCommand};
 use crate::model::{Chat, Message, Room};
-use cpui::Shortcut;
+use cpui::{Key, Shortcut};
 use cpui_test::{Harness, Role, Setup};
 use serde_json::json;
 
@@ -492,12 +492,12 @@ fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
         author: "我".into(),
         mine: true,
         text: "原文".into(),
+        quote_id: Some("未加载的原消息".into()),
+        quote_author: Some("原发言人".into()),
+        quote: Some("原发言人：原消息摘要".into()),
         ..Default::default()
     });
 
-    begin_edit(&mut chat, 0, 1);
-    assert_eq!(chat.rooms[0].draft.text, "原文");
-    chat.rooms[0].draft.text = "改后".into();
     let mut h = Harness::with(
         Setup::new().size(980, 720),
         App {
@@ -509,12 +509,30 @@ fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
         cmds[0].try_recv(),
         Ok(IcaCommand::FetchGroupInfo { .. })
     ));
-    h.click(Role::Button, "发送消息");
-    h.frame();
-    assert!(matches!(
-        cmds[0].try_recv().unwrap(),
-        IcaCommand::EditAndResendMessage { .. }
-    ));
+    h.click(Role::MultilineTextInput, "消息输入框");
+    h.key(Key::Up);
+    assert_eq!(h.app.chat.room().draft.text, "原文");
+    h.get(Role::Label, "原发言人：原消息摘要");
+    h.key(Key::Escape);
+    assert!(h.app.chat.room().draft.editing.is_none() && h.app.chat.room().reply.is_none());
+    h.key(Key::Up);
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("改后");
+    h.key(Key::Enter);
+    let IcaCommand::EditAndResendMessage {
+        message,
+        message_id,
+        ..
+    } = cmds[0].try_recv().unwrap()
+    else {
+        panic!("应提交编辑重发命令");
+    };
+    assert_eq!(message_id, "m1");
+    assert_eq!(message.content, "改后");
+    let reply = message.reply_to.expect("编辑重发应携带引用");
+    assert_eq!(reply.msg_id, "未加载的原消息");
+    assert_eq!(reply.sender_name, "原发言人");
+    assert_eq!(reply.content, "原消息摘要");
 
     // 提交失败时应恢复草稿到 edits
     events::event(

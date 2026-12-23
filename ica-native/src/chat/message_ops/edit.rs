@@ -2,10 +2,14 @@
 
 use cpui::Ui;
 
+use crate::bridge::messages::{apply_quote, reply_payload};
 use crate::chat::composer::Editing;
 use crate::chat::message_ops::{Action, events};
-use crate::ica::{IcaCommand, types::message::SendMessage};
-use crate::model::{Chat, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Room};
+use crate::ica::{
+    IcaCommand,
+    types::message::{ReplyMessage, SendMessage},
+};
+use crate::model::{Chat, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Room};
 
 pub fn begin_edit(chat: &mut Chat, index: usize, message_id: u64) {
     if let Some(room) = chat.rooms.get_mut(index) {
@@ -34,6 +38,61 @@ pub fn begin_edit_room(room: &mut Room, message_id: u64) {
         sending: false,
     });
     room.draft.text = text;
+    room.reply = msg
+        .quote_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .and_then(|id| {
+            if let Some(original) = room.messages.iter().find(|m| m.remote_id == id) {
+                return (!original.system && !original.hidden).then(|| original.as_reference());
+            }
+            // 最近一页可能只含回复本身。使用已收回复内的摘要，不拉历史也不伪造本地编号。
+            let author = msg.quote_author.unwrap_or_default();
+            let quote = msg.quote.as_deref().unwrap_or_default();
+            let text = quote
+                .strip_prefix(&format!("{author}："))
+                .unwrap_or(quote)
+                .to_owned();
+            Some(Message {
+                remote_id: id.to_owned(),
+                author,
+                text,
+                ..Default::default()
+            })
+        });
+}
+
+fn edit_reply(room: &Room, editing: &Editing) -> Result<Option<ReplyMessage>, &'static str> {
+    let Some(reply) = &room.reply else {
+        return Ok(None);
+    };
+    if let Some(original) = room.messages.iter().find(|m| {
+        if reply.remote_id.is_empty() {
+            m.id == reply.id
+        } else {
+            m.remote_id == reply.remote_id
+        }
+    }) {
+        return if !original.system && !original.hidden {
+            Ok(Some(reply_payload(original)))
+        } else {
+            Err("引用已失效，请重新选择")
+        };
+    }
+    // 只有当前编辑对象原本就引用该远端 ID 时，才允许没有本地原消息的引用。
+    if !reply.remote_id.is_empty()
+        && room.messages.iter().any(|m| {
+            m.id == editing.local_id
+                && m.remote_id == editing.remote_id
+                && !m.system
+                && !m.hidden
+                && m.quote_id.as_deref() == Some(reply.remote_id.as_str())
+        })
+    {
+        Ok(Some(reply_payload(reply)))
+    } else {
+        Err("引用已失效，请重新选择")
+    }
 }
 
 pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
@@ -51,6 +110,14 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         ui.toast("只读历史库不能编辑消息").warning();
         return;
     }
+    let remote_room = chat.rooms[index].remote_id;
+    let reply = match edit_reply(&chat.rooms[index], &editing) {
+        Ok(reply) => reply,
+        Err(error) => {
+            ui.toast(error).warning();
+            return;
+        }
+    };
     if chat.is_demo() {
         if let Some(msg) = chat.rooms[index]
             .messages
@@ -63,6 +130,7 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                 msg.images.extend(parts.images);
             }
             msg.mentions = parts.mentions;
+            apply_quote(msg, reply, remote_room, &Default::default());
         }
         chat.rooms[index].draft.editing = None;
         chat.rooms[index].draft.text.clear();
@@ -78,7 +146,6 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         return;
     }
 
-    let remote_room = chat.rooms[index].remote_id;
     let mut images = Vec::with_capacity(parts.images.len());
     let mut total = 0usize;
     for pic in &parts.images {
@@ -101,7 +168,7 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         return;
     }
 
-    let mut outgoing = SendMessage::new(content.clone(), remote_room, None);
+    let mut outgoing = SendMessage::new(content.clone(), remote_room, reply);
     outgoing.set_mentions(&parts.mentions);
     let cmd = IcaCommand::EditAndResendMessage {
         message: outgoing,

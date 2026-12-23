@@ -425,6 +425,20 @@ fn prune_snapshot(room: &mut Room) {
     }
 }
 
+pub fn reply_payload(message: &Message) -> ReplyMessage {
+    ReplyMessage {
+        msg_id: message.remote_id.clone(),
+        content: message.text.clone(),
+        sender_name: message
+            .reply_author
+            .as_ref()
+            .unwrap_or(&message.author)
+            .clone(),
+        file: message.reply_files.last().cloned(),
+        files: message.reply_files.clone(),
+    }
+}
+
 pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand, &'static str> {
     let reply_to = if let Some(reply) = &room.reply {
         let original = room
@@ -432,17 +446,7 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
             .iter()
             .find(|m| !m.system && m.id == reply.id && m.remote_id == reply.remote_id)
             .ok_or("引用已失效，请重新选择")?;
-        Some(ReplyMessage {
-            msg_id: original.remote_id.clone(),
-            content: original.text.clone(),
-            sender_name: original
-                .reply_author
-                .as_ref()
-                .unwrap_or(&original.author)
-                .clone(),
-            file: original.reply_files.last().cloned(),
-            files: original.reply_files.clone(),
-        })
+        Some(reply_payload(original))
     } else {
         None
     };
