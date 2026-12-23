@@ -425,6 +425,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     let mut mark_read = false;
     let mut request_members = false;
     let mut menu_open = false;
+    let mut fill_gap = false;
     let mut command = None;
     let mut requests = media::Requests::default();
     let quoted_sources = OnceCell::new();
@@ -580,8 +581,13 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                 });
                             }
                             if gap_before {
-                                ui.row().w_fill().h(30).center().children(|ui| {
+                                ui.row().w_fill().h(34).center().gap(8).children(|ui| {
                                     ui.text("部分历史消息未加载，记录不连续").text_sm().muted();
+                                    if !pagination_busy
+                                        && ui.button("加载中间历史").small().clicked()
+                                    {
+                                        fill_gap = true;
+                                    }
                                 });
                             }
                             if unread_anchor == Some(message.id) {
@@ -663,6 +669,12 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     // 话题面板只读：点“查看”后按本地行键定位根消息。
     if let Some(id) = crate::chat::topic::show(ui, room) {
         chat.history.jump_to_message(room.id, id);
+        ui.request_repaint();
+    }
+    if fill_gap {
+        if !crate::chat::lookup::fill_gap(chat, room_index) {
+            ui.toast("无法继续加载这段历史，请重新定位").warning();
+        }
         ui.request_repaint();
     }
     if request_members

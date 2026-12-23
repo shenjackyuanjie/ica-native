@@ -142,6 +142,13 @@ pub struct Seek {
     pages: usize,
     mode: Mode,
     around: Option<AroundRequest>,
+    gap: Option<GapFill>,
+}
+
+#[derive(Clone)]
+struct GapFill {
+    marker_local: u64,
+    after_remote: String,
 }
 
 impl Seek {
@@ -152,8 +159,42 @@ impl Seek {
             pages: 0,
             mode: Mode::Batch,
             around: None,
+            gap: None,
         }
     }
+}
+
+/// 从历史列表的缺口继续向当前消息方向补齐；每次定点拉取一段，直到碰到缺口后的已加载消息。
+pub fn start_gap(chat: &mut Chat, index: usize) -> bool {
+    let Some(room) = chat.rooms.get(index) else {
+        return false;
+    };
+    let Some(gap_index) = room
+        .messages
+        .iter()
+        .position(|message| room.lookup.gap_before(message.id))
+    else {
+        return false;
+    };
+    let Some(before) = gap_index.checked_sub(1).and_then(|i| room.messages.get(i)) else {
+        return false;
+    };
+    let Some(after) = room.messages.get(gap_index) else {
+        return false;
+    };
+    if before.remote_id.is_empty() || after.remote_id.is_empty() {
+        return false;
+    }
+    let mut seek = Seek::new(Target::Remote(before.remote_id.clone()));
+    seek.gap = Some(GapFill {
+        marker_local: after.id,
+        after_remote: after.remote_id.clone(),
+    });
+    if !request_around(chat, index, &mut seek) {
+        return false;
+    }
+    chat.rooms[index].lookup.seek = Some(seek);
+    true
 }
 
 /// 绘制定位进度并推进当前房间的 [`Seek`]；每帧先取走状态，使找到目标、到顶、取消或异常都能立即停止。
@@ -166,7 +207,7 @@ pub fn advance(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         return;
     };
     let pending = seek.around.is_some();
-    if !pending && !room.loading && seek.mode != Mode::Paused {
+    if !pending && seek.gap.is_none() && !room.loading && seek.mode != Mode::Paused {
         if let Some(pos) = seek.target.position(room) {
             let m = &room.messages[pos];
             chat.history.jump_to_message(room.id, m.id);
@@ -232,7 +273,7 @@ pub fn advance(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         ui.request_repaint();
         return;
     }
-    let load = !pending && !room.loading && seek.mode != Mode::Paused;
+    let load = !pending && seek.gap.is_none() && !room.loading && seek.mode != Mode::Paused;
     if load {
         seek.before = room.messages.first().map(|m| m.id);
         seek.pages += 1;
@@ -370,6 +411,44 @@ fn handle_around_response(chat: &mut Chat, account: usize, data: &Value) {
         fallback_after_around(chat, index);
         return;
     }
+    let gap = chat.rooms[index]
+        .lookup
+        .seek
+        .as_ref()
+        .and_then(|seek| seek.gap.clone());
+    if let Some(gap) = gap {
+        let Some(mut seek) = chat.rooms[index].lookup.seek.take() else {
+            return;
+        };
+        if chat.rooms[index]
+            .messages
+            .iter()
+            .any(|message| message.remote_id == gap.after_remote)
+        {
+            chat.rooms[index].lookup.clear_gap_before(gap.marker_local);
+            seek.gap = None;
+            return;
+        }
+        let next_anchor = chat.rooms[index]
+            .messages
+            .iter()
+            .position(|message| message.id == gap.marker_local)
+            .and_then(|marker| marker.checked_sub(1))
+            .and_then(|message_index| chat.rooms[index].messages.get(message_index))
+            .map(|message| message.remote_id.clone())
+            .filter(|remote| !remote.is_empty());
+        let Some(next_anchor) = next_anchor else {
+            chat.status = "中间历史无法继续加载，请重新定位".into();
+            return;
+        };
+        seek.target = Target::Remote(next_anchor);
+        if request_around(chat, index, &mut seek) {
+            chat.rooms[index].lookup.seek = Some(seek);
+        } else {
+            chat.status = "中间历史加载失败，请点击缺口重试".into();
+        }
+        return;
+    }
     let Some(mut seek) = chat.rooms[index].lookup.seek.take() else {
         return;
     };
@@ -392,11 +471,21 @@ fn fallback_around(chat: &mut Chat, account: usize, request_id: Option<u64>) {
 }
 
 fn fallback_after_around(chat: &mut Chat, index: usize) {
-    if let Some(room) = chat.rooms.get_mut(index)
-        && let Some(seek) = room.lookup.seek.as_mut()
-    {
-        seek.around = None;
-        seek.mode = Mode::Batch;
+    if let Some(room) = chat.rooms.get_mut(index) {
+        if room
+            .lookup
+            .seek
+            .as_ref()
+            .is_some_and(|seek| seek.gap.is_some())
+        {
+            room.lookup.seek = None;
+            chat.status = "中间历史加载失败，请点击缺口重试".into();
+            return;
+        }
+        if let Some(seek) = room.lookup.seek.as_mut() {
+            seek.around = None;
+            seek.mode = Mode::Batch;
+        }
     }
 }
 

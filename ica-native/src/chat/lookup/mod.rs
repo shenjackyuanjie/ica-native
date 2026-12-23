@@ -112,6 +112,10 @@ impl Lookup {
         self.gaps.insert(message_id);
     }
 
+    pub fn clear_gap_before(&mut self, message_id: u64) {
+        self.gaps.remove(&message_id);
+    }
+
     pub fn gap_before(&self, message_id: u64) -> bool {
         self.gaps.contains(&message_id)
     }
@@ -382,6 +386,11 @@ fn dispatch_unread_resolve(chat: &mut Chat, index: usize, locate: bool) -> bool 
 /// 按协议消息 ID（不是本地显示 ID）在当前房间定位；先查内存，缺失时在线定点拉取、否则逐页回退。
 pub fn jump_remote(chat: &mut Chat, index: usize, remote_id: String) {
     seek::start(chat, index, seek::Target::Remote(remote_id));
+}
+
+/// 从历史列表标出的断层继续向当前消息补齐，不重新发起检索。
+pub fn fill_gap(chat: &mut Chat, index: usize) -> bool {
+    seek::start_gap(chat, index)
 }
 
 /// 把已按账号路由的原始事件扇出给自动补拉、归档、漫游与定位子状态；各子模块只认自己的请求。
