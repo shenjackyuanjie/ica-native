@@ -11,6 +11,18 @@ mod tests;
 use crate::RelationNetworkSetting;
 use serde::{Deserialize, Serialize};
 
+/// 会话列表“清理”按钮的默认清理范围。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClearRoomsBehavior {
+    Disabled,
+    Hour,
+    Day,
+    #[default]
+    Week,
+    AllUnpined,
+}
+
 /// CPUI 专属配置段；每段对应一份独立的偏好快照，另存一份全局看图窗口几何。
 ///
 /// 使用 `Option<Settings>` 区分「TOML 没有该模式段」与「已显式保存默认值」。
@@ -364,6 +376,8 @@ pub struct Reading {
     pub fetch_history_on_start: bool,
     /// 静默拉取历史：不显示自动拉取的进度与结果提示，也不产生消息提醒。
     pub silent_fetch_history: bool,
+    /// 会话列表“清理”按钮的默认行为；旧配置缺失时沿用一周。
+    pub clear_rooms_behavior: ClearRoomsBehavior,
     /// 点击聊天图片时交给系统默认查看器打开，不弹内置大图窗口。
     pub system_image_viewer: bool,
     /// 点击聊天视频时直接下载并交给系统默认播放器打开，不先弹视频预览。
@@ -461,6 +475,7 @@ impl Default for Reading {
             fetch_history_on_open: true,
             fetch_history_on_start: false,
             silent_fetch_history: false,
+            clear_rooms_behavior: ClearRoomsBehavior::default(),
             system_image_viewer: false,
             system_video_player: false,
         }

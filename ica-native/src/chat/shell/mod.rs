@@ -29,7 +29,7 @@ use actions::Action;
 use header::header;
 use sidebar::sidebar;
 
-pub use actions::{event, mark_read, options};
+pub use actions::{event, ignore_sender, mark_read, options};
 pub use avatar::{
     AvatarShape, AvatarShapeUi, contact_avatar, room_avatar, room_avatar_with_speaker,
 };

@@ -120,6 +120,7 @@ pub enum Action {
     ViewSource,
     Poke(i64),
     SenderHistory(i64, String),
+    IgnoreSender(i64, String),
     MarkUnread,
     PlayVoice(usize),
     DownloadFile(usize),
@@ -203,6 +204,14 @@ impl Actions<'_> {
         }
         if ui.menu_item("TA 的发言记录").clicked() {
             self.pending = Some(Action::SenderHistory(msg.sender_id, msg.author.clone()));
+        }
+        if self.group
+            && !msg.mine
+            && ui
+                .menu_item(crate::app::i18n::text(ui).chat_ignore_sender)
+                .clicked()
+        {
+            self.pending = Some(Action::IgnoreSender(msg.sender_id, msg.author.clone()));
         }
         ui.menu_separator();
         if ui.menu_item("复制昵称").clicked() {
@@ -720,6 +729,11 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         }
         Action::SenderHistory(uid, name) => {
             lookup::open_sender(ui, chat, index, uid, &name);
+        }
+        Action::IgnoreSender(uid, name) => {
+            if let Err(error) = crate::chat::shell::ignore_sender(ui, chat, index, uid, &name) {
+                ui.toast(error).warning();
+            }
         }
         Action::MarkUnread => {
             message_ops::mark_unread(ui, chat, index, msg.id);

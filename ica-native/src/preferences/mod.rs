@@ -25,8 +25,9 @@ pub use dialog::{open, show, show_window, window};
 pub use ica_config::RelationNetworkSetting;
 use ica_config::cpui::ImageFilename;
 pub use ica_config::cpui::{
-    Alerts, Density, Display, Font, FontAntialias, ImageQuality, Language, OptimizeMethod, Reading,
-    RoomListDensity, RoomTitleWeight, SendKey, Settings, StickerPanelLayout, StickerSort, Zoom,
+    Alerts, ClearRoomsBehavior, Density, Display, Font, FontAntialias, ImageQuality, Language,
+    OptimizeMethod, Reading, RoomListDensity, RoomTitleWeight, SendKey, Settings,
+    StickerPanelLayout, StickerSort, Zoom,
 };
 pub use image_filename::image_filename_stem;
 pub use storage::{load, load_connected};

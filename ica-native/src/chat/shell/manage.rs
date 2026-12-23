@@ -26,6 +26,7 @@ pub struct Ignored {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Age {
     Any,
+    Hours(u32),
     Days(u32),
 }
 
@@ -34,6 +35,10 @@ impl Age {
         match self {
             Self::Any => true,
             // 没有活跃时间的会话不参与按时间清理，避免误隐藏刚从列表拿到的空会话。
+            Self::Hours(hours) => {
+                room.activity_ms > 0
+                    && now.saturating_sub(room.activity_ms) >= i64::from(hours) * 3_600_000
+            }
             Self::Days(days) => {
                 room.activity_ms > 0
                     && now.saturating_sub(room.activity_ms) >= i64::from(days) * 86_400_000
@@ -41,10 +46,13 @@ impl Age {
         }
     }
 
-    pub fn label(self) -> String {
+    pub fn label(self, tr: &crate::app::i18n::Text) -> String {
         match self {
-            Self::Any => "所有未置顶会话".into(),
-            Self::Days(days) => format!("{days} 天无新消息"),
+            Self::Any => tr.shell_cleanup_all_unpinned.to_owned(),
+            Self::Hours(hours) => {
+                format!("{hours} {} {}", tr.shell_hours, tr.shell_no_new_messages)
+            }
+            Self::Days(days) => format!("{days} {} {}", tr.shell_days, tr.shell_no_new_messages),
         }
     }
 }
@@ -126,6 +134,8 @@ pub struct Navigation {
     pub removals: Vec<Removal>,
     /// 正在等待 Bridge 回执的 QQ 通知设置同步。
     pub syncing: Vec<Sync>,
+    /// 已登录设备面板及其请求状态。
+    pub devices: DeviceManager,
     sequence: u64,
     batch: Option<Batch>,
 }
@@ -159,10 +169,94 @@ pub struct Sync {
 }
 
 impl Sync {
-    fn matches(&self, account: usize, generation: u64, data: &serde_json::Value) -> bool {
+    pub fn matches(&self, account: usize, generation: u64, data: &serde_json::Value) -> bool {
         self.account == account
             && self.generation == generation
             && data["requestId"].as_u64() == Some(self.request_id)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoginDevice {
+    pub flag: String,
+    pub name: String,
+    pub platform: String,
+    pub active: String,
+}
+
+#[derive(Default)]
+pub struct DeviceManager {
+    pub open: bool,
+    pub account: usize,
+    pub request: Option<Sync>,
+    pub devices: Option<Vec<LoginDevice>>,
+    pub error: Option<String>,
+    pub confirm: Option<usize>,
+    pub deleting: Option<(String, Sync)>,
+}
+
+impl DeviceManager {
+    pub fn begin(&mut self, account: usize, request: Sync) {
+        self.open = true;
+        self.account = account;
+        self.request = Some(request);
+        self.devices = None;
+        self.error = None;
+        self.confirm = None;
+        self.deleting = None;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.request = None;
+        self.deleting = None;
+        self.confirm = None;
+    }
+
+    pub fn matches(&self, account: usize, generation: u64, data: &serde_json::Value) -> bool {
+        self.request
+            .as_ref()
+            .is_some_and(|request| request.matches(account, generation, data))
+    }
+
+    pub fn complete(&mut self, devices: Vec<LoginDevice>) {
+        self.request = None;
+        self.devices = Some(devices);
+        self.error = None;
+    }
+
+    pub fn fail(&mut self, message: impl Into<String>) {
+        self.request = None;
+        self.error = Some(message.into());
+    }
+
+    pub fn begin_delete(&mut self, flag: String, request: Sync) {
+        self.confirm = None;
+        self.deleting = Some((flag, request));
+    }
+
+    pub fn delete_matches(
+        &self,
+        account: usize,
+        generation: u64,
+        data: &serde_json::Value,
+    ) -> bool {
+        self.deleting
+            .as_ref()
+            .is_some_and(|(_, request)| request.matches(account, generation, data))
+    }
+
+    pub fn complete_delete(&mut self, ok: bool, message: Option<String>) -> Option<String> {
+        let (flag, _) = self.deleting.take()?;
+        if ok {
+            if let Some(devices) = &mut self.devices {
+                devices.retain(|device| device.flag != flag);
+            }
+            self.error = None;
+        } else {
+            self.error = Some(message.unwrap_or_else(|| "移除设备失败".into()));
+        }
+        Some(flag)
     }
 }
 
@@ -610,6 +704,16 @@ struct Batch {
     rooms: Vec<(Target, i64, usize)>,
 }
 
+fn preset_age(behavior: crate::preferences::ClearRoomsBehavior) -> Option<Age> {
+    match behavior {
+        crate::preferences::ClearRoomsBehavior::Disabled => None,
+        crate::preferences::ClearRoomsBehavior::Hour => Some(Age::Hours(1)),
+        crate::preferences::ClearRoomsBehavior::Day => Some(Age::Days(1)),
+        crate::preferences::ClearRoomsBehavior::Week => Some(Age::Days(7)),
+        crate::preferences::ClearRoomsBehavior::AllUnpined => Some(Age::Any),
+    }
+}
+
 fn eligible(room: &Room, operation: Operation, age: Age, now: i64) -> bool {
     match operation {
         Operation::Read => room.unread > 0,
@@ -736,6 +840,36 @@ fn menu_content(
         socket.open();
     }
     let now = chrono::Utc::now().timestamp_millis();
+    if let Some(age) = preset_age(chat.preferences.reading().clear_rooms_behavior) {
+        let matches = |r: &Room| {
+            r.account == account
+                && eligible(r, Operation::Cleanup, age, now)
+                && !chat.shell.navigation.removing(r)
+        };
+        let allowed = !chat.is_read_only();
+        if ui
+            .menu_item(format!(
+                "{}（{}）",
+                crate::app::i18n::text(ui).shell_cleanup_button,
+                age.label(crate::app::i18n::text(ui))
+            ))
+            .icon(IconName::Trash)
+            .disabled(!allowed || !chat.rooms.iter().any(matches))
+            .clicked()
+        {
+            let rooms = chat
+                .rooms
+                .iter()
+                .filter(|r| matches(r))
+                .map(|room| (Target::of(room), room.activity_ms, room.unread))
+                .collect();
+            outcome.batch = Some(Batch {
+                operation: Operation::Cleanup,
+                age,
+                rooms,
+            });
+        }
+    }
     for (action, age, label, icon) in [
         (Operation::Read, Age::Any, "全部已读", IconName::Check),
         (
@@ -900,7 +1034,7 @@ pub fn confirm(ui: &mut Ui<'_>, chat: &mut Chat) {
     let Some(batch) = chat.shell.navigation.batch.as_ref() else {
         return;
     };
-    let range = batch.age.label();
+    let range = batch.age.label(crate::app::i18n::text(ui));
     let connected = chat.bridge.is_some();
     let (title, explain) = match batch.operation {
         Operation::Read => (

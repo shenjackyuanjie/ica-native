@@ -1,7 +1,7 @@
 //! 常用页：语言、缩放、托盘与分组栏等会话列表设置。
 
 use crate::preferences::dialog::Editor;
-use crate::preferences::{Language, Zoom};
+use crate::preferences::{ClearRoomsBehavior, Language, Zoom};
 use cpui::Ui;
 
 impl Editor {
@@ -125,5 +125,32 @@ impl Editor {
             tr.preferences_clean_group_names,
             Some(tr.preferences_clean_group_names_tip),
         );
+        ui.row().w_fill().items_center().gap(12).children(|ui| {
+            ui.text(tr.preferences_clear_rooms).font_medium();
+            ui.spacer();
+            ui.select(
+                &mut s.reading.clear_rooms_behavior,
+                &[
+                    (
+                        ClearRoomsBehavior::Disabled,
+                        tr.preferences_clear_rooms_disabled,
+                    ),
+                    (ClearRoomsBehavior::Hour, tr.preferences_clear_rooms_hour),
+                    (ClearRoomsBehavior::Day, tr.preferences_clear_rooms_day),
+                    (ClearRoomsBehavior::Week, tr.preferences_clear_rooms_week),
+                    (
+                        ClearRoomsBehavior::AllUnpined,
+                        tr.preferences_clear_rooms_all,
+                    ),
+                ],
+            )
+            .w(156)
+            .aria_label(tr.preferences_clear_rooms)
+            .aria_description(tr.preferences_clear_rooms_hint);
+        });
+        ui.text(tr.preferences_clear_rooms_hint)
+            .w_fill()
+            .text_sm()
+            .muted();
     }
 }
