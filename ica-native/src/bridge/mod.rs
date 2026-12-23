@@ -698,6 +698,11 @@ impl Bridge {
         self.load_scoped_picture(room, request, crate::media::LoadPolicy::Legacy, false)
     }
 
+    /// 应用普通聊天图片的并发偏好；其它窗口持有的 Loader 不共享此限制。
+    pub fn set_chat_image_concurrency(&mut self, concurrency: i64) {
+        self.loader.set_chat_concurrency(concurrency);
+    }
+
     pub fn load_repeat_picture(
         &mut self,
         room: &mut Room,
@@ -719,6 +724,10 @@ impl Bridge {
         reading: Option<ica_config::cpui::Reading>,
         manual_file_refresh: bool,
     ) -> Outcome {
+        if let Some(reading) = reading {
+            self.loader
+                .set_chat_concurrency(reading.chat_image_concurrency);
+        }
         let policy = reading.map_or(crate::media::LoadPolicy::Legacy, |reading| {
             crate::media::LoadPolicy::Chat {
                 limit: reading.chat_image_limit_bytes(),

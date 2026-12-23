@@ -25,6 +25,19 @@ fn room(account: usize) -> Room {
     }
 }
 
+#[test]
+fn chat_loader_applies_shared_concurrency_limit_without_affecting_default_loaders() {
+    let mut chat = Loader::chat();
+    assert_eq!(chat.slots.available_permits(), 5);
+    chat.set_chat_concurrency(1);
+    assert_eq!(chat.slots.available_permits(), 1);
+    chat.set_chat_concurrency(20);
+    assert_eq!(chat.slots.available_permits(), 20);
+
+    let ordinary = Loader::default();
+    assert_eq!(ordinary.slots.available_permits(), MAX_PENDING);
+}
+
 fn click(
     loader: &mut Loader,
     runtime: &Runtime,

@@ -111,6 +111,19 @@ fn legacy_chat_image_limit_defaults_to_32_mib_and_hand_edits_are_bounded() {
 }
 
 #[test]
+fn chat_image_concurrency_is_bounded_and_mirror_is_opt_in() {
+    let cfg: IcaCfg = toml::from_str(
+        "[cpui.bridge.reading]\nchat_image_concurrency = 99\nlocal_database_mirror = true",
+    )
+    .unwrap();
+    let reading = cfg.cpui.bridge.unwrap().reading.normalized();
+    assert_eq!(reading.chat_image_concurrency, 20);
+    assert!(reading.local_database_mirror);
+    assert_eq!(Reading::default().chat_image_concurrency, 5);
+    assert!(!Reading::default().local_database_mirror);
+}
+
+#[test]
 fn chat_image_cache_days_default_for_old_configs_and_bound_hand_edits() {
     let cfg: IcaCfg = toml::from_str(
         "[cpui.demo.reading]\noriginal_images = true\n[cpui.bridge.reading]\nchat_image_cache_days = 0",

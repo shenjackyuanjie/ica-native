@@ -33,6 +33,7 @@ pub use nt::{Remote, Stamp, download as download_image, roaming_preview_url};
 pub use thumbnails::Thumbnails;
 
 const MAX_PENDING: usize = 3;
+const CHAT_IMAGE_DEFAULT_CONCURRENCY: usize = 5;
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
 const CACHE_IMAGES: usize = 256;
 const CHAT_CACHE_BYTES: usize = 200 * 1024 * 1024;
@@ -259,6 +260,8 @@ pub struct Loader {
     cached: VecDeque<(Target, usize)>,
     max_bytes: usize,
     max_images: usize,
+    /// 当前 Loader 允许的并发任务数；普通聊天可动态调整，其他窗口保持默认值。
+    limit: usize,
 }
 
 impl Default for Loader {
@@ -272,6 +275,7 @@ impl Default for Loader {
             cached: VecDeque::new(),
             max_bytes: CACHE_BYTES,
             max_images: CACHE_IMAGES,
+            limit: MAX_PENDING,
         }
     }
 }
@@ -279,10 +283,25 @@ impl Default for Loader {
 impl Loader {
     pub fn chat() -> Self {
         Self {
+            slots: Arc::new(Semaphore::new(CHAT_IMAGE_DEFAULT_CONCURRENCY)),
             max_bytes: CHAT_CACHE_BYTES - THUMBNAIL_CACHE_BYTES,
             max_images: 512,
+            limit: CHAT_IMAGE_DEFAULT_CONCURRENCY,
             ..Self::default()
         }
+    }
+
+    /// 调整普通聊天图片的并发上限。正在下载的任务不被打断，降低上限时只收回尚未使用的许可，
+    /// 因而自动加载与手动点击共享同一安全边界；闪传、转发和查看器各自持有独立 Loader。
+    pub fn set_chat_concurrency(&mut self, concurrency: i64) {
+        let target = concurrency.clamp(1, 20) as usize;
+        if target > self.limit {
+            self.slots.add_permits(target - self.limit);
+        } else {
+            self.slots
+                .forget_permits((self.limit - target).min(self.slots.available_permits()));
+        }
+        self.limit = target;
     }
 
     pub fn request(
@@ -366,7 +385,7 @@ impl Loader {
         }
         let remote = pic.remote.clone().ok_or("不支持此图片来源")?;
         // 完成但尚未轮询的字节同样占用名额；取消后仍在解码的工作持有许可。
-        if self.pending.len() >= MAX_PENDING {
+        if self.pending.len() >= self.limit {
             return Err(BUSY);
         }
         let slot = self.slots.clone().try_acquire_owned().map_err(|_| BUSY)?;
