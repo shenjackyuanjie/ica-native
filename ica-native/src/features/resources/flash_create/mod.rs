@@ -56,16 +56,27 @@ enum Capability {
 }
 
 pub enum Action {
+    /// 显示或隐藏新建页。
     Show(bool),
+    /// 重新探测当前 Bridge 的闪传能力。
     Probe,
+    /// 打开文件或目录选择器。
     Pick(bool),
+    /// 导入路径输入框中的目录。
     Folder,
+    /// 移动当前选中条目。
     Relocate,
+    /// 删除当前选中条目。
     Remove,
+    /// 开始上传文件集。
     Upload,
+    /// 取消当前上传或分享任务。
     Cancel,
+    /// 清空结果并新建文件集。
     New,
+    /// 返回浏览页的结果。
     BrowseResult,
+    /// 将结果发送给指定会话。
     Send(i64),
 }
 
@@ -84,6 +95,7 @@ impl Drop for Job {
 
 #[derive(Default)]
 pub struct State {
+    /// 新建页是否可见。
     pub visible: bool,
     binding: Option<Binding>,
     capability: Capability,
@@ -105,6 +117,7 @@ pub struct State {
 type Reply = oneshot::Receiver<Result<Value, String>>;
 
 impl State {
+    /// 返回当前页签标题，按任务阶段显示创建、上传或结果状态。
     pub fn entry_label(&self) -> &'static str {
         if self.result.is_some() {
             "创建结果"
@@ -115,6 +128,7 @@ impl State {
         }
     }
 
+    /// 断开指定账号时清除其任务，并保留可解释的未确认提示。
     pub fn disconnect(&mut self, account: usize) {
         if self.binding.is_some_and(|b| b.owner.account == account) {
             let uncertain =
@@ -172,9 +186,11 @@ impl Target {
     }
 }
 
+/// 返回上传协议使用的当前 Unix 秒时间戳。
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
+/// 校验 Bridge 返回的文件集/任务 ID，只接受有限长度的 ASCII 安全字符。
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128

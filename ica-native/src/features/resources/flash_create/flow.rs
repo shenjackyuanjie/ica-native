@@ -23,16 +23,23 @@ const WRONG_FILES: &str = "Bridge 的登记结果与本地清单不一致，未�
 
 #[derive(Clone, Copy)]
 pub enum Progress {
+    /// 正在计算本地文件摘要。
     Hash(usize, usize),
+    /// 已向 Bridge 请求创建文件集。
     Create,
+    /// 正在分批登记文件元数据。
     Register,
+    /// 正在上传分片；参数依次为已完成字节、总字节、当前文件序号、文件总数。
     Upload(u64, u64, usize, usize),
+    /// 已登记并上传，正在提交文件集。
     Submit,
 }
 
 /// Bridge 查询请求及其一次性回执通道。
 pub struct Control {
+    /// Bridge 资源查询参数。
     pub request: Value,
+    /// 对应查询的一次性回执。
     pub reply: oneshot::Sender<Result<Value, String>>,
 }
 
@@ -53,11 +60,17 @@ struct Created {
 
 /// 上传完成后供界面显示和发送卡片使用的结果摘要。
 pub struct Completed {
+    /// Bridge 返回的文件集 ID。
     pub id: String,
+    /// 文件集显示名。
     pub name: String,
+    /// 可选的分享链接。
     pub link: Option<String>,
+    /// 远端过期时间（Unix 秒）。
     pub expiry: Option<i64>,
+    /// 文件数量。
     pub count: usize,
+    /// 文件总字节数。
     pub size: u64,
 }
 

@@ -14,9 +14,13 @@ const ENDPOINT: &str = "https://multimedia.qfile.qq.com/sliceupload";
 const FILE_CHANGED: &str = "所选文件无法读取或已变动，请重新选择后再上传";
 const INVALID_REPLY: &str = "QQ 未确认当前分片，上传未完成";
 
+/// 一个已读取并计算摘要的本地文件，可安全交给分片上传器复用。
 pub struct Source {
+    /// 文件大小；上传前会再次核对路径的当前大小。
     pub size: u64,
+    /// 整个文件的 MD5 十六进制摘要。
     pub md5: String,
+    /// 整个文件的 SHA-1 十六进制摘要。
     pub sha1: String,
     states: Vec<[u8; 20]>,
     chunks: Vec<[u8; 20]>,
@@ -79,12 +83,14 @@ pub async fn prepare(path: &Path, size: u64) -> Result<Source, &'static str> {
     })
 }
 
+/// 受限于官方端点的分片上传器；不跟随重定向，也不自动重试提交。
 pub struct Uploader {
     http: Client,
     url: Url,
 }
 
 impl Uploader {
+    /// 创建使用 QQ 官方分片端点的上传器。
     pub fn new() -> Result<Self, &'static str> {
         Self::for_url(Url::parse(ENDPOINT).expect("官方固定 HTTPS 上传地址"))
     }
@@ -104,6 +110,7 @@ impl Uploader {
         Self::for_url(url).unwrap()
     }
 
+    /// 读取并提交文件的每个分片，`progress` 接收已上传字节数。
     pub async fn put(
         &self,
         path: &Path,
