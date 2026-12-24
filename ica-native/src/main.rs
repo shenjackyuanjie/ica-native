@@ -31,14 +31,28 @@ struct App {
     lock: app::lock::Lock,
 }
 
+impl App {
+    /// 保存当前窗口相关的易失状态。
+    ///
+    /// 草稿和查看器几何都可能在没有经过统一关闭回调的路径结束（例如系统销毁主窗），
+    /// 因此所有退出分支必须先调用同一个 helper，避免新增退出入口时漏写其中一项。
+    fn persist_runtime_state(chat: &mut Chat) {
+        chat.viewer.persist_observed_window(&mut chat.preferences);
+        chat::composer::drafts::flush(chat);
+    }
+
+    /// 保存窗口状态、草稿和本地历史镜像，供真正退出或重建 Chat 前使用。
+    fn persist_before_shutdown(chat: &mut Chat) {
+        Self::persist_runtime_state(chat);
+        crate::app::storage::sync(chat);
+    }
+}
+
 impl cpui::App for App {
     fn update(&mut self, app: &mut AppControl<'_>) {
         if !app.windows().contains(&Window::MAIN) {
             // 主窗被系统销毁时可能没有经过 close_requested，这里补最后一次落盘。
-            chat::composer::drafts::flush(&mut self.chat);
-            self.chat
-                .viewer
-                .persist_observed_window(&mut self.chat.preferences);
+            Self::persist_runtime_state(&mut self.chat);
             tracing::info!("主窗口已关闭，应用退出");
             app.quit();
             return;
@@ -49,9 +63,7 @@ impl cpui::App for App {
             .preferences
             .install_update_if_requested(!self.lock.is_locked(), mode)
         {
-            chat.viewer.persist_observed_window(&mut chat.preferences);
-            chat::composer::drafts::flush(chat);
-            crate::app::storage::sync(chat);
+            Self::persist_before_shutdown(chat);
             app.quit();
             return;
         }
@@ -77,9 +89,7 @@ impl cpui::App for App {
         // 锁定先于托盘与通知处理：上锁即撤气泡与托盘摘要，锁定期间不投递新通知。
         chat.desktop.set_locked(self.lock.is_locked());
         if chat.desktop.update(app) {
-            chat.viewer.persist_observed_window(&mut chat.preferences);
-            chat::composer::drafts::flush(chat);
-            crate::app::storage::sync(chat);
+            Self::persist_before_shutdown(chat);
             app.quit();
             return;
         }
@@ -244,11 +254,7 @@ impl cpui::App for App {
         if !self.chat.preferences.disable_quit_shortcut
             && ui.shortcut_pressed(cpui::Shortcut::command('q'))
         {
-            self.chat
-                .viewer
-                .persist_observed_window(&mut self.chat.preferences);
-            chat::composer::drafts::flush(&mut self.chat);
-            crate::app::storage::sync(&mut self.chat);
+            Self::persist_before_shutdown(&mut self.chat);
             ui.quit();
             return;
         }
@@ -363,8 +369,7 @@ impl cpui::App for App {
         // 注销成功后断开全部旧连接：还有账号就按已清理的配置重连，全部注销则回启动页选配置。
         if let Some(restart) = app::account::confirm(ui, &mut self.account, &mut self.chat) {
             // 注销会丢掉当前 Chat：重建前按原账号身份把全部账号尚未落盘的草稿与本地快照写完。
-            chat::composer::drafts::flush(&mut self.chat);
-            crate::app::storage::sync(&mut self.chat);
+            Self::persist_before_shutdown(&mut self.chat);
             let updater = std::mem::take(&mut self.chat.preferences.updater);
             self.chat = Chat::connecting();
             self.chat.preferences.updater = updater;
