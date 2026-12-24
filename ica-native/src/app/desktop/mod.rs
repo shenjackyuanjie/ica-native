@@ -347,6 +347,7 @@ pub fn refresh(chat: &mut Chat) {
 }
 
 /// 会话是否计入未读沿用分组徽标的门槛规则；单位跟随分组设置，不重算群归属。
+#[cfg(any(windows, target_os = "macos", test))]
 fn unread_total(
     rooms: &[Room],
     accounts: &[usize],
@@ -365,6 +366,7 @@ fn unread_total(
 }
 
 /// 会话是否计入托盘未读：与列表、群助手、导航栏共用同一套通知模式谓词。
+#[cfg(any(windows, target_os = "macos", test))]
 fn counts_unread(room: &Room, reading: Reading) -> bool {
     crate::chat::shell::assistant::counts_unread(room, reading)
 }

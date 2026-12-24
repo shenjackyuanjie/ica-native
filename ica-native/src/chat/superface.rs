@@ -81,6 +81,7 @@ pub fn downgrade(face_id: u16) -> String {
 }
 
 /// 整串超级表情标记的摘要文本（`[表情名]`，无名称时 `[超级表情]`）；其余正文返回 None。
+#[cfg(any(windows, test))]
 pub fn preview(text: &str) -> Option<String> {
     parse(text).map(|_| summary(text).into_owned())
 }

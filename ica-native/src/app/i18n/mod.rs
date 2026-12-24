@@ -5,6 +5,7 @@ use cpui::{Locale, Ui};
 
 macro_rules! translations {
     ($($key:ident: [$cn:literal, $tw:literal, $en:literal, $ja:literal, $ko:literal $(,)?]),* $(,)?) => {
+        #[allow(dead_code)]
         pub struct Text {
             $(pub $key: &'static str,)*
         }
