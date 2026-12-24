@@ -443,16 +443,20 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     drafts::open_window(chat, index, main_window);
     let mode = chat.send_key;
     let auto_detect_type = !chat.preferences.committed_reading().disable_type_detection;
+    let file_upload_limit = chat
+        .preferences
+        .committed_reading()
+        .chat_file_upload_limit_bytes();
     // 发送取已保存设置：未保存的偏好草稿不能改变已发出的正文格式。
     let pangu_send = chat.preferences.committed_reading().pangu_send;
     let mut focus = std::mem::take(crate::app::windows::focus(chat, ui.window()));
     let room = &mut chat.rooms[index];
     let editing = room.draft.editing.is_some();
     let mut received = false;
-    if let Some(result) = room
-        .draft
-        .attachments
-        .incoming(ui, id, auto_detect_type, editing)
+    if let Some(result) =
+        room.draft
+            .attachments
+            .incoming(ui, id, auto_detect_type, editing, file_upload_limit)
     {
         room.draft.attached(ui, result);
         focus = true;

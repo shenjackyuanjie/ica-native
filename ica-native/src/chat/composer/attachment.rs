@@ -168,6 +168,24 @@ impl Attachments {
         _offline: bool,
         auto_detect_type: bool,
     ) -> Result<(), &'static str> {
+        self.load_with_limit(
+            paths,
+            pictures,
+            _offline,
+            auto_detect_type,
+            crate::media::transfers::storage::CHAT_UPLOAD_LIMIT,
+        )
+    }
+
+    /// 按用户配置的大小上限装载普通文件；图片仍使用独立的图片配额。
+    pub fn load_with_limit(
+        &mut self,
+        paths: &[PathBuf],
+        pictures: bool,
+        _offline: bool,
+        auto_detect_type: bool,
+        file_limit: u64,
+    ) -> Result<(), &'static str> {
         if pictures {
             return self.append(paths.iter().map(|path| read_image(path)));
         }
@@ -177,7 +195,8 @@ impl Attachments {
         if !self.is_empty() {
             return Err("请先移除当前附件");
         }
-        let (name, size) = crate::media::transfers::storage::source_for_chat(path)?;
+        let (name, size) =
+            crate::media::transfers::storage::source_for_chat_with_limit(path, file_limit)?;
         let file_type = if auto_detect_type {
             guess_mime(path)
         } else {
@@ -197,14 +216,16 @@ impl Attachments {
         paths: &[PathBuf],
         selection: Selection,
         auto_detect_type: bool,
+        file_limit: u64,
     ) -> Result<(), &'static str> {
         let pictures = selection == Selection::Pictures
             || (selection == Selection::Auto && paths.iter().all(|path| is_picture(path)));
-        self.load(
+        self.load_with_limit(
             paths,
             pictures,
             false,
             selection == Selection::Auto && auto_detect_type,
+            file_limit,
         )
     }
 
@@ -215,11 +236,17 @@ impl Attachments {
         id: i64,
         auto_detect_type: bool,
         editing: bool,
+        file_limit: u64,
     ) -> Option<Result<(), &'static str>> {
         for selection in [Selection::Pictures, Selection::Auto, Selection::File] {
             match ui.file_dialog_outcome(("composer", id, selection)) {
                 Some(FileDialogOutcome::Chosen(paths)) => {
-                    return Some(self.load_selection(paths, selection, auto_detect_type));
+                    return Some(self.load_selection(
+                        paths,
+                        selection,
+                        auto_detect_type,
+                        file_limit,
+                    ));
                 }
                 Some(FileDialogOutcome::Unavailable) => {
                     return Some(Err("无法打开文件选择器，可尝试拖入文件"));
@@ -236,7 +263,7 @@ impl Attachments {
             } else {
                 Selection::Auto
             };
-            return Some(self.load_selection(paths, selection, auto_detect_type));
+            return Some(self.load_selection(paths, selection, auto_detect_type, file_limit));
         }
         None
     }

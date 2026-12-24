@@ -151,6 +151,23 @@ fn chat_image_concurrency_is_bounded_and_mirror_is_opt_in() {
 }
 
 #[test]
+fn chat_file_upload_limit_defaults_to_four_gib_and_normalizes_manual_edits() {
+    let cfg: IcaCfg =
+        toml::from_str("[cpui.bridge.reading]\nchat_file_upload_limit_mib = 32").unwrap();
+    let mut reading = cfg.cpui.bridge.unwrap().reading;
+    assert_eq!(
+        Reading::default().chat_file_upload_limit_bytes(),
+        4 * (1 << 30)
+    );
+    assert_eq!(reading.normalized().chat_file_upload_limit_mib, 64);
+    reading.chat_file_upload_limit_mib = i64::MAX;
+    assert_eq!(
+        reading.normalized().chat_file_upload_limit_bytes(),
+        4 * (1 << 30)
+    );
+}
+
+#[test]
 fn chat_image_cache_days_default_for_old_configs_and_bound_hand_edits() {
     let cfg: IcaCfg = toml::from_str(
         "[cpui.demo.reading]\noriginal_images = true\n[cpui.bridge.reading]\nchat_image_cache_days = 0",

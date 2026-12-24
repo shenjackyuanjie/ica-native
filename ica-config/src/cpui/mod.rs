@@ -392,6 +392,9 @@ pub struct Reading {
     /// 普通聊天图片自动与手动加载共用的并发上限（1–20，默认 5）。
     #[serde(skip_serializing_if = "is_default_chat_image_concurrency")]
     pub chat_image_concurrency: i64,
+    /// 普通聊天附件的分片上传上限（64–4096 MiB，默认 4096）。
+    #[serde(skip_serializing_if = "is_default_chat_file_upload_limit")]
+    pub chat_file_upload_limit_mib: i64,
     /// 是否把当前 Bridge 账号的已确认事件镜像到本地 SQLite 历史库。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub local_database_mirror: bool,
@@ -406,6 +409,8 @@ impl Reading {
     pub const DEFAULT_CHAT_IMAGE_CACHE_DAYS: i64 = 7;
     pub const CHAT_IMAGE_CONCURRENCY: std::ops::RangeInclusive<i64> = 1..=20;
     pub const DEFAULT_CHAT_IMAGE_CONCURRENCY: i64 = 5;
+    pub const CHAT_FILE_UPLOAD_LIMIT_MIB: std::ops::RangeInclusive<i64> = 64..=4096;
+    pub const DEFAULT_CHAT_FILE_UPLOAD_LIMIT_MIB: i64 = 4096;
 
     fn normalized_chat_image_limit_mib(self) -> i64 {
         self.chat_image_limit_mib.clamp(
@@ -417,6 +422,18 @@ impl Reading {
     /// 始终钳制手填配置，包括未经过偏好界面的调用点。
     pub fn chat_image_limit_bytes(self) -> u64 {
         self.normalized_chat_image_limit_mib().unsigned_abs() * 1024 * 1024
+    }
+
+    /// 返回普通聊天附件的分片上传字节上限，手工配置也会钳制到安全范围。
+    pub fn chat_file_upload_limit_bytes(self) -> u64 {
+        self.chat_file_upload_limit_mib
+            .clamp(
+                *Self::CHAT_FILE_UPLOAD_LIMIT_MIB.start(),
+                *Self::CHAT_FILE_UPLOAD_LIMIT_MIB.end(),
+            )
+            .unsigned_abs()
+            * 1024
+            * 1024
     }
 
     /// 宽松布局（`Comfortable`）始终为头像留出显示位置；其它三档默认不显示，只有打开 `compact_avatars`
@@ -445,6 +462,10 @@ impl Reading {
             chat_image_concurrency: self.chat_image_concurrency.clamp(
                 *Self::CHAT_IMAGE_CONCURRENCY.start(),
                 *Self::CHAT_IMAGE_CONCURRENCY.end(),
+            ),
+            chat_file_upload_limit_mib: self.chat_file_upload_limit_mib.clamp(
+                *Self::CHAT_FILE_UPLOAD_LIMIT_MIB.start(),
+                *Self::CHAT_FILE_UPLOAD_LIMIT_MIB.end(),
             ),
             ..self
         }
@@ -498,6 +519,7 @@ impl Default for Reading {
             system_image_viewer: false,
             system_video_player: false,
             chat_image_concurrency: Self::DEFAULT_CHAT_IMAGE_CONCURRENCY,
+            chat_file_upload_limit_mib: Self::DEFAULT_CHAT_FILE_UPLOAD_LIMIT_MIB,
             local_database_mirror: false,
         }
     }
@@ -514,6 +536,10 @@ fn is_default_chat_image_cache_days(value: &i64) -> bool {
 
 fn is_default_chat_image_concurrency(value: &i64) -> bool {
     *value == Reading::DEFAULT_CHAT_IMAGE_CONCURRENCY
+}
+
+fn is_default_chat_file_upload_limit(value: &i64) -> bool {
+    *value == Reading::DEFAULT_CHAT_FILE_UPLOAD_LIMIT_MIB
 }
 
 fn is_true(value: &bool) -> bool {

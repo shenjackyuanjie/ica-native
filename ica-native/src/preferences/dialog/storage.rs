@@ -112,5 +112,21 @@ impl Editor {
         ui.text(tr.preferences_chat_image_concurrency_hint)
             .muted()
             .text_sm();
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.text(tr.preferences_chat_file_upload_limit)
+                .font_medium()
+                .w_fill();
+            ui.number_input(
+                &mut s.reading.chat_file_upload_limit_mib,
+                ica_config::cpui::Reading::CHAT_FILE_UPLOAD_LIMIT_MIB,
+            )
+            .w(112)
+            .aria_label(tr.preferences_chat_file_upload_limit)
+            .aria_description(tr.preferences_chat_file_upload_limit_hint);
+            ui.text("MiB").muted().text_sm();
+        });
+        ui.text(tr.preferences_chat_file_upload_limit_hint)
+            .muted()
+            .text_sm();
     }
 }
