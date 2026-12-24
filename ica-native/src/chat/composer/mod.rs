@@ -248,7 +248,7 @@ impl Draft {
             attachments.append_copies(batch.into_iter())?;
         }
         if let Some(path) = file {
-            attachments.load(&[path.to_path_buf()], false, false, auto_detect)?;
+            attachments.load(&[path.to_path_buf()], false, auto_detect)?;
         }
         self.text = text;
         self.attachments = attachments;

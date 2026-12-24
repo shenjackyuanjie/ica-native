@@ -92,7 +92,7 @@ fn restart_restores_text_reply_mentions_and_attachments_under_the_same_identity(
         first.rooms[1]
             .draft
             .attachments
-            .load(std::slice::from_ref(&file_source), false, false, true)
+            .load(std::slice::from_ref(&file_source), false, true)
             .is_ok()
     );
     drafts::flush(&mut first);
