@@ -81,7 +81,7 @@ fn source_with_limit(path: &Path, limit: u64) -> Result<(&str, u64)> {
         return Err(if limit == LIMIT {
             "仅支持非空普通文件，最大 64 MiB"
         } else {
-            "仅支持非空普通文件，最大 4 GiB"
+            "文件超过当前普通附件上传上限"
         });
     }
     Ok((name, meta.len()))
