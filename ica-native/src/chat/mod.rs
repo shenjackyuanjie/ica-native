@@ -11,3 +11,4 @@ pub mod message_ops;
 pub mod shell;
 pub mod superface;
 pub mod topic;
+pub mod upload;

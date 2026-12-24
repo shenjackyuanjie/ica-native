@@ -1,6 +1,6 @@
 mod quoted;
 
-use super::storage::{safe_name, save, source, validate};
+use super::storage::{safe_name, save, source, source_for_chat, validate};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -45,6 +45,19 @@ fn file_storage_rejects_unsafe_inputs_and_never_overwrites_existing_files() {
     assert_eq!(name, "note.txt");
     assert_eq!(size, 5);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chat_upload_accepts_files_above_the_group_file_memory_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large-chat.bin");
+    let file = fs::File::create(&path).unwrap();
+    file.set_len(65 * 1024 * 1024).unwrap();
+
+    assert!(source(&path).is_err(), "群文件内存路径仍保持 64 MiB 上限");
+    let (name, size) = source_for_chat(&path).expect("普通聊天附件应走 4 GiB 分片上限");
+    assert_eq!(name, "large-chat.bin");
+    assert_eq!(size, 65 * 1024 * 1024);
 }
 
 const SAMPLE_NOTE_NAME: &str = "离线样片说明.md";

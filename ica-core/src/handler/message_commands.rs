@@ -406,6 +406,9 @@ pub async fn send_file_message(
         bridge_key,
         ..
     } = ctx;
+    let progress_event_tx = event_tx.clone();
+    let progress_bridge_key = bridge_key.to_owned();
+    let progress_name = file.name.clone();
     match upload_and_send_file(
         client,
         room_id,
@@ -416,6 +419,19 @@ pub async fn send_file_message(
         &file.file_type,
         file.source,
         file.size,
+        move |uploaded, total| {
+            emit_ui_event(
+                &progress_event_tx,
+                &progress_bridge_key,
+                "fileUploadProgress",
+                json!({
+                    "roomId": room_id,
+                    "fileName": progress_name,
+                    "uploaded": uploaded,
+                    "total": total,
+                }),
+            );
+        },
     )
     .await
     {

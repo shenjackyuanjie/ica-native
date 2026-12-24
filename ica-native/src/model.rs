@@ -16,6 +16,19 @@ pub struct PendingFile {
     pub file_type: String,
 }
 
+/// 正在通过 Bridge 分片上传的普通聊天附件；仅存在于当前运行态，不写入配置或历史库。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileUploadProgress {
+    /// 发送目标的本地会话 ID。
+    pub room_id: i64,
+    /// 用于进度弹窗显示的文件名。
+    pub file_name: String,
+    /// 已上传字节数。
+    pub uploaded: u64,
+    /// 文件总字节数。
+    pub total: u64,
+}
+
 /// 本人发言与群聊会话的默认标识色。
 pub const ACCENT_SELF: u32 = 0x0047_60D9;
 /// 他人发言与好友会话的默认标识色。
@@ -366,6 +379,8 @@ pub struct Chat {
     /// 本地历史库：只读离线历史（A07）或 Bridge 事件镜像（G14），默认未启用。
     pub storage: crate::app::storage::Storage,
     pub bridge: Option<Bridge>,
+    /// 当前普通文件上传进度；上传完成或失败后清除。
+    pub file_upload: Option<FileUploadProgress>,
 }
 
 impl Default for Chat {
@@ -442,6 +457,7 @@ impl Chat {
             group_editor: Default::default(),
             storage: Default::default(),
             bridge: None,
+            file_upload: None,
         }
     }
 
@@ -460,6 +476,7 @@ impl Chat {
         for update in updates {
             match update {
                 Update::Event(account, event) => {
+                    crate::chat::upload::event(self, &event);
                     crate::directory::event(self, account, &event);
                     crate::chat::shell::event(self, account, &event);
                     crate::chat::forward::event(self, account, &event);

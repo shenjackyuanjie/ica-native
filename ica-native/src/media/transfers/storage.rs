@@ -13,6 +13,9 @@ use std::{
 };
 
 pub const LIMIT: u64 = 64 * 1024 * 1024;
+/// 普通聊天附件由 Bridge 分片流式接收，不需要把完整文件读进 GUI 内存；
+/// 参照 Electron 的文件通道放宽到 4 GiB，实际可用上限仍由文件系统和 Bridge 决定。
+pub const CHAT_UPLOAD_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
 
 pub fn safe_name(name: &str) -> bool {
     let stem = name
@@ -53,6 +56,15 @@ pub fn local(path: &Path) -> Result<()> {
 }
 
 pub fn source(path: &Path) -> Result<(&str, u64)> {
+    source_with_limit(path, LIMIT)
+}
+
+/// 校验普通聊天附件的来源；与群文件的内存读取上限分开，允许分片流式上传大文件。
+pub fn source_for_chat(path: &Path) -> Result<(&str, u64)> {
+    source_with_limit(path, CHAT_UPLOAD_LIMIT)
+}
+
+fn source_with_limit(path: &Path, limit: u64) -> Result<(&str, u64)> {
     local(path)?;
     let name = path
         .file_name()
@@ -60,8 +72,12 @@ pub fn source(path: &Path) -> Result<(&str, u64)> {
         .filter(|s| safe_name(s))
         .ok_or("请先将文件改为安全的普通文件名")?;
     let meta = path.symlink_metadata().map_err(|_| "无法查看文件")?;
-    if !meta.is_file() || !(1..=LIMIT).contains(&meta.len()) {
-        return Err("仅支持非空普通文件，最大 64 MiB");
+    if !meta.is_file() || !(1..=limit).contains(&meta.len()) {
+        return Err(if limit == LIMIT {
+            "仅支持非空普通文件，最大 64 MiB"
+        } else {
+            "仅支持非空普通文件，最大 4 GiB"
+        });
     }
     Ok((name, meta.len()))
 }
@@ -82,7 +98,7 @@ pub fn load(path: &Path, expected: u64) -> Result<Arc<[u8]>> {
 
 /// 发送普通聊天附件时交出已打开的句柄，网络任务不再按路径重新打开文件。
 pub fn open_source(path: &Path, expected: u64) -> Result<File> {
-    if source(path)?.1 != expected {
+    if source_for_chat(path)?.1 != expected {
         return Err("文件已变化，请重新选择");
     }
     let mut options = OpenOptions::new();

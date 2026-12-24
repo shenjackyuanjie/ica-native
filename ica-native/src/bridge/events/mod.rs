@@ -56,6 +56,7 @@ fn should_route(event: &BridgeEvent) -> bool {
             | "forwardMessagesResponse"
             | "forwardMessagesFailed"
             | "commandFailed"
+            | "fileUploadProgress"
             | "searchMessagesResponse"
             | "memberHistoryResponse"
             | "editSendResult"

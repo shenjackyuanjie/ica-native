@@ -55,12 +55,19 @@ pub async fn upload_and_send_file(
     file_type: &str,
     source: std::fs::File,
     file_size: u64,
+    mut progress: impl FnMut(u64, u64) + Send,
 ) -> Result<(), FileSendFailure> {
     let size =
         usize::try_from(file_size).map_err(|_| FileSendFailure::Upload("文件大小无效".into()))?;
-    let file_hash = upload_file_streamed(client, file_name, File::from_std(source), size)
-        .await
-        .map_err(FileSendFailure::Upload)?;
+    let file_hash = upload_file_streamed(
+        client,
+        file_name,
+        File::from_std(source),
+        size,
+        &mut progress,
+    )
+    .await
+    .map_err(FileSendFailure::Upload)?;
     let mut message = SendMessage::new(content, room_id, reply_to);
     message.set_mentions(&mentions);
     message.file = Some(FileAttachment {
@@ -82,7 +89,9 @@ async fn upload_file_streamed(
     file_name: &str,
     mut source: File,
     size: usize,
+    progress: &mut (dyn FnMut(u64, u64) + Send),
 ) -> Result<String, String> {
+    progress(0, size as u64);
     let mut data = vec![0; size.min(CHUNK_SIZE)];
     let mut whole = Sha256::new();
     let mut chunks = Vec::with_capacity(size.div_ceil(CHUNK_SIZE));
@@ -132,8 +141,11 @@ async fn upload_file_streamed(
                 )
             })
             .await?;
+            progress((offset + chunk.len()) as u64, size as u64);
         }
     }
+    // 已经在 Bridge 端完整存在的文件也走一次完成回调，让 UI 收起进度窗口。
+    progress(size as u64, size as u64);
     Ok(file_hash)
 }
 

@@ -177,7 +177,7 @@ impl Attachments {
         if !self.is_empty() {
             return Err("请先移除当前附件");
         }
-        let (name, size) = crate::media::transfers::storage::source(path)?;
+        let (name, size) = crate::media::transfers::storage::source_for_chat(path)?;
         let file_type = if auto_detect_type {
             guess_mime(path)
         } else {
@@ -292,7 +292,7 @@ pub fn choose(ui: &mut Ui<'_>, id: i64, selection: Selection) {
             .title("添加图片")
             .filter("图片", EXTENSIONS),
         Selection::Auto => FileDialog::open_files().title("添加附件（自动识别类型）"),
-        Selection::File => FileDialog::open_file().title("添加普通文件（最大 64 MiB）"),
+        Selection::File => FileDialog::open_file().title("添加普通文件（最大 4 GiB）"),
     };
     ui.show_file_dialog(("composer", id, selection), dialog);
 }
