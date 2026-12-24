@@ -1,7 +1,13 @@
+//! 闪传新建页的 CPUI 视图：展示绑定账号、文件集草稿、进度和分享结果。
+//!
+//! 视图只产生 `Action`，实际文件读取、上传和分享由父模块推进；这样窗口关闭或账号
+//! 切换时可以统一取消任务并清理代际状态。
+
 use super::{Action, Capability, Progress, State, Target, now};
 use crate::{features::resources::Action as ResourceAction, model::Room};
 use cpui::Ui;
 
+/// 绘制闪传新建页，并把用户操作追加到资源窗口的动作队列。
 pub fn show(
     ui: &mut Ui<'_>,
     state: &mut State,

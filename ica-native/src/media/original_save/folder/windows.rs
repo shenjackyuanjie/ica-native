@@ -1,3 +1,8 @@
+//! Windows 原图保存目录选择器。
+//!
+//! 系统文件夹对话框必须运行在独立 STA 线程；本模块负责 COM 生命周期、隐藏 owner 窗口
+//! 和重复打开保护，业务线程只接收 [`Outcome`]。
+
 use std::{
     ffi::OsString,
     os::windows::ffi::OsStringExt,
@@ -42,6 +47,7 @@ impl Drop for OpenGuard {
     }
 }
 
+/// 异步打开系统目录选择器；同一时间已有选择器时返回 `Unavailable`。
 pub fn open(hwnd: isize, title: &'static str, wake: Waker) -> Receiver<Outcome> {
     let (send, result) = oneshot::channel();
     // 业务来源失效时会丢弃接收端；仍打开的系统对话框不能与下一次选择重叠。

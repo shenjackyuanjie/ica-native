@@ -1,3 +1,8 @@
+//! 闪传文件集上传流程：登记元数据、分片上传、提交并等待 Bridge 回执。
+//!
+//! `upload` 只通过 `Control` 与 Bridge 通信，文件内容直接发送到 QQ 官方分片端点；
+//! 任务标识和临时凭据不会进入持久化配置或消息模型。
+
 use super::{
     draft::{self, Entry},
     slice::{self, Uploader},
@@ -25,6 +30,7 @@ pub enum Progress {
     Submit,
 }
 
+/// Bridge 查询请求及其一次性回执通道。
 pub struct Control {
     pub request: Value,
     pub reply: oneshot::Sender<Result<Value, String>>,
@@ -45,6 +51,7 @@ struct Created {
     expire_left_time: Option<i64>,
 }
 
+/// 上传完成后供界面显示和发送卡片使用的结果摘要。
 pub struct Completed {
     pub id: String,
     pub name: String,
@@ -107,6 +114,7 @@ async fn call(
     rx.await.map_err(|_| failure)?.map_err(|_| failure)
 }
 
+/// 执行一个文件集上传任务，并在每个不可逆阶段前校验 Bridge 回执。
 pub async fn upload(
     entries: Vec<Entry>,
     title: String,

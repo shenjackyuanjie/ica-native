@@ -1,3 +1,8 @@
+//! 闪传文件集草稿：把本地路径转换为安全、可校验的远端相对路径树。
+//!
+//! 本模块只负责文件系统读取与清单编辑，不发起网络请求。路径校验、符号链接拒绝、
+//! 深度/数量上限集中在这里，上传流程因此可以把 `Entry` 当作已经验证过的输入使用。
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -6,17 +11,22 @@ const MAX_DEPTH: usize = 64;
 
 #[derive(Clone)]
 pub struct Entry {
+    /// 文件集内使用 `/` 分隔的相对路径，永远不包含盘符或父目录跳转。
     pub relative: String,
+    /// 本地文件来源；目录项为 `None`。
     pub source: Option<PathBuf>,
+    /// 文件字节数，目录项为零，上传前会再次核对文件是否发生变化。
     pub size: u64,
 }
 
 impl Entry {
+    /// 返回此项是否是目录。
     pub fn directory(&self) -> bool {
         self.source.is_none()
     }
 }
 
+/// 导入文件或目录，并为重复的顶层名称生成稳定的 `(2)`、`(3)` 后缀。
 pub fn import(paths: Vec<PathBuf>, existing: &[Entry]) -> Result<Vec<Entry>, &'static str> {
     let mut output = Vec::new();
     let mut roots: HashSet<_> = existing
@@ -156,6 +166,7 @@ fn validate_tree(entries: &[Entry]) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// 将新增条目合并进草稿；校验失败时恢复原列表，避免半棵目录树留在界面中。
 pub fn extend(entries: &mut Vec<Entry>, more: Vec<Entry>) -> Result<(), &'static str> {
     let end = entries.len();
     entries.extend(more);
@@ -167,10 +178,12 @@ pub fn extend(entries: &mut Vec<Entry>, more: Vec<Entry>) -> Result<(), &'static
     Ok(())
 }
 
+/// 删除指定路径及其所有后代条目。
 pub fn remove(entries: &mut Vec<Entry>, path: &str) {
     entries.retain(|e| !within(&e.relative, path));
 }
 
+/// 将目录或文件移动到新的相对路径，并拒绝把目录移动到自身内部。
 pub fn relocate(entries: &mut Vec<Entry>, from: &str, to: &str) -> Result<(), &'static str> {
     if from == to {
         return Ok(());
@@ -190,6 +203,7 @@ pub fn relocate(entries: &mut Vec<Entry>, from: &str, to: &str) -> Result<(), &'
     Ok(())
 }
 
+/// 按扩展名映射 QQ 闪传文件类型编号；未知类型使用通用文件编号。
 pub fn file_type(name: &str) -> u32 {
     let ext = Path::new(name)
         .extension()

@@ -1,5 +1,9 @@
-// CPUI 常用界面五语对照表。由 `app/i18n/mod.rs` 的 macro_rules! translations 通过 include! 引入。
-// 每行按简体中文、繁体中文、英语、日语、韩语排列。
+// CPUI 常用界面五语对照表。
+//
+// 由 `app/i18n/mod.rs` 的 `translations!` 宏通过 `include!` 引入；每个条目按简体中文、
+// 繁体中文、英语、日语、韩语排列。这里保持纯数据，不放运行时逻辑，避免语言切换时
+// 重复维护五份字段访问代码。此文件是宏输入，不能使用 `//!`：include! 会把它插入
+// 模块已有条目之后，Rust 不允许在那里出现 inner doc comment。
 
 translations! {
     // 偏好设置：入口、对话框框架与控件语言
@@ -11,16 +15,16 @@ translations! {
     preferences_page_notifications: ["通知", "通知", "Notifications", "通知", "알림"],
     preferences_page_media: ["媒体", "媒體", "Media", "メディア", "미디어"],
     preferences_page_storage: ["存储", "儲存", "Storage", "ストレージ", "저장소"],
-preferences_page_about: ["关于", "關於", "About", "情報", "정보"],
-about_version: ["版本", "版本", "Version", "バージョン", "버전"],
-about_build_debug: ["调试模式", "調試模式", "Development build", "デバッグビルド", "디버그 빌드"],
-about_build_test: ["测试版本", "測試版本", "Test build", "テスト版", "테스트 버전"],
-about_runtime: ["运行信息", "執行資訊", "Runtime", "実行環境", "실행 환경"],
-about_mode: ["连接方式", "連線方式", "Connection", "接続方法", "연결 방식"],
-about_homepage: ["项目主页", "專案首頁", "Homepage", "プロジェクトページ", "프로젝트 홈"],
-about_changelog: ["更新日志", "更新日誌", "Changelog", "変更履歴", "변경 내역"],
-about_full_changelog: ["查看完整日志", "檢視完整日誌", "Full changelog", "完全な履歴", "전체 변경 내역"],
-about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バージョンをコピー", "버전 복사"],
+    preferences_page_about: ["关于", "關於", "About", "情報", "정보"],
+    about_version: ["版本", "版本", "Version", "バージョン", "버전"],
+    about_build_debug: ["调试模式", "調試模式", "Development build", "デバッグビルド", "디버그 빌드"],
+    about_build_test: ["测试版本", "測試版本", "Test build", "テスト版", "테스트 버전"],
+    about_runtime: ["运行信息", "執行資訊", "Runtime", "実行環境", "실행 환경"],
+    about_mode: ["连接方式", "連線方式", "Connection", "接続方法", "연결 방식"],
+    about_homepage: ["项目主页", "專案首頁", "Homepage", "プロジェクトページ", "프로젝트 홈"],
+    about_changelog: ["更新日志", "更新日誌", "Changelog", "変更履歴", "변경 내역"],
+    about_full_changelog: ["查看完整日志", "檢視完整日誌", "Full changelog", "完全な履歴", "전체 변경 내역"],
+    about_copy_version: ["复制版本号", "複製版本號", "Copy version", "バージョンをコピー", "버전 복사"],
     preferences_reset: ["恢复默认", "恢復預設", "Reset", "既定に戻す", "기본값 복원"],
     preferences_cancel: ["取消", "取消", "Cancel", "キャンセル", "취소"],
     preferences_apply: ["应用", "套用", "Apply", "適用", "적용"],
