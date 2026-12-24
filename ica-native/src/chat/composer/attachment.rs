@@ -165,13 +165,13 @@ impl Attachments {
         &mut self,
         paths: &[PathBuf],
         pictures: bool,
-        _offline: bool,
+        offline: bool,
         auto_detect_type: bool,
     ) -> Result<(), &'static str> {
         self.load_with_limit(
             paths,
             pictures,
-            _offline,
+            offline,
             auto_detect_type,
             crate::media::transfers::storage::CHAT_UPLOAD_LIMIT,
         )
@@ -182,7 +182,7 @@ impl Attachments {
         &mut self,
         paths: &[PathBuf],
         pictures: bool,
-        _offline: bool,
+        offline: bool,
         auto_detect_type: bool,
         file_limit: u64,
     ) -> Result<(), &'static str> {

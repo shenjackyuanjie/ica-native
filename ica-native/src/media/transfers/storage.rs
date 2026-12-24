@@ -66,7 +66,7 @@ pub fn source_for_chat(path: &Path) -> Result<(&str, u64)> {
 
 /// 按调用方提供的配置上限校验普通聊天附件。
 pub fn source_for_chat_with_limit(path: &Path, limit: u64) -> Result<(&str, u64)> {
-    source_with_limit(path, limit.max(1).min(CHAT_UPLOAD_LIMIT))
+    source_with_limit(path, limit.clamp(1, CHAT_UPLOAD_LIMIT))
 }
 
 fn source_with_limit(path: &Path, limit: u64) -> Result<(&str, u64)> {
