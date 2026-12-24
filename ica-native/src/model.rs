@@ -10,9 +10,13 @@ use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct PendingFile {
+    /// 文件名，来自安全路径的最后一段。
     pub name: String,
+    /// 发送时重新打开并校验的本地路径。
     pub path: PathBuf,
+    /// 选择时记录的文件大小，发送前必须保持一致。
     pub size: u64,
+    /// 发送给 Bridge 的 MIME 类型。
     pub file_type: String,
 }
 
@@ -34,9 +38,13 @@ pub const ACCENT_SELF: u32 = 0x0047_60D9;
 /// 他人发言与好友会话的默认标识色。
 pub const ACCENT_OTHER: u32 = 0x0036_8677;
 
+/// 单条消息最多携带的图片数。
 pub const MAX_IMAGES: usize = 9;
+/// 单张聊天图片允许进入发送/缓存管线的最大字节数。
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+/// 单条消息所有图片的总字节上限。
 pub const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+/// 引用附件无法继续显示时使用的占位正文。
 pub const QUOTE_ATTACHMENT_PLACEHOLDER: &str = "[图片或附件]";
 
 /// 内嵌或本地图片共享编码数据。远程图仅在原图加载完成后填充 bytes，预览另存。
@@ -59,10 +67,12 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// 返回可用于绘制的原图或预览字节，原图优先。
     pub fn display_bytes(&self) -> Option<&Arc<[u8]>> {
         self.bytes.as_ref().or(self.preview.as_ref())
     }
 
+    /// 从本地编码字节构造图片，并按内容推断是否为表情。
     pub fn local(bytes: impl Into<Arc<[u8]>>) -> Self {
         let bytes = bytes.into();
         Self {
@@ -99,6 +109,7 @@ pub enum Redaction {
 }
 
 impl Redaction {
+    /// 返回遮蔽状态在界面上使用的稳定中文标签。
     pub fn label(self) -> &'static str {
         match self {
             Self::Flash => "闪照不支持查看",
@@ -111,6 +122,7 @@ impl Redaction {
 
 impl Visibility {
     /// 新隐藏/撤回会撤销旧显示决定；重复历史行只在明确给出 reveal 时改变决定。
+    /// 合并来自 Bridge 的显隐事实；`reveal` 只接受显式恢复操作。
     pub fn merge(&mut self, incoming: Self, reveal: Option<bool>) {
         let masked = (incoming.hide && !self.hide) || (incoming.deleted && !self.deleted);
         self.hide |= incoming.hide;
@@ -118,6 +130,7 @@ impl Visibility {
         self.flash |= incoming.flash;
         self.reveal = reveal.unwrap_or(self.reveal && !masked);
     }
+    /// 从协议消息复制显隐字段，不读取正文或附件。
     pub fn from_wire(m: &crate::ica::types::message::Message) -> Self {
         Self {
             deleted: m.deleted,
@@ -127,6 +140,7 @@ impl Visibility {
         }
     }
 
+    /// 返回当前应显示的遮蔽原因；显式恢复后的消息返回 `None`。
     pub fn redaction(self) -> Option<Redaction> {
         if self.flash {
             Some(Redaction::Flash)
@@ -193,10 +207,12 @@ pub struct Message {
 }
 
 impl Message {
+    /// 判断消息当前是否显示为撤回占位。
     pub fn recalled(&self) -> bool {
         self.visibility.redaction() == Some(Redaction::Recalled)
     }
 
+    /// 判断消息是否仍保留可以恢复、复制或渲染的内容。
     pub fn has_payload(&self) -> bool {
         self.original_text.is_some()
             || (self.visibility.redaction().is_none() && !self.text.is_empty())
@@ -209,10 +225,12 @@ impl Message {
             || self.quote.is_some()
     }
 
+    /// 判断撤回消息是否具备“显示已撤回内容”的条件。
     pub fn can_reveal_recall(&self) -> bool {
         self.recalled() && self.has_payload()
     }
 
+    /// 恢复撤回消息的显示投影；失败时不改变原消息。
     pub fn show_recalled(&mut self) -> bool {
         if !self.can_reveal_recall() {
             return false;
@@ -224,6 +242,7 @@ impl Message {
         true
     }
 
+    /// 标记消息撤回并保留可恢复的原始正文。
     pub fn mark_recalled(&mut self, recall: Option<crate::ica::types::message::RecallInfo>) {
         if recall.is_some() {
             self.recall_info = recall;
@@ -235,6 +254,7 @@ impl Message {
         });
     }
 
+    /// 按当前显隐状态写入正文，遮蔽消息会把内容保存到恢复槽位。
     pub fn set_content(&mut self, text: String) {
         if self.visibility.redaction().is_some() {
             self.original_text = (!text.is_empty()).then_some(text);
@@ -244,6 +264,7 @@ impl Message {
     }
 
     /// text 是旧视图、复制和摘要使用的安全投影；原文只在遮蔽期间另存，不根据文案判断状态。
+    /// 应用显隐投影，同时更新隐藏/系统派生字段和图片加载门禁。
     pub fn set_visibility(&mut self, flags: Visibility) {
         let previous = self.visibility.redaction();
         let next = flags.redaction();
@@ -286,8 +307,11 @@ pub struct Room {
     pub id: i64,
     /// 原协议房间号仅与 account 组合使用；不能代替窗口和列表绑定的 id。
     pub remote_id: i64,
+    /// 所属 Bridge 账号序号。
     pub account: usize,
+    /// 会话显示名。
     pub name: String,
+    /// 会话副标题，例如成员数或好友备注。
     pub subtitle: String,
     /// 列表下发的 lastMessage 摘要。协议里没有消息 ID，只能给还没加载历史的会话做预览，
     /// 绝不写进 messages，也不据此替用户发起补历史请求。
@@ -295,10 +319,15 @@ pub struct Room {
     /// 摘要被撤回或隐藏作废时的活跃时间；不晚于它的列表快照不允许再填回摘要。
     pub snapshot_floor_ms: i64,
     pub avatar: String,
+    /// 会话列表和气泡使用的默认颜色。
     pub color: u32,
+    /// 当前本地未读数。
     pub unread: usize,
+    /// 是否置顶会话。
     pub pinned: bool,
+    /// 是否静音会话。
     pub muted: bool,
+    /// 是否被本地忽略。
     pub hidden: bool,
     pub manual_unread: bool,
     pub unread_request: Option<u64>,
@@ -401,18 +430,22 @@ impl Chat {
         }
     }
 
+    /// 判断当前是否是内存演示模式。
     pub fn is_demo(&self) -> bool {
         self.mode() == Mode::Demo
     }
 
+    /// 判断当前是否是只读本地历史模式。
     pub fn is_read_only(&self) -> bool {
         self.mode() == Mode::ReadOnly
     }
 
+    /// 判断当前是否连接了 Bridge。
     pub fn is_live(&self) -> bool {
         self.mode() == Mode::Live
     }
 
+    /// 创建在线、只读或离线演示会话的统一初始状态。
     pub fn new(bridge: Option<Bridge>) -> Self {
         let mut chat = Self::connecting();
         if let Some(connection) = bridge {
@@ -426,6 +459,7 @@ impl Chat {
         chat
     }
 
+    /// 创建等待连接的空状态，不读取配置也不生成演示数据。
     pub fn connecting() -> Self {
         Self {
             rooms: Vec::new(),
@@ -462,6 +496,7 @@ impl Chat {
     }
 
     /// 协议层先完成身份、房间和消息更新，再交给各功能消费，避免回调借用桥接通道。
+    /// 消费 Bridge 事件队列，并按领域顺序更新会话、消息、媒体和本地镜像。
     pub fn route_updates(&mut self) {
         use crate::bridge::Update;
         let (updates, raw_events) = {
@@ -552,18 +587,22 @@ impl Chat {
         crate::app::storage::sync(self);
     }
 
+    /// 返回当前选中会话；调用方应先确保 `selected` 仍在 `rooms` 范围内。
     pub fn room(&self) -> &Room {
         &self.rooms[self.selected]
     }
 
+    /// 返回当前选中会话的可变引用。
     pub fn room_mut(&mut self) -> &mut Room {
         &mut self.rooms[self.selected]
     }
 
+    /// 返回主窗当前会话下标；主窗已关闭或列表为空时返回 `None`。
     pub fn main_room_index(&self) -> Option<usize> {
         (!self.main_room_closed && self.selected < self.rooms.len()).then_some(self.selected)
     }
 
+    /// 关闭主窗会话并先保存当前房间草稿。
     pub fn close_main_room(&mut self) {
         self.end_startup_selection();
         crate::chat::composer::drafts::flush_room(self, self.selected);
@@ -571,6 +610,7 @@ impl Chat {
         self.focus_composer = false;
     }
 
+    /// 选择会话并按当前偏好恢复草稿、历史和已读水位。
     pub fn select(&mut self, index: usize) {
         if index >= self.rooms.len() {
             return;
@@ -608,12 +648,14 @@ impl Chat {
     }
 
     /// 用户主动操作会话列表后，不再让启动首选账号在后台覆盖当前选择。
+    /// 停止启动时的自动选中逻辑，表示用户已经主动操作会话列表。
     pub fn end_startup_selection(&mut self) {
         if let Some(bridge) = &mut self.bridge {
             bridge.end_startup_selection();
         }
     }
 
+    /// 按会话所属账号派发命令，拒绝离线模式、失效会话和跨账号借用。
     pub fn dispatch(
         &self,
         index: usize,
@@ -627,6 +669,7 @@ impl Chat {
         bridge.dispatch_account(room.account, make(room.remote_id))
     }
 
+    /// 按账号派发不绑定具体房间的命令。
     pub fn dispatch_account(
         &self,
         account: usize,
@@ -639,10 +682,12 @@ impl Chat {
     }
 
     /// 只允许目标房间所属连接派发，失联或身份未确认时不借用其他账号。
+    /// 只允许目标房间所属连接派发命令，返回是否已接受。
     pub fn submit_to_room(&self, index: usize, command: IcaCommand) -> bool {
         self.dispatch(index, |_| command).is_ok()
     }
 
+    /// 查询账号/会话头像；关闭头像偏好时直接返回 `None`。
     pub fn avatar(&self, account: usize, remote: i64, group: bool) -> Option<cpui::Bitmap> {
         if self.preferences.hide_avatars {
             return None;
@@ -650,6 +695,7 @@ impl Chat {
         crate::media::avatars::lookup(self.bridge.as_ref(), account, remote, group)
     }
 
+    /// 返回账号已确认的 QQ 号；演示模式使用合成身份，未确认时返回 `None`。
     pub fn account_uid(&self, account: usize) -> Option<i64> {
         match &self.bridge {
             Some(bridge) => bridge.account_uid(account),
@@ -661,6 +707,7 @@ impl Chat {
         }
     }
 
+    /// 返回当前模型中出现过的账号序号，去重并排序。
     pub fn accounts(&self) -> Vec<usize> {
         if let Some(bridge) = &self.bridge {
             return bridge.accounts();
@@ -671,6 +718,7 @@ impl Chat {
         accounts
     }
 
+    /// 打开或恢复一个会话，并把它设为当前会话。
     pub fn open_room(
         &mut self,
         account: usize,
@@ -717,6 +765,7 @@ impl Chat {
         Ok(index)
     }
 
+    /// 按当前模式获取首屏或更早一页历史。
     pub fn fetch(&mut self, index: usize, older: bool) {
         if !self.is_live() {
             // 无桥接时只有只读历史库会真的取页；离线演示在这里是空操作。
@@ -736,6 +785,7 @@ impl Chat {
         }
     }
 
+    /// 重试当前会话最近一页历史请求。
     pub fn retry_latest_history(&mut self, index: usize) {
         if let (Some(bridge), Some(room)) = (&mut self.bridge, self.rooms.get_mut(index))
             && let Err(error) = bridge.retry_latest_history(room)
@@ -749,6 +799,7 @@ impl Chat {
         self.load_older_at(self.selected);
     }
 
+    /// 读取指定会话的更早消息；失效下标或无更多记录时静默返回。
     pub fn load_older_at(&mut self, index: usize) {
         let live = self.is_live();
         let read_only = self.is_read_only();
@@ -768,6 +819,7 @@ impl Chat {
         }
     }
 
+    /// 请求一张聊天图片，按偏好选择预览或原图质量。
     pub fn load_picture(&mut self, room_index: usize, message_id: u64, index: usize) {
         let reading = self.preferences.committed_reading();
         let request = crate::media::Request {
@@ -791,6 +843,7 @@ impl Chat {
         }
     }
 
+    /// 加载离线演示图片；成功或命中缓存时返回 `true`。
     pub fn load_demo_picture(&mut self, index: usize, request: crate::media::Request) -> bool {
         if !self.is_demo() {
             return false;
@@ -813,6 +866,7 @@ impl Chat {
         true
     }
 
+    /// 在离线演示会话中插入一条合成来信。
     pub fn simulate(&mut self) {
         if self.is_demo() {
             let room = self.room_mut();

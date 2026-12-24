@@ -35,7 +35,7 @@ impl App {
     /// 保存当前窗口相关的易失状态。
     ///
     /// 草稿和查看器几何都可能在没有经过统一关闭回调的路径结束（例如系统销毁主窗），
-    /// 因此所有退出分支必须先调用同一个 helper，避免新增退出入口时漏写其中一项。
+    /// 因此所有退出分支必须先调用同一个辅助函数，避免新增退出入口时漏写其中一项。
     fn persist_runtime_state(chat: &mut Chat) {
         chat.viewer.persist_observed_window(&mut chat.preferences);
         chat::composer::drafts::flush(chat);
