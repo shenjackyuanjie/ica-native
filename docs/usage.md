@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [配置与排障](configuration.md) · [数据目录](data.md) · [已发布版本](https://github.com/shenjackyuanjie/ica-native/releases)
 
-本文跟随 `main` 源码。自聊入口、聊天拖拽框选、QQ 工具独立窗口与刷新、闪传四档视图、字体渲染页、Windows 现代原图目录选择器、四套 Winc 配色和 Bridge 空态服务状态面向 `0.2.10-rc.14`。在 Releases 列出该版本前，请把它们视为候选版功能，而非已公开附件的能力。
+本文跟随 `main` 源码。自聊入口、聊天拖拽框选、QQ 工具独立窗口与刷新、闪传四档视图、字体渲染页、Windows 现代原图目录选择器、四套 Winc 配色和 Bridge 空态服务状态面向 `0.2.10-rc.15`。在 Releases 列出该版本前，请把它们视为候选版功能，而非已公开附件的能力。
 
 ## 启动参数
 
