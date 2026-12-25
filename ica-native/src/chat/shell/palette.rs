@@ -77,15 +77,15 @@ pub fn pitch_black_theme() -> Theme {
     Theme {
         background: Color::hex(0x000000),
         surface: Color::hex(0x080808),
-        foreground: Color::hex(0xffffff),
-        muted: Color::hex(0x161616),
-        muted_foreground: Color::hex(0xb8b8b8),
-        border: Color::hex(0x2b2b2b),
-        border_strong: Color::hex(0x5a5a5a),
+        foreground: Color::hex(0xe6e6e6),
+        muted: Color::hex(0x121212),
+        muted_foreground: Color::hex(0x969696),
+        border: Color::hex(0x202020),
+        border_strong: Color::hex(0x373737),
         ..Theme::dark()
             .with_base_color(BaseColor::Neutral)
             .with_radius(9)
-            .with_accent(Color::hex(0xa9bfff))
+            .with_accent(Color::hex(0x8fa8e8))
     }
 }
 
