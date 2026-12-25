@@ -68,7 +68,9 @@ impl Drop for LogGuard {
 
 fn open_file_layer(directory: &Path) -> io::Result<Option<WorkerGuard>> {
     std::fs::create_dir_all(directory)?;
-    let file_appender = tracing_appender::rolling::daily(directory, "ica-native.log");
+    // 按分钟切分，避免单个调试日志文件过大；tracing-appender 的后缀格式为
+    // `ica-native.log.YYYY-MM-DD-HH-mm`，便于按时间快速定位问题。
+    let file_appender = tracing_appender::rolling::minutely(directory, "ica-native.log");
     let (writer, guard) = tracing_appender::non_blocking(file_appender);
     if install(writer, true) {
         Ok(Some(guard))
