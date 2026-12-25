@@ -16,7 +16,7 @@ use crate::model::MAX_IMAGE_BYTES;
 use reqwest::{Client, StatusCode, Url, redirect};
 use sha2::{Digest, Sha256};
 use std::{
-    sync::{Arc, Weak},
+    sync::{Arc, OnceLock, Weak},
     time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, oneshot};
@@ -24,6 +24,38 @@ use tokio::sync::{OwnedSemaphorePermit, oneshot};
 // 每个任务从 Loader 取得独立许可，下载和解码均在许可范围内并行执行。
 const NT_EXPIRED_KEY_CODE: i64 = -5503007;
 const NT_ERROR_BODY_LIMIT: usize = 4096;
+
+static SECURE_CLIENT: OnceLock<Option<Client>> = OnceLock::new();
+static PUBLIC_CLIENT: OnceLock<Option<Client>> = OnceLock::new();
+static EXTERNAL_CLIENT: OnceLock<Option<Client>> = OnceLock::new();
+
+fn shared_client(public: bool, external: bool) -> Result<Client, &'static str> {
+    let cache = if external {
+        &EXTERNAL_CLIENT
+    } else if public {
+        &PUBLIC_CLIENT
+    } else {
+        &SECURE_CLIENT
+    };
+    cache
+        .get_or_init(|| {
+            let builder = Client::builder()
+                .https_only(!external)
+                .no_proxy()
+                .redirect(redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .connect_timeout(Duration::from_secs(4))
+                .timeout(Duration::from_secs(10));
+            let builder = if public {
+                builder.dns_resolver(Arc::new(public_image::PublicDns))
+            } else {
+                builder
+            };
+            builder.build().ok()
+        })
+        .clone()
+        .ok_or("图片服务不可用")
+}
 
 enum Encoded {
     Inline(Vec<u8>),
@@ -689,29 +721,11 @@ impl Remote {
             }
         }
         let host = self.host().to_owned();
-        let client = Client::builder()
-            .https_only(!self.0.external)
-            .no_proxy()
-            .redirect(redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_secs(4));
-        let client = if self.0.public {
-            client.dns_resolver(Arc::new(public_image::PublicDns))
-        } else {
-            client
-        };
-        let client = if archive_scope.is_some() {
-            client.read_timeout(Duration::from_secs(10))
-        } else {
-            client.timeout(Duration::from_secs(10))
-        };
-        let client = client.build().map_err(|error| {
-            tracing::error!(
-                host = %host,
-                error = %crate::app::logging::request_error(error),
-                "图片 HTTP 客户端初始化失败"
-            );
-            "图片服务不可用"
+        // 复用按来源类型隔离的客户端，保留连接池；每张图重新 build Client 会丢失
+        // keep-alive/TLS 会话，表面上虽是并行任务，实际会被重复握手拖慢。
+        let client = shared_client(self.0.public, self.0.external).map_err(|error| {
+            tracing::error!(host = %host, %error, "图片 HTTP 客户端初始化失败");
+            error
         })?;
         let (encoded, actual) = self
             .recover_with_file(&handle, quality, file_message, |url, actual| {
