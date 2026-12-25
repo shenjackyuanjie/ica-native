@@ -334,6 +334,7 @@ fn auto_scroll(ui: &mut Ui<'_>, list: &Response, position: &mut Position) {
     if ui.input().middle_pressed && inside {
         if let Some((_, y)) = pointer {
             position.auto_scroll = Some(AutoScroll { center_y: y });
+            ui.set_cursor(cpui::CursorIcon::AllScroll);
             ui.request_repaint();
         }
     }
@@ -347,6 +348,9 @@ fn auto_scroll(ui: &mut Ui<'_>, list: &Response, position: &mut Position) {
     let Some((_, y)) = pointer else {
         return;
     };
+    if inside || position.auto_scroll.is_some() {
+        ui.set_cursor(cpui::CursorIcon::AllScroll);
+    }
     let distance = y - auto.center_y;
     let magnitude = (distance.abs() - 8.0).max(0.0);
     if magnitude == 0.0 {
@@ -354,6 +358,10 @@ fn auto_scroll(ui: &mut Ui<'_>, list: &Response, position: &mut Position) {
         return;
     }
     let speed = (magnitude * 0.18).min(36.0) * distance.signum();
+    if speed < 0.0 {
+        // 让历史预取逻辑把中键向上滚动视为真实用户滚动，触顶后继续请求更早消息。
+        position.scroll_up_until = Some(ui.elapsed() + Duration::from_millis(400));
+    }
     if let Some(metrics) = ui.scroll_metrics(list) {
         let offset = (metrics.offset + speed).clamp(0.0, metrics.max_offset());
         ui.set_scroll_offset(list, offset);
