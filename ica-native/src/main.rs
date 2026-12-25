@@ -19,6 +19,7 @@ use bridge::Bridge;
 use cpui::{AppControl, Appearance, Locale, Options, Ui, Window};
 use model::Chat;
 use preferences::DisplayUi as _;
+use std::time::Instant;
 
 #[derive(Default)]
 struct App {
@@ -43,8 +44,21 @@ impl App {
 
     /// 保存窗口状态、草稿和本地历史镜像，供真正退出或重建 Chat 前使用。
     fn persist_before_shutdown(chat: &mut Chat) {
+        let started = Instant::now();
+        let runtime_started = started;
         Self::persist_runtime_state(chat);
+        tracing::debug!(
+            elapsed_ms = runtime_started.elapsed().as_millis() as u64,
+            "退出：运行时状态已持久化"
+        );
+        let storage_started = Instant::now();
         crate::app::storage::sync(chat);
+        tracing::info!(
+            runtime_ms = storage_started.duration_since(started).as_millis() as u64,
+            storage_ms = storage_started.elapsed().as_millis() as u64,
+            total_ms = started.elapsed().as_millis() as u64,
+            "退出：持久化完成"
+        );
     }
 }
 

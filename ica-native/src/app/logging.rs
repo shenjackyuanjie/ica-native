@@ -26,7 +26,7 @@ fn filter() -> EnvFilter {
         });
     spec.as_deref()
         .and_then(|value| EnvFilter::try_new(value).ok())
-        .unwrap_or_else(|| EnvFilter::new("info"))
+        .unwrap_or_else(|| EnvFilter::new("debug"))
 }
 
 /// 请求错误脱敏：去掉可能带账号、路径或查询串的 URL，只保留错误类别。
