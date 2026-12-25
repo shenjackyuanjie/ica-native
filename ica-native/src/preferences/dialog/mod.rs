@@ -110,6 +110,21 @@ pub fn open(ui: &mut Ui<'_>) {
     }
 }
 
+/// 从外部菜单直接打开关于页，避免用户再进入偏好设置后手动切换页面。
+pub fn open_about(ui: &mut Ui<'_>, chat: &mut Chat) {
+    open(ui);
+    if chat.preferences.editor.is_none() {
+        chat.preferences.editor = Some(Editor {
+            draft: Settings::current(chat),
+            connected: chat.bridge.is_some(),
+            ..Editor::default()
+        });
+    }
+    if let Some(editor) = &mut chat.preferences.editor {
+        editor.page = Page::About;
+    }
+}
+
 #[derive(Default)]
 pub struct Editor {
     page: Page,

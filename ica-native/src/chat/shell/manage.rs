@@ -731,6 +731,7 @@ pub struct MenuOutcome {
     restore: Option<(usize, i64)>,
     sync: bool,
     preferences: bool,
+    about: bool,
     resource: Option<Tool>,
 }
 
@@ -776,6 +777,13 @@ fn menu_content(
             .clicked()
         {
             outcome.preferences = true;
+        }
+        if ui
+            .menu_item(crate::app::i18n::text(ui).preferences_page_about)
+            .icon(IconName::Info)
+            .clicked()
+        {
+            outcome.about = true;
         }
         for tool in Tool::ALL {
             if ui.menu_item(tool.title(ui)).icon(tool.icon()).clicked() {
@@ -996,6 +1004,9 @@ pub fn apply_outcome(ui: &mut Ui<'_>, chat: &mut Chat, outcome: MenuOutcome) {
     let account = chat.rooms.get(chat.selected).map_or(0, |room| room.account);
     if outcome.preferences {
         crate::preferences::open(ui);
+    }
+    if outcome.about {
+        crate::preferences::open_about(ui, chat);
     }
     if let Some(tool) = outcome.resource {
         resources::open(ui, chat, tool);

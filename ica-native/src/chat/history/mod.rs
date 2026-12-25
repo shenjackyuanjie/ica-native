@@ -786,7 +786,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     }
     if !requests.auto.is_empty() {
         // 同一行在一次布局里可能被测量多次，先归并再提交。
-        requests.auto.sort_unstable();
+        // 消息按时间从旧到新绘制，但图片名额优先给最新消息，避免滚到历史顶部时
+        // 旧图片抢占全部并发槽位，导致刚进入视口的新图片迟迟不显示。
+        requests
+            .auto
+            .sort_unstable_by(|left, right| right.cmp(left));
         requests.auto.dedup();
         if media::auto_load(chat, room_index, &requests.auto) {
             ui.request_repaint();

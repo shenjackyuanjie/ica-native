@@ -21,7 +21,7 @@ use crate::{
     chat::shell,
     model::{Chat, Room},
 };
-pub use dialog::{open, show, show_window, window};
+pub use dialog::{open, open_about, show, show_window, window};
 pub use ica_config::RelationNetworkSetting;
 use ica_config::cpui::ImageFilename;
 pub use ica_config::cpui::{
