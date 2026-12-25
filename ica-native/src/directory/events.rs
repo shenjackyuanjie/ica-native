@@ -164,7 +164,7 @@ pub fn on_event(chat: &mut Chat, account: usize, name: &str, data: &Value) {
                             .insert((account, uin), ack.clone());
                     }
                 }
-                "setGroupNick" | "setGroupKick" | "setGroupLeave" => {
+                "setGroupNick" | "setGroupKick" | "setGroupLeave" | "setGroupAdmin" => {
                     if ack.get("ok").and_then(Value::as_bool) == Some(false)
                         && let Some(err) = ack.get("error").and_then(Value::as_str)
                     {

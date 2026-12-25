@@ -11,7 +11,7 @@ pub mod files;
 mod group_info;
 pub mod honor;
 mod images;
-mod manage;
+pub mod manage;
 mod member;
 mod panel;
 mod remark;
@@ -321,6 +321,22 @@ pub fn roster_view(chat: &Chat, key: Key) -> RosterView<'_> {
         },
     }
 }
+
+/// 返回当前账号与目标成员的群权限等级；成员名单未成功加载时不提供管理入口。
+pub fn moderation_roles(chat: &Chat, index: usize, target: i64) -> Option<(u8, u8)> {
+    let room = chat.rooms.get(index)?;
+    if !room.group {
+        return None;
+    }
+    let uid = chat.account_uid(room.account)?;
+    let view = roster_view(chat, Key::of(room));
+    if view.state != RosterState::Loaded {
+        return None;
+    }
+    let actor = view.rows.iter().find(|member| member.id == uid)?;
+    let target = view.rows.iter().find(|member| member.id == target)?;
+    Some((actor.role_rank(), target.role_rank()))
+}
 pub fn set_self_card(chat: &mut Chat, index: usize, card: String) {
     let Some(room) = chat.rooms.get(index) else {
         return;
@@ -459,6 +475,7 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
         name,
         "groupMembersResponse"
             | "groupBanRequested"
+            | "groupAdmin"
             | "commandFailed"
             | "groupAnnouncementsResponse"
             | "groupAnnouncementsFailed"
@@ -467,7 +484,11 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
     ) {
         return;
     }
-    let Some(remote) = data["roomId"].as_i64().filter(|n| *n < 0) else {
+    let Some(remote) = data["roomId"]
+        .as_i64()
+        .or_else(|| data["groupId"].as_i64().map(|id| -id))
+        .filter(|n| *n < 0)
+    else {
         return;
     };
     let detached = Key::directory_group(account, remote);
@@ -510,13 +531,16 @@ pub fn event(chat: &mut Chat, account: usize, event: &BridgeEvent) {
             r.loading = true;
             r.note = Some("管理请求已提交，正在刷新成员列表");
         }
+        "groupAdmin" => {
+            r.note = Some("群管理员状态已变化，请刷新成员列表");
+        }
         "commandFailed" => match data["kind"].as_str() {
             Some("fetchGroupMembers") if r.loading => {
                 r.loading = false;
                 r.error = Some("成员加载失败，请刷新");
                 chat.directory.changed();
             }
-            Some("setGroupBan") => {
+            Some("setGroupBan" | "setGroupAdmin" | "setGroupKick" | "setGroupLeave") => {
                 r.ban = None;
                 r.note = Some("群管理请求失败，请核对权限");
             }

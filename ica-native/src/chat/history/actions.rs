@@ -14,7 +14,7 @@ use crate::{
     media::voice,
     model::{Chat, Message, Mode, Room},
 };
-use cpui::{Color, FileDialog, IconName, Response, Ui};
+use cpui::{ClipboardImage, Color, FileDialog, IconName, Response, Ui};
 
 /// 单条与批量撤回共用当前会话、账号和群角色的本地门禁。撤回时限仍由服务端判定。
 pub struct RecallPermission {
@@ -106,6 +106,7 @@ pub enum Action {
     SaveChatOriginal(usize),
     LoadExternal(usize),
     CopyDraft,
+    CopyAvatar,
     EditResend,
     PlusOne,
     Forward,
@@ -131,6 +132,7 @@ pub enum Action {
     PlayVideoLink(reqwest::Url),
     SetEssence(bool),
     RevealRecall,
+    ManageMember(crate::directory::manage::Action),
 }
 
 pub struct Actions<'a> {
@@ -143,6 +145,8 @@ pub struct Actions<'a> {
     pub reply_author: Color,
     pub reply_text: Color,
     pub can_recall: bool,
+    /// 已加载的群成员权限；为空时仅请求成员名单，不展示可能越权的操作。
+    pub member_roles: Option<(u8, u8)>,
     /// 消息菜单展开且缺少群成员角色时置位，由历史页在布局结束后单次加载。
     pub request_members: &'a mut bool,
     /// 菜单与列表共享悬浮祖先，菜单打开时不能用滚轮触发背景翻页。
@@ -194,14 +198,55 @@ impl Actions<'_> {
     fn member_items(&mut self, ui: &mut Ui<'_>) {
         *self.menu_open = true;
         let msg = self.message;
+        if self.group {
+            *self.request_members = true;
+        }
         if ui.menu_item("成员资料").clicked() {
             self.pending = Some(Action::Profile(msg.sender_id));
         }
         if self.group && !msg.mine && ui.menu_item("@ 发言人").clicked() {
             self.pending = Some(Action::Mention);
         }
-        if !msg.mine && ui.menu_item("戳一戳").clicked() {
+        if !msg.mine
+            && ui
+                .menu_item(crate::app::i18n::text(ui).group_member_poke)
+                .clicked()
+        {
             self.pending = Some(Action::Poke(msg.sender_id));
+        }
+        if self.group
+            && !msg.mine
+            && let Some((actor_rank, target_rank)) = self.member_roles
+            && actor_rank > target_rank
+            && target_rank < 2
+        {
+            ui.submenu(crate::app::i18n::text(ui).group_member_mute)
+                .children(|ui| {
+                    for (label, seconds) in [
+                        (crate::app::i18n::text(ui).group_member_mute_10m, 600),
+                        (crate::app::i18n::text(ui).group_member_mute_1h, 3600),
+                        (crate::app::i18n::text(ui).group_member_mute_1d, 86400),
+                        (crate::app::i18n::text(ui).group_member_unmute, 0),
+                    ] {
+                        if ui.menu_item(label).clicked() {
+                            self.pending = Some(Action::ManageMember(
+                                crate::directory::manage::Action::Ban(msg.sender_id, seconds),
+                            ));
+                        }
+                    }
+                });
+            if actor_rank >= 2 {
+                let (label, enable) = if target_rank == 0 {
+                    (crate::app::i18n::text(ui).group_member_set_admin, true)
+                } else {
+                    (crate::app::i18n::text(ui).group_member_remove_admin, false)
+                };
+                if ui.menu_item(label).clicked() {
+                    self.pending = Some(Action::ManageMember(
+                        crate::directory::manage::Action::Admin(msg.sender_id, enable),
+                    ));
+                }
+            }
         }
         if ui.menu_item("TA 的发言记录").clicked() {
             self.pending = Some(Action::SenderHistory(msg.sender_id, msg.author.clone()));
@@ -226,6 +271,9 @@ impl Actions<'_> {
         if ui.menu_item("复制头像地址").clicked() {
             ui.copy_text(directory::avatar_url(msg.sender_id, false));
             ui.toast("已复制头像地址");
+        }
+        if ui.menu_item("复制头像").clicked() {
+            self.pending = Some(Action::CopyAvatar);
         }
     }
 
@@ -540,6 +588,28 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
             composer::mention(chat, ui, msg.sender_id, &msg.author);
         }
         Action::Profile(user) => directory::profile(ui, chat, index, user),
+        Action::CopyAvatar => {
+            let (room, sender) = (&chat.rooms[index], msg.sender_id);
+            if let Some(bitmap) =
+                crate::media::avatars::lookup(chat.bridge.as_ref(), room.account, sender, false)
+            {
+                if let Some(image) = ClipboardImage::from_bitmap(&bitmap) {
+                    ui.copy_image(image);
+                    ui.toast("已复制头像");
+                } else {
+                    ui.toast("头像格式不支持复制").warning();
+                }
+            } else {
+                ui.toast("头像尚未加载，请稍后重试").warning();
+            }
+        }
+        Action::ManageMember(action) => {
+            let key = directory::Key::of(&chat.rooms[index]);
+            match action.run(chat, key) {
+                Ok(()) => ui.toast("已提交群管理操作"),
+                Err(error) => ui.toast(error).warning(),
+            };
+        }
         Action::RevealRecall => {
             message_ops::reveal_recalled(ui, chat, index, row);
         }

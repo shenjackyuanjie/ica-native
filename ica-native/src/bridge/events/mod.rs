@@ -51,6 +51,7 @@ fn should_route(event: &BridgeEvent) -> bool {
             | "groupAnnouncementsResponse"
             | "groupAnnouncementsFailed"
             | "groupBanRequested"
+            | "groupAdmin"
             | "groupAnnouncementActionDone"
             | "groupAnnouncementActionFailed"
             | "forwardMessagesResponse"

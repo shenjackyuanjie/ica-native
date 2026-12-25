@@ -12,6 +12,7 @@ pub enum Action {
     Sign,
     Poke(i64),
     Ban(i64, u64),
+    Admin(i64, bool),
     WholeBan(bool),
     Kick(i64, bool),
     Leave(bool),
@@ -20,7 +21,7 @@ impl Action {
     pub fn target(self) -> Option<i64> {
         match self {
             Self::Sign | Self::WholeBan(_) | Self::Leave(_) => None,
-            Self::Poke(id) | Self::Ban(id, _) | Self::Kick(id, _) => Some(id),
+            Self::Poke(id) | Self::Ban(id, _) | Self::Admin(id, _) | Self::Kick(id, _) => Some(id),
         }
     }
     pub fn question(self) -> String {
@@ -29,6 +30,8 @@ impl Action {
             Self::Poke(_) => "确认戳一戳该成员？".into(),
             Self::Ban(_, 0) => "确认解除该成员禁言？".into(),
             Self::Ban(_, duration) => format!("确认将该成员禁言 {} 分钟？", duration / 60),
+            Self::Admin(_, true) => "确认设置该成员为管理员？".into(),
+            Self::Admin(_, false) => "确认取消该成员的管理员资格？".into(),
             Self::WholeBan(true) => "确认开启全员禁言？开启后仅群主和管理员可发言。".into(),
             Self::WholeBan(false) => "确认解除全员禁言？".into(),
             Self::Kick(_, true) => "确认将该成员移出群聊并拒绝再次加群？".into(),
@@ -54,6 +57,18 @@ impl Action {
                     && duration > crate::ica::GROUP_BAN_MAX_DURATION
                 {
                     return Err("最长禁言 30 天");
+                }
+            }
+            if let Self::Admin(_, enable) = self {
+                let actor = r.find(uid).ok_or("成员列表中没有当前账号的权限信息")?;
+                if actor.role_rank() < 2 {
+                    return Err("仅群主可设置管理员");
+                }
+                if target.role_rank() == 2
+                    || (enable && target.role_rank() != 0)
+                    || (!enable && target.role_rank() != 1)
+                {
+                    return Err("目标成员的管理员状态已变化，请刷新成员");
                 }
             }
         }
@@ -82,6 +97,22 @@ impl Action {
                     target_id: 0,
                     duration: u64::from(enable),
                 })?;
+            }
+            Self::Admin(target_id, enable) => {
+                if !chat.submit_to_room(
+                    index,
+                    IcaCommand::SocketApiCall {
+                        event: "setGroupAdmin".into(),
+                        args: vec![
+                            json!(key.remote.unsigned_abs()),
+                            json!(target_id),
+                            json!(enable),
+                        ],
+                        expect_ack: true,
+                    },
+                ) {
+                    return Err("设置管理员请求发送失败");
+                }
             }
             Self::Kick(target_id, reject) => {
                 if !chat.submit_to_room(
@@ -175,13 +206,14 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
             });
             ui.card().children(|ui| {
                 card_title(ui, "分享与复制");
-                copies(ui, m, chat.is_demo());
+                copies(ui, chat, account, m, chat.is_demo());
             });
         });
         if let Some(note) = r.error.or(r.note) {
             ui.text(note).muted().text_sm();
         }
-        management(ui, m.id, blocked, &mut want);
+        let actor_rank = r.find(uid).map_or(0, |member| member.role_rank());
+        management(ui, m.id, blocked, uid, actor_rank, m.role_rank(), &mut want);
     });
     if want.mention {
         let name = m.name().to_owned();
@@ -205,6 +237,13 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
                 ui.toast(error).warning();
             }
         }
+    }
+    if let Some(Action::Poke(target_id)) = want.action.take() {
+        match Action::Poke(target_id).run(chat, Key::of(&chat.rooms[index])) {
+            Ok(()) => ui.toast("已提交戳一戳"),
+            Err(error) => ui.toast(error).warning(),
+        };
+        return (false, None);
     }
     (false, want.action)
 }
@@ -266,35 +305,61 @@ fn social(ui: &mut Ui<'_>, m: &Member, uid: i64, online: bool, want: &mut Wanted
     ui.flow().gap(6).children(|ui| {
         if uid != m.id
             && ui.window() == Window::MAIN
-            && ui.button("私聊").small().primary().clicked()
+            && ui.button("私聊").small().primary().outline().clicked()
         {
             want.direct = true;
         }
         if ui.button("@ 提及").small().outline().clicked() {
             want.mention = true;
         }
-        if uid != m.id && online && ui.button("戳一戳").small().ghost().clicked() {
+        if uid != m.id
+            && online
+            && ui
+                .button(crate::app::i18n::text(ui).group_member_poke)
+                .small()
+                .outline()
+                .clicked()
+        {
             want.action = Some(Action::Poke(m.id));
         }
     });
 }
 
-fn copies(ui: &mut Ui<'_>, m: &Member, demo: bool) {
+fn copies(ui: &mut Ui<'_>, chat: &Chat, account: usize, m: &Member, demo: bool) {
     ui.flow().gap(6).children(|ui| {
-        if ui.button("复制号码").small().ghost().clicked() {
+        if ui.button("复制号码").small().outline().clicked() {
             ui.copy_text(m.id.to_string());
         }
-        if ui.button("复制名称").small().ghost().clicked() {
+        if ui.button("复制名称").small().outline().clicked() {
             ui.copy_text(m.name());
         }
-        if !demo && ui.button("复制头像地址").small().ghost().clicked() {
+        if !demo && ui.button("复制头像地址").small().outline().clicked() {
             ui.copy_text(crate::directory::avatar_url(m.id, false));
+        }
+        if !demo && ui.button("复制头像").small().outline().clicked() {
+            let bitmap = crate::media::avatars::lookup(chat.bridge.as_ref(), account, m.id, false);
+            if let Some(image) =
+                bitmap.and_then(|bitmap| cpui::ClipboardImage::from_bitmap(&bitmap))
+            {
+                ui.copy_image(image);
+                ui.toast("已复制头像");
+            } else {
+                ui.toast("头像尚未加载，请稍后重试").warning();
+            }
         }
     });
 }
 
 /// 禁言和移出默认收起：打开后才出现按钮，权限不足时只说明原因。
-fn management(ui: &mut Ui<'_>, id: i64, blocked: Option<&'static str>, want: &mut Wanted) {
+fn management(
+    ui: &mut Ui<'_>,
+    id: i64,
+    blocked: Option<&'static str>,
+    actor_id: i64,
+    actor_rank: u8,
+    target_rank: u8,
+    want: &mut Wanted,
+) {
     if let Some(reason) = blocked {
         ui.text(reason).muted().text_sm();
         return;
@@ -315,6 +380,16 @@ fn management(ui: &mut Ui<'_>, id: i64, blocked: Option<&'static str>, want: &mu
                 }
             }
         });
+        if actor_id != id && actor_rank >= 2 && target_rank < 2 {
+            let (label, enable) = if target_rank == 0 {
+                (crate::app::i18n::text(ui).group_member_set_admin, true)
+            } else {
+                (crate::app::i18n::text(ui).group_member_remove_admin, false)
+            };
+            if ui.button(label).small().outline().clicked() {
+                want.action = Some(Action::Admin(id, enable));
+            }
+        }
         ui.flow().gap(6).children(|ui| {
             if ui.button("移出群聊").small().danger().clicked() {
                 want.action = Some(Action::Kick(id, false));

@@ -385,6 +385,7 @@ pub fn preview(
                 reply_author: colors.reply_author,
                 reply_text: colors.reply_text,
                 can_recall: false,
+                member_roles: None,
                 request_members: &mut preview_members,
                 menu_open: &mut false,
                 pending: None,
@@ -408,6 +409,20 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if opening && chat.rooms[room_index].unread > 0 && !chat.rooms[room_index].manual_unread {
         crate::chat::lookup::request_unread_target(chat, room_index);
     }
+    let member_roles = chat
+        .rooms
+        .get(room_index)
+        .map(|room| {
+            room.messages
+                .iter()
+                .filter(|message| room.group && !message.mine && message.sender_id > 1)
+                .filter_map(|message| {
+                    crate::directory::moderation_roles(chat, room_index, message.sender_id)
+                        .map(|roles| (message.sender_id, roles))
+                })
+                .collect::<HashMap<_, _>>()
+        })
+        .unwrap_or_default();
     let room = &mut chat.rooms[room_index];
     let reading = chat.preferences.reading();
     // 历史加载策略只认已保存的偏好，避免独立窗口里未保存的勾选就改变加载行为。
@@ -635,6 +650,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     reply_author: colors.reply_author,
                                     reply_text: colors.reply_text,
                                     can_recall: recall.check(message).is_ok(),
+                                    member_roles: member_roles.get(&message.sender_id).copied(),
                                     request_members: &mut request_members,
                                     menu_open: &mut menu_open,
                                     pending: None,
