@@ -21,7 +21,11 @@ pub mod voice;
 
 use crate::ica::BridgeHandle;
 use crate::model::{Picture, PictureLoadStage, Room};
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{
     runtime::Runtime,
     sync::{Semaphore, mpsc, oneshot},
@@ -410,9 +414,19 @@ impl Loader {
         let (decode_tx, decode) = mpsc::unbounded_channel();
         #[cfg(test)]
         let stalled = self.stalled_timeout;
+        tracing::debug!(account, room = id, message = message_id, index, quality = ?quality, "图片任务已提交");
         let job = runtime.spawn(async move {
+            let started = Instant::now();
             let decode_wake = Arc::clone(&wake);
             let on_decode = Arc::new(move || {
+                tracing::debug!(
+                    account,
+                    room = id,
+                    message = message_id,
+                    index,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    "图片进入解码阶段"
+                );
                 let _ = decode_tx.send(());
                 decode_wake();
             });
@@ -440,6 +454,15 @@ impl Loader {
             let outcome = tokio::time::timeout(deadline, transfer)
                 .await
                 .unwrap_or(Err("图片加载超时".into()));
+            tracing::debug!(
+                account,
+                room = id,
+                message = message_id,
+                index,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                success = outcome.is_ok(),
+                "图片任务结束"
+            );
             if tx.send(outcome).is_ok() {
                 wake();
             }
