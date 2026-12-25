@@ -334,7 +334,7 @@ fn auto_scroll(ui: &mut Ui<'_>, list: &Response, position: &mut Position) {
     if ui.input().middle_pressed && inside {
         if let Some((_, y)) = pointer {
             position.auto_scroll = Some(AutoScroll { center_y: y });
-            ui.set_cursor(cpui::CursorIcon::AllScroll);
+            ui.set_cursor(cpui::CursorIcon::ResizeVertical);
             ui.request_repaint();
         }
     }
@@ -349,7 +349,7 @@ fn auto_scroll(ui: &mut Ui<'_>, list: &Response, position: &mut Position) {
         return;
     };
     if inside || position.auto_scroll.is_some() {
-        ui.set_cursor(cpui::CursorIcon::AllScroll);
+        ui.set_cursor(cpui::CursorIcon::ResizeVertical);
     }
     let distance = y - auto.center_y;
     let magnitude = (distance.abs() - 8.0).max(0.0);
