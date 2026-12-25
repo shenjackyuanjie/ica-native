@@ -1902,3 +1902,12 @@ fn main_narrow_header_keeps_group_tools_in_the_menu() {
         "收进窄布局菜单的群工具仍应可从会话选项触达"
     );
 }
+
+#[test]
+fn shell_keeps_the_narrow_mode_stable_around_the_resize_breakpoint() {
+    let mut shell = super::Shell::default();
+    assert!(!shell.narrow_mode(900.0));
+    assert!(shell.narrow_mode(719.0));
+    assert!(shell.narrow_mode(740.0));
+    assert!(!shell.narrow_mode(760.0));
+}

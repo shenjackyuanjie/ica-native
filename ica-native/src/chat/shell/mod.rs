@@ -54,6 +54,8 @@ pub struct Shell {
     list_width: Option<f32>,
     layout_loaded: bool,
     layout_dirty: bool,
+    /// 窗口在响应式断点附近调整大小时，保留当前模式，避免 719/720 像素来回切换整套布局。
+    narrow_layout: Option<bool>,
 }
 
 impl Shell {
@@ -67,6 +69,18 @@ impl Shell {
         }
         self.layout_loaded = true;
         self.list_width = layout::read_list_width(layout::state_directory().as_deref());
+    }
+
+    fn narrow_mode(&mut self, width: f32) -> bool {
+        const ENTER: f32 = 720.0;
+        const EXIT: f32 = 760.0;
+        let narrow = match self.narrow_layout {
+            Some(true) if width < EXIT => true,
+            Some(false) if width >= ENTER => false,
+            _ => width < ENTER,
+        };
+        self.narrow_layout = Some(narrow);
+        narrow
     }
 }
 
@@ -109,7 +123,7 @@ pub fn show(
 ) {
     let tr = crate::app::i18n::text(ui);
     let width = ui.window_size().0;
-    let narrow = width < 720.0;
+    let narrow = chat.shell.narrow_mode(width);
     let search = ui.shortcut_pressed(Shortcut::command('k'));
     if !narrow || chat.focus_composer {
         chat.shell.list_open = false;
