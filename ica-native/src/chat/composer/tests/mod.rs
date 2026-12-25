@@ -94,6 +94,25 @@ fn ime_confirmation_and_unfocused_enter_never_send_or_insert_breaks() {
 }
 
 #[test]
+fn up_to_edit_places_the_caret_at_the_end_once() {
+    let mut h = editor();
+    h.app.chat.room_mut().messages.push(Message {
+        id: 9,
+        mine: true,
+        text: "第一行\n末行🙂".into(),
+        ..Default::default()
+    });
+
+    h.key(Key::Up);
+    h.type_text("补充");
+    assert_eq!(h.app.chat.room().draft.text, "第一行\n末行🙂补充");
+
+    h.key(Key::Left);
+    h.type_text("再");
+    assert_eq!(h.app.chat.room().draft.text, "第一行\n末行🙂补再充");
+}
+
+#[test]
 fn newline_preserves_cursor_and_undo_and_only_the_configured_chord_sends() {
     let mut h = editor();
     h.type_text("甲乙");

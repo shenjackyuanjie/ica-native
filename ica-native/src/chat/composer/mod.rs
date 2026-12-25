@@ -463,6 +463,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         received = true;
     }
     let mut send = !room.draft.picking && keyboard(ui, room, mode) && !received;
+    let edit_started_with_up = !editing && room.draft.editing.is_some();
     let theme = ui.theme();
     let colors = chat.preferences.colors(theme);
     ui.key(("composer", id), |ui| {
@@ -494,6 +495,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         field.response()
                     });
                     draft.editor = Some(editor);
+                    if edit_started_with_up {
+                        // 编辑器同步完原消息后再移动光标，不覆盖后续手动移动。
+                        let end = draft.text.len();
+                        ui.select_text(&editor, end..end);
+                    }
                     draft.tags.sync(&draft.text);
                     draft.composing = editor.focused() && !ui.input().preedit.is_empty();
                     if editor.changed() {
