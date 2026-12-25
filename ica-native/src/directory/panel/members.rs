@@ -74,14 +74,24 @@ impl Panel {
         let self_rank = roster(chat, index)
             .and_then(|r| r.find(uid))
             .map_or(0, |m| m.role_rank());
-        self.group_header(ui, chat, key, index, room_name);
-        self.group_actions(ui, chat, key, index, self_rank);
+        // 将身份/工具、群操作和成员列表拆成独立卡片，避免所有控件挤在同一条无层次工具栏。
+        ui.card().children(|ui| {
+            ui.text("群资料与工具").font_semibold().text_sm();
+            self.group_header(ui, chat, key, index, room_name.clone());
+        });
+        ui.card().children(|ui| {
+            ui.text("群管理").font_semibold().text_sm();
+            self.group_actions(ui, chat, key, index, self_rank);
+        });
         if chat.is_demo() {
             ui.text("演示名片、群备注仅在本次运行内修改；签到、禁言、退群等需要在线连接")
                 .text_sm()
                 .muted();
         }
-        self.member_list(ui, chat, key, index);
+        ui.card().children(|ui| {
+            ui.text("群成员").font_semibold().text_sm();
+            self.member_list(ui, chat, key, index);
+        });
     }
 
     fn group_header(
