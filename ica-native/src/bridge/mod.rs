@@ -84,7 +84,7 @@ pub struct Bridge {
     pub gateway: Arc<Gateway>,
     /// 进程内 Noticer 服务句柄；未启用或配置错误时为 Disabled/InvalidConfig。
     pub noticer: crate::bridge::noticer::NoticerHandle,
-    runtime: Runtime,
+    runtime: Option<Runtime>,
 }
 
 pub enum Update {
@@ -225,16 +225,20 @@ impl Bridge {
             session.http_url = Some(http_base);
             session.rotations = Some(rotations);
             bridge.gateway.set_key(account, config.key.clone());
-            bridge.runtime.spawn(transport::supervise(
-                config,
-                stop,
-                bridge.events.clone(),
-                handles,
-            ));
+            bridge
+                .runtime
+                .as_ref()
+                .expect("Bridge runtime已关闭")
+                .spawn(transport::supervise(
+                    config,
+                    stop,
+                    bridge.events.clone(),
+                    handles,
+                ));
         }
         // Noticer 在账号 runtime 建立后尝试启动；错误只记录状态与日志，不影响连接。
         let noticer = crate::bridge::noticer::start(
-            &bridge.runtime,
+            bridge.runtime.as_ref().expect("Bridge runtime已关闭"),
             &loaded.cfg,
             &loaded.bridges,
             Arc::clone(&bridge.gateway),
@@ -284,7 +288,7 @@ impl Bridge {
             event_log: RefCell::new(VecDeque::new()),
             gateway: Gateway::new(),
             noticer: crate::bridge::noticer::NoticerHandle::default(),
-            runtime,
+            runtime: Some(runtime),
         })
     }
 
@@ -535,6 +539,15 @@ impl Bridge {
         self.startup_selection = None;
     }
 
+    /// 退出时不等待网络图片和其它后台任务自然结束；先取消图片任务，再用短超时关闭 Tokio runtime。
+    pub fn shutdown(&mut self) {
+        self.loader.abort_all();
+        self.noticer.stop();
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_timeout(Duration::from_millis(100));
+        }
+    }
+
     /// 测试专用：在模拟 Bridge 的 runtime 上按给定配置启动进程内 Noticer。
     #[cfg(test)]
     pub fn start_noticer_for_test(
@@ -543,7 +556,7 @@ impl Bridge {
         connections: &[config::Connection],
     ) {
         self.noticer = crate::bridge::noticer::start(
-            &self.runtime,
+            self.runtime.as_ref().expect("Bridge runtime已关闭"),
             cfg,
             connections,
             Arc::clone(&self.gateway),
@@ -666,8 +679,13 @@ impl Bridge {
     /// 通讯录中的联系人可能还没有本地会话，仍必须属于已确认的登录账号。
     pub fn avatar(&self, account: usize, remote: i64, group: bool) -> Option<cpui::Bitmap> {
         self.session(account)?;
-        self.avatars
-            .get(&self.runtime, self.wake.clone(), account, remote, group)
+        self.avatars.get(
+            self.runtime.as_ref().expect("Bridge runtime已关闭"),
+            self.wake.clone(),
+            account,
+            remote,
+            group,
+        )
     }
 
     pub fn owns_room(&self, account: usize, local: i64, remote: i64) -> bool {
@@ -715,7 +733,7 @@ impl Bridge {
             return Err("会话已失效");
         }
         loader.request(
-            &self.runtime,
+            self.runtime.as_ref().expect("Bridge runtime已关闭"),
             handle.clone(),
             owner,
             self.wake.clone(),
@@ -788,7 +806,7 @@ impl Bridge {
         let owner = self.account_uid(room.account);
         let (handle, _, _) = target(&mut self.sessions, room)?;
         self.loader.request_with_scope(
-            &self.runtime,
+            self.runtime.as_ref().expect("Bridge runtime已关闭"),
             handle.clone(),
             crate::media::LoadScope {
                 owner,
@@ -815,7 +833,7 @@ impl Bridge {
             return Err("会话已失效");
         }
         Ok(crate::media::original_save::spawn(
-            &self.runtime,
+            self.runtime.as_ref().expect("Bridge runtime已关闭"),
             handle.clone(),
             source,
             directory,
@@ -899,16 +917,19 @@ impl Bridge {
             let request = self.next_request;
             let key = handle.bridge_key().to_owned();
             let events = self.events.clone();
-            self.runtime.spawn(async move {
-                tokio::time::sleep(Duration::from_secs(11)).await;
-                let _ = events.send(BridgeEvent::from_protocol(
-                    key,
-                    "commandFailed",
-                    serde_json::json!({
-                        "kind": "olderTimeout", "roomId": remote, "request": request
-                    }),
-                ));
-            });
+            self.runtime
+                .as_ref()
+                .expect("Bridge runtime已关闭")
+                .spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(11)).await;
+                    let _ = events.send(BridgeEvent::from_protocol(
+                        key,
+                        "commandFailed",
+                        serde_json::json!({
+                            "kind": "olderTimeout", "roomId": remote, "request": request
+                        }),
+                    ));
+                });
             state.request = Some(request);
         } else {
             state.fetching_latest = Some(if retry_latest {
@@ -962,10 +983,13 @@ impl Bridge {
 
     /// 借 Bridge 运行时安排一次延时唤醒，让后台任务到点也能推进应用 update。
     pub fn wake_after(&self, delay: Duration, waker: cpui::Waker) {
-        self.runtime.spawn(async move {
-            tokio::time::sleep(delay).await;
-            waker.wake();
-        });
+        self.runtime
+            .as_ref()
+            .expect("Bridge runtime已关闭")
+            .spawn(async move {
+                tokio::time::sleep(delay).await;
+                waker.wake();
+            });
     }
 }
 

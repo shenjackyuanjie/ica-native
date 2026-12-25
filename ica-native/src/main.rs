@@ -53,6 +53,9 @@ impl App {
         );
         let storage_started = Instant::now();
         crate::app::storage::sync(chat);
+        if let Some(bridge) = &mut chat.bridge {
+            bridge.shutdown();
+        }
         tracing::info!(
             runtime_ms = storage_started.duration_since(started).as_millis() as u64,
             storage_ms = storage_started.elapsed().as_millis() as u64,

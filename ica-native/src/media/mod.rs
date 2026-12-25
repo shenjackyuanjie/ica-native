@@ -668,6 +668,12 @@ impl Loader {
             }
         }
     }
+
+    /// 进程退出时主动取消所有图片任务；运行时随后用短超时关闭，避免等待慢网络。
+    pub fn abort_all(&mut self) {
+        self.pending.clear();
+        self.archives.clear();
+    }
 }
 
 fn file_refresh_message(room: &Room, id: u64, index: usize) -> Option<String> {
