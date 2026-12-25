@@ -9,6 +9,9 @@ use crate::model::Chat;
 use crate::{app::windows, chat::lookup, directory};
 
 pub fn header(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
+    // 主窗宽度足够不代表会话栏足够：用户可拖宽左侧会话列表，
+    // 因此必须按当前会话栏实际宽度收纳标题栏操作，避免按钮溢出被裁掉。
+    let narrow = narrow || ui.available_width() < 720.0;
     directory::ensure_group_info(chat, chat.selected);
     let tr = crate::app::i18n::text(ui);
     let t = ui.theme();
