@@ -7,7 +7,7 @@ use crate::{chat::composer::faces, model::Message, preferences::Reading};
 use cpui::{Font, Response, Sizing, Ui};
 
 pub enum BodyAction {
-    Profile(i64),
+    Mention(i64, String),
     OpenFlash(String),
 }
 
@@ -133,7 +133,7 @@ pub fn show(
         menu(ui, &body);
         if enabled && let Some(index) = clicked {
             match &runs[index] {
-                Part::At(id, _) => action = Some(BodyAction::Profile(*id)),
+                Part::At(id, name) => action = Some(BodyAction::Mention(*id, name.to_string())),
                 Part::Link(label) => {
                     if let Some(share) = content::target(label).as_ref().and_then(flash_share) {
                         action = Some(BodyAction::OpenFlash(share));

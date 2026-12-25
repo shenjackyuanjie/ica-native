@@ -242,7 +242,7 @@ fn text_part(
         },
     ) {
         actions.pending = Some(match action {
-            body::BodyAction::Profile(id) => Action::Profile(id),
+            body::BodyAction::Mention(id, name) => Action::MentionUser(id, name),
             body::BodyAction::OpenFlash(share) => Action::OpenFlash(share),
         });
     }
@@ -268,7 +268,9 @@ fn sender(
         if actions.body_interactive() && avatar.hovered() {
             ui.set_cursor(CursorIcon::Pointer);
         }
-        if actions.body_interactive() && avatar.clicked() {
+        if actions.body_interactive() && avatar.double_clicked() {
+            actions.pending = Some(Action::Poke(msg.sender_id));
+        } else if actions.body_interactive() && avatar.clicked() {
             actions.pending = Some(Action::Profile(msg.sender_id));
         }
         // 头像右键只给成员操作，正文和气泡仍用消息菜单。

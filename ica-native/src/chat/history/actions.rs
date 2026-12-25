@@ -100,6 +100,7 @@ pub enum Action {
     OpenForward,
     OpenFlash(String),
     Mention,
+    MentionUser(i64, String),
     Profile(i64),
     Favorite(usize),
     SaveImage(usize),
@@ -586,6 +587,9 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         }
         Action::Mention => {
             composer::mention(chat, ui, msg.sender_id, &msg.author);
+        }
+        Action::MentionUser(user, name) => {
+            composer::mention(chat, ui, user, &name);
         }
         Action::Profile(user) => directory::profile(ui, chat, index, user),
         Action::CopyAvatar => {
