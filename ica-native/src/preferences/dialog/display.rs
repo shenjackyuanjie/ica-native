@@ -13,9 +13,10 @@ impl Editor {
             if dark {
                 (
                     tr.preferences_dark_palette,
-                    [
+                    vec![
                         (ThemePalette::Default, tr.preferences_dark_slate),
                         (ThemePalette::Ica, tr.preferences_dark_black),
+                        (ThemePalette::PitchBlack, tr.preferences_dark_pitch_black),
                         (ThemePalette::WincNight, tr.preferences_winc_night),
                         (ThemePalette::WincSlate, tr.preferences_winc_slate),
                     ],
@@ -23,7 +24,7 @@ impl Editor {
             } else {
                 (
                     tr.preferences_light_palette,
-                    [
+                    vec![
                         (ThemePalette::Default, tr.preferences_light_default),
                         (ThemePalette::Ica, tr.preferences_light_white),
                         (ThemePalette::WincDay, tr.preferences_winc_day),

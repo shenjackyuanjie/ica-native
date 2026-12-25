@@ -71,6 +71,24 @@ pub fn ica_theme(dark: bool) -> Theme {
     }
 }
 
+/// 纯黑高对比深色配色：背景使用真正的黑色，表面只保留极小亮度差，
+/// 适合希望减少屏幕发光面积、同时保持白字清晰可读的用户。
+pub fn pitch_black_theme() -> Theme {
+    Theme {
+        background: Color::hex(0x000000),
+        surface: Color::hex(0x080808),
+        foreground: Color::hex(0xffffff),
+        muted: Color::hex(0x161616),
+        muted_foreground: Color::hex(0xb8b8b8),
+        border: Color::hex(0x2b2b2b),
+        border_strong: Color::hex(0x5a5a5a),
+        ..Theme::dark()
+            .with_base_color(BaseColor::Neutral)
+            .with_radius(9)
+            .with_accent(Color::hex(0xa9bfff))
+    }
+}
+
 /// Winc 官方公开色板的独立颜色重实现；只迁移颜色意图，不复制 Winc 的 GPL 源码。
 #[allow(clippy::too_many_arguments)]
 fn winc_palette(

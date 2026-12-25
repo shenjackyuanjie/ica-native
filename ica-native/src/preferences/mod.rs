@@ -117,6 +117,7 @@ impl DisplayUi for Display {
                 ThemePalette::WincPaper => shell::winc_paper_theme(),
                 ThemePalette::WincNight => shell::winc_night_theme(),
                 ThemePalette::WincSlate => shell::winc_slate_theme(),
+                ThemePalette::PitchBlack => shell::pitch_black_theme(),
             }
         };
         if self.reduce_motion {

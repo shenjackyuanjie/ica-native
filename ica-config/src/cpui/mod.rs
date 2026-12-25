@@ -565,6 +565,7 @@ pub enum ThemePalette {
     WincPaper,
     WincNight,
     WincSlate,
+    PitchBlack,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

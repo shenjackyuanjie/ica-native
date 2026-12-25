@@ -198,6 +198,7 @@ translations! {
     preferences_dark_palette: ["深色配色", "深色配色", "Dark palette", "ダーク配色", "다크 색상"],
     preferences_dark_slate: ["蓝灰", "藍灰", "Slate", "ブルーグレー", "청회색"],
     preferences_dark_black: ["ICA 黑", "ICA 黑", "ICA Black", "ICA ブラック", "ICA 블랙"],
+    preferences_dark_pitch_black: ["黑的要死", "黑得要死", "Pitch black", "漆黒", "완전한 검정"],
     preferences_winc_night: ["Winc 夜航", "Winc 夜航", "Winc Night", "Winc 夜航", "Winc 밤"],
     preferences_winc_slate: ["Winc 远山", "Winc 遠山", "Winc Slate", "Winc 遠山", "Winc 슬레이트"],
     preferences_theme_light: ["浅色", "淺色", "Light", "ライト", "라이트"],
