@@ -8,6 +8,7 @@ use cpui::Bitmap;
 use std::{
     collections::VecDeque,
     sync::{Arc, Weak},
+    time::Instant,
 };
 
 use crate::media::viewer::decode;
@@ -35,6 +36,7 @@ impl Thumbnails {
             self.entries.push_back(hit);
             return bitmap;
         }
+        let started = Instant::now();
         let image = decode(bytes).and_then(|source| {
             let pixels = if source.width().max(source.height()) > SIDE {
                 source.thumbnail(SIDE, SIDE)
@@ -44,6 +46,12 @@ impl Thumbnails {
             .into_rgba8();
             Bitmap::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())
         });
+        tracing::debug!(
+            bytes = bytes.len(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            success = image.is_some(),
+            "图片 UI 缩略图解码结束"
+        );
         self.prune();
         self.entries.push_back((key, image.clone()));
         // 从最近使用的一端算起，坏图也占一个槽，避免逐帧反复解码。

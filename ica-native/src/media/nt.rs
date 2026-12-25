@@ -69,10 +69,10 @@ struct CacheKeys {
 }
 
 impl CacheKeys {
-    fn read(self, limit: usize) -> Option<Arc<[u8]>> {
+    fn read(self, limit: usize, quality: Quality) -> Option<Arc<[u8]>> {
         for key in std::iter::once(self.stable).chain(self.legacy) {
             if let Some(bytes) = cache::get(key, limit) {
-                if let Ok(bytes) = validate(bytes) {
+                if let Ok(bytes) = validate(bytes, quality) {
                     if key != self.stable {
                         cache::promote(key, self.stable);
                     }
@@ -683,7 +683,7 @@ impl Remote {
                     if quality == Quality::Original && actual != quality {
                         continue;
                     }
-                    if let Some(bytes) = key.read(limit.bytes) {
+                    if let Some(bytes) = key.read(limit.bytes, actual) {
                         on_decode();
                         return Some((bytes, actual));
                     }
@@ -781,7 +781,7 @@ impl Remote {
                         && staged.staged.bytes <= archive::LARGE_BYTES
                         && let Some(bytes) =
                             archive::read_bounded(staged.staged.path(), decode_limit)
-                        && let Ok(bytes) = validate(bytes)
+                        && let Ok(bytes) = validate(bytes, Quality::Original)
                     {
                         if let Some((original, _)) = keys {
                             cache::put(original.stable, &bytes);
@@ -803,7 +803,7 @@ impl Remote {
             };
             let bytes_len = bytes.len();
             let format = image::guess_format(&bytes).ok();
-            match validate(bytes) {
+            match validate(bytes, actual) {
                 Ok(data) => {
                     if let Some((original, preview)) = keys {
                         cache::put(
@@ -1126,8 +1126,12 @@ fn cached_archive(path: &std::path::Path, limit: u64) -> Option<LoadedImage> {
     })
 }
 
-fn validate(bytes: Vec<u8>) -> Result<Arc<[u8]>, DecodeFailure> {
-    crate::media::viewer::decode_checked(&bytes)?;
+fn validate(bytes: Vec<u8>, quality: Quality) -> Result<Arc<[u8]>, DecodeFailure> {
+    if quality == Quality::Preview {
+        crate::media::viewer::validate_dimensions(&bytes)?;
+    } else {
+        crate::media::viewer::decode_checked(&bytes)?;
+    }
     Ok(bytes.into())
 }
 
