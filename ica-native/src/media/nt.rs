@@ -772,40 +772,16 @@ impl Remote {
             })?;
         let decode_limit = chat_limit.unwrap_or(MAX_IMAGE_BYTES as u64);
         on_decode();
-        // 预览只做尺寸/格式校验，但 ImageReader 仍可能在大图上消耗 CPU；必须放到
-        // blocking 线程，不能占用 Bridge runtime 的少量 worker，否则会拖延历史请求和计时器。
+        // 预览网络响应到位后立即交给 UI 缩略图缓存，仿照浏览器的图片管线：
+        // 下载任务不等待后台校验/解码，像素解码由显示端按实际尺寸完成。
         if actual == Quality::Preview
             && let Encoded::Inline(bytes) = encoded
         {
-            let bytes_len = bytes.len();
-            let format = image::guess_format(&bytes).ok();
-            let validated = tokio::task::spawn_blocking(move || validate(bytes, Quality::Preview))
-                .await
-                .map_err(|_| "图片解码失败")?;
-            return match validated {
-                Ok(data) => {
-                    if let Some((_, preview)) = keys {
-                        cache::put(preview.stable, &data);
-                    }
-                    Ok(LoadedImage::Inline(data, Quality::Preview))
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        host = %host,
-                        bytes = bytes_len,
-                        quality = ?actual,
-                        format = ?format,
-                        reason = ?error,
-                        "图片校验失败"
-                    );
-                    Err(validation_error(
-                        error,
-                        scope.policy,
-                        actual,
-                        bytes_len as u64,
-                    ))
-                }
-            };
+            let data: Arc<[u8]> = bytes.into();
+            if let Some((_, preview)) = keys {
+                cache::put(preview.stable, &data);
+            }
+            return Ok(LoadedImage::Inline(data, Quality::Preview));
         }
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
@@ -1162,9 +1138,7 @@ fn cached_archive(path: &std::path::Path, limit: u64) -> Option<LoadedImage> {
 }
 
 fn validate(bytes: Vec<u8>, quality: Quality) -> Result<Arc<[u8]>, DecodeFailure> {
-    if quality == Quality::Preview {
-        crate::media::viewer::validate_dimensions(&bytes)?;
-    } else {
+    if quality == Quality::Original {
         crate::media::viewer::decode_checked(&bytes)?;
     }
     Ok(bytes.into())

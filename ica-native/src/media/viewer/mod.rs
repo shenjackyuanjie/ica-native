@@ -99,32 +99,6 @@ pub fn decode_checked(bytes: &[u8]) -> Result<DynamicImage, DecodeFailure> {
     )
 }
 
-/// 只校验编码格式、尺寸和解码预算，不展开像素；聊天预览会在 UI 缩略图缓存中再解码一次，
-/// 避免网络任务先完整解码、随后 UI 又为 480px 缩略图重复解码。
-pub fn validate_dimensions(bytes: &[u8]) -> Result<(), DecodeFailure> {
-    if bytes.len() > CHAT_IMAGE_BUFFER_BYTES {
-        return Err(DecodeFailure::Budget);
-    }
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| DecodeFailure::Invalid)?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(16_384);
-    limits.max_image_height = Some(16_384);
-    limits.max_alloc = Some((IMAGE_DECODE_PIXELS * 8).min(IMAGE_DECODE_BYTES));
-    reader.limits(limits);
-    let decoder = reader.into_decoder()?;
-    let (width, height) = decoder.dimensions();
-    let pixels = u64::from(width) * u64::from(height);
-    if pixels == 0 {
-        return Err(DecodeFailure::Invalid);
-    }
-    if pixels > IMAGE_DECODE_PIXELS || decoder.total_bytes() > IMAGE_DECODE_BYTES {
-        return Err(DecodeFailure::Budget);
-    }
-    Ok(())
-}
-
 pub fn bounded_decode(bytes: &[u8], side: u32, pixels_limit: u64) -> Option<DynamicImage> {
     decode_within(bytes, side, pixels_limit, 64 << 20, false).ok()
 }
