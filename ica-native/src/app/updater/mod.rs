@@ -39,8 +39,19 @@ enum State {
     Latest,
     Available(Available),
     Downloading(Available, Arc<AtomicU64>),
+    DownloadFailed(Available, &'static str),
     Ready(Downloaded),
     Failed(&'static str),
+}
+
+impl State {
+    fn failed(&self, error: &'static str) -> Self {
+        if let Self::Downloading(item, _) = self {
+            Self::DownloadFailed(item.clone(), error)
+        } else {
+            Self::Failed(error)
+        }
+    }
 }
 
 enum Event {
@@ -79,7 +90,7 @@ impl Panel {
             self.state = state;
             self.pending = Some(receive);
         } else {
-            self.state = State::Failed("无法启动更新任务");
+            self.state = state.failed("无法启动更新任务");
         }
     }
 
@@ -103,11 +114,11 @@ impl Panel {
             Ok(Ok(Event::Downloaded(file))) => State::Ready(file),
             Ok(Err(error)) => {
                 self.startup_checked = false;
-                State::Failed(error)
+                self.state.failed(error)
             }
             Err(TryRecvError::Disconnected) => {
                 self.startup_checked = false;
-                State::Failed("更新任务意外结束")
+                self.state.failed("更新任务意外结束")
             }
             Err(TryRecvError::Empty) => return,
         };
@@ -169,6 +180,7 @@ impl Panel {
                         true,
                     )
                 }
+                State::DownloadFailed(_, error) => ((*error).into(), "重试下载", false),
                 State::Ready(file) => (
                     format!("{} 已下载并通过校验", file.version),
                     "重启并更新",
@@ -191,6 +203,13 @@ impl Panel {
                 .disabled(busy)
                 .clicked()
         });
+        if let State::Downloading(item, progress) = &self.state
+            && let Some(package) = &item.package
+        {
+            let loaded = progress.load(Ordering::Relaxed).min(package.size);
+            ui.progress(loaded as f64 / package.size.max(1) as f64)
+                .w_fill();
+        }
         if clicked {
             if !supported
                 || matches!(&self.state, State::Available(item) if item.package.is_none() || !item.installable)
@@ -200,7 +219,7 @@ impl Panel {
                 {
                     ui.toast("无法打开 GitHub 发布页").warning();
                 }
-            } else if let State::Available(item) = &self.state {
+            } else if let State::Available(item) | State::DownloadFailed(item, _) = &self.state {
                 let item = item.clone();
                 let progress = Arc::new(AtomicU64::new(0));
                 self.begin(
