@@ -77,6 +77,8 @@ translations! {
     group_member_remove_admin: ["取消管理员", "取消管理員", "Remove admin", "管理者を解除", "관리자 해제"],
     group_member_custom_mute: ["自定义禁言", "自訂禁言", "Custom mute", "カスタムミュート", "사용자 지정 음소거"],
     group_member_custom_mute_invalid: ["请输入 1 到 43200 之间的分钟数", "請輸入 1 到 43200 之間的分鐘數", "Enter minutes from 1 to 43200", "1〜43200 分の値を入力してください", "1~43200분 사이의 값을 입력하세요"],
+    group_member_custom_mute_hint: ["请输入禁言分钟数（1–43200）", "請輸入禁言分鐘數（1–43200）", "Enter mute minutes (1–43200)", "ミュート時間（1〜43200分）を入力", "음소거 시간(1~43200분)을 입력하세요"],
+    group_member_confirm: ["确认", "確認", "Confirm", "確認", "확인"],
     group_browser_opened: ["已在浏览器打开{}，登录状态由浏览器维护", "已在瀏覽器開啟{}，登入狀態由瀏覽器維護", "Opened {} in the browser; the browser manages sign-in.", "ブラウザーで{}を開きました。ログイン状態はブラウザーが管理します。", "브라우저에서 {}을(를) 열었습니다. 로그인 상태는 브라우저가 관리합니다."],
     group_album_hint: ["用浏览器打开 QQ 群相册", "用瀏覽器開啟 QQ 群組相簿", "Open the QQ group album in your browser", "ブラウザーで QQ グループアルバムを開く", "브라우저에서 QQ 그룹 앨범 열기"],
     group_essence: ["群精华", "群組精華", "Group highlights", "グループのハイライト", "그룹 하이라이트"],

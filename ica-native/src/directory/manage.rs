@@ -7,6 +7,9 @@ use crate::directory::{GroupMember, Key, Member, Roster, demo, roster};
 use crate::ica::IcaCommand;
 use crate::model::Chat;
 
+pub const CUSTOM_MUTE_SENTINEL: u64 = u64::MAX;
+pub const CUSTOM_MUTE_DIALOG: &str = "directory-custom-mute";
+
 #[derive(Clone, Copy)]
 pub enum Action {
     Sign,
@@ -397,28 +400,15 @@ fn management(
                 }
             }
         });
-        ui.row().gap(6).items_center().children(|ui| {
-            ui.text_input(custom_minutes)
-                .small()
-                .w(90)
-                .placeholder("分钟")
-                .aria_label("自定义禁言分钟数");
-            if ui
-                .button(crate::app::i18n::text(ui).group_member_custom_mute)
-                .small()
-                .outline()
-                .clicked()
-            {
-                if let Ok(minutes) = custom_minutes.trim().parse::<u64>()
-                    && (1..=crate::ica::GROUP_BAN_MAX_DURATION / 60).contains(&minutes)
-                {
-                    want.action = Some(Action::Ban(id, minutes * 60));
-                } else {
-                    ui.toast(crate::app::i18n::text(ui).group_member_custom_mute_invalid)
-                        .warning();
-                }
-            }
-        });
+        if ui
+            .button(crate::app::i18n::text(ui).group_member_custom_mute)
+            .small()
+            .outline()
+            .clicked()
+        {
+            custom_minutes.clear();
+            want.action = Some(Action::Ban(id, CUSTOM_MUTE_SENTINEL));
+        }
         if actor_id != id && actor_rank >= 2 && target_rank < 2 {
             let (label, enable) = if target_rank == 0 {
                 (crate::app::i18n::text(ui).group_member_set_admin, true)
@@ -438,4 +428,49 @@ fn management(
             }
         });
     });
+}
+
+pub fn custom_mute_dialog(ui: &mut Ui<'_>, minutes: &mut String) -> Option<u64> {
+    let mut result = None;
+    let tr = crate::app::i18n::text(ui);
+    ui.dialog(CUSTOM_MUTE_DIALOG)
+        .title(tr.group_member_custom_mute)
+        .children(|ui| {
+            ui.text(tr.group_member_custom_mute_hint).text_sm().muted();
+            ui.text_input(minutes)
+                .placeholder("例如：90")
+                .aria_label("自定义禁言分钟数")
+                .autofocus();
+            if let Ok(value) = minutes.trim().parse::<u64>()
+                && (1..=crate::ica::GROUP_BAN_MAX_DURATION / 60).contains(&value)
+            {
+                ui.text(format!(
+                    "{} 天 {} 小时 {} 分钟",
+                    value / 1440,
+                    value % 1440 / 60,
+                    value % 60
+                ))
+                .text_sm()
+                .muted();
+            }
+            ui.row().gap(6).justify_end().children(|ui| {
+                if ui.button(tr.preferences_cancel).clicked() {
+                    ui.close_dialog(CUSTOM_MUTE_DIALOG);
+                }
+                if ui.button(tr.group_member_confirm).primary().clicked() {
+                    match minutes.trim().parse::<u64>() {
+                        Ok(value)
+                            if (1..=crate::ica::GROUP_BAN_MAX_DURATION / 60).contains(&value) =>
+                        {
+                            result = Some(value * 60);
+                            ui.close_dialog(CUSTOM_MUTE_DIALOG);
+                        }
+                        _ => {
+                            ui.toast(tr.group_member_custom_mute_invalid).warning();
+                        }
+                    }
+                }
+            });
+        });
+    result
 }

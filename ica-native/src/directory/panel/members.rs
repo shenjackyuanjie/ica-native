@@ -52,7 +52,18 @@ impl Panel {
             self.selected = None;
         }
         let (close, action) = manage::member(ui, chat, index, id, &mut self.custom_mute_minutes);
-        self.confirm = action;
+        if let Some(manage::Action::Ban(target, manage::CUSTOM_MUTE_SENTINEL)) = action {
+            ui.open_dialog(manage::CUSTOM_MUTE_DIALOG);
+            self.confirm = None;
+            let _ = target;
+        } else {
+            self.confirm = action;
+        }
+        if ui.is_dialog_open(manage::CUSTOM_MUTE_DIALOG)
+            && let Some(seconds) = manage::custom_mute_dialog(ui, &mut self.custom_mute_minutes)
+        {
+            self.confirm = Some(manage::Action::Ban(id, seconds));
+        }
         close
     }
 
