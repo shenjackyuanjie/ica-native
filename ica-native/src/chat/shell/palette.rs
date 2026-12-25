@@ -1,6 +1,7 @@
 //! CPUI 通用控件使用 Theme；聊天专用区域使用同一外观派生的色板。
 
 use cpui::{BaseColor, Color, Theme};
+use ica_config::cpui::{Display, ThemePalette};
 
 pub fn theme(dark: bool) -> Theme {
     let base = if dark { Theme::dark() } else { Theme::light() };
@@ -202,13 +203,15 @@ impl ChatColors {
 
     /// 对话与外观预览共用的色板：普通主题的回复引用取 Electron MessageReply 的
     /// 作者与正文颜色，高对比度保留主题派生的作者色与正文色以保证可读性。
-    pub fn for_display(t: Theme, display: ica_config::cpui::Display) -> Self {
+    pub fn for_display(t: Theme, display: Display) -> Self {
         let dark = t.is_dark();
-        let mut colors = Self::new(
-            t,
-            display.palette(dark) == ica_config::cpui::ThemePalette::Ica,
-        );
+        let palette = display.palette(dark);
+        let mut colors = Self::new(t, palette == ThemePalette::Ica);
         if !display.high_contrast {
+            if palette == ThemePalette::PitchBlack {
+                colors.rail = t.background;
+                colors.sidebar = t.background;
+            }
             colors.reply_author = Color::hex(if dark { 0xffffff } else { 0x0a0a0a });
             colors.reply_text = Color::hex(if dark { 0xd6d6d6 } else { 0x6e6e6e });
         }
