@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+fn avatar_finishes_while_normal_media_workers_are_busy() {
+    use std::{io::Cursor, sync::mpsc};
+
+    let media = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    let (started, ready) = mpsc::channel();
+    let (release_network, network) = mpsc::channel::<()>();
+    let (release_decode, decode) = mpsc::channel::<()>();
+    let decoding = started.clone();
+    media.spawn(async move {
+        started.send(()).unwrap();
+        let _ = network.recv();
+    });
+    media.spawn_blocking(move || {
+        decoding.send(()).unwrap();
+        let _ = decode.recv();
+    });
+    for _ in 0..2 {
+        ready.recv_timeout(Duration::from_secs(3)).unwrap();
+    }
+
+    let mut image = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(128, 96)
+        .write_to(&mut image, image::ImageFormat::Png)
+        .unwrap();
+    let avatars = Avatars::default();
+    let (wake, completed) = mpsc::channel();
+    let key = Key::new(1, 42, false).unwrap();
+    assert!(
+        avatars
+            .get_with(
+                key,
+                Arc::new(move || {
+                    let _ = wake.send(());
+                }),
+                |_, _| async move { decode_thumbnail(image.into_inner()).await.unwrap() },
+            )
+            .is_none()
+    );
+    completed
+        .recv_timeout(Duration::from_secs(3))
+        .expect("普通媒体执行和解码名额用完时，仍应完成头像并唤醒界面");
+    let bitmap = avatars.get(Arc::new(|| {}), 1, 42, false).unwrap();
+    assert_eq!(bitmap.size(), (96, 72));
+    drop((release_network, release_decode));
+}
+
+#[test]
 fn a_large_group_list_only_requests_avatars_near_the_viewport() {
     use crate::{App, ica::BridgeEvent, model::Chat};
     use cpui_test::{Harness, Setup};
@@ -82,7 +133,13 @@ fn official_avatars_use_signed_identity_and_are_discarded_on_disable_or_sign_out
         .build()
         .unwrap();
     let avatars = Avatars::default();
-    let get = |account| avatars.get(&runtime, Arc::new(|| {}), account, 42, false);
+    let get = |account| {
+        avatars.get_with(
+            Key::new(account, 42, false).unwrap(),
+            Arc::new(|| {}),
+            |_, _| std::future::pending(),
+        )
+    };
     assert!(get(1).is_none() && get(1).is_none());
     let (tx, rx) = oneshot::channel();
     {

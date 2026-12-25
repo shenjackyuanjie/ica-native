@@ -1,4 +1,5 @@
 //! 资料页只加载内置样片或按数字身份/公告图片 ID 构造的 HTTPS CDN 地址。
+//! 头像原图和公告配图各自使用独立运行时、连接池和并发名额。
 use std::{sync::OnceLock, time::Duration};
 
 use cpui::Waker;
@@ -10,9 +11,14 @@ use tokio::{
 };
 
 use super::{avatar_url, group_gin};
+use crate::media::avatars;
 
 const CDN_HOST: &str = "gdynamic.qpic.cn";
 const FAILED: &str = "图片加载失败或格式不受支持";
+static AVATAR_ORIGINAL_CLIENT: OnceLock<Option<Client>> = OnceLock::new();
+static AVATAR_ORIGINAL_ACTIVE: Semaphore = Semaphore::const_new(avatars::FULL_SIZE_ACTIVE);
+static ANNOUNCEMENT_CLIENT: OnceLock<Option<Client>> = OnceLock::new();
+static ANNOUNCEMENT_ACTIVE: Semaphore = Semaphore::const_new(4);
 
 pub fn avatar(remote: i64, group: bool) -> Option<Url> {
     if (group && group_gin(remote).is_some()) || (!group && remote > 0) {
@@ -69,27 +75,24 @@ pub fn load<T: Send + 'static>(
         || url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
-        || !matches!(
-            url.host_str(),
-            Some("q1.qlogo.cn" | "p.qlogo.cn" | CDN_HOST)
-        )
     {
         return Err(FAILED);
     }
-    static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
-    static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
-    static ACTIVE: Semaphore = Semaphore::const_new(4);
-    let runtime = RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()
-                .ok()
-        })
-        .as_ref()
-        .ok_or(FAILED)?;
-    let client = CLIENT
+    let (runtime, client, active) = match url.host_str() {
+        Some("q1.qlogo.cn" | "p.qlogo.cn") => (
+            avatars::runtime(),
+            &AVATAR_ORIGINAL_CLIENT,
+            &AVATAR_ORIGINAL_ACTIVE,
+        ),
+        Some(CDN_HOST) => (
+            announcement_runtime(),
+            &ANNOUNCEMENT_CLIENT,
+            &ANNOUNCEMENT_ACTIVE,
+        ),
+        _ => return Err(FAILED),
+    };
+    let runtime = runtime.ok_or(FAILED)?;
+    let client = client
         .get_or_init(|| {
             Client::builder()
                 .https_only(true)
@@ -106,11 +109,16 @@ pub fn load<T: Send + 'static>(
     let (sender, receiver) = oneshot::channel();
     let task = runtime.spawn(async move {
         let result = async {
-            let _permit = ACTIVE.acquire().await.map_err(|_| FAILED)?;
+            let permit = active.acquire().await.map_err(|_| FAILED)?;
             let bytes = crate::media::download_image(client, url)
                 .await?
                 .ok_or(FAILED)?;
-            tokio::task::spawn_blocking(move || convert(bytes))
+            runtime
+                .spawn_blocking(move || {
+                    // 关闭资料页会取消外层任务，但已开始的阻塞解码仍需占用许可。
+                    let _permit = permit;
+                    convert(bytes)
+                })
                 .await
                 .map_err(|_| FAILED)?
         }
@@ -123,6 +131,19 @@ pub fn load<T: Send + 'static>(
         receiver,
         abort: task.abort_handle(),
     })
+}
+
+fn announcement_runtime() -> Option<&'static Runtime> {
+    static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .ok()
+        })
+        .as_ref()
 }
 
 pub fn announcement_bitmap(bytes: &[u8]) -> Option<cpui::Bitmap> {

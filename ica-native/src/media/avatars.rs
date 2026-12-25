@@ -1,5 +1,6 @@
 //! 仅连接模式为已确认账号的可见用户和群按数字身份请求官方头像。
 //! 占位、失败和未启用都返回 None；关闭立即丢弃所有正在下载和已缓存的数据。
+//! 头像请求与解码使用专用运行时，不进入 Bridge 的普通图片工作队列。
 
 #[cfg(test)]
 #[path = "tests/avatars.rs"]
@@ -12,10 +13,15 @@ use reqwest::{Client, StatusCode};
 use std::{
     cell::RefCell,
     collections::VecDeque,
+    future::Future,
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
-use tokio::{runtime::Runtime, sync::oneshot, task::AbortHandle};
+use tokio::{
+    runtime::Runtime,
+    sync::{Semaphore, oneshot},
+    task::{AbortHandle, JoinError},
+};
 
 pub fn lookup(bridge: Option<&Bridge>, account: usize, id: i64, group: bool) -> Option<Bitmap> {
     match bridge {
@@ -43,9 +49,28 @@ pub fn for_room(
 }
 
 const MAX_ACTIVE: usize = 3;
+/// 资料头像原图和缩略头像各自保留阻塞解码名额。
+pub const FULL_SIZE_ACTIVE: usize = 1;
 const MAX_CACHE: usize = 192;
 const MAX_BYTES: usize = 1024 * 1024;
 const RETRY_AFTER: Duration = Duration::from_secs(120);
+
+/// 只在实际请求头像时启动。与连接、聊天图片和公告配图完全分开。
+pub fn runtime() -> Option<&'static Runtime> {
+    static AVATARS: OnceLock<Option<Runtime>> = OnceLock::new();
+    AVATARS
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .thread_name("ica-avatars")
+                .worker_threads(1)
+                .max_blocking_threads(MAX_ACTIVE + FULL_SIZE_ACTIVE)
+                .enable_all()
+                .build()
+                .inspect_err(|error| tracing::warn!(%error, "无法启动头像加载线程"))
+                .ok()
+        })
+        .as_ref()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
@@ -141,15 +166,29 @@ impl Avatars {
 
     pub fn get(
         &self,
-        runtime: &Runtime,
         wake: Arc<dyn Fn() + Send + Sync>,
         account: usize,
         id: i64,
         group: bool,
     ) -> Option<Bitmap> {
+        self.get_with(
+            Key::new(account, id, group)?,
+            wake,
+            |client, key| async move { fetch(&client, key).await },
+        )
+    }
+
+    fn get_with<F>(
+        &self,
+        key: Key,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        load: impl FnOnce(Arc<OnceLock<Option<Client>>>, Key) -> F,
+    ) -> Option<Bitmap>
+    where
+        F: Future<Output = Option<RgbaImage>> + Send + 'static,
+    {
         let mut state = self.0.borrow_mut();
         let cache = state.as_mut()?;
-        let key = Key::new(account, id, group)?;
         let now = Instant::now();
         cache.collect(now);
         if let Some(i) = cache.entries.iter().position(|(id, _)| *id == key) {
@@ -167,10 +206,11 @@ impl Avatars {
         if cache.pending.len() >= MAX_ACTIVE || cache.pending.iter().any(|job| job.key == key) {
             return None;
         }
-        let client = cache.client.clone();
+        let runtime = runtime()?;
+        let load = load(Arc::clone(&cache.client), key);
         let (tx, result) = oneshot::channel();
         let task = runtime.spawn(async move {
-            let outcome = tokio::time::timeout(Duration::from_secs(9), fetch(&client, key))
+            let outcome = tokio::time::timeout(Duration::from_secs(9), load)
                 .await
                 .ok()
                 .flatten();
@@ -290,7 +330,7 @@ async fn fetch(client: &OnceLock<Option<Client>>, key: Key) -> Option<RgbaImage>
         }
     }
     let bytes_len = bytes.len();
-    match tokio::task::spawn_blocking(move || thumbnail(&bytes)).await {
+    match decode_thumbnail(bytes).await {
         Ok(Some(image)) => {
             tracing::debug!(
                 account = key.account,
@@ -322,6 +362,17 @@ async fn fetch(client: &OnceLock<Option<Client>>, key: Key) -> Option<RgbaImage>
             None
         }
     }
+}
+
+async fn decode_thumbnail(bytes: Vec<u8>) -> Result<Option<RgbaImage>, JoinError> {
+    static THUMBNAILS: Semaphore = Semaphore::const_new(MAX_ACTIVE);
+    let permit = THUMBNAILS.acquire().await.expect("头像解码名额不会关闭");
+    // 取消外层请求也不提前归还仍在运行的解码名额。
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        thumbnail(&bytes)
+    })
+    .await
 }
 
 fn thumbnail(bytes: &[u8]) -> Option<RgbaImage> {

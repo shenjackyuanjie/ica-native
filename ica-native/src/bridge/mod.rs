@@ -539,9 +539,10 @@ impl Bridge {
         self.startup_selection = None;
     }
 
-    /// 退出时不等待网络图片和其它后台任务自然结束；先取消图片任务，再用短超时关闭 Tokio runtime。
+    /// 退出时先取消普通图片和头像任务，再用短超时关闭 Bridge 运行时。
     pub fn shutdown(&mut self) {
         self.loader.abort_all();
+        self.avatars.set_enabled(false);
         self.noticer.stop();
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_timeout(Duration::from_millis(100));
@@ -679,9 +680,8 @@ impl Bridge {
     /// 通讯录中的联系人可能还没有本地会话，仍必须属于已确认的登录账号。
     pub fn avatar(&self, account: usize, remote: i64, group: bool) -> Option<cpui::Bitmap> {
         self.session(account)?;
-        let runtime = self.runtime.as_ref()?;
-        self.avatars
-            .get(runtime, self.wake.clone(), account, remote, group)
+        self.runtime.as_ref()?;
+        self.avatars.get(self.wake.clone(), account, remote, group)
     }
 
     pub fn owns_room(&self, account: usize, local: i64, remote: i64) -> bool {
