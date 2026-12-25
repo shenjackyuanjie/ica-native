@@ -649,6 +649,7 @@ impl Remote {
         scope: LoadScope,
         room: i64,
         file_message: Option<&str>,
+        on_decode: Arc<dyn Fn() + Send + Sync>,
     ) -> Loaded {
         if cfg!(test) {
             return Err("离线测试不访问图片服务".into());
@@ -672,6 +673,7 @@ impl Remote {
             )
         });
         if let Some((original, preview)) = keys {
+            let on_decode = Arc::clone(&on_decode);
             let hit = tokio::task::spawn_blocking(move || {
                 let mut candidates = [(original, Quality::Original), (preview, Quality::Preview)];
                 if chat_limit.is_some() && quality == Quality::Preview {
@@ -682,6 +684,7 @@ impl Remote {
                         continue;
                     }
                     if let Some(bytes) = key.read(limit.bytes) {
+                        on_decode();
                         return Some((bytes, actual));
                     }
                 }
@@ -711,6 +714,7 @@ impl Remote {
                     .ok()
                     .flatten();
             if let Some(path) = hit {
+                on_decode();
                 let hit = tokio::task::spawn_blocking(move || {
                     let _slot = slot;
                     cached_archive(&path, lookup_limit)
@@ -767,6 +771,7 @@ impl Remote {
                 );
             })?;
         let decode_limit = chat_limit.unwrap_or(MAX_IMAGE_BYTES as u64);
+        on_decode();
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
             let bytes = match encoded {

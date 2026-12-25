@@ -408,7 +408,12 @@ fn placeholder(
     }
     if pic.loading {
         ui.spinner();
-        ui.text("加载中").text_sm().muted();
+        ui.text(match pic.load_stage {
+            crate::model::PictureLoadStage::Decoding => "解码图片中",
+            _ => "请求图片中",
+        })
+        .text_sm()
+        .muted();
         return None;
     }
     if pic.remote.is_none() {

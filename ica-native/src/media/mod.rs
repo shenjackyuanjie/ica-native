@@ -20,11 +20,11 @@ pub mod visual;
 pub mod voice;
 
 use crate::ica::BridgeHandle;
-use crate::model::{Picture, Room};
+use crate::model::{Picture, PictureLoadStage, Room};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::{
     runtime::Runtime,
-    sync::{Semaphore, oneshot},
+    sync::{Semaphore, mpsc, oneshot},
     task::AbortHandle,
 };
 
@@ -240,6 +240,7 @@ impl Target {
 struct Pending {
     target: Target,
     result: oneshot::Receiver<Loaded>,
+    decode: mpsc::UnboundedReceiver<()>,
     abort: AbortHandle,
 }
 
@@ -394,6 +395,7 @@ impl Loader {
         }
         let slot = self.slots.clone().try_acquire_owned().map_err(|_| BUSY)?;
         pic.loading = true;
+        pic.load_stage = PictureLoadStage::Downloading;
         pic.error = None;
         pic.image_limit = None;
         let target = Target {
@@ -405,9 +407,15 @@ impl Loader {
             stamp: remote.stamp(),
         };
         let (tx, result) = oneshot::channel();
+        let (decode_tx, decode) = mpsc::unbounded_channel();
         #[cfg(test)]
         let stalled = self.stalled_timeout;
         let job = runtime.spawn(async move {
+            let decode_wake = Arc::clone(&wake);
+            let on_decode = Arc::new(move || {
+                let _ = decode_tx.send(());
+                decode_wake();
+            });
             let transfer = remote.load(
                 handle,
                 slot,
@@ -415,6 +423,7 @@ impl Loader {
                 scope,
                 remote_room,
                 file_message.as_deref(),
+                on_decode,
             );
             let deadline = if scope.policy.archive_limit().is_some() && scope.owner.is_some() {
                 Duration::from_secs(180)
@@ -438,6 +447,7 @@ impl Loader {
         self.pending.push(Pending {
             target,
             result,
+            decode,
             abort: job.abort_handle(),
         });
         Ok(())
@@ -449,12 +459,17 @@ impl Loader {
             let Some(pic) = job.target.find(rooms).filter(|p| p.loading) else {
                 return false;
             };
+            if job.decode.try_recv().is_ok() {
+                pic.load_stage = PictureLoadStage::Decoding;
+                changed = true;
+            }
             let outcome = match job.result.try_recv() {
                 Ok(result) => result,
                 Err(oneshot::error::TryRecvError::Empty) => return true,
                 Err(oneshot::error::TryRecvError::Closed) => Err("图片任务中断".into()),
             };
             pic.loading = false;
+            pic.load_stage = PictureLoadStage::Idle;
             match outcome {
                 Ok(LoadedImage::Inline(bytes, quality)) => {
                     // 原图替换预览，只计费一次；旧队列项不可在稍后淘汰新图。
@@ -620,6 +635,7 @@ impl Loader {
                 for pic in &mut msg.images {
                     if pic.remote.is_some() {
                         pic.loading = false;
+                        pic.load_stage = PictureLoadStage::Idle;
                         pic.bytes = None;
                         pic.preview = None;
                         pic.error = None;

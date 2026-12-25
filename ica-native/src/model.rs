@@ -59,11 +59,21 @@ pub struct Picture {
     /// 被自动来源白名单拒绝、但可由用户右键手动加载的第三方外链。
     pub external: Option<String>,
     pub loading: bool,
+    /// 远程图片当前所处阶段，用于向用户区分网络请求与本地解码。
+    pub load_stage: PictureLoadStage,
     pub error: Option<&'static str>,
     /// 原图实测文件字节数优先；未取得原图时沿用附件声明或原图响应头。
     pub original_size: Option<u64>,
     /// 上次加载遇到的下载、解码或本地归档限制。
     pub image_limit: Option<crate::media::ChatImageLimit>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PictureLoadStage {
+    #[default]
+    Idle,
+    Downloading,
+    Decoding,
 }
 
 impl Picture {
