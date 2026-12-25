@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, oneshot};
 
-// 网络仍可并行；跨聊天和各转发窗口串行验证，避免三个大图同时展开完整像素。
+// 每个任务从 Loader 取得独立许可，下载和解码均在许可范围内并行执行。
 const NT_EXPIRED_KEY_CODE: i64 = -5503007;
 const NT_ERROR_BODY_LIMIT: usize = 4096;
 
