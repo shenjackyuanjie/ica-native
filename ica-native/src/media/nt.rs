@@ -772,6 +772,38 @@ impl Remote {
             })?;
         let decode_limit = chat_limit.unwrap_or(MAX_IMAGE_BYTES as u64);
         on_decode();
+        // 预览只做尺寸/格式校验，不需要占用 blocking 线程；把这一步放回 async 任务，
+        // 避免大量预览校验在共享 blocking 队列中排队。真正的缩略图像素解码由 UI 缓存完成。
+        if actual == Quality::Preview
+            && let Encoded::Inline(bytes) = encoded
+        {
+            let bytes_len = bytes.len();
+            let format = image::guess_format(&bytes).ok();
+            return match validate(bytes, Quality::Preview) {
+                Ok(data) => {
+                    if let Some((_, preview)) = keys {
+                        cache::put(preview.stable, &data);
+                    }
+                    Ok(LoadedImage::Inline(data, Quality::Preview))
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        host = %host,
+                        bytes = bytes_len,
+                        quality = ?actual,
+                        format = ?format,
+                        reason = ?error,
+                        "图片校验失败"
+                    );
+                    Err(validation_error(
+                        error,
+                        scope.policy,
+                        actual,
+                        bytes_len as u64,
+                    ))
+                }
+            };
+        }
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
             let bytes = match encoded {
