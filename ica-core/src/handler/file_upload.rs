@@ -19,7 +19,7 @@ use crate::{
 use rust_socketio::{Payload, asynchronous::Client};
 use serde_json::{Value as JsonValue, json};
 use sha2::{Digest, Sha256};
-use std::{future::Future, io::SeekFrom, time::Duration};
+use std::{collections::HashSet, future::Future, io::SeekFrom, time::Duration};
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
@@ -44,6 +44,7 @@ pub enum FileSendFailure {
 ///
 /// 先分块上传拿到 hash，再构造带 `file` 附件的消息走普通发送通道；
 /// 任一步失败都会返回错误文本，由调用方转成 `commandFailed` 事件。
+/// 进度的 `None` 表示准备文件，`Some` 表示 Bridge 已确认拥有的字节数。
 #[allow(clippy::too_many_arguments)]
 pub async fn upload_and_send_file(
     client: &Client,
@@ -55,7 +56,7 @@ pub async fn upload_and_send_file(
     file_type: &str,
     source: std::fs::File,
     file_size: u64,
-    mut progress: impl FnMut(u64, u64) + Send,
+    mut progress: impl FnMut(Option<u64>, u64) + Send,
 ) -> Result<(), FileSendFailure> {
     let size =
         usize::try_from(file_size).map_err(|_| FileSendFailure::Upload("文件大小无效".into()))?;
@@ -89,9 +90,9 @@ async fn upload_file_streamed(
     file_name: &str,
     mut source: File,
     size: usize,
-    progress: &mut (dyn FnMut(u64, u64) + Send),
+    progress: &mut (dyn FnMut(Option<u64>, u64) + Send),
 ) -> Result<String, String> {
-    progress(0, size as u64);
+    progress(None, size as u64);
     let mut data = vec![0; size.min(CHUNK_SIZE)];
     let mut whole = Sha256::new();
     let mut chunks = Vec::with_capacity(size.div_ceil(CHUNK_SIZE));
@@ -109,12 +110,17 @@ async fn upload_file_streamed(
     let (complete, uploaded) =
         request_upload_with(file_name, &file_hash, size, &mut request).await?;
     if !complete {
-        if (0..size)
+        let uploaded: HashSet<_> = uploaded.into_iter().collect();
+        // 偏移量可能不连续；只统计 Bridge 真正确认过的有效分片长度。
+        let mut confirmed: usize = (0..size)
             .step_by(CHUNK_SIZE)
-            .all(|offset| uploaded.contains(&offset))
-        {
+            .filter(|offset| uploaded.contains(offset))
+            .map(|offset| CHUNK_SIZE.min(size - offset))
+            .sum();
+        if confirmed == size {
             return Err("Bridge 未确认已有文件完整，文件消息未提交".into());
         }
+        progress(Some(confirmed as u64), size as u64);
         for (index, expected) in chunks.into_iter().enumerate() {
             let offset = index * CHUNK_SIZE;
             if uploaded.contains(&offset) {
@@ -141,11 +147,12 @@ async fn upload_file_streamed(
                 )
             })
             .await?;
-            progress((offset + chunk.len()) as u64, size as u64);
+            confirmed += chunk.len();
+            progress(Some(confirmed as u64), size as u64);
         }
+    } else {
+        progress(Some(size as u64), size as u64);
     }
-    // 已经在 Bridge 端完整存在的文件也走一次完成回调，让 UI 收起进度窗口。
-    progress(size as u64, size as u64);
     Ok(file_hash)
 }
 

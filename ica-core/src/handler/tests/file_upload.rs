@@ -271,13 +271,25 @@ async fn submit_fixture(data: &[u8], change_during_upload: bool) {
             // 首次读盘已经完成且尚未收到上传 ACK；覆盖同尺寸的合成文件。
             fs::write(fixture.path(), vec![3; data.len()]).unwrap();
         }
+        // 成功场景中 Bridge 已有末尾分片：进度计算不能把偏移量当成上传字节数。
+        let uploaded = if change_during_upload {
+            vec![]
+        } else {
+            vec![CHUNK_SIZE]
+        };
         send_text(
             &mut peer,
-            format!("43{id}{}", json!([{"allSuccess": false, "uploaded": []}])),
+            format!(
+                "43{id}{}",
+                json!([{"allSuccess": false, "uploaded": uploaded}])
+            ),
         )
         .await;
         if !change_during_upload {
             for (index, chunk) in data.chunks(CHUNK_SIZE).enumerate() {
+                if uploaded.contains(&(index * CHUNK_SIZE)) {
+                    continue;
+                }
                 let (id, part) = request_frame(&receive_text(&mut peer).await, "451-");
                 assert_eq!(
                     part,
@@ -331,6 +343,16 @@ async fn submit_fixture(data: &[u8], change_during_upload: bool) {
             assert_eq!(failure.payload()["status"], "uploadFailed");
             assert_eq!(failure.payload()["message"], "文件已变化，请重新选择");
         } else {
+            for expected in [
+                json!(null),
+                json!(data.len() - CHUNK_SIZE),
+                json!(data.len()),
+            ] {
+                let frame = event_named(&mut events, "fileUploadProgress").await;
+                assert_eq!(frame.payload()["uploaded"], expected);
+            }
+            let done = event_named(&mut events, "fileUploadCompleted").await;
+            assert_eq!(done.payload()["roomId"], FIXTURE_ROOM);
             observed_rx.await.unwrap();
         }
         stop.send(()).unwrap();
@@ -344,7 +366,7 @@ async fn submit_fixture(data: &[u8], change_during_upload: bool) {
 }
 
 #[tokio::test]
-async fn streamed_attachment_submits_once_and_keeps_main_socket_alive() {
+async fn streamed_attachment_resumes_and_reports_confirmed_bytes_before_submission() {
     let data = vec![31; CHUNK_SIZE + 17];
     submit_fixture(&data, false).await;
 }

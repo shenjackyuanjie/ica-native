@@ -435,7 +435,12 @@ pub async fn send_file_message(
     )
     .await
     {
-        Ok(()) => {}
+        Ok(()) => emit_ui_event(
+            event_tx,
+            bridge_key,
+            "fileUploadCompleted",
+            json!({ "roomId": room_id }),
+        ),
         Err(error) => {
             let (status, message) = match error {
                 FileSendFailure::Upload(message) => ("uploadFailed", message),
