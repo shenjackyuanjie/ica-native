@@ -44,6 +44,7 @@ pub struct Panel {
     notice_images: NoticeImages,
     avatar: Avatar,
     nick_input: String,
+    pub custom_mute_minutes: String,
     error: Option<String>,
     confirm: Option<Action>,
 }

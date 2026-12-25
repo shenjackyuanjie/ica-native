@@ -224,6 +224,7 @@ impl Actions<'_> {
             ui.submenu(crate::app::i18n::text(ui).group_member_mute)
                 .children(|ui| {
                     for (label, seconds) in [
+                        (crate::app::i18n::text(ui).group_member_mute_1m, 60),
                         (crate::app::i18n::text(ui).group_member_mute_10m, 600),
                         (crate::app::i18n::text(ui).group_member_mute_1h, 3600),
                         (crate::app::i18n::text(ui).group_member_mute_1d, 86400),
@@ -414,6 +415,15 @@ impl Actions<'_> {
                     if ui.menu_item(label).clicked() {
                         self.pending = Some(Action::DelayRecall(secs));
                     }
+                }
+                if ui
+                    .menu_item(format!(
+                        "{}…",
+                        crate::app::i18n::text(ui).group_member_custom_mute
+                    ))
+                    .clicked()
+                {
+                    self.pending = Some(Action::Profile(msg.sender_id));
                 }
             });
         }

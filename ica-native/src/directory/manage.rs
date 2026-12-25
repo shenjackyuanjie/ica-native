@@ -173,7 +173,13 @@ struct Wanted {
     direct: bool,
 }
 
-pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool, Option<Action>) {
+pub fn member(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    index: usize,
+    id: i64,
+    custom_minutes: &mut String,
+) -> (bool, Option<Action>) {
     let account = chat.rooms[index].account;
     let uid = chat.account_uid(account).unwrap_or_default();
     let Some(r) = roster(chat, index) else {
@@ -213,7 +219,16 @@ pub fn member(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, id: i64) -> (bool,
             ui.text(note).muted().text_sm();
         }
         let actor_rank = r.find(uid).map_or(0, |member| member.role_rank());
-        management(ui, m.id, blocked, uid, actor_rank, m.role_rank(), &mut want);
+        management(
+            ui,
+            m.id,
+            blocked,
+            uid,
+            actor_rank,
+            m.role_rank(),
+            custom_minutes,
+            &mut want,
+        );
     });
     if want.mention {
         let name = m.name().to_owned();
@@ -358,6 +373,7 @@ fn management(
     actor_id: i64,
     actor_rank: u8,
     target_rank: u8,
+    custom_minutes: &mut String,
     want: &mut Wanted,
 ) {
     if let Some(reason) = blocked {
@@ -370,6 +386,7 @@ fn management(
             .muted();
         ui.flow().gap(6).children(|ui| {
             for (label, seconds) in [
+                (crate::app::i18n::text(ui).group_member_mute_1m, 60),
                 ("禁言 10 分钟", 600),
                 ("禁言 1 小时", 3600),
                 ("禁言 1 天", 86400),
@@ -377,6 +394,28 @@ fn management(
             ] {
                 if ui.button(label).small().outline().clicked() {
                     want.action = Some(Action::Ban(id, seconds));
+                }
+            }
+        });
+        ui.row().gap(6).items_center().children(|ui| {
+            ui.text_input(custom_minutes)
+                .small()
+                .w(90)
+                .placeholder("分钟")
+                .aria_label("自定义禁言分钟数");
+            if ui
+                .button(crate::app::i18n::text(ui).group_member_custom_mute)
+                .small()
+                .outline()
+                .clicked()
+            {
+                if let Ok(minutes) = custom_minutes.trim().parse::<u64>()
+                    && (1..=crate::ica::GROUP_BAN_MAX_DURATION / 60).contains(&minutes)
+                {
+                    want.action = Some(Action::Ban(id, minutes * 60));
+                } else {
+                    ui.toast(crate::app::i18n::text(ui).group_member_custom_mute_invalid)
+                        .warning();
                 }
             }
         });

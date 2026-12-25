@@ -51,7 +51,7 @@ impl Panel {
         if ui.button("返回成员列表").small().clicked() {
             self.selected = None;
         }
-        let (close, action) = manage::member(ui, chat, index, id);
+        let (close, action) = manage::member(ui, chat, index, id, &mut self.custom_mute_minutes);
         self.confirm = action;
         close
     }
