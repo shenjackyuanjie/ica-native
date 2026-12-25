@@ -843,18 +843,12 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
         }
         Action::DownloadFile(slot) => {
             if let Some(dl) = msg.downloads.get(slot) {
-                transfers::start_download(ui, chat, index, dl, None, false);
+                transfers::start_chat_download(ui, chat, index, dl, None);
             }
         }
         Action::SaveFileAs(slot) => {
             if let Some(dl) = msg.downloads.get(slot).cloned() {
-                let acc = chat.rooms[index].account;
-                let rid = chat.rooms[index].id;
-                chat.transfers.pending_save_as = Some((acc, rid, dl));
-                ui.show_file_dialog(
-                    ("transfer-save-as", rid),
-                    FileDialog::open_folder().title("选择保存附件的文件夹"),
-                );
+                transfers::choose_save_folder(ui, chat, index, dl, "选择保存附件的文件夹");
             }
         }
         Action::QuotedAttachment(slot, expected, save_as) => {

@@ -1,3 +1,4 @@
+mod progress;
 mod quoted;
 
 use super::storage::{safe_name, save, source, source_for_chat, validate};
@@ -247,6 +248,7 @@ fn job(chat: &mut Chat, id: u64, account: usize, name: &str) -> u64 {
             saved_name: None,
             expected_size: None,
             progress: Arc::new(AtomicU64::new(0)),
+            response_size: Arc::default(),
             status: JobStatus::ResolvingUrl,
             error: None,
             open_after: false,

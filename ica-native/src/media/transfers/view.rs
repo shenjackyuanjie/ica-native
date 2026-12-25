@@ -5,9 +5,10 @@ use std::sync::atomic::Ordering;
 use cpui::{FileDialog, FileDialogOutcome, IconName, Shortcut, Ui};
 
 use crate::app::windows;
+use crate::ica::types::files::MessageFile;
 use crate::media::transfers::{
     DIALOG, JobStatus, TransferJob, Transfers, default_download_dir, ensure_rules_loaded,
-    queue::start_download,
+    queue::start_chat_download,
     rules::{set_room_download_path, toggle_room_auto_download},
     video::{open_path_externally, show_video_dialog},
 };
@@ -15,55 +16,80 @@ use crate::model::Chat;
 
 pub const FLASH_DIALOG: &str = "ica-flash-downloads";
 
-pub fn open_manager(chat: &mut Chat) {
-    ensure_rules_loaded(&mut chat.transfers);
-    chat.transfers.open = true;
-    chat.transfers.opening = true;
+pub struct SaveAs {
+    account: usize,
+    room: i64,
+    file: MessageFile,
+}
+
+pub fn choose_save_folder(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    index: usize,
+    file: MessageFile,
+    title: &str,
+) {
+    let room = &chat.rooms[index];
+    chat.transfers.pending_save_as.insert(
+        ui.window(),
+        SaveAs {
+            account: room.account,
+            room: room.id,
+            file,
+        },
+    );
+    ui.show_file_dialog("transfer-save-as", FileDialog::open_folder().title(title));
+}
+
+pub fn open_manager(ui: &mut Ui<'_>) {
+    // 对话框状态由当前 CPUI 窗口持有，不由共享下载队列决定。
+    ui.open_dialog(DIALOG);
 }
 
 pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     ensure_rules_loaded(&mut chat.transfers);
     if ui.shortcut_pressed(Shortcut::command('d').shift()) {
-        open_manager(chat);
+        open_manager(ui);
     }
     super::quoted::show_save(ui, chat);
 
-    if let Some((acc, rid, file)) = chat.transfers.pending_save_as.clone()
-        && let Some(index) = chat
-            .rooms
-            .iter()
-            .position(|r| r.account == acc && r.id == rid)
-    {
-        match ui.file_dialog_outcome(("transfer-save-as", rid)) {
+    let window = ui.window();
+    if chat.transfers.pending_save_as.contains_key(&window) {
+        match ui.file_dialog_outcome("transfer-save-as") {
             Some(FileDialogOutcome::Chosen(paths)) => {
-                chat.transfers.pending_save_as = None;
-                if let Some(folder) = paths.first() {
-                    start_download(ui, chat, index, &file, Some(folder.clone()), false);
+                if let Some(save) = chat.transfers.pending_save_as.remove(&window)
+                    && let Some(folder) = paths.first().cloned()
+                    && let Some(index) = chat
+                        .rooms
+                        .iter()
+                        .position(|r| r.account == save.account && r.id == save.room)
+                {
+                    start_chat_download(ui, chat, index, &save.file, Some(folder));
                 }
             }
             Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
-                chat.transfers.pending_save_as = None;
+                chat.transfers.pending_save_as.remove(&window);
             }
             Some(_) | None => {}
         }
     }
 
-    if let Some((acc, rid)) = chat.transfers.pending_room_dir
-        && let Some(index) = chat
-            .rooms
-            .iter()
-            .position(|r| r.account == acc && r.id == rid)
-    {
+    if let Some(&(acc, rid)) = chat.transfers.pending_room_dir.get(&window) {
         match ui.file_dialog_outcome(("transfer-room-dir", rid)) {
             Some(FileDialogOutcome::Chosen(paths)) => {
-                chat.transfers.pending_room_dir = None;
-                if let Some(folder) = paths.first() {
-                    set_room_download_path(chat, index, folder.clone());
+                chat.transfers.pending_room_dir.remove(&window);
+                if let Some(folder) = paths.first().cloned()
+                    && let Some(index) = chat
+                        .rooms
+                        .iter()
+                        .position(|r| r.account == acc && r.id == rid)
+                {
+                    set_room_download_path(chat, index, folder);
                     ui.toast("已更新本会话下载目录").success();
                 }
             }
             Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
-                chat.transfers.pending_room_dir = None;
+                chat.transfers.pending_room_dir.remove(&window);
             }
             Some(_) | None => {}
         }
@@ -74,13 +100,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
 }
 
 fn show_manager_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
-    if std::mem::take(&mut chat.transfers.opening) {
-        ui.open_dialog(DIALOG);
-    }
-    if !chat.transfers.open {
-        if ui.is_dialog_open(DIALOG) {
-            ui.close_dialog(DIALOG);
-        }
+    if !ui.is_dialog_open(DIALOG) {
         return;
     }
 
@@ -119,12 +139,14 @@ fn show_manager_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
         ui.request_repaint_after(std::time::Duration::from_millis(120));
     }
 
-    let height = (ui.window_size().1 - 160.0).clamp(260.0, 520.0);
+    let (width, height) = ui.window_size();
+    let width = (width - 60.0).clamp(260.0, 480.0);
+    let height = (height - 160.0).clamp(260.0, 520.0);
     let t = ui.theme();
     ui.dialog(DIALOG)
         .title("文件传输与自动下载")
         .children(|ui| {
-            ui.column().w(480).h(height).gap(10).children(|ui| {
+            ui.column().w(width).h(height).gap(10).children(|ui| {
                 if current_index.is_some() {
                     ui.column()
                         .w_fill()
@@ -180,7 +202,9 @@ fn show_manager_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
         && let Some(idx) = current_index
         && let Some(r) = chat.rooms.get(idx)
     {
-        chat.transfers.pending_room_dir = Some((r.account, r.id));
+        chat.transfers
+            .pending_room_dir
+            .insert(ui.window(), (r.account, r.id));
         ui.show_file_dialog(
             ("transfer-room-dir", r.id),
             FileDialog::open_folder().title("选择本会话下载目录"),
@@ -189,8 +213,7 @@ fn show_manager_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
     if clear_done {
         chat.transfers.clear_finished();
     }
-    if close || !ui.is_dialog_open(DIALOG) {
-        chat.transfers.open = false;
+    if close {
         ui.close_dialog(DIALOG);
     }
 }
@@ -271,17 +294,21 @@ fn show_progress<'a>(ui: &mut Ui<'_>, jobs: impl Iterator<Item = &'a TransferJob
 }
 
 fn show_job(ui: &mut Ui<'_>, job: &TransferJob) {
-    let loaded = job.progress.load(Ordering::Relaxed);
+    let loaded = job.progress.load(Ordering::Acquire);
+    let total = job.expected_size.or_else(|| {
+        let bytes = job.response_size.load(Ordering::Relaxed);
+        (bytes > 0).then_some(bytes)
+    });
     let status_text = match job.status {
         JobStatus::ResolvingUrl => "正在获取地址…".into(),
         JobStatus::Queued => "等待下载".into(),
-        JobStatus::Downloading => match job.expected_size {
+        JobStatus::Downloading => match total {
             Some(total) => format!(
                 "下载中 {} / {} KiB",
                 loaded.div_ceil(1024),
                 total.div_ceil(1024)
             ),
-            None => format!("下载中 {} KiB", loaded.div_ceil(1024)),
+            None => format!("下载中 · 已下载 {loaded} 字节 · 总大小未知"),
         },
         JobStatus::Done => format!(
             "已完成：{}",
@@ -311,7 +338,7 @@ fn show_job(ui: &mut Ui<'_>, job: &TransferJob) {
                         })
                         .truncate();
                     if job.status == JobStatus::Downloading
-                        && let Some(total) = job.expected_size
+                        && let Some(total) = total
                     {
                         ui.progress(loaded.min(total) as f64 / total as f64)
                             .w_fill();

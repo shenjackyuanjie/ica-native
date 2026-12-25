@@ -14,19 +14,19 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::AtomicU64, mpsc};
 
-use cpui::AppControl;
+use cpui::{AppControl, Waker, Window};
 use serde::{Deserialize, Serialize};
 
 use crate::ica::types::files::MessageFile;
 
-pub use queue::{enqueue_flash_batch, on_event, on_renewal, start_download};
+pub use queue::{enqueue_flash_batch, on_event, on_renewal, start_chat_download, start_download};
 pub use quoted::{
     Attachment as QuotedAttachment, attachments as quoted_attachments,
     request as request_quoted_attachment,
 };
 pub use rules::{default_download_dir, ensure_rules_loaded, resolve_download_dir};
 pub use video::{open_path_externally, play_video, play_video_link, video_link};
-pub use view::{FLASH_DIALOG, open_manager, show, show_flash_downloads};
+pub use view::{FLASH_DIALOG, choose_save_folder, open_manager, show, show_flash_downloads};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 
@@ -59,6 +59,8 @@ pub struct TransferJob {
     pub saved_name: Option<String>,
     pub expected_size: Option<u64>,
     pub progress: Arc<AtomicU64>,
+    /// 响应体长度只用于展示；为零表示暂无可靠的总量。
+    response_size: Arc<AtomicU64>,
     pub status: JobStatus,
     pub error: Option<String>,
     pub open_after: bool,
@@ -126,9 +128,8 @@ pub struct RoomDownloadRule {
 
 #[derive(Default)]
 pub struct Transfers {
-    open: bool,
-    opening: bool,
     next_id: u64,
+    waker: Option<Waker>,
     /// 远端刷新请求的递增关联号。
     pub next_request: u64,
     pub jobs: Vec<TransferJob>,
@@ -136,9 +137,9 @@ pub struct Transfers {
     pub resolving: HashMap<(usize, ResolveTarget), Vec<PendingResolve>>,
     pub video: Option<VideoPreview>,
     pub rules: HashMap<(usize, i64), RoomDownloadRule>,
-    pub pending_save_as: Option<(usize, i64, MessageFile)>,
+    pending_save_as: HashMap<Window, view::SaveAs>,
     pending_quoted_save: Option<quoted::Save>,
-    pub pending_room_dir: Option<(usize, i64)>,
+    pending_room_dir: HashMap<Window, (usize, i64)>,
     pub rules_loaded: bool,
 }
 
@@ -170,6 +171,12 @@ impl Transfers {
     }
 
     pub fn update(&mut self, app: &mut AppControl<'_>) {
+        let waker = app.waker();
+        self.waker = Some(waker.clone());
+        self.pending_save_as
+            .retain(|window, _| app.windows().contains(window));
+        self.pending_room_dir
+            .retain(|window, _| app.windows().contains(window));
         for job in &mut self.jobs {
             if job.status == JobStatus::Downloading
                 && let Some(rx) = &job.rx
@@ -206,7 +213,7 @@ impl Transfers {
                 }
             }
         }
-        queue::pump_flash(self, &app.waker());
+        queue::pump_flash(self, &waker);
     }
 
     pub fn reset(&mut self, account: usize, _removed: bool) {

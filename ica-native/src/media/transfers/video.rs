@@ -2,12 +2,14 @@
 
 use std::path::Path;
 
-use cpui::{FileDialog, IconName, Ui};
+use cpui::{IconName, Ui};
 use serde_json::json;
 
 use crate::chat::history::{launch_browser, web_link_target};
 use crate::ica::{IcaCommand, types::files::MessageFile};
-use crate::media::transfers::{VIDEO_DIALOG, VideoPreview, browser_player, queue::start_download};
+use crate::media::transfers::{
+    VIDEO_DIALOG, VideoPreview, browser_player, queue::start_download, view::choose_save_folder,
+};
 use crate::model::Chat;
 
 /// 只接收明确的网页直链；不把 Bridge 文件 ID 或相对路径补成域名。
@@ -169,12 +171,8 @@ pub fn show_video_dialog(ui: &mut Ui<'_>, chat: &mut Chat) {
     if download_open && let Some(idx) = room_idx {
         start_download(ui, chat, idx, &video.file, None, true);
     }
-    if save_as && room_idx.is_some() {
-        chat.transfers.pending_save_as = Some((video.account, video.room_id, video.file.clone()));
-        ui.show_file_dialog(
-            ("transfer-save-as", video.room_id),
-            FileDialog::open_folder().title("选择保存视频的文件夹"),
-        );
+    if save_as && let Some(idx) = room_idx {
+        choose_save_folder(ui, chat, idx, video.file.clone(), "选择保存视频的文件夹");
     }
     if refresh_url && let Some(idx) = room_idx {
         let target_matches = chat.rooms.get(idx).is_some_and(|room| {

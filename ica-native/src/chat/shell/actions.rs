@@ -674,7 +674,7 @@ fn execute(
         }
         Action::Tools => lookup::open_tools(ui, chat, index, lookup::Tab::Room),
         Action::ForwardById => crate::chat::forward::open_manual(ui, chat),
-        Action::Transfers => transfers::open_manager(chat),
+        Action::Transfers => transfers::open_manager(ui),
         Action::Quick => {
             let key = crate::chat::shell::manage::room_key(&chat.groups, chat, room.account);
             chat.shell

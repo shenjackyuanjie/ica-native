@@ -14,6 +14,20 @@ use crate::media::transfers::{
 };
 use crate::model::Chat;
 
+/// 只在附件真正进入网络下载队列后，在发起下载的聊天窗显示传输进度。
+pub fn start_chat_download(
+    ui: &mut Ui<'_>,
+    chat: &mut Chat,
+    index: usize,
+    file: &MessageFile,
+    folder: Option<PathBuf>,
+) {
+    if start_download(ui, chat, index, file, folder, false) {
+        super::view::open_manager(ui);
+    }
+}
+
+/// 是否创建了网络下载任务；同步本地另存与入队前拒绝都不需要显示下载进度。
 pub fn start_download(
     ui: &mut Ui<'_>,
     chat: &mut Chat,
@@ -21,9 +35,9 @@ pub fn start_download(
     file: &MessageFile,
     folder: Option<PathBuf>,
     open_after: bool,
-) {
+) -> bool {
     let Some(room) = chat.rooms.get(index) else {
-        return;
+        return false;
     };
     let account = room.account;
     let is_group = room.group;
@@ -34,17 +48,17 @@ pub fn start_download(
     if let Some(bytes) = crate::app::demo::bundled_demo_file(chat.mode(), file) {
         if !explicit_folder {
             ui.toast("请使用另存为并选择本地目录").warning();
-            return;
+            return false;
         }
         chat.transfers.next_id += 1;
         let job_id = chat.transfers.next_id;
         save_local(ui, chat, job_id, account, file_name, target_dir, bytes);
-        return;
+        return false;
     }
 
     if !file.url.trim().is_empty() {
         start_resolved(ui, chat, account, file, target_dir, open_after);
-        return;
+        return true;
     }
 
     chat.transfers.next_id += 1;
@@ -53,11 +67,11 @@ pub fn start_download(
 
     let Some(fid) = file.fid.as_deref().filter(|s| !s.is_empty()) else {
         ui.toast("该附件缺少下载地址或文件 ID").warning();
-        return;
+        return false;
     };
     if chat.bridge.is_none() {
         ui.toast("离线演示附件没有远端地址").warning();
-        return;
+        return false;
     }
 
     chat.transfers.jobs.insert(
@@ -72,6 +86,7 @@ pub fn start_download(
             saved_name: None,
             expected_size: expected,
             progress: Arc::new(AtomicU64::new(0)),
+            response_size: Arc::default(),
             status: JobStatus::ResolvingUrl,
             error: None,
             open_after,
@@ -87,6 +102,7 @@ pub fn start_download(
         group: is_group,
     };
     ui.toast(resolve_download(chat, request));
+    true
 }
 
 pub fn destination(chat: &Chat, index: usize, folder: Option<PathBuf>) -> PathBuf {
@@ -123,7 +139,7 @@ fn start_resolved(
     open_after: bool,
 ) {
     let mut job = resolved_job(&mut chat.transfers, account, file, folder, open_after);
-    spawn_download(&mut job, ui.waker());
+    spawn_download(&mut job, Some(ui.waker()));
     ui.toast(format!("开始下载：{}", job.file_name));
     chat.transfers.jobs.insert(0, job);
 }
@@ -179,7 +195,7 @@ pub fn pump_flash(transfers: &mut Transfers, waker: &Waker) {
         job.status = JobStatus::Downloading;
         if !cfg!(test) {
             // 离屏回归由内存回执推进同一条队列，不执行真实下载。
-            spawn_download(job, waker.clone());
+            spawn_download(job, Some(waker.clone()));
         }
         slots -= usize::from(job.status == JobStatus::Downloading);
     }
@@ -203,6 +219,7 @@ fn resolved_job(
         saved_name: None,
         expected_size: file.size.filter(|&n| n > 0).map(|n| n as u64),
         progress: Arc::new(AtomicU64::new(0)),
+        response_size: Arc::default(),
         status: JobStatus::Downloading,
         error: None,
         open_after,
@@ -251,6 +268,7 @@ fn save_local(
             saved_name: saved_name.clone(),
             expected_size: Some(total),
             progress: Arc::new(AtomicU64::new(progress)),
+            response_size: Arc::default(),
             status,
             error: error.map(str::to_owned),
             open_after: false,
@@ -361,6 +379,7 @@ fn settle(chat: &mut Chat, lane: (usize, ResolveTarget), url: Option<String>, re
     let Some(request) = request else {
         return;
     };
+    let waker = chat.transfers.waker.clone();
     if let Some(job) = chat
         .transfers
         .jobs
@@ -370,7 +389,9 @@ fn settle(chat: &mut Chat, lane: (usize, ResolveTarget), url: Option<String>, re
         if let Some(url) = url {
             job.url = Some(url);
             job.status = JobStatus::Downloading;
-            spawn_download_silent(job);
+            if !cfg!(test) {
+                spawn_download(job, waker);
+            }
         } else {
             tracing::warn!(
                 job_id = job.id,
@@ -394,7 +415,7 @@ fn settle(chat: &mut Chat, lane: (usize, ResolveTarget), url: Option<String>, re
     }
 }
 
-fn spawn_download(job: &mut TransferJob, waker: Waker) {
+fn spawn_download(job: &mut TransferJob, waker: Option<Waker>) {
     let Some(url) = job.url.clone() else {
         return;
     };
@@ -404,6 +425,7 @@ fn spawn_download(job: &mut TransferJob, waker: Waker) {
     let name = job.file_name.clone();
     let expected = job.expected_size;
     let progress = job.progress.clone();
+    let response_size = job.response_size.clone();
     let (tx, rx) = mpsc::channel();
     job.rx = Some(rx);
     let spawned = std::thread::Builder::new()
@@ -414,7 +436,8 @@ fn spawn_download(job: &mut TransferJob, waker: Waker) {
                     .enable_all()
                     .build()
                     .map_err(|_| "无法启动下载运行时")?;
-                let bytes = rt.block_on(storage::fetch(&url, expected, &progress))?;
+                let bytes =
+                    rt.block_on(storage::fetch(&url, expected, &progress, &response_size))?;
                 std::fs::create_dir_all(&folder).map_err(|_| "无法创建下载目录")?;
                 storage::save(&folder, &name, &bytes)
             })();
@@ -423,52 +446,15 @@ fn spawn_download(job: &mut TransferJob, waker: Waker) {
                 Err(error) => tracing::warn!(job_id, account, error = %error, "文件下载任务失败"),
             }
             let _ = tx.send(res);
-            waker.wake();
+            if let Some(waker) = waker {
+                waker.wake();
+            }
         });
     if let Err(error) = spawned {
         tracing::error!(job_id, account, error = %error, "无法启动下载线程");
         job.status = JobStatus::Failed;
         job.error = Some("无法启动下载线程".into());
         job.rx = None;
-    }
-}
-
-fn spawn_download_silent(job: &mut TransferJob) {
-    // 回归用例只验证入队和归属，不启动真实网络或磁盘任务。
-    if cfg!(test) {
-        return;
-    }
-    let Some(url) = job.url.clone() else {
-        return;
-    };
-    let job_id = job.id;
-    let account = job.account;
-    let folder = job.folder.clone();
-    let name = job.file_name.clone();
-    let expected = job.expected_size;
-    let progress = job.progress.clone();
-    let (tx, rx) = mpsc::channel();
-    job.rx = Some(rx);
-    let spawned = std::thread::Builder::new()
-        .name("ica-native-autodl".into())
-        .spawn(move || {
-            let res = (|| -> Result<String> {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|_| "无法启动下载运行时")?;
-                let bytes = rt.block_on(storage::fetch(&url, expected, &progress))?;
-                std::fs::create_dir_all(&folder).map_err(|_| "无法创建下载目录")?;
-                storage::save(&folder, &name, &bytes)
-            })();
-            match &res {
-                Ok(_) => tracing::info!(job_id, account, "自动下载任务完成"),
-                Err(error) => tracing::warn!(job_id, account, error = %error, "自动下载任务失败"),
-            }
-            let _ = tx.send(res);
-        });
-    if let Err(error) = spawned {
-        tracing::error!(job_id, account, error = %error, "无法启动自动下载线程");
     }
 }
 
@@ -533,12 +519,15 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                             saved_name: None,
                             expected_size: mf.size.filter(|&n| n > 0).map(|n| n as u64),
                             progress: Arc::new(AtomicU64::new(0)),
+                            response_size: Arc::default(),
                             status: JobStatus::Downloading,
                             error: None,
                             open_after: false,
                             rx: None,
                         };
-                        spawn_download_silent(&mut job);
+                        if !cfg!(test) {
+                            spawn_download(&mut job, chat.transfers.waker.clone());
+                        }
                         chat.transfers.jobs.insert(0, job);
                     }
                 }

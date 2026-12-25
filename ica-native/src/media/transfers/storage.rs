@@ -143,7 +143,12 @@ pub fn validate(link: &str) -> Result<Url> {
     Ok(url)
 }
 
-pub async fn fetch(link: &str, expected: Option<u64>, progress: &AtomicU64) -> Result<Vec<u8>> {
+pub async fn fetch(
+    link: &str,
+    expected: Option<u64>,
+    progress: &AtomicU64,
+    response_size: &AtomicU64,
+) -> Result<Vec<u8>> {
     let url = validate(link)?;
     let host = url.host_str().unwrap_or("unknown").to_owned();
     tracing::info!(host = %host, expected = ?expected, "文件下载开始");
@@ -161,7 +166,7 @@ pub async fn fetch(link: &str, expected: Option<u64>, progress: &AtomicU64) -> R
             );
             "无法启动下载"
         })?;
-    let mut response = client.get(url).send().await.map_err(|error| {
+    let response = client.get(url).send().await.map_err(|error| {
         tracing::warn!(
             host = %host,
             error = %crate::app::logging::request_error(error),
@@ -169,21 +174,33 @@ pub async fn fetch(link: &str, expected: Option<u64>, progress: &AtomicU64) -> R
         );
         "无法连接文件服务"
     })?;
+    read_response(response, &host, expected, progress, response_size).await
+}
+
+pub async fn read_response(
+    mut response: reqwest::Response,
+    host: &str,
+    expected: Option<u64>,
+    progress: &AtomicU64,
+    response_size: &AtomicU64,
+) -> Result<Vec<u8>> {
     let status = response.status();
     if status != reqwest::StatusCode::OK {
         tracing::warn!(host = %host, status = status.as_u16(), "文件下载返回异常状态");
         return Err("下载失败或地址已过期，请重新获取");
     }
     let cap = expected.unwrap_or(LIMIT).min(LIMIT);
-    if response.content_length().is_some_and(|n| n > cap) {
+    let content_length = response.content_length().unwrap_or_default();
+    if content_length > cap {
         tracing::warn!(
             host = %host,
-            bytes = response.content_length().unwrap_or_default(),
+            bytes = content_length,
             limit = cap,
             "文件响应超过大小限制"
         );
         return Err("文件超过大小限制或与声明不符");
     }
+    response_size.store(content_length, Ordering::Relaxed);
     let mut data = Vec::new();
     loop {
         match response.chunk().await {
@@ -198,7 +215,8 @@ pub async fn fetch(link: &str, expected: Option<u64>, progress: &AtomicU64) -> R
                     return Err("文件超过大小限制或与声明不符");
                 }
                 data.extend_from_slice(&chunk);
-                progress.store(data.len() as u64, Ordering::Relaxed);
+                // 发布已接收的字节时同时让此前记录的响应长度对 UI 可见。
+                progress.store(data.len() as u64, Ordering::Release);
             }
             Ok(None) => break,
             Err(error) => {
