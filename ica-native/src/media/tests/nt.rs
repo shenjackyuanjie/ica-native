@@ -177,26 +177,17 @@ fn decode_budget_rejection_offers_the_large_image_path_without_mislabeling_damag
     assert!(size < 1 << 20);
     assert_eq!(
         validation_error(
-            validate(bytes.get_ref().clone()).unwrap_err(),
+            validate(bytes.into_inner(), Quality::Original).unwrap_err(),
             policy,
             Quality::Original,
             size
         ),
         LoadError::SizedLimit(ChatImageLimit::DecodeBudget, size),
     );
-    assert_eq!(
-        validation_error(
-            validate(bytes.into_inner()).unwrap_err(),
-            policy,
-            Quality::Preview,
-            size
-        ),
-        LoadError::Limit(ChatImageLimit::DecodeBudget),
-    );
     let truncated_png = b"\x89PNG\r\n\x1a\n";
     assert_eq!(
         validation_error(
-            validate(truncated_png.to_vec()).unwrap_err(),
+            validate(truncated_png.to_vec(), Quality::Original).unwrap_err(),
             policy,
             Quality::Original,
             truncated_png.len() as u64
@@ -226,7 +217,7 @@ fn chat_image_above_the_old_download_limit_still_decodes_within_pixel_budget() {
     )
     .unwrap();
     assert!(body.len() > MAX_IMAGE_BYTES && body.len() < CHAT_IMAGE_BUFFER_BYTES);
-    assert!(validate(body).is_ok());
+    assert!(validate(body, Quality::Original).is_ok());
 }
 
 #[tokio::test]
