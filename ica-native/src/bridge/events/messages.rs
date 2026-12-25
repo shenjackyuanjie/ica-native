@@ -54,6 +54,11 @@ pub fn apply_history(
     mut notice: impl FnMut(&str),
 ) -> EventEffect {
     let started = std::time::Instant::now();
+    let kind_name = match kind {
+        Event::AppendOlderMessages(_) => "appendOlderMessages",
+        Event::SetMessages(_) => "setMessages",
+        _ => "history",
+    };
     let Some(remote) = data["roomId"].as_i64() else {
         return EventEffect::Ignore;
     };
@@ -112,7 +117,7 @@ pub fn apply_history(
     };
     tracing::debug!(
         room = remote,
-        kind = ?kind,
+        kind = kind_name,
         page = page_len,
         before,
         after = room.messages.len(),
