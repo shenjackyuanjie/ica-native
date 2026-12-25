@@ -53,6 +53,7 @@ pub fn apply_history(
     media_changed: &mut bool,
     mut notice: impl FnMut(&str),
 ) -> EventEffect {
+    let started = std::time::Instant::now();
     let Some(remote) = data["roomId"].as_i64() else {
         return EventEffect::Ignore;
     };
@@ -72,6 +73,7 @@ pub fn apply_history(
         notice("历史消息格式无效，请重新加载");
         return EventEffect::Ignore;
     };
+    let page_len = page.len();
     // 紧凑重试也走 setMessages：可从返回的首屏往前翻，但不能据此恢复完整首屏自动拉取。
     state.snapshot = true;
     let before = room.messages.len();
@@ -108,6 +110,15 @@ pub fn apply_history(
     } else {
         room.messages.len() > before
     };
+    tracing::debug!(
+        room = remote,
+        kind = ?kind,
+        page = page_len,
+        before,
+        after = room.messages.len(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "历史消息页面已应用"
+    );
     EventEffect::Continue
 }
 

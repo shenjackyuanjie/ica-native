@@ -851,6 +851,7 @@ impl Bridge {
     }
 
     fn fetch_history(&mut self, room: &mut Room, older: bool, retry_latest: bool) -> Outcome {
+        let started = std::time::Instant::now();
         let (handle, remote, state) = target(&mut self.sessions, room)?;
         if room.loading || (older && !room.has_older) {
             return Ok(());
@@ -884,6 +885,14 @@ impl Bridge {
         handle
             .send(command)
             .map_err(|_| "连接已关闭，无法加载消息")?;
+        tracing::debug!(
+            account = room.account,
+            room = room.remote_id,
+            older,
+            retry_latest,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "历史消息请求已发送"
+        );
         // 只为已进入命令通道的分页登记超时；旧超时不能清空新请求。
         if paginating {
             self.next_request += 1;
