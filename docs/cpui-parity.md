@@ -16,12 +16,12 @@
 | B　会话、分组与联系人 | 18 | 14 | 4 | 0 | 77.78% | 16 / 18（88.89%） |
 | C　历史、检索与消息发送 | 22 | 20 | 1 | 1 | 90.91% | 20.5 / 22（93.18%） |
 | D　消息操作、转发与媒体查看 | 19 | 16 | 3 | 0 | 84.21% | 17.5 / 19（92.11%） |
-| E　群、成员与好友操作 | 26 | 11 | 9 | 6 | 42.31% | 15.5 / 26（59.62%） |
+| E　群、成员与好友操作 | 26 | 12 | 8 | 6 | 46.15% | 16 / 26（61.54%） |
 | F　收藏、闪传、通知与桌面集成 | 15 | 6 | 4 | 5 | 40.00% | 8 / 15（53.33%） |
 | G　外观、偏好与同步 | 18 | 11 | 5 | 2 | 61.11% | 13.5 / 18（75.00%） |
-| **合计** | 126 | 82 | 29 | 15 | 65.08% | 96.5 / 126（76.59%） |
+| **合计** | 126 | 83 | 28 | 15 | 65.87% | 97 / 126（76.98%） |
 
-**未达 80% 完整率目标**：目前 82 项完整，距 101 项还差 19 项。缺口集中在 QQ 直连与设备管理、QQ 网页功能、闪传创建与本机历史、收藏整理和跨平台桌面集成；已有 Bridge 接线仍需按具体账号、适配器和功能另行验证。
+**未达 80% 完整率目标**：目前 83 项完整，距 101 项还差 18 项。缺口集中在 QQ 直连与设备管理、QQ 网页功能、闪传创建与本机历史、收藏整理和跨平台桌面集成；已有 Bridge 接线仍需按具体账号、适配器和功能另行验证。
 
 ## 证据范围
 
@@ -141,7 +141,7 @@
 | E06 | P1 | 移出群成员 | [移出成员](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2581>)、[确认及拒绝再入](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/renderer/views/KickAndExit.vue#L1>) | 完整 | [移出请求](<../ica-native/src/directory/manage.rs#L86>)复核权限，确认后提交移出并传递是否拒绝再次入群。 |
 | E07 | P1 | 退群/群主解散 | [退群或解散](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L2701>) | 完整 | [退出/解散请求](<../ica-native/src/directory/manage.rs#L102>)按角色确认退群或解散，群主才可提交解散。 |
 | E08 | P1 | 群打卡 | [群打卡](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L720>) | 完整 | [群签到入口](<../ica-native/src/directory/panel/members.rs#L113>)确认后走[群签到请求](<../ica-native/src/directory/manage.rs#L67>)，不把提交提示当作远端打卡成功。 |
-| E09 | P1 | 查看群公告 | [群公告网页](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/groupWebApps.ts#L72>) | 部分 | [群公告页](<../ica-native/src/directory/board.rs#L155>)加载标题、正文、置顶等字段并可刷新；有配图时仅能复制链接，未在公告中展示配图。 |
+| E09 | P1 | 查看群公告 | [群公告网页](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/groupWebApps.ts#L72>) | 完整 | [群公告页](<../ica-native/src/directory/board.rs#L155>)加载标题、正文、置顶、分页与配图；配图按公告内并发上限异步加载、失败可重试并可复制原图链接。 |
 | E10 | P1 | 查看与获取群文件 | [群文件入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/groupWebApps.ts#L115>)、[菜单](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L576>) | 完整 | [群文件页](<../ica-native/src/directory/files.rs#L519>)通过 Bridge 浏览目录和元数据，支持下载、取链接及适配器允许的管理操作；目录切换不误用迟到回包。 |
 | E11 | P1 | 群相册浏览 | [群相册官方网页](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/groupWebApps.ts#L42-L69>) | 部分 | [打开官方群相册](<../ica-native/src/chat/shell/actions.rs#L527>)可从独立聊天窗交给系统浏览器，需浏览器另行登录；不复用 Electron 从 QQ 会话带入的登录态。聊天图片归档是 D14，不是 QQ 群相册。 |
 | E12 | P1 | 查看群精华 | [群精华窗口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/utils/groupWebApps.ts#L16>)、[精华入口](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua/src/main/ipc/menuManager.ts#L564>) | 部分 | [群精华页](<../ica-native/src/directory/essence.rs#L228>)可向支持协议查询的 Bridge 取分页，例如 OneBot/Milky；[OICQ Bridge 不支持协议查询](<https://github.com/Icalingua-plus-plus/Icalingua-plus-plus/blob/616627f4676356d3368503be7e14d3d3ec5d39c7/icalingua-bridge-oicq/adapters/oicqAdapter.ts#L1514-L1519>)，原生缺 Electron 的网页登录降级。 |
