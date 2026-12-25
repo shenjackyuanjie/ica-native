@@ -17,7 +17,7 @@ use reqwest::{Client, StatusCode, Url, redirect};
 use sha2::{Digest, Sha256};
 use std::{
     sync::{Arc, OnceLock, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{OwnedSemaphorePermit, oneshot};
 
@@ -779,7 +779,19 @@ impl Remote {
         {
             let data: Arc<[u8]> = bytes.into();
             if let Some((_, preview)) = keys {
-                cache::put(preview.stable, &data);
+                // SQLite 缓存写入会持有全局互斥锁，并在每次写入时扫描总字节数。
+                // 不要让这段同步 I/O 卡住 Tokio 图片任务；预览字节已经可以交给 UI，
+                // 缓存只作为后台的二级加速，写入失败也不影响本次显示。
+                let bytes = Arc::clone(&data);
+                tokio::task::spawn_blocking(move || {
+                    let started = Instant::now();
+                    cache::put(preview.stable, &bytes);
+                    tracing::debug!(
+                        bytes = bytes.len(),
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        "图片预览缓存写入结束"
+                    );
+                });
             }
             return Ok(LoadedImage::Inline(data, Quality::Preview));
         }
