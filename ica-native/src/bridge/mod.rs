@@ -679,13 +679,9 @@ impl Bridge {
     /// 通讯录中的联系人可能还没有本地会话，仍必须属于已确认的登录账号。
     pub fn avatar(&self, account: usize, remote: i64, group: bool) -> Option<cpui::Bitmap> {
         self.session(account)?;
-        self.avatars.get(
-            self.runtime.as_ref().expect("Bridge runtime已关闭"),
-            self.wake.clone(),
-            account,
-            remote,
-            group,
-        )
+        let runtime = self.runtime.as_ref()?;
+        self.avatars
+            .get(runtime, self.wake.clone(), account, remote, group)
     }
 
     pub fn owns_room(&self, account: usize, local: i64, remote: i64) -> bool {
@@ -733,7 +729,7 @@ impl Bridge {
             return Err("会话已失效");
         }
         loader.request(
-            self.runtime.as_ref().expect("Bridge runtime已关闭"),
+            self.runtime.as_ref().ok_or("Bridge runtime已关闭")?,
             handle.clone(),
             owner,
             self.wake.clone(),
@@ -806,7 +802,7 @@ impl Bridge {
         let owner = self.account_uid(room.account);
         let (handle, _, _) = target(&mut self.sessions, room)?;
         self.loader.request_with_scope(
-            self.runtime.as_ref().expect("Bridge runtime已关闭"),
+            self.runtime.as_ref().ok_or("Bridge runtime已关闭")?,
             handle.clone(),
             crate::media::LoadScope {
                 owner,
@@ -833,7 +829,7 @@ impl Bridge {
             return Err("会话已失效");
         }
         Ok(crate::media::original_save::spawn(
-            self.runtime.as_ref().expect("Bridge runtime已关闭"),
+            self.runtime.as_ref().ok_or("Bridge runtime已关闭")?,
             handle.clone(),
             source,
             directory,
@@ -900,6 +896,7 @@ impl Bridge {
             IcaCommand::FetchMessages(remote)
         };
         let paginating = matches!(command, IcaCommand::FetchOlderMessages { .. });
+        let runtime = self.runtime.as_ref().ok_or("Bridge runtime已关闭")?;
         handle
             .send(command)
             .map_err(|_| "连接已关闭，无法加载消息")?;
@@ -917,19 +914,16 @@ impl Bridge {
             let request = self.next_request;
             let key = handle.bridge_key().to_owned();
             let events = self.events.clone();
-            self.runtime
-                .as_ref()
-                .expect("Bridge runtime已关闭")
-                .spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(11)).await;
-                    let _ = events.send(BridgeEvent::from_protocol(
-                        key,
-                        "commandFailed",
-                        serde_json::json!({
-                            "kind": "olderTimeout", "roomId": remote, "request": request
-                        }),
-                    ));
-                });
+            runtime.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(11)).await;
+                let _ = events.send(BridgeEvent::from_protocol(
+                    key,
+                    "commandFailed",
+                    serde_json::json!({
+                        "kind": "olderTimeout", "roomId": remote, "request": request
+                    }),
+                ));
+            });
             state.request = Some(request);
         } else {
             state.fetching_latest = Some(if retry_latest {
@@ -983,13 +977,13 @@ impl Bridge {
 
     /// 借 Bridge 运行时安排一次延时唤醒，让后台任务到点也能推进应用 update。
     pub fn wake_after(&self, delay: Duration, waker: cpui::Waker) {
-        self.runtime
-            .as_ref()
-            .expect("Bridge runtime已关闭")
-            .spawn(async move {
-                tokio::time::sleep(delay).await;
-                waker.wake();
-            });
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        runtime.spawn(async move {
+            tokio::time::sleep(delay).await;
+            waker.wake();
+        });
     }
 }
 
