@@ -19,10 +19,9 @@ use std::{
     sync::{Arc, Weak},
     time::Duration,
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, oneshot};
 
 // 网络仍可并行；跨聊天和各转发窗口串行验证，避免三个大图同时展开完整像素。
-static VALIDATION: Semaphore = Semaphore::const_new(1);
 const NT_EXPIRED_KEY_CODE: i64 = -5503007;
 const NT_ERROR_BODY_LIMIT: usize = 4096;
 
@@ -641,9 +640,7 @@ impl Remote {
             )
         });
         if let Some((original, preview)) = keys {
-            let permit = VALIDATION.acquire().await.map_err(|_| "图片解码不可用")?;
             let hit = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
                 let mut candidates = [(original, Quality::Original), (preview, Quality::Preview)];
                 if chat_limit.is_some() && quality == Quality::Preview {
                     candidates.swap(0, 1);
@@ -682,9 +679,8 @@ impl Remote {
                     .ok()
                     .flatten();
             if let Some(path) = hit {
-                let permit = VALIDATION.acquire().await.map_err(|_| "图片解码不可用")?;
                 let hit = tokio::task::spawn_blocking(move || {
-                    let (_permit, _slot) = (permit, slot);
+                    let _slot = slot;
                     cached_archive(&path, lookup_limit)
                 })
                 .await
@@ -756,10 +752,8 @@ impl Remote {
                     "图片加载失败"
                 );
             })?;
-        let permit = VALIDATION.acquire().await.map_err(|_| "图片解码不可用")?;
         let decode_limit = chat_limit.unwrap_or(MAX_IMAGE_BYTES as u64);
         tokio::task::spawn_blocking(move || {
-            let _permit = permit;
             let _slot = slot;
             let bytes = match encoded {
                 Encoded::Inline(bytes) => bytes,
