@@ -72,6 +72,7 @@ translations! {
     group_member_mute_1m: ["1 分钟", "1 分鐘", "1 minute", "1 分", "1분"],
     group_member_mute_1h: ["1 小时", "1 小時", "1 hour", "1 時間", "1시간"],
     group_member_mute_1d: ["1 天", "1 天", "1 day", "1 日", "1일"],
+    group_member_mute_max_minus_one: ["29 天 23 小时 59 分钟", "29 天 23 小時 59 分鐘", "29 days 23 hours 59 minutes", "29日23時間59分", "29일 23시간 59분"],
     group_member_unmute: ["解除禁言", "解除禁言", "Unmute", "ミュート解除", "음소거 해제"],
     group_member_set_admin: ["设为管理员", "設為管理員", "Make admin", "管理者に設定", "관리자로 설정"],
     group_member_remove_admin: ["取消管理员", "取消管理員", "Remove admin", "管理者を解除", "관리자 해제"],

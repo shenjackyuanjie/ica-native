@@ -393,6 +393,10 @@ fn management(
                 ("禁言 10 分钟", 600),
                 ("禁言 1 小时", 3600),
                 ("禁言 1 天", 86400),
+                (
+                    crate::app::i18n::text(ui).group_member_mute_max_minus_one,
+                    crate::ica::GROUP_BAN_MAX_DURATION - 60,
+                ),
                 ("解除禁言", 0),
             ] {
                 if ui.button(label).small().outline().clicked() {

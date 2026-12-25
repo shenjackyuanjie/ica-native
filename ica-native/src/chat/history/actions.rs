@@ -228,6 +228,10 @@ impl Actions<'_> {
                         (crate::app::i18n::text(ui).group_member_mute_10m, 600),
                         (crate::app::i18n::text(ui).group_member_mute_1h, 3600),
                         (crate::app::i18n::text(ui).group_member_mute_1d, 86400),
+                        (
+                            crate::app::i18n::text(ui).group_member_mute_max_minus_one,
+                            crate::ica::GROUP_BAN_MAX_DURATION - 60,
+                        ),
                         (crate::app::i18n::text(ui).group_member_unmute, 0),
                     ] {
                         if ui.menu_item(label).clicked() {
