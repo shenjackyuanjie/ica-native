@@ -36,6 +36,16 @@ impl Platform {
         }
     }
 
+    pub fn nightly_asset_name(self) -> String {
+        match self {
+            Self::WindowsAmd64 => "ica-native-windows-amd64-nightly.exe".into(),
+            Self::WindowsArm64 => "ica-native-windows-arm64-nightly.exe".into(),
+            Self::LinuxAmd64 => "ica-native-linux-amd64-nightly".into(),
+            Self::LinuxArm64 => "ica-native-linux-arm64-nightly".into(),
+            Self::MacArm64 => "ica-native-macos-arm64-nightly".into(),
+        }
+    }
+
     pub fn matches_binary(self, file: impl Read + Seek, length: u64) -> bool {
         match self {
             Self::WindowsAmd64 => windows_pe(file, length, 0x8664),

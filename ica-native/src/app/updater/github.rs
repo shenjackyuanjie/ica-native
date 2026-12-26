@@ -19,6 +19,8 @@ use tempfile::{NamedTempFile, TempPath};
 use super::platform::{self, Platform};
 
 const API: &str = "https://api.github.com/repos/shenjackyuanjie/ica-native/releases?per_page=50";
+const NIGHTLY_API: &str =
+    "https://api.github.com/repos/shenjackyuanjie/ica-native/releases/tags/nightly";
 pub const RELEASES: &str = "https://github.com/shenjackyuanjie/ica-native/releases";
 const MAX_FEED: usize = 8 * 1024 * 1024;
 const MAX_BINARY: u64 = 128 * 1024 * 1024;
@@ -77,6 +79,7 @@ struct Release {
     draft: bool,
     prerelease: bool,
     assets: Vec<Asset>,
+    published_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -116,7 +119,10 @@ fn pick(releases: Vec<Release>, current: &Version, platform: Platform) -> Option
 }
 
 fn package(version: &Version, release: &Release, platform: Platform) -> Option<Package> {
-    let name = platform.asset_name(version);
+    package_named(release, platform, &platform.asset_name(version))
+}
+
+fn package_named(release: &Release, platform: Platform, name: &str) -> Option<Package> {
     let mut matches = release.assets.iter().filter(|asset| asset.name == name);
     let asset = matches.next()?;
     if matches.next().is_some()
@@ -141,6 +147,31 @@ fn package(version: &Version, release: &Release, platform: Platform) -> Option<P
         digest,
         platform,
     })
+}
+
+async fn response_bytes(url: &str) -> Result<Vec<u8>, &'static str> {
+    let mut response = client(Duration::from_secs(20))?
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|_| "无法连接 GitHub")?;
+    if !response.status().is_success() {
+        return Err(match response.status().as_u16() {
+            403 | 429 => "GitHub 请求受限，请稍后再试",
+            404 => "GitHub 未找到 nightly 发布",
+            _ => "GitHub 未能返回发布列表",
+        });
+    }
+    let mut bytes = Vec::new();
+    while let Some(block) = chunk(&mut response).await? {
+        let block = block.as_ref();
+        if bytes.len() + block.len() > MAX_FEED {
+            return Err("GitHub 发布列表过大");
+        }
+        bytes.extend_from_slice(block);
+    }
+    Ok(bytes)
 }
 
 fn client(timeout: Duration) -> Result<Client, &'static str> {
@@ -186,30 +217,36 @@ async fn chunk(response: &mut Response) -> Result<Option<impl AsRef<[u8]>>, &'st
 pub async fn check() -> Result<Option<Available>, &'static str> {
     let platform = Platform::current().ok_or("当前平台不支持应用内更新")?;
     let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| "当前版本号无效")?;
-    let mut response = client(Duration::from_secs(20))?
-        .get(API)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|_| "无法连接 GitHub")?;
-    if !response.status().is_success() {
-        return Err(match response.status().as_u16() {
-            403 | 429 => "GitHub 请求受限，请稍后再试",
-            _ => "GitHub 未能返回发布列表",
-        });
-    }
-    let mut bytes = Vec::new();
-    while let Some(block) = chunk(&mut response).await? {
-        let block = block.as_ref();
-        if bytes.len() + block.len() > MAX_FEED {
-            return Err("GitHub 发布列表过大");
-        }
-        bytes.extend_from_slice(block);
-    }
+    let bytes = response_bytes(API).await?;
     let releases = serde_json::from_slice(&bytes).map_err(|_| "GitHub 发布列表格式不受支持")?;
     Ok(pick(releases, &current, platform).map(|mut item| {
         item.installable = std::env::current_exe().is_ok_and(|path| platform::installable(&path));
         item
+    }))
+}
+
+/// Nightly 使用固定的 rolling release；构建时通过 ICA_NIGHTLY_DATE 记录本地版本日期。
+pub async fn check_nightly() -> Result<Option<Available>, &'static str> {
+    let platform = Platform::current().ok_or("当前平台不支持应用内更新")?;
+    let bytes = response_bytes(NIGHTLY_API).await?;
+    let release: Release =
+        serde_json::from_slice(&bytes).map_err(|_| "GitHub nightly 发布格式不受支持")?;
+    let published = release
+        .published_at
+        .as_deref()
+        .and_then(|value| value.get(..10))
+        .ok_or("nightly 发布缺少日期")?
+        .replace('-', "");
+    if option_env!("ICA_NIGHTLY_DATE").is_some_and(|current| current >= published.as_str()) {
+        return Ok(None);
+    }
+    let version = Version::parse(&format!("0.0.0-nightly.{published}"))
+        .map_err(|_| "nightly 版本日期无效")?;
+    let package = package_named(&release, platform, &platform.nightly_asset_name());
+    Ok(Some(Available {
+        version,
+        package,
+        installable: std::env::current_exe().is_ok_and(|path| platform::installable(&path)),
     }))
 }
 

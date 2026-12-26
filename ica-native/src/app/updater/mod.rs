@@ -135,7 +135,11 @@ impl Panel {
         {
             self.startup_checked = true;
             self.begin(ui, State::Checking, async {
-                github::check().await.map(Event::Checked)
+                if option_env!("ICA_CHANNEL") == Some("nightly") {
+                    github::check_nightly().await.map(Event::Checked)
+                } else {
+                    github::check().await.map(Event::Checked)
+                }
             });
         }
     }
@@ -236,7 +240,11 @@ impl Panel {
                 ui.waker().wake();
             } else if !busy {
                 self.begin(ui, State::Checking, async {
-                    github::check().await.map(Event::Checked)
+                    if option_env!("ICA_CHANNEL") == Some("nightly") {
+                        github::check_nightly().await.map(Event::Checked)
+                    } else {
+                        github::check().await.map(Event::Checked)
+                    }
                 });
             }
         }

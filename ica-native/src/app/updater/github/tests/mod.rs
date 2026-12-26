@@ -16,6 +16,7 @@ fn release(tag: &str, prerelease: bool, digest: Option<String>) -> Release {
             digest,
             state: "uploaded".into(),
         }],
+        published_at: None,
     }
 }
 

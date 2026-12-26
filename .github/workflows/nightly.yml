@@ -1,0 +1,84 @@
+name: 构建 nightly
+
+on:
+  schedule:
+    # GitHub Actions 使用 UTC；UTC 17:00 是 UTC+8 次日凌晨 01:00。
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 构建 ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows-amd64, runner: windows-2022, target: x86_64-pc-windows-msvc, suffix: '.exe' }
+          - { platform: windows-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, suffix: '.exe' }
+          - { platform: linux-amd64, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, suffix: '' }
+          - { platform: macos-arm64, runner: macos-15, target: aarch64-apple-darwin, suffix: '' }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 安装 Linux 构建依赖
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libfontconfig1-dev
+      - name: 准备 Rust 工具链
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install stable --profile minimal --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 构建 nightly
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          $env:ICA_CHANNEL = 'nightly'
+          $env:ICA_NIGHTLY_DATE = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMdd')
+          $env:ICA_BUILD_TIME = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
+          cargo +stable build --locked --release --target $env:TARGET -p ica-native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $null = New-Item -ItemType Directory -Path dist
+          $source = "target/$env:TARGET/release/ica-native$env:SUFFIX"
+          Copy-Item -LiteralPath $source -Destination "dist/ica-native-$env:PLATFORM-nightly$env:SUFFIX"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: 发布 nightly
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: 更新 rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
+          gh release create nightly release-assets/* --title 'ica-native nightly' \
+            --notes "每日 UTC+8 01:00 构建，提交 $GITHUB_SHA。" \
+            --prerelease --latest=false --target "$GITHUB_SHA"
