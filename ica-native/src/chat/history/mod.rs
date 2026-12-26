@@ -28,6 +28,7 @@ use cpui::{IconName, Response, Ui};
 
 use crate::{
     app::windows,
+    chat::auto_scroll::AutoScroll,
     media::viewer::Origin,
     model::{Chat, Message, Room},
 };
@@ -62,13 +63,7 @@ struct Position {
     // 鼠标滚轮的位移可能在输入结束后的缓动帧才到达预取区。
     offset: Option<f32>,
     scroll_up_until: Option<Duration>,
-    /// 中键按下后固定的自动滚动基准点；指针离开基准点越远，滚动越快。
-    auto_scroll: Option<AutoScroll>,
-}
-
-#[derive(Clone, Copy)]
-struct AutoScroll {
-    center_y: f32,
+    auto_scroll: AutoScroll,
 }
 
 enum Jump {
@@ -323,50 +318,6 @@ fn continues(previous: &Message, current: &Message) -> bool {
             .map(|time| time.with_timezone(&chrono::Local).date_naive())
     };
     day(previous.timestamp_ms).is_some_and(|date| Some(date) == day(current.timestamp_ms))
-}
-
-fn auto_scroll(ui: &mut Ui<'_>, list: &Response, position: &mut Position) {
-    let pointer = ui.input().pointer;
-    let inside = pointer.is_some_and(|(x, y)| {
-        let rect = list.rect();
-        x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h
-    });
-    if ui.input().middle_pressed && inside {
-        if let Some((_, y)) = pointer {
-            position.auto_scroll = Some(AutoScroll { center_y: y });
-            ui.set_cursor(cpui::CursorIcon::ResizeVertical);
-            ui.request_repaint();
-        }
-    }
-    if !ui.input().middle_down {
-        position.auto_scroll = None;
-        return;
-    }
-    let Some(auto) = position.auto_scroll else {
-        return;
-    };
-    let Some((_, y)) = pointer else {
-        return;
-    };
-    if inside || position.auto_scroll.is_some() {
-        ui.set_cursor(cpui::CursorIcon::ResizeVertical);
-    }
-    let distance = y - auto.center_y;
-    let magnitude = (distance.abs() - 8.0).max(0.0);
-    if magnitude == 0.0 {
-        ui.request_repaint();
-        return;
-    }
-    let speed = (magnitude * 0.18).min(36.0) * distance.signum();
-    if speed < 0.0 {
-        // 让历史预取逻辑把中键向上滚动视为真实用户滚动，触顶后继续请求更早消息。
-        position.scroll_up_until = Some(ui.elapsed() + Duration::from_millis(400));
-    }
-    if let Some(metrics) = ui.scroll_metrics(list) {
-        let offset = (metrics.offset + speed).clamp(0.0, metrics.max_offset());
-        ui.set_scroll_offset(list, offset);
-        ui.request_repaint();
-    }
 }
 
 /// 只使用内置头像和示例文案。复用消息组、头像和正文的实际布局，不读当前聊天。
@@ -717,7 +668,10 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                             }
                         });
                 });
-            auto_scroll(ui, &list, pos);
+            if pos.auto_scroll.update(ui, &list) {
+                // 把中键向上滚动视为真实用户滚动，保留接近顶部时的历史预取。
+                pos.scroll_up_until = Some(ui.elapsed() + Duration::from_millis(400));
+            }
 
             let jumping = pos.jump.is_some();
             // 受保护的会话可能只显示一条最新消息，不把贴底视为已经看过整页。

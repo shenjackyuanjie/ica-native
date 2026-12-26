@@ -457,6 +457,7 @@ impl Page {
                             });
                     });
             });
+        self.auto_scroll.update(ui, &list);
         if let Some(target) = jump {
             self.highlight = Some(target);
             ui.set_top_row(&list, target, 0.);

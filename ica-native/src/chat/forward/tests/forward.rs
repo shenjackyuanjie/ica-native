@@ -1,6 +1,6 @@
 use super::*;
 use crate::{App, bridge::Bridge, model::Message};
-use cpui::Key;
+use cpui::{CursorIcon, Key};
 use cpui_test::{Harness, Role, Setup};
 use serde_json::json;
 
@@ -26,6 +26,59 @@ fn forward_card_opens_from_title_preview_footer_and_padding() {
     ] {
         assert_eq!(h.click_at(at).open_windows.len(), 1, "点击{name}应打开详情");
     }
+}
+
+#[test]
+fn forward_history_scrolls_in_both_directions_until_middle_button_releases() {
+    let mut h = demo();
+    let window = h
+        .click(Role::Button, "查看聊天记录：白描 · 图文与 Markdown")
+        .open_windows[0]
+        .0;
+    h.app
+        .chat
+        .forward
+        .views
+        .get_mut(&window)
+        .unwrap()
+        .page
+        .room
+        .messages = (1..=40)
+        .map(|id| Message {
+            id,
+            system: true,
+            text: format!("转发记录第 {id} 条"),
+            ..Default::default()
+        })
+        .collect();
+    h.ctx.set_windows(window, &[Window::MAIN, window]);
+    h.settle();
+
+    let row_y = |h: &Harness<App>| h.get(Role::Label, "转发记录第 10 条").rect().y;
+    let start_y = row_y(&h);
+    let (x, y) = (360.0, 320.0);
+    h.ctx.input.pointer = Some((x, y));
+    (h.ctx.input.middle_pressed, h.ctx.input.middle_down) = (true, true);
+    assert_eq!(h.frame().cursor, CursorIcon::ResizeVertical);
+
+    h.ctx.input.pointer = Some((x, y + 88.0));
+    h.frame();
+    h.frame();
+    let after_down = row_y(&h);
+    assert!(after_down < start_y - 8.0, "向下移时列表内容应向上滚动");
+
+    h.ctx.input.pointer = Some((x, y - 48.0));
+    h.frame();
+    h.frame();
+    assert!(row_y(&h) > after_down, "向上移时应能反向滚动");
+
+    (h.ctx.input.middle_released, h.ctx.input.middle_down) = (true, false);
+    assert_ne!(h.frame().cursor, CursorIcon::ResizeVertical);
+    let after_release = row_y(&h);
+    h.ctx.input.pointer = Some((x, y + 150.0));
+    h.frame();
+    h.frame();
+    assert_eq!(row_y(&h), after_release, "松开后移动指针不再滚动");
 }
 
 #[test]

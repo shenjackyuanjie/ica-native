@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::{
     app::windows,
+    chat::auto_scroll::AutoScroll,
     ica::{BridgeEvent, BridgeEventKind as Event, IcaCommand},
     media::{Loader, viewer},
     model::{Chat, Room},
@@ -182,6 +183,7 @@ struct Page {
     // 仅为复用图片加载器保留来源会话键。详情消息从不写入历史或参与发送。
     room: Room,
     highlight: Option<usize>,
+    auto_scroll: AutoScroll,
 }
 
 enum State {
@@ -287,6 +289,7 @@ impl Page {
             token,
             card,
             highlight: None,
+            auto_scroll: AutoScroll::default(),
             state: State::Loading(Instant::now()),
             room: Room {
                 account: room.account,
