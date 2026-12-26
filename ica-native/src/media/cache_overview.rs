@@ -326,12 +326,9 @@ fn query_db(path: &Path, query: &Query) -> rusqlite::Result<Inventory> {
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let database_bytes = fs::metadata(path)
-        .map(|meta| meta.len())
-        .unwrap_or_default();
+    let database_bytes = fs::metadata(path).map_or_default(|meta| meta.len());
     let wal_bytes = fs::metadata(path.with_file_name(format!("{}-wal", cache::DB_FILE)))
-        .map(|meta| meta.len())
-        .unwrap_or_default();
+        .map_or_default(|meta| meta.len());
     let journal_mode = db
         .query_row("PRAGMA journal_mode", [], |row| row.get::<_, String>(0))
         .ok();

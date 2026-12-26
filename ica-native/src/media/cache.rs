@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use crate::model::MAX_IMAGE_BYTES;
 
 pub type Key = [u8; 32];
+type CacheWrite = (Key, Arc<[u8]>, Meta);
 
 #[derive(Clone, Debug, Default)]
 pub struct Meta {
@@ -321,10 +322,8 @@ pub fn promote(old: Key, stable: Key) {
 /// 队列有界，磁盘跟不上时宁可跳过缓存，也不能让新图片排队等待历史缓存写完。
 pub fn put_background(key: Key, bytes: Arc<[u8]>, meta: Meta) {
     let background = BACKGROUND.get_or_init(|| {
-        let (sender, receiver): (
-            mpsc::SyncSender<(Key, Arc<[u8]>, Meta)>,
-            mpsc::Receiver<(Key, Arc<[u8]>, Meta)>,
-        ) = mpsc::sync_channel(8);
+        let (sender, receiver): (mpsc::SyncSender<CacheWrite>, mpsc::Receiver<CacheWrite>) =
+            mpsc::sync_channel(8);
         let queued = Arc::new(Mutex::new(HashSet::new()));
         let worker_queued = Arc::clone(&queued);
         let _ = thread::Builder::new()
@@ -336,16 +335,14 @@ pub fn put_background(key: Key, bytes: Arc<[u8]>, meta: Meta) {
                     }
                     let started = std::time::Instant::now();
                     let mut meta = meta;
-                    if meta.width.is_none() || meta.height.is_none() {
-                        if let Ok(reader) =
+                    if (meta.width.is_none() || meta.height.is_none())
+                        && let Ok(reader) =
                             image::ImageReader::new(std::io::Cursor::new(bytes.as_ref()))
                                 .with_guessed_format()
-                        {
-                            if let Ok((width, height)) = reader.into_dimensions() {
-                                meta.width = Some(width);
-                                meta.height = Some(height);
-                            }
-                        }
+                        && let Ok((width, height)) = reader.into_dimensions()
+                    {
+                        meta.width = Some(width);
+                        meta.height = Some(height);
                     }
                     with(|cache| {
                         let _ = cache.put(key, &bytes, cutoff(), &meta);
@@ -362,8 +359,7 @@ pub fn put_background(key: Key, bytes: Arc<[u8]>, meta: Meta) {
     let accepted = background
         .queued
         .lock()
-        .ok()
-        .is_some_and(|mut queued| queued.insert(key));
+        .is_ok_and(|mut queued| queued.insert(key));
     if accepted
         && background.sender.try_send((key, bytes, meta)).is_err()
         && let Ok(mut queued) = background.queued.lock()

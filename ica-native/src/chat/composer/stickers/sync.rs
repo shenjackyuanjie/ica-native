@@ -76,7 +76,7 @@ impl Sync {
     }
 
     pub fn begin(&mut self, supported: bool, manual: bool) -> Option<IcaCommand> {
-        if !supported || self.busy() || !manual && !(self.automatic && self.dirty) {
+        if !supported || self.busy() || !(manual || self.automatic && self.dirty) {
             return None;
         }
         self.dirty = false;

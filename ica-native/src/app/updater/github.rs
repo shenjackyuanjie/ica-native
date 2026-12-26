@@ -140,7 +140,7 @@ fn package_named(release: &Release, platform: Platform, name: &str) -> Option<Pa
     let mut url = Url::parse(RELEASES).ok()?;
     url.path_segments_mut()
         .ok()?
-        .extend(["download", &release.tag_name, &name]);
+        .extend(["download", &release.tag_name, name]);
     Some(Package {
         url,
         size: asset.size,

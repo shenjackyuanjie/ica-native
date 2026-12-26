@@ -1043,7 +1043,7 @@ fn wire_from_columns(columns: &[DbValue]) -> Option<Value> {
         let value = sender
             .trim()
             .parse::<i64>()
-            .map_or_else(|_| Value::String(sender), |number| json!(number));
+            .map_or(Value::String(sender), |number| json!(number));
         map.insert("senderId".into(), value);
     }
     map.insert(

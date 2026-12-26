@@ -68,7 +68,6 @@ fn alerts_respect_scope_priority_muting_and_overnight_quiet_hours() {
 
 /// 会话级通知模式进入提醒门槛：按 Bridge 真实下发（仅提及/屏蔽映射 priority=1、muted=true）验证。
 /// 屏蔽永不提醒；仅提及认 @我 与未被静音统计的 @全体，派生出的 muted 不挡提醒；普通会话显式静音仍压住。
-
 #[test]
 fn room_notify_modes_gate_alerts_like_the_room_list() {
     let prefs = Settings {
