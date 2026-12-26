@@ -15,7 +15,7 @@ mod tests;
 pub use actions::RecallPermission;
 pub use body::launch as launch_browser;
 pub use body::{BodyAction, BodyInteraction, show as show_body};
-pub use card::image_positions;
+pub use card::{MixedPart, image_positions, mixed_parts};
 pub use content::target as web_link_target;
 pub use content::{Part, face_safe_prefix, pangu_skipping, parse_with, readable};
 pub use media::{Requests as ImageRequests, auto_ready, can_force_preview, force_button};

@@ -14,6 +14,8 @@ use crate::media::transfers::{
 };
 use crate::model::Chat;
 
+const DOWNLOAD_NAME: &str = "ica-download.bin";
+
 /// 只在附件真正进入网络下载队列后，在发起下载的聊天窗显示传输进度。
 pub fn start_chat_download(
     ui: &mut Ui<'_>,
@@ -43,7 +45,7 @@ pub fn start_download(
     let is_group = room.group;
     let explicit_folder = folder.is_some();
     let target_dir = destination(chat, index, folder);
-    let file_name = download_name(file);
+    let file_name = download_name(file, DOWNLOAD_NAME);
 
     if let Some(bytes) = crate::app::demo::bundled_demo_file(chat.mode(), file) {
         if !explicit_folder {
@@ -126,7 +128,8 @@ pub fn save_quoted_image(
     chat.transfers.next_id += 1;
     let job = chat.transfers.next_id;
     let account = chat.rooms[index].account;
-    save_local(ui, chat, job, account, download_name(file), folder, bytes);
+    let name = download_name(file, DOWNLOAD_NAME);
+    save_local(ui, chat, job, account, name, folder, bytes);
 }
 
 /// 已解析的下载地址可以直接入队，不借用当前会话来推断归属。
@@ -138,7 +141,8 @@ fn start_resolved(
     folder: PathBuf,
     open_after: bool,
 ) {
-    let mut job = resolved_job(&mut chat.transfers, account, file, folder, open_after);
+    let mut job = resolved_job(&mut chat.transfers, account, file, folder, DOWNLOAD_NAME);
+    job.open_after = open_after;
     spawn_download(&mut job, Some(ui.waker()));
     ui.toast(format!("开始下载：{}", job.file_name));
     chat.transfers.jobs.insert(0, job);
@@ -159,7 +163,7 @@ pub fn enqueue_flash_batch(
     let jobs: Vec<_> = files
         .into_iter()
         .map(|file| {
-            let mut job = resolved_job(transfers, account, &file, folder.clone(), false);
+            let mut job = resolved_job(transfers, account, &file, folder.clone(), DOWNLOAD_NAME);
             job.flash_batch = Some(batch);
             if file.url.trim().is_empty() {
                 job.url = None;
@@ -206,14 +210,14 @@ fn resolved_job(
     account: usize,
     file: &MessageFile,
     folder: PathBuf,
-    open_after: bool,
+    fallback_name: &str,
 ) -> TransferJob {
     transfers.next_id += 1;
     TransferJob {
         id: transfers.next_id,
         account,
         flash_batch: None,
-        file_name: download_name(file),
+        file_name: download_name(file, fallback_name),
         url: Some(file.url.clone()),
         folder,
         saved_name: None,
@@ -222,16 +226,16 @@ fn resolved_job(
         response_size: Arc::default(),
         status: JobStatus::Downloading,
         error: None,
-        open_after,
+        open_after: false,
         rx: None,
     }
 }
 
-fn download_name(file: &MessageFile) -> String {
+fn download_name(file: &MessageFile, fallback: &str) -> String {
     file.name
         .clone()
         .filter(|s| storage::safe_name(s))
-        .unwrap_or_else(|| "ica-download.bin".into())
+        .unwrap_or_else(|| fallback.into())
 }
 
 /// 保存已有的原始字节，不经过网络、URL 解析或外部打开。
@@ -504,27 +508,13 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                     .map_or_else(|| default_download_dir(chat), PathBuf::from);
                 for mf in &message.downloads {
                     if storage::validate(&mf.url).is_ok() {
-                        chat.transfers.next_id += 1;
-                        let mut job = TransferJob {
-                            id: chat.transfers.next_id,
-                            account: room.account,
-                            flash_batch: None,
-                            file_name: mf
-                                .name
-                                .clone()
-                                .filter(|s| storage::safe_name(s))
-                                .unwrap_or_else(|| "auto-file.bin".into()),
-                            url: Some(mf.url.clone()),
-                            folder: folder.clone(),
-                            saved_name: None,
-                            expected_size: mf.size.filter(|&n| n > 0).map(|n| n as u64),
-                            progress: Arc::new(AtomicU64::new(0)),
-                            response_size: Arc::default(),
-                            status: JobStatus::Downloading,
-                            error: None,
-                            open_after: false,
-                            rx: None,
-                        };
+                        let mut job = resolved_job(
+                            &mut chat.transfers,
+                            room.account,
+                            mf,
+                            folder.clone(),
+                            "auto-file.bin",
+                        );
                         if !cfg!(test) {
                             spawn_download(&mut job, chat.transfers.waker.clone());
                         }

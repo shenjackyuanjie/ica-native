@@ -55,6 +55,17 @@ const MAX_CACHE: usize = 192;
 const MAX_BYTES: usize = 1024 * 1024;
 const RETRY_AFTER: Duration = Duration::from_secs(120);
 
+/// 构造官方 CDN 地址；账号和会话身份校验由调用入口负责。
+pub fn cdn_address(id: u64, group: bool, original: bool) -> String {
+    if group {
+        let size = if original { "0/" } else { "100" };
+        format!("https://p.qlogo.cn/gh/{id}/{id}/{size}")
+    } else {
+        let size = if original { 0 } else { 140 };
+        format!("https://q1.qlogo.cn/g?b=qq&nk={id}&s={size}")
+    }
+}
+
 /// 只在实际请求头像时启动。与连接、聊天图片和公告配图完全分开。
 pub fn runtime() -> Option<&'static Runtime> {
     static AVATARS: OnceLock<Option<Runtime>> = OnceLock::new();
@@ -85,12 +96,7 @@ impl Key {
     }
 
     fn address(self) -> String {
-        if self.id < 0 {
-            let group = self.id.unsigned_abs();
-            format!("https://p.qlogo.cn/gh/{group}/{group}/100")
-        } else {
-            format!("https://q1.qlogo.cn/g?b=qq&nk={}&s=140", self.id)
-        }
+        cdn_address(self.id.unsigned_abs(), self.id < 0, false)
     }
 }
 

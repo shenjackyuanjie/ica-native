@@ -158,12 +158,7 @@ impl Key {
 
 /// 头像地址：群使用群号，好友使用 QQ 号。
 pub fn avatar_url(remote_id: i64, group: bool) -> String {
-    let abs = remote_id.unsigned_abs();
-    if group {
-        format!("https://p.qlogo.cn/gh/{abs}/{abs}/0/")
-    } else {
-        format!("https://q1.qlogo.cn/g?b=qq&nk={abs}&s=0")
-    }
+    crate::media::avatars::cdn_address(remote_id.unsigned_abs(), group, true)
 }
 
 /// 群文件接口用正数群号，会话里保存的是负数协议房间号。

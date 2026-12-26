@@ -284,13 +284,12 @@ pub fn elements(msg: &Message, merged: bool) -> Vec<Value> {
     if let Some(positions) =
         history::image_positions(msg).filter(|positions| positions.len() >= image_files.len())
     {
-        let mut start = 0;
-        for (offset, slot) in positions {
-            append_text(&mut chain, &msg.text[start..offset], msg);
-            chain.push(pic(slot));
-            start = offset;
+        for part in history::mixed_parts(msg.text.len(), positions) {
+            match part {
+                history::MixedPart::Text(range) => append_text(&mut chain, &msg.text[range], msg),
+                history::MixedPart::Image(slot) => chain.push(pic(slot)),
+            }
         }
-        append_text(&mut chain, &msg.text[start..], msg);
     } else {
         append_text(&mut chain, &msg.text, msg);
         chain.extend((0..image_files.len().max(msg.images.len())).map(pic));

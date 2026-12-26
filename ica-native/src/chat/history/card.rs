@@ -211,6 +211,28 @@ pub fn image_positions(msg: &Message) -> Option<Vec<(usize, usize)>> {
     Some(slots)
 }
 
+pub enum MixedPart {
+    Text(std::ops::Range<usize>),
+    Image(usize),
+}
+
+/// 把已校验的图片位置展开成非空正文与原图槽位，保留同位置图片的顺序。
+pub fn mixed_parts(
+    text_len: usize,
+    positions: Vec<(usize, usize)>,
+) -> impl Iterator<Item = MixedPart> {
+    positions
+        .into_iter()
+        .map(|(offset, slot)| (offset, Some(slot)))
+        .chain(std::iter::once((text_len, None)))
+        .scan(0, |start, (end, slot)| {
+            let text = (*start < end).then_some(MixedPart::Text(*start..end));
+            *start = end;
+            Some(text.into_iter().chain(slot.map(MixedPart::Image)))
+        })
+        .flatten()
+}
+
 fn message_text(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading, max_width: f32) {
     let msg = actions.message;
     for range in crate::chat::forward::body_ranges(&msg.text, msg.forward.as_ref()) {
@@ -617,18 +639,15 @@ pub fn show_images(
         });
         return false;
     };
-    let mut cursor = 0;
-    for (offset, slot) in slots {
-        if cursor < offset {
-            text_part(ui, actions, reading, cursor..offset, width);
+    for part in mixed_parts(msg.text.len(), slots) {
+        match part {
+            MixedPart::Text(range) => text_part(ui, actions, reading, range, width),
+            MixedPart::Image(slot) => {
+                photo.show(ui, msg, width, Some(slot), |ui, target, slot| {
+                    actions.context(ui, target, Some(slot));
+                });
+            }
         }
-        photo.show(ui, msg, width, Some(slot), |ui, target, slot| {
-            actions.context(ui, target, Some(slot));
-        });
-        cursor = offset;
-    }
-    if cursor < msg.text.len() {
-        text_part(ui, actions, reading, cursor..msg.text.len(), width);
     }
     true
 }

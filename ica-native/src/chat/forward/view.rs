@@ -577,13 +577,12 @@ fn content(
         .then(|| history::image_positions(msg))
         .flatten();
     if let Some(slots) = slots {
-        let mut cursor = 0;
-        for (offset, slot) in slots {
-            body(ui, cursor..offset);
-            show_picture(ui, slot);
-            cursor = offset;
+        for part in history::mixed_parts(msg.text.len(), slots) {
+            match part {
+                history::MixedPart::Text(range) => body(ui, range),
+                history::MixedPart::Image(slot) => show_picture(ui, slot),
+            }
         }
-        body(ui, cursor..msg.text.len());
         return flash;
     }
     for range in super::body_ranges(&msg.text, msg.forward.as_ref()) {
