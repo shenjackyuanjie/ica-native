@@ -65,7 +65,7 @@ fn cache_overview_counts_all_disk_entries_without_renewing_or_reading_originals(
 
     let originals = snapshot.originals.unwrap();
     assert_eq!((originals.count, originals.bytes), (1, 12));
-    assert_eq!(originals.recent[0].format, Some("JPEG"));
+    assert_eq!(originals.recent[0].format.as_deref(), Some("JPEG"));
     assert_eq!(
         originals.recent[0].time.unwrap(),
         chrono::DateTime::<chrono::Utc>::from(modified)
@@ -95,6 +95,31 @@ fn cache_overview_does_not_create_sidecars_for_an_externally_changed_wal_databas
         1,
         "只读查看不应建立 SQLite 日志边车"
     );
+}
+
+#[test]
+fn cache_overview_pages_and_filters_without_loading_image_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("cache");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(cache::DB_FILE);
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE image (key BLOB PRIMARY KEY, bytes BLOB NOT NULL, touched INTEGER NOT NULL) WITHOUT ROWID;").unwrap();
+    for n in 1..=25u8 {
+        db.execute(
+            "INSERT INTO image VALUES (?1, ?2, ?3)",
+            params![[n; 32].as_slice(), vec![n; usize::from(n)], i64::from(n)],
+        )
+        .unwrap();
+    }
+    let mut query = cache_overview::Query::page(5);
+    query.min_bytes = Some(20);
+    query.sort = cache_overview::SortField::Size;
+    query.descending = true;
+    let page = cache_overview::read_page(Some(root.path()), false, &query).unwrap();
+    assert_eq!((page.count, page.matched, page.recent.len()), (25, 6, 5));
+    assert_eq!(page.recent[0].bytes, 25);
+    assert!(page.has_more);
 }
 
 #[test]
