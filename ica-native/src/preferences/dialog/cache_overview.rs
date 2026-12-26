@@ -21,12 +21,16 @@ pub struct Panel {
     store: Store,
     pending: Option<Receiver<Snapshot>>,
     snapshot: Snapshot,
+    popout: bool,
     #[cfg(test)]
     pub test_root: Option<std::path::PathBuf>,
 }
 
 impl Panel {
     pub fn open(&mut self, ui: &mut Ui<'_>) {
+        if self.visible {
+            return;
+        }
         self.visible = true;
         self.store = Store::Ordinary;
         ui.request_repaint();
@@ -55,6 +59,10 @@ impl Panel {
             .map(|_| receive);
     }
 
+    pub fn take_popout(&mut self) -> bool {
+        std::mem::take(&mut self.popout)
+    }
+
     pub fn show(&mut self, ui: &mut Ui<'_>) -> bool {
         if let Some(pending) = &self.pending {
             match pending.try_recv() {
@@ -72,6 +80,9 @@ impl Panel {
         let tr = crate::app::i18n::text(ui);
         ui.row().w_fill().gap(8).items_center().children(|ui| {
             ui.text(tr.cache_overview_title).font_semibold().w_fill();
+            if ui.button(tr.cache_overview_popout).ghost().clicked() {
+                self.popout = true;
+            }
             if ui.button(tr.cache_overview_back).ghost().clicked() {
                 self.visible = false;
                 ui.request_repaint();
@@ -111,7 +122,7 @@ impl Panel {
                 }
             });
         });
-        true
+        self.visible
     }
 }
 
@@ -143,8 +154,17 @@ fn show_inventory(ui: &mut Ui<'_>, tr: &Text, inventory: &Inventory, time: &str,
     let border = ui.theme().border;
     ui.row().w_fill().gap(8).items_center().children(|ui| {
         ui.text(time).w_fill().muted().text_sm();
+        if !originals {
+            ui.text(tr.cache_overview_dimensions)
+                .w(90)
+                .muted()
+                .text_sm();
+        }
         if originals {
             ui.text(tr.cache_overview_format).w(52).muted().text_sm();
+        }
+        if !originals {
+            ui.text(tr.cache_overview_source).w(180).muted().text_sm();
         }
         ui.text(tr.cache_overview_bytes).w(68).muted().text_sm();
     });
@@ -161,8 +181,28 @@ fn show_inventory(ui: &mut Ui<'_>, tr: &Text, inventory: &Inventory, time: &str,
                 },
             );
             ui.text(stamp).w_fill().text_sm();
+            if !originals {
+                let dimensions = match (entry.width, entry.height) {
+                    (Some(width), Some(height)) => format!("{width} × {height}"),
+                    _ => tr.cache_overview_unknown.to_owned(),
+                };
+                ui.text(dimensions).w(90).text_sm();
+            }
             if let Some(format) = entry.format {
                 ui.text(format).w(52).text_sm();
+            }
+            if !originals {
+                let source = match (entry.account, entry.room, entry.message) {
+                    (Some(account), Some(room), Some(message)) => format!(
+                        "{} · 账号 {account} · 会话 {room} · 消息 {message}",
+                        entry.source.as_deref().unwrap_or(tr.cache_overview_unknown)
+                    ),
+                    _ => entry
+                        .source
+                        .clone()
+                        .unwrap_or_else(|| tr.cache_overview_unknown.to_owned()),
+                };
+                ui.text(&source).w(180).truncate().tooltip(&source);
             }
             ui.text(size(entry.bytes)).w(68).text_sm();
         });

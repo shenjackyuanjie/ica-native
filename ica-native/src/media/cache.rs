@@ -21,11 +21,21 @@ use sha2::{Digest, Sha256};
 use crate::model::MAX_IMAGE_BYTES;
 
 pub type Key = [u8; 32];
+
+#[derive(Clone, Debug, Default)]
+pub struct Meta {
+    pub account: Option<i64>,
+    pub room: Option<i64>,
+    pub message: Option<u64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub source: Option<String>,
+}
 pub const DB_FILE: &str = "chat-images.sqlite3";
 const DISK_BYTES: i64 = 1024 * 1024 * 1024;
 const DISK_ENTRIES: i64 = 4096;
 static CACHE: OnceLock<Option<Mutex<Cache>>> = OnceLock::new();
-static BACKGROUND: OnceLock<mpsc::SyncSender<(Key, Arc<[u8]>)>> = OnceLock::new();
+static BACKGROUND: OnceLock<mpsc::SyncSender<(Key, Arc<[u8]>, Meta)>> = OnceLock::new();
 static RETENTION_DAYS: AtomicI64 = AtomicI64::new(Reading::DEFAULT_CHAT_IMAGE_CACHE_DAYS);
 
 pub fn set_retention(days: i64) {
@@ -41,6 +51,8 @@ struct Cache {
     db: Connection,
     max_bytes: i64,
     max_entries: i64,
+    total_bytes: i64,
+    entry_count: i64,
 }
 
 impl Cache {
@@ -50,12 +62,51 @@ impl Cache {
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS image (
             key BLOB PRIMARY KEY, bytes BLOB NOT NULL, touched INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS image_touched_idx ON image(touched, key);
+        CREATE TABLE IF NOT EXISTS image_meta (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            total_bytes INTEGER NOT NULL,
+            entry_count INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS image_info (
+            key BLOB PRIMARY KEY,
+            account INTEGER,
+            room INTEGER,
+            message INTEGER,
+            width INTEGER,
+            height INTEGER,
+            source TEXT
         ) WITHOUT ROWID;",
         )?;
+        db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
+        let meta: Option<(i64, i64)> = db
+            .query_row(
+                "SELECT total_bytes, entry_count FROM image_meta WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let (total_bytes, entry_count) = if let Some(meta) = meta {
+            meta
+        } else {
+            let totals = db.query_row(
+                "SELECT coalesce(sum(length(bytes)), 0), count(*) FROM image",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            db.execute(
+                "INSERT INTO image_meta(id, total_bytes, entry_count) VALUES (1, ?1, ?2)",
+                params![totals.0, totals.1],
+            )?;
+            totals
+        };
         Ok(Self {
             db,
             max_bytes,
             max_entries,
+            total_bytes,
+            entry_count,
         })
     }
 
@@ -81,10 +132,29 @@ impl Cache {
         Ok(bytes)
     }
 
-    fn remove(&self, key: Key) {
-        let _ = self
+    fn remove(&mut self, key: Key) {
+        let Ok(length) = self.db.query_row(
+            "SELECT length(bytes) FROM image WHERE key = ?1",
+            [key.as_slice()],
+            |row| row.get::<_, i64>(0),
+        ) else {
+            return;
+        };
+        if self
             .db
-            .execute("DELETE FROM image WHERE key = ?1", [key.as_slice()]);
+            .execute("DELETE FROM image WHERE key = ?1", [key.as_slice()])
+            .is_ok()
+        {
+            let _ = self
+                .db
+                .execute("DELETE FROM image_info WHERE key = ?1", [key.as_slice()]);
+            self.total_bytes -= length;
+            self.entry_count -= 1;
+            let _ = self.db.execute(
+                "UPDATE image_meta SET total_bytes = ?1, entry_count = ?2 WHERE id = 1",
+                params![self.total_bytes, self.entry_count],
+            );
+        }
     }
 
     fn promote(&self, old: Key, stable: Key) {
@@ -92,46 +162,93 @@ impl Cache {
             "UPDATE OR IGNORE image SET key = ?2 WHERE key = ?1",
             params![old.as_slice(), stable.as_slice()],
         );
+        let _ = self.db.execute(
+            "UPDATE OR IGNORE image_info SET key = ?2 WHERE key = ?1",
+            params![old.as_slice(), stable.as_slice()],
+        );
     }
 
-    fn put(&mut self, key: Key, bytes: &[u8], cutoff: i64) -> rusqlite::Result<()> {
+    fn put(&mut self, key: Key, bytes: &[u8], cutoff: i64, meta: &Meta) -> rusqlite::Result<()> {
         if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
             return Ok(());
         }
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM image WHERE touched < ?1", [cutoff])?;
-        // 按实际编码字节和条数同时记账；回收的 SQLite 页供后续缓存复用。
+        let expired = tx
+            .prepare(
+                "SELECT key, length(bytes) FROM image WHERE touched < ?1 ORDER BY touched, key",
+            )?
+            .query_map([cutoff], |row| {
+                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut total_bytes = self.total_bytes;
+        let mut entry_count = self.entry_count;
+        for (expired_key, length) in expired {
+            tx.execute("DELETE FROM image WHERE key = ?1", [expired_key.as_slice()])?;
+            tx.execute(
+                "DELETE FROM image_info WHERE key = ?1",
+                [expired_key.as_slice()],
+            )?;
+            total_bytes -= length;
+            entry_count -= 1;
+        }
+        let previous_length: Option<i64> = tx
+            .query_row(
+                "SELECT length(bytes) FROM image WHERE key = ?1",
+                [key.as_slice()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // 按实际编码字节和条数增量记账，避免每次写入扫描整张图片表。
         tx.execute(
             "INSERT OR REPLACE INTO image VALUES (?1, ?2, ?3)",
             params![key.as_slice(), bytes, now()],
         )?;
-        let (mut total, mut count): (i64, i64) = tx.query_row(
-            "SELECT coalesce(sum(length(bytes)), 0), count(*) FROM image",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        if total > self.max_bytes || count > self.max_entries {
-            let mut stmt =
-                tx.prepare("SELECT key, length(bytes) FROM image ORDER BY touched, key")?;
-            let rows =
-                stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?)))?;
-            let mut victims = Vec::new();
-            for row in rows {
-                if total <= self.max_bytes && count <= self.max_entries {
-                    break;
-                }
-                let (key, len) = row?;
-                victims.push(key);
-                total -= len;
-                count -= 1;
-            }
-            for key in victims {
-                tx.execute("DELETE FROM image WHERE key = ?1", [key])?;
-            }
+        if let Some(previous_length) = previous_length {
+            total_bytes += i64::try_from(bytes.len()).unwrap() - previous_length;
+        } else {
+            total_bytes += i64::try_from(bytes.len()).unwrap();
+            entry_count += 1;
         }
-        tx.commit()
+        while total_bytes > self.max_bytes || entry_count > self.max_entries {
+            let Some((victim, length)) = tx
+                .query_row(
+                    "SELECT key, length(bytes) FROM image ORDER BY touched, key LIMIT 1",
+                    [],
+                    |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()?
+            else {
+                break;
+            };
+            tx.execute("DELETE FROM image WHERE key = ?1", [victim.as_slice()])?;
+            tx.execute("DELETE FROM image_info WHERE key = ?1", [victim.as_slice()])?;
+            total_bytes -= length;
+            entry_count -= 1;
+        }
+        tx.execute(
+            "UPDATE image_meta SET total_bytes = ?1, entry_count = ?2 WHERE id = 1",
+            params![total_bytes, entry_count],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO image_info(key, account, room, message, width, height, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                key.as_slice(),
+                meta.account,
+                meta.room,
+                meta.message.and_then(|value| i64::try_from(value).ok()),
+                meta.width.map(i64::from),
+                meta.height.map(i64::from),
+                meta.source.as_deref(),
+            ],
+        )?;
+        tx.commit()?;
+        self.total_bytes = total_bytes;
+        self.entry_count = entry_count;
+        Ok(())
     }
 }
 
@@ -170,26 +287,34 @@ pub fn promote(old: Key, stable: Key) {
     with(|cache| cache.promote(old, stable));
 }
 
-pub fn put(key: Key, bytes: &[u8]) {
-    with(|cache| {
-        let _ = cache.put(key, bytes, cutoff());
-    });
-}
-
 /// 把可丢弃的预览缓存写入移到独立线程，不能占用 Tokio 的图片解码 blocking 池。
 /// 队列有界，磁盘跟不上时宁可跳过缓存，也不能让新图片排队等待历史缓存写完。
-pub fn put_background(key: Key, bytes: Arc<[u8]>) {
+pub fn put_background(key: Key, bytes: Arc<[u8]>, meta: Meta) {
     let sender = BACKGROUND.get_or_init(|| {
         let (sender, receiver): (
-            mpsc::SyncSender<(Key, Arc<[u8]>)>,
-            mpsc::Receiver<(Key, Arc<[u8]>)>,
+            mpsc::SyncSender<(Key, Arc<[u8]>, Meta)>,
+            mpsc::Receiver<(Key, Arc<[u8]>, Meta)>,
         ) = mpsc::sync_channel(8);
         let _ = thread::Builder::new()
             .name("ica-image-cache".into())
             .spawn(move || {
-                while let Ok((key, bytes)) = receiver.recv() {
+                while let Ok((key, bytes, meta)) = receiver.recv() {
                     let started = std::time::Instant::now();
-                    put(key, &bytes);
+                    let mut meta = meta;
+                    if meta.width.is_none() || meta.height.is_none() {
+                        if let Ok(reader) =
+                            image::ImageReader::new(std::io::Cursor::new(bytes.as_ref()))
+                                .with_guessed_format()
+                        {
+                            if let Ok((width, height)) = reader.into_dimensions() {
+                                meta.width = Some(width);
+                                meta.height = Some(height);
+                            }
+                        }
+                    }
+                    with(|cache| {
+                        let _ = cache.put(key, &bytes, cutoff(), &meta);
+                    });
                     tracing::debug!(
                         bytes = bytes.len(),
                         elapsed_ms = started.elapsed().as_millis() as u64,
@@ -199,7 +324,7 @@ pub fn put_background(key: Key, bytes: Arc<[u8]>) {
             });
         sender
     });
-    let _ = sender.try_send((key, bytes));
+    let _ = sender.try_send((key, bytes, meta));
 }
 
 fn get_demo(root: &Path, room: i64, sample: &[u8]) -> Option<Vec<u8>> {
@@ -219,7 +344,7 @@ fn get_demo(root: &Path, room: i64, sample: &[u8]) -> Option<Vec<u8>> {
     {
         return Some(bytes);
     }
-    let _ = cache.put(key, sample, i64::MIN);
+    let _ = cache.put(key, sample, i64::MIN, &Meta::default());
     None
 }
 

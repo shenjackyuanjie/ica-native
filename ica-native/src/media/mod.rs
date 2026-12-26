@@ -436,6 +436,7 @@ impl Loader {
                 quality,
                 scope,
                 remote_room,
+                message_id,
                 file_message.as_deref(),
                 on_decode,
             );

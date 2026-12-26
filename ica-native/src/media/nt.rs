@@ -648,6 +648,7 @@ impl Remote {
         quality: Quality,
         scope: LoadScope,
         room: i64,
+        message: u64,
         file_message: Option<&str>,
         on_decode: Arc<dyn Fn() + Send + Sync>,
     ) -> Loaded {
@@ -779,10 +780,18 @@ impl Remote {
         {
             let data: Arc<[u8]> = bytes.into();
             if let Some((_, preview)) = keys {
-                // SQLite 缓存写入会持有全局互斥锁，并在每次写入时扫描总字节数。
-                // 不要让这段同步 I/O 卡住 Tokio 图片任务；预览字节已经可以交给 UI，
-                // 缓存只作为后台的二级加速，写入失败也不影响本次显示。
-                cache::put_background(preview.stable, Arc::clone(&data));
+                // 预览字节已经可以交给 UI，磁盘缓存只作为后台的二级加速，写入失败也不影响本次显示。
+                cache::put_background(
+                    preview.stable,
+                    Arc::clone(&data),
+                    cache::Meta {
+                        account: scope.owner,
+                        room: Some(room),
+                        message: Some(message),
+                        source: Some(host.clone()),
+                        ..Default::default()
+                    },
+                );
             }
             return Ok(LoadedImage::Inline(data, Quality::Preview));
         }
@@ -798,7 +807,17 @@ impl Remote {
                         && let Ok(bytes) = validate(bytes, Quality::Original)
                     {
                         if let Some((original, _)) = keys {
-                            cache::put(original.stable, &bytes);
+                            cache::put_background(
+                                original.stable,
+                                Arc::clone(&bytes),
+                                cache::Meta {
+                                    account: scope.owner,
+                                    room: Some(room),
+                                    message: Some(message),
+                                    source: Some(host.clone()),
+                                    ..Default::default()
+                                },
+                            );
                         }
                         return Ok(LoadedImage::Inline(bytes, Quality::Original));
                     }
@@ -820,13 +839,20 @@ impl Remote {
             match validate(bytes, actual) {
                 Ok(data) => {
                     if let Some((original, preview)) = keys {
-                        cache::put(
+                        cache::put_background(
                             if actual == Quality::Original {
                                 original.stable
                             } else {
                                 preview.stable
                             },
-                            &data,
+                            Arc::clone(&data),
+                            cache::Meta {
+                                account: scope.owner,
+                                room: Some(room),
+                                message: Some(message),
+                                source: Some(host.clone()),
+                                ..Default::default()
+                            },
                         );
                     }
                     Ok(LoadedImage::Inline(data, actual))

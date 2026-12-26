@@ -9,7 +9,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, OpenFlags, config::DbConfig};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, config::DbConfig};
 
 use super::{archive, cache};
 
@@ -29,10 +29,17 @@ pub struct Inventory {
     pub recent: Vec<Entry>,
 }
 
+#[derive(Default)]
 pub struct Entry {
     pub bytes: u64,
     pub time: Option<DateTime<Utc>>,
     pub format: Option<&'static str>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub account: Option<i64>,
+    pub room: Option<i64>,
+    pub message: Option<u64>,
+    pub source: Option<String>,
 }
 
 pub fn read(root: Option<&Path>) -> Snapshot {
@@ -84,20 +91,40 @@ fn ordinary(path: &Path) -> Option<Inventory> {
     let Some(meta) = existing(path).ok()? else {
         return Some(Inventory::default());
     };
-    if !meta.is_file() || !uses_rollback_log(path).ok()? {
+    if !meta.is_file() || !uses_supported_log(path).ok()? {
         return None;
     }
     query(path).ok()
 }
 
-fn uses_rollback_log(path: &Path) -> io::Result<bool> {
-    // 当前缓存使用回滚日志。外部切换成 WAL 时，SQLite 即使只读打开也可能接触日志边车，
-    // 因此遇到 WAL 标记或残留边车时直接报不可读。仅检查固定的 SQLite 文件头，不碰图片。
+fn uses_supported_log(path: &Path) -> io::Result<bool> {
+    // 自己的缓存使用 WAL；外部任意 SQLite 文件仍保持 fail-closed，避免只读查看时创建边车。
     let mut header = [0; 20];
     fs::File::open(path)?.read_exact(&mut header)?;
-    Ok(header.starts_with(b"SQLite format 3\0")
-        && header[18..] == [1, 1]
-        && existing(&path.with_file_name(format!("{}-wal", cache::DB_FILE)))?.is_none())
+    if !header.starts_with(b"SQLite format 3\0") {
+        return Ok(false);
+    }
+    if header[18..] == [1, 1] {
+        return Ok(existing(&path.with_file_name(format!("{}-wal", cache::DB_FILE)))?.is_none());
+    }
+    if header[18..] != [2, 2] {
+        return Ok(false);
+    }
+    // 没有现成 WAL 边车时不要为了只读概览主动打开 WAL 数据库，避免 SQLite 创建边车。
+    if existing(&path.with_file_name(format!("{}-wal", cache::DB_FILE)))?.is_none() {
+        return Ok(false);
+    }
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| io::ErrorKind::InvalidData)?;
+    let marker = db
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'image_meta'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|_| io::ErrorKind::InvalidData)?;
+    Ok(marker.is_some())
 }
 
 fn query(path: &Path) -> rusqlite::Result<Inventory> {
@@ -106,23 +133,53 @@ fn query(path: &Path) -> rusqlite::Result<Inventory> {
     // 即使有外部进程在检查文件头之后切换日志模式，也不执行关闭检查点或写共享内存文件。
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
     // 排序的临时数据留在内存。
-    db.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA temp_store = MEMORY;")?;
+    db.execute_batch("PRAGMA temp_store = MEMORY;")?;
     let tx = db.transaction()?;
     let (count, bytes): (i64, i64) = tx.query_row(
         "SELECT count(*), coalesce(sum(length(bytes)), 0) FROM image",
         [],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let recent = tx
-        .prepare("SELECT length(bytes), touched FROM image ORDER BY touched DESC LIMIT ?1")?
+    let has_info = tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'image_info'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        .is_some();
+    let recent = if has_info {
+        tx.prepare(
+            "SELECT length(i.bytes), i.touched, info.width, info.height, info.account,
+                    info.room, info.message, info.source
+             FROM image i LEFT JOIN image_info info ON info.key = i.key
+             ORDER BY i.touched DESC LIMIT ?1",
+        )?
         .query_map([RECENT as i64], |row| {
             Ok(Entry {
                 bytes: row.get::<_, i64>(0)? as u64,
                 time: DateTime::from_timestamp_micros(row.get(1)?),
                 format: None,
+                width: row.get::<_, Option<i64>>(2)?.map(|v| v as u32),
+                height: row.get::<_, Option<i64>>(3)?.map(|v| v as u32),
+                account: row.get(4)?,
+                room: row.get(5)?,
+                message: row.get::<_, Option<i64>>(6)?.map(|v| v as u64),
+                source: row.get(7)?,
             })
         })?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?
+    } else {
+        tx.prepare("SELECT length(bytes), touched FROM image ORDER BY touched DESC LIMIT ?1")?
+            .query_map([RECENT as i64], |row| {
+                Ok(Entry {
+                    bytes: row.get::<_, i64>(0)? as u64,
+                    time: DateTime::from_timestamp_micros(row.get(1)?),
+                    ..Entry::default()
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?
+    };
     tx.commit()?;
     Ok(Inventory {
         count: count as usize,
@@ -150,6 +207,7 @@ fn originals(path: &Path) -> io::Result<Inventory> {
                 bytes,
                 time: meta.modified().ok().map(DateTime::from),
                 format: Some(format),
+                ..Entry::default()
             });
         }
     }

@@ -31,6 +31,7 @@ enum Page {
     Notifications,
     Media,
     Storage,
+    Cache,
     About,
 }
 
@@ -432,9 +433,6 @@ impl Editor {
     ) -> Choice {
         let tr = crate::app::i18n::text(ui);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
-            if self.cache_overview.show(ui) {
-                return Choice::Keep;
-            }
             let pages = [
                 (
                     Page::General,
@@ -567,9 +565,22 @@ impl Editor {
                     Page::Notifications => self.notifications(ui),
                     Page::Media => self.media(ui),
                     Page::Storage => self.storage(ui),
+                    Page::Cache => {
+                        self.cache_overview.open(ui);
+                        if !self.cache_overview.show(ui) {
+                            self.page = Page::Storage;
+                        }
+                    }
                     Page::About => self.about(ui, updater),
                 });
             });
+            if self.cache_overview.take_popout() {
+                self.popped = true;
+                ui.open_window(window(), options(ui));
+            }
+            if self.page == Page::Cache {
+                return Choice::Keep;
+            }
             ui.row().w_fill().gap(6).items_center().children(|ui| {
                 if ui
                     .button(tr.preferences_reset)
