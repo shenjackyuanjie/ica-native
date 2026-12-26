@@ -917,7 +917,7 @@ pub fn show_layout(
     chat.favorites.super_face = !reading.disable_super_face;
     chat.favorites.auto_roaming = !chat.preferences.committed_reading().manual_images;
 
-    let open = chat.favorites.is_open(window);
+    let open = chat.favorites.is_open(window) && !chat.rooms[index].draft.edit_in_flight();
     let bottom = chat.favorites.sticker_panel == StickerPanelLayout::Bottom;
     let online_uid = (chat.bridge.is_some())
         .then(|| chat.account_uid(account))

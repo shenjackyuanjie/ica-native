@@ -311,7 +311,7 @@ impl Actions<'_> {
         {
             self.pending = Some(Action::CopyDraft);
         }
-        if msg.mine && !msg.system && ui.menu_item("编辑重发").clicked() {
+        if message_ops::editable_source(msg, false) && ui.menu_item("编辑重发").clicked() {
             self.pending = Some(Action::EditResend);
         }
         ui.menu_separator();
@@ -572,6 +572,9 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
     let msg = chat.rooms[index].messages[row].clone();
     match action {
         Action::Reply => {
+            if chat.rooms[index].draft.edit_in_flight() {
+                return;
+            }
             chat.rooms[index].reply = Some(msg.as_reference());
             *windows::focus(chat, ui.window()) = true;
         }
@@ -766,10 +769,12 @@ pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action
                 ui.toast(text);
             }
         }
-        Action::EditResend => {
-            message_ops::begin_edit(chat, index, msg.id);
-            *windows::focus(chat, ui.window()) = true;
-        }
+        Action::EditResend => match message_ops::begin_edit(chat, index, msg.id) {
+            Ok(()) => *windows::focus(chat, ui.window()) = true,
+            Err(reason) => {
+                ui.toast(reason).warning();
+            }
+        },
         Action::PlusOne => {
             message_ops::plus_one(ui, chat, index, msg.id);
         }

@@ -14,23 +14,38 @@ use crate::ica::{
 use crate::media::{self, Quality, Request};
 use crate::model::{Chat, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture, Room};
 
-pub fn begin_edit(chat: &mut Chat, index: usize, message_id: u64) {
-    if let Some(room) = chat.rooms.get_mut(index) {
-        begin_edit_room(room, message_id);
-    }
+pub fn begin_edit(chat: &mut Chat, index: usize, message_id: u64) -> Result<(), &'static str> {
+    let room = chat.rooms.get(index).ok_or("会话已失效")?;
+    let online = edit_mode(chat, room)?;
+    begin_edit_room(&mut chat.rooms[index], message_id, online)
 }
 
-pub fn begin_edit_room(room: &mut Room, message_id: u64) {
-    if room.draft.editing.as_ref().is_some_and(|edit| edit.sending) {
-        return;
+/// 只读模式或未确认的在线会话不能进入编辑。演示消息则不需要远端 ID。
+pub fn edit_mode(chat: &Chat, room: &Room) -> Result<bool, &'static str> {
+    if chat.is_read_only() {
+        return Err("只读历史库不能编辑消息");
+    }
+    if chat
+        .bridge
+        .as_ref()
+        .is_some_and(|bridge| !bridge.can_dispatch(room))
+    {
+        return Err("连接不可用，无法编辑重发");
+    }
+    Ok(chat.is_live())
+}
+
+pub fn begin_edit_room(room: &mut Room, message_id: u64, online: bool) -> Result<(), &'static str> {
+    if !room.draft.is_empty() || room.reply.is_some() {
+        return Err("请先处理当前草稿或引用，再编辑上一条消息");
     }
     let Some(msg) = room
         .messages
         .iter()
-        .find(|m| m.id == message_id && editable_source(m))
+        .find(|m| m.id == message_id && editable_source(m, online))
         .cloned()
     else {
-        return;
+        return Err("该消息不支持编辑重发");
     };
     let text = room
         .selection
@@ -69,10 +84,19 @@ pub fn begin_edit_room(room: &mut Room, message_id: u64) {
                 ..Default::default()
             })
         });
+    Ok(())
 }
 
-fn editable_source(msg: &Message) -> bool {
-    !msg.system && !msg.hidden && !msg.visibility.flash && !msg.visibility.deleted
+pub fn editable_source(msg: &Message, online: bool) -> bool {
+    msg.mine
+        && super::Selection::selectable(msg)
+        && (!online || !msg.remote_id.trim().is_empty())
+        && msg.file.is_none()
+        && msg.downloads.is_empty()
+        && msg.code.is_none()
+        && msg.forward.is_none()
+        && msg.button_rows.is_empty()
+        && (!msg.text.trim().is_empty() || !msg.images.is_empty())
 }
 
 fn edit_reply(room: &Room, source: &Message) -> Result<Option<ReplyMessage>, &'static str> {
@@ -130,8 +154,7 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
         m.id == editing.local_id
             && m.remote_id == editing.remote_id
             && m.content_version == editing.source_version
-            && m.mine
-            && editable_source(m)
+            && editable_source(m, !demo)
     }) else {
         ui.toast("原消息已变更，请重新进入编辑").warning();
         return;

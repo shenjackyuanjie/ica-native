@@ -710,18 +710,46 @@ fn preloading_older_accepts_top_scroll_and_keeps_the_manual_button() {
 }
 
 #[test]
+fn edit_menu_does_not_replace_an_existing_draft_with_another_message() {
+    let mut chat = Chat::connecting();
+    let mut source = message(1);
+    source.mine = true;
+    source.text = "要编辑的原消息".into();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![source],
+        ..Default::default()
+    });
+    let image = Picture::local(&include_bytes!("../../../app/demo/city.png")[..]);
+    assert!(
+        chat.room_mut()
+            .draft
+            .restore("现有草稿".into(), vec![image])
+    );
+    let mut h = Harness::with(Setup::new().size(520, 480), Timeline(chat));
+    h.secondary_click(Role::Label, "要编辑的原消息");
+    h.click(Role::MenuItem, "编辑重发");
+    let draft = &h.app.0.room().draft;
+    assert_eq!(draft.text, "现有草稿");
+    assert_eq!(draft.message_parts().images.len(), 1);
+    assert!(draft.editing.is_none());
+}
+
+#[test]
 fn copying_a_message_never_overwrites_a_draft_in_edit_mode() {
     let mut chat = Chat::connecting();
     let mut target = message(2);
     target.text = "要复制的消息".into();
+    let mut source = message(1);
+    source.mine = true;
     chat.rooms.push(Room {
         id: 1,
-        messages: vec![message(1), target],
+        messages: vec![source, target],
         ..Default::default()
     });
     let mut h = Harness::with(Setup::new().size(520, 480), Timeline(chat));
     // 正在编辑重发：草稿里是原消息正文，复制不能把它换成新内容。
-    crate::chat::message_ops::begin_edit_room(h.app.0.room_mut(), 1);
+    crate::chat::message_ops::begin_edit_room(h.app.0.room_mut(), 1, false).unwrap();
     h.frame();
     let editing = h.app.0.room().draft.text.clone();
     assert!(h.app.0.room().draft.editing.is_some());

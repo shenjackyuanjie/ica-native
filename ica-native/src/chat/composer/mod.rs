@@ -275,6 +275,17 @@ impl Draft {
         self.composing
     }
 
+    pub fn edit_in_flight(&self) -> bool {
+        self.editing.as_ref().is_some_and(|edit| edit.sending)
+    }
+
+    fn cancel_edit(&mut self) {
+        self.editing = None;
+        self.text.clear();
+        self.clear_attachments();
+        self.set_manual_retry(false);
+    }
+
     fn message(&self) -> Message {
         Message {
             text: self.text.clone(),
@@ -323,7 +334,7 @@ fn move_reply(room: &mut Room, older: bool) {
 }
 
 /// 只在输入框仍有键盘焦点时、在多行编辑器处理前消费发送组合。
-fn keyboard(ui: &mut Ui<'_>, room: &mut Room, send_key: SendKey) -> bool {
+fn keyboard(ui: &mut Ui<'_>, room: &mut Room, send_key: SendKey, edit_mode: Option<bool>) -> bool {
     let Some(editor) = room.draft.editor else {
         return false;
     };
@@ -358,18 +369,14 @@ fn keyboard(ui: &mut Ui<'_>, room: &mut Room, send_key: SendKey) -> bool {
             && ui.key_pressed_on(&editor, Key::Escape)
             && ui.take_key(Key::Escape)
         {
-            if !room.draft.editing.as_ref().is_some_and(|edit| edit.sending) {
-                room.draft.editing = None;
-                room.draft.text.clear();
-                room.draft.clear_attachments();
-                room.draft.set_manual_retry(false);
+            if !room.draft.edit_in_flight() {
+                room.draft.cancel_edit();
                 room.reply = None;
             }
             return false;
         }
-        if room.draft.text.is_empty()
-            && room.draft.attachments.is_empty()
-            && room.draft.editing.is_none()
+        if room.draft.is_empty()
+            && room.reply.is_none()
             && ui.key_pressed_on(&editor, Key::Up)
             && !ui.input().command
             && !ui.input().shift
@@ -378,15 +385,19 @@ fn keyboard(ui: &mut Ui<'_>, room: &mut Room, send_key: SendKey) -> bool {
                 .shortcuts
                 .iter()
                 .any(|s| s.key == KeyCode::Named(Key::Up) && s.mods.alt)
+            && let Some(online) = edit_mode
             && let Some(msg_id) = room
                 .messages
                 .iter()
                 .rev()
-                .find(|m| m.mine && !m.system && !m.hidden)
+                .find(|m| crate::chat::message_ops::editable_source(m, online))
                 .map(|m| m.id)
         {
-            ui.take_key(Key::Up);
-            crate::chat::message_ops::begin_edit_room(room, msg_id);
+            if ui.take_key(Key::Up)
+                && let Err(reason) = crate::chat::message_ops::begin_edit_room(room, msg_id, online)
+            {
+                ui.toast(reason).warning();
+            }
             return false;
         }
         room.draft.tags.erase(ui, &editor);
@@ -450,19 +461,23 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     // 发送取已保存设置：未保存的偏好草稿不能改变已发出的正文格式。
     let pangu_send = chat.preferences.committed_reading().pangu_send;
     let mut focus = std::mem::take(crate::app::windows::focus(chat, ui.window()));
+    let edit_mode = crate::chat::message_ops::edit_mode(chat, &chat.rooms[index]).ok();
     let room = &mut chat.rooms[index];
     let editing = room.draft.editing.is_some();
+    let sending = room.draft.edit_in_flight();
     let mut received = false;
-    if let Some(result) =
-        room.draft
-            .attachments
-            .incoming(ui, id, auto_detect_type, editing, file_upload_limit)
+    if !sending
+        && let Some(result) =
+            room.draft
+                .attachments
+                .incoming(ui, id, auto_detect_type, editing, file_upload_limit)
     {
         room.draft.attached(ui, result);
         focus = true;
         received = true;
     }
-    let mut send = !room.draft.picking && keyboard(ui, room, mode) && !received;
+    let mut send =
+        !sending && !room.draft.picking && keyboard(ui, room, mode, edit_mode) && !received;
     let edit_started_with_up = !editing && room.draft.editing.is_some();
     let theme = ui.theme();
     let colors = chat.preferences.colors(theme);
@@ -474,6 +489,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 .py(9)
                 .gap(6)
                 .rounded_lg()
+                .disabled(sending)
                 .bg(colors.input)
                 .bordered()
                 .focus_within(|s| s.border(1, theme.accent).ring(2, theme.ring))
@@ -495,6 +511,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                         field.response()
                     });
                     draft.editor = Some(editor);
+                    if sending {
+                        return;
+                    }
                     if edit_started_with_up {
                         // 编辑器同步完原消息后再移动光标，不覆盖后续手动移动。
                         let end = draft.text.len();
@@ -596,9 +615,7 @@ fn previews(ui: &mut Ui<'_>, room: &mut Room, favorites: &mut Favorites) -> bool
                 }
             });
         if focus {
-            room.draft.editing = None;
-            room.draft.text.clear();
-            room.draft.clear_attachments();
+            room.draft.cancel_edit();
             room.reply = None;
         }
     }

@@ -143,7 +143,7 @@ pub fn mention(chat: &mut Chat, ui: &mut Ui<'_>, sender_id: i64, name: &str) {
         return;
     };
     let room = &mut chat.rooms[index];
-    if !room.group || sender_id <= 1 {
+    if !room.group || sender_id <= 1 || room.draft.edit_in_flight() {
         return;
     }
     room.draft.queued_mention = Some(Mention {

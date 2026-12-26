@@ -113,6 +113,60 @@ fn up_to_edit_places_the_caret_at_the_end_once() {
 }
 
 #[test]
+fn up_to_edit_preserves_a_reply_draft_and_skips_unsupported_messages() {
+    let mut h = editor();
+    let original = Message {
+        id: 7,
+        remote_id: "原回复对象".into(),
+        text: "引用草稿".into(),
+        ..Default::default()
+    };
+    let room = h.app.chat.room_mut();
+    room.reply = Some(original.as_reference());
+    room.messages.extend([
+        original,
+        Message {
+            id: 8,
+            mine: true,
+            text: "可编辑正文".into(),
+            ..Default::default()
+        },
+        Message {
+            id: 9,
+            mine: true,
+            text: "卡片摘要".into(),
+            code: Some(serde_json::json!({"app":"fixture"})),
+            ..Default::default()
+        },
+    ]);
+    h.key(Key::Up);
+    let room = h.app.chat.room();
+    assert!(room.draft.editing.is_none());
+    assert_eq!(room.reply.as_ref().unwrap().remote_id, "原回复对象");
+
+    h.app.chat.room_mut().reply = None;
+    h.key(Key::Up);
+    assert_eq!(
+        h.app.chat.room().draft.editing.as_ref().unwrap().local_id,
+        8
+    );
+    h.type_text("续写");
+    assert_eq!(h.app.chat.room().draft.text, "可编辑正文续写");
+
+    h.app
+        .chat
+        .room_mut()
+        .draft
+        .editing
+        .as_mut()
+        .unwrap()
+        .sending = true;
+    h.frame();
+    h.type_text("回执前的额外输入");
+    assert_eq!(h.app.chat.room().draft.text, "可编辑正文续写");
+}
+
+#[test]
 fn newline_preserves_cursor_and_undo_and_only_the_configured_chord_sends() {
     let mut h = editor();
     h.type_text("甲乙");

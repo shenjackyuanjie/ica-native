@@ -13,7 +13,7 @@ mod share;
 #[cfg(test)]
 mod tests;
 
-pub use edit::{begin_edit, begin_edit_room, submit_edit};
+pub use edit::{begin_edit, begin_edit_room, edit_mode, editable_source, submit_edit};
 pub use interact::{
     open_reaction, send_dice, send_poke, send_rps, send_shake, send_superface, toggle_reaction,
 };
