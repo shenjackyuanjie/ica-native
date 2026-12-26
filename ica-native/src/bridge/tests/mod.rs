@@ -1,7 +1,7 @@
 //! 仅用内存命令通道模拟传输；不读取本机配置，不创建任何 Socket.IO 连接。
 
 use super::*;
-use crate::model::Chat;
+use crate::model::{Chat, Message, Picture};
 use crate::preferences::Reading;
 use serde_json::{Value, json};
 use std::sync::mpsc as signal;

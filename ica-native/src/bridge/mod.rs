@@ -15,9 +15,7 @@ use self::gateway::Gateway;
 use crate::chat::groups::Groups;
 use crate::ica::{BridgeEvent, BridgeHandle, IcaCommand};
 use crate::media::{Loader, Request};
-#[cfg(test)]
-use crate::model::Picture;
-use crate::model::{Message, Room};
+use crate::model::Room;
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
