@@ -75,6 +75,7 @@ jobs:
           merge-multiple: true
       - name: 更新 rolling release
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
