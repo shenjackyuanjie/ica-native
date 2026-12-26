@@ -9,7 +9,9 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicI64, Ordering},
+        mpsc,
     },
+    thread,
 };
 
 use ica_config::cpui::Reading;
@@ -23,6 +25,7 @@ pub const DB_FILE: &str = "chat-images.sqlite3";
 const DISK_BYTES: i64 = 1024 * 1024 * 1024;
 const DISK_ENTRIES: i64 = 4096;
 static CACHE: OnceLock<Option<Mutex<Cache>>> = OnceLock::new();
+static BACKGROUND: OnceLock<mpsc::SyncSender<(Key, Arc<[u8]>)>> = OnceLock::new();
 static RETENTION_DAYS: AtomicI64 = AtomicI64::new(Reading::DEFAULT_CHAT_IMAGE_CACHE_DAYS);
 
 pub fn set_retention(days: i64) {
@@ -171,6 +174,32 @@ pub fn put(key: Key, bytes: &[u8]) {
     with(|cache| {
         let _ = cache.put(key, bytes, cutoff());
     });
+}
+
+/// 把可丢弃的预览缓存写入移到独立线程，不能占用 Tokio 的图片解码 blocking 池。
+/// 队列有界，磁盘跟不上时宁可跳过缓存，也不能让新图片排队等待历史缓存写完。
+pub fn put_background(key: Key, bytes: Arc<[u8]>) {
+    let sender = BACKGROUND.get_or_init(|| {
+        let (sender, receiver): (
+            mpsc::SyncSender<(Key, Arc<[u8]>)>,
+            mpsc::Receiver<(Key, Arc<[u8]>)>,
+        ) = mpsc::sync_channel(8);
+        let _ = thread::Builder::new()
+            .name("ica-image-cache".into())
+            .spawn(move || {
+                while let Ok((key, bytes)) = receiver.recv() {
+                    let started = std::time::Instant::now();
+                    put(key, &bytes);
+                    tracing::debug!(
+                        bytes = bytes.len(),
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        "图片预览缓存写入结束"
+                    );
+                }
+            });
+        sender
+    });
+    let _ = sender.try_send((key, bytes));
 }
 
 fn get_demo(root: &Path, room: i64, sample: &[u8]) -> Option<Vec<u8>> {
