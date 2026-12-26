@@ -971,10 +971,6 @@ impl Bridge {
         )
     }
 
-    pub fn send(&mut self, room: &Room, message: &Message) -> Outcome {
-        self.submit(room, message, false)
-    }
-
     /// 借 Bridge 运行时安排一次延时唤醒，让后台任务到点也能推进应用 update。
     pub fn wake_after(&self, delay: Duration, waker: cpui::Waker) {
         let Some(runtime) = self.runtime.as_ref() else {

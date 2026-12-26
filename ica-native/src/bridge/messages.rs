@@ -475,6 +475,16 @@ pub fn command(room: &Room, remote: i64, message: &Message) -> Result<IcaCommand
     } else {
         None
     };
+    command_with_reply(room, remote, message, reply_to)
+}
+
+/// 构造指定回复的发送命令，不读取输入框当前的引用。
+pub fn command_with_reply(
+    room: &Room,
+    remote: i64,
+    message: &Message,
+    reply_to: Option<ReplyMessage>,
+) -> Result<IcaCommand, &'static str> {
     let content = message.text.clone();
     let mentions: Vec<_> = message
         .mentions

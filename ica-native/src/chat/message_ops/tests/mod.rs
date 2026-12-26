@@ -153,6 +153,9 @@ fn batch_plus_one_follows_history_order_without_sending_the_draft() {
                 author: "演练者".into(),
                 time: format!("10:0{i}"),
                 text: text.into(),
+                quote_id: (i == 1).then(|| "原被引用消息".into()),
+                quote: (i == 1).then(|| "原作者：较早的消息".into()),
+                quote_author: (i == 1).then(|| "原作者".into()),
                 ..Default::default()
             })
             .collect(),
@@ -184,7 +187,47 @@ fn batch_plus_one_follows_history_order_without_sending_the_draft() {
             .collect::<Vec<_>>(),
         ["合成消息甲", "合成消息乙"]
     );
+    assert!(room.messages[2].quote_id.is_none());
+    assert_eq!(room.messages[3].quote_id.as_deref(), Some("原被引用消息"));
     assert_eq!(room.draft.text, "保留这份草稿");
+}
+
+#[test]
+fn text_plus_one_replies_to_the_unloaded_target_instead_of_the_draft() {
+    let (mut app, mut commands) = repeat_chat();
+    let room = app.chat.room_mut();
+    room.draft.text = "当前草稿".into();
+    room.reply = Some(Message {
+        id: 9,
+        remote_id: "草稿回复目标".into(),
+        ..Default::default()
+    });
+    let msg = Message {
+        id: 7,
+        remote_id: "被加一的消息".into(),
+        text: "回复正文".into(),
+        quote_id: Some("未加载的原消息".into()),
+        quote: Some("原作者：原消息摘要".into()),
+        quote_author: Some("原作者".into()),
+        raw_msg: Some(json!([{"type":"reply","data":{"id":"未加载的原消息"}}])),
+        ..Default::default()
+    };
+    room.messages.push(msg.clone());
+    assert_eq!(super::repeat::submit(&mut app.chat, 0, msg), Ok(true));
+    let sent = std::iter::from_fn(|| commands.try_recv().ok())
+        .find_map(|command| match command {
+            IcaCommand::SendMessage(message) => Some(message),
+            _ => None,
+        })
+        .expect("应发送文字 +1");
+    assert_eq!(sent.room_id, -99);
+    assert_eq!(sent.content, "回复正文");
+    let reply = sent.reply_to.expect("必须回复原目标");
+    assert_eq!(reply.msg_id, "未加载的原消息");
+    assert_eq!(reply.content, "原消息摘要");
+    let room = app.chat.room();
+    assert_eq!(room.draft.text, "当前草稿");
+    assert_eq!(room.reply.as_ref().unwrap().remote_id, "草稿回复目标");
 }
 
 #[test]
@@ -196,8 +239,9 @@ fn mixed_plus_one_waits_for_all_originals_and_only_sends_once() {
         remote_id: "合成图".into(),
         author: "甲".into(),
         text: caption.into(),
-        // 链里只有图片，无法还原插在图片前后的正文。
+        // 旧桥只在原始链里带引用；回复段不是正文，仍需重建图文。
         raw_msg: Some(json!([
+            {"type":"reply","data":{"id":"原图文引用"}},
             {"type":"image","data":{"file":"first"}},
             {"type":"image","data":{"file":"second"}}
         ])),
@@ -261,13 +305,14 @@ fn mixed_plus_one_waits_for_all_originals_and_only_sends_once() {
             IcaCommand::SendMultiImageMessage {
                 room_id: -99,
                 content,
-                reply_to: None,
+                reply_to: Some(reply),
                 images,
                 orders,
                 ..
             },
         ] => {
             assert_eq!(content, caption);
+            assert_eq!(reply.msg_id, "原图文引用");
             assert_eq!(images.len(), 2);
             assert_eq!(orders.as_deref(), Some([4, 6].as_slice()));
         }
@@ -408,12 +453,78 @@ fn plus_one_checks_attachments_before_replaying_a_raw_chain() {
 }
 
 #[test]
+fn raw_plus_one_keeps_one_reply_and_never_reuses_a_hidden_target() {
+    let (mut app, mut commands) = repeat_chat();
+    let source = Message {
+        text: "合成回复".into(),
+        quote_id: Some("12".into()),
+        raw_msg: Some(json!([
+            {"type":"reply","data":{"id":12}},
+            {"type":"reply","data":{"id":"不匹配的目标"}},
+            {"type":"text","data":{"text":"合成回复"}}
+        ])),
+        ..Default::default()
+    };
+    assert_eq!(
+        super::repeat::submit(&mut app.chat, 0, source.clone()),
+        Ok(true)
+    );
+    let mut raw = || {
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .find_map(|command| match command {
+                IcaCommand::SendRawMessage {
+                    room_id: -99,
+                    content,
+                } => Some(content),
+                _ => None,
+            })
+            .expect("应发送原始消息链")
+    };
+    assert_eq!(
+        raw(),
+        json!([
+            {"type":"reply","data":{"id":12}},
+            {"type":"text","data":{"text":"合成回复"}}
+        ])
+    );
+
+    app.chat.room_mut().messages.push(Message {
+        remote_id: "12".into(),
+        hidden: true,
+        ..Default::default()
+    });
+    assert_eq!(super::repeat::submit(&mut app.chat, 0, source), Ok(true));
+    assert_eq!(raw(), json!([{"type":"text","data":{"text":"合成回复"}}]));
+    assert_eq!(
+        super::repeat::submit(
+            &mut app.chat,
+            0,
+            Message {
+                text: "脱敏后的回复".into(),
+                wire: Some(std::sync::Arc::new(json!({"replyMessage":{"_id":"12"}}))),
+                raw_msg: Some(json!([
+                    {"type":"reply","data":{"id":"不同的目标"}},
+                    {"type":"text","data":{"text":"脱敏后的回复"}}
+                ])),
+                ..Default::default()
+            },
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        raw(),
+        json!([{"type":"text","data":{"text":"脱敏后的回复"}}])
+    );
+}
+
+#[test]
 fn card_plus_one_uses_source_instead_of_sending_its_preview() {
     let (mut app, mut cmds) = repeat_chat();
     let card = r#"{"app":"com.tencent.structmsg","prompt":"演示卡片"}"#;
     let msg = Message {
         code: Some(json!(card)),
         text: "[卡片占位]".into(),
+        quote_id: Some("卡片回复目标".into()),
         raw_msg: Some(json!([{"type":"text","data":{"text":"[卡片占位]"}}])),
         ..Default::default()
     };
@@ -423,7 +534,10 @@ fn card_plus_one_uses_source_instead_of_sending_its_preview() {
     );
     assert!(std::iter::from_fn(|| cmds.try_recv().ok()).any(|command| {
         matches!(command, IcaCommand::SendRawMessage { room_id: -99, content }
-            if content == json!([{"type":"json","data":{"data":card}}]))
+        if content == json!([
+            {"type":"reply","data":{"id":"卡片回复目标"}},
+            {"type":"json","data":{"data":card}}
+        ]))
     }));
     let unsupported = Message {
         code: Some(json!("损坏的卡片源码")),

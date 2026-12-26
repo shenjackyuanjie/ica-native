@@ -8,7 +8,7 @@ mod tests;
 
 use crate::bridge::{Bridge, Outcome, messages, target};
 use crate::ica::IcaCommand;
-use crate::ica::types::message::{Mention, Message as WireMessage};
+use crate::ica::types::message::{Mention, Message as WireMessage, ReplyMessage};
 use crate::model::PendingFile;
 use crate::model::{Message, Picture, Room};
 use cpui::Ui;
@@ -119,28 +119,42 @@ fn same_images(entry: &Entry, message: &Message) -> Option<bool> {
 }
 
 impl Bridge {
-    pub fn submit(&mut self, room: &Room, message: &Message, forward: bool) -> Outcome {
+    pub fn send(&mut self, room: &Room, message: &Message) -> Outcome {
+        let reply = room.reply.as_ref().map(|r| (r.id, r.remote_id.clone()));
+        self.enqueue_message(room, message, reply, false, |remote| {
+            messages::command(room, remote, message)
+        })
+    }
+
+    /// 加一只使用来源消息的引用，不读取或清空目标输入框。
+    pub fn send_repeat(
+        &mut self,
+        room: &Room,
+        message: &Message,
+        reply: Option<(u64, ReplyMessage)>,
+    ) -> Outcome {
+        if !message.mentions.is_empty() {
+            return Err("转发不能附带成员提醒");
+        }
+        let reference = reply.as_ref().map(|(local, r)| (*local, r.msg_id.clone()));
+        self.enqueue_message(room, message, reference, true, |remote| {
+            messages::command_with_reply(room, remote, message, reply.map(|(_, reply)| reply))
+        })
+    }
+
+    fn enqueue_message(
+        &mut self,
+        room: &Room,
+        message: &Message,
+        reply: Option<(u64, String)>,
+        forwarded: bool,
+        command: impl FnOnce(i64) -> Result<IcaCommand, &'static str>,
+    ) -> Outcome {
         let (handle, remote, state) = target(&mut self.sessions, room)?;
         if remote != room.remote_id {
             return Err("会话已失效");
         }
-        // 转发只接受重新选择的正文与本地图片，不能带入目标会话的引用、草稿或来源 @。
-        let empty;
-        let target = if forward {
-            if !message.mentions.is_empty() {
-                return Err("转发不能附带成员提醒");
-            }
-            empty = Room {
-                id: room.id,
-                account: room.account,
-                remote_id: remote,
-                ..Room::default()
-            };
-            &empty
-        } else {
-            room
-        };
-        let command = messages::command(target, remote, message)?;
+        let command = command(remote)?;
         let pending = &mut state.pending;
         let id = pending.sequence + 1;
         // raw 文字待核副本用本地流水号绑定本次提交；普通直发、猜拳等继续走无回执命令。
@@ -159,8 +173,8 @@ impl Bridge {
             images: message.images.clone(),
             file: message.pending_file.clone(),
             mentions: message.mentions.clone(),
-            reply: target.reply.as_ref().map(|r| (r.id, r.remote_id.clone())),
-            forwarded: forward,
+            reply,
+            forwarded,
             uncertain: false,
             echo: Echo::Missing,
         };
@@ -321,7 +335,7 @@ impl Outbox {
                 && !entry.uncertain
                 && !entry.echo.is_bound()
         })?;
-        if self.entries.len() == 1 && self.restore(0, room) {
+        if self.entries.len() == 1 && !self.entries[index].forwarded && self.restore(0, room) {
             return Some("草稿已恢复，请核实记录后再发送");
         }
         self.entries[index].uncertain = true;
@@ -354,8 +368,21 @@ impl Outbox {
 
     fn restore(&mut self, index: usize, room: &mut Room) -> bool {
         let entry = &self.entries[index];
+        let reply = entry.reply.as_ref().and_then(|(local, remote)| {
+            room.messages
+                .iter()
+                .find(|m| {
+                    (*local == 0 || m.id == *local)
+                        && m.remote_id == *remote
+                        && !m.system
+                        && !m.hidden
+                        && !m.visibility.deleted
+                })
+                .map(Message::as_reference)
+        });
         if room.reply.is_some()
             || !room.draft.is_empty()
+            || (entry.forwarded && entry.reply.is_some() && reply.is_none())
             || !room.draft.restore_with_attachments(
                 entry.text.clone(),
                 entry.images.clone(),
@@ -369,12 +396,7 @@ impl Outbox {
             // 正文整串仍是合法标记才恢复意图；面板来源与复制来源都不会在重发时退化成普通文字。
             room.draft.mark_super_face();
         }
-        room.reply = entry.reply.as_ref().and_then(|(local, remote)| {
-            room.messages
-                .iter()
-                .find(|m| m.id == *local && &m.remote_id == remote && !m.system && !m.hidden)
-                .map(Message::as_reference)
-        });
+        room.reply = reply;
         self.entries.remove(index);
         true
     }

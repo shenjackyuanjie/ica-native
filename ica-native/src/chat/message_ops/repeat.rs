@@ -1,6 +1,7 @@
 //! 在来源会话重发完整消息：优先原始消息链；缺链时按卡片、图片或正文还原。
 
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     sync::{Arc, Weak},
     time::{Duration, Instant},
@@ -11,8 +12,12 @@ use serde_json::{Value, json};
 
 use crate::{
     app::demo::images,
+    bridge::{Bridge, messages::reply_payload},
     chat::message_ops::dialogs::{checked_image, checked_nonmedia, checked_voice},
-    ica::{IcaCommand, types::files::MessageFile},
+    ica::{
+        IcaCommand,
+        types::{files::MessageFile, message::ReplyMessage},
+    },
     media::{self, Quality, Request, Stamp},
     model::{Chat, Message, Picture, Room},
 };
@@ -53,10 +58,14 @@ pub fn submit(chat: &mut Chat, index: usize, mut msg: Message) -> Result<bool, &
         return Err("只读历史库不能发送消息");
     }
     let online = chat.bridge.is_some();
-    if online && let Some(content) = raw_chain(&msg).or_else(|| card_chain(&msg)) {
+    if let Some(bridge) = &chat.bridge
+        && let Some(mut chain) = raw_chain(&msg).or_else(|| card_chain(&msg))
+        && chain.iter().any(|item| item["type"] != "reply")
+    {
+        preserve_raw_reply(bridge, &chat.rooms[index], &msg, &mut chain);
         chat.dispatch(index, |room_id| IcaCommand::SendRawMessage {
             room_id,
-            content,
+            content: Value::Array(chain),
         })?;
         return Ok(true);
     }
@@ -72,25 +81,129 @@ pub fn submit(chat: &mut Chat, index: usize, mut msg: Message) -> Result<bool, &
             || !msg.downloads.is_empty()
             || msg.code.is_some()
             || msg.forward.is_some()
-            || msg.raw_msg.is_some()
+            || msg.raw_msg.as_ref().is_some_and(|raw| {
+                let items = raw_items(raw);
+                items.is_empty() || items.iter().any(|item| item["type"] != "reply")
+            })
         {
             return Err("缺少可重发的原始内容，未发送 +1");
         }
         msg.mentions.clear();
         let room = &chat.rooms[index];
-        chat.bridge.as_mut().unwrap().submit(room, &msg, true)?;
+        send_repeat(chat.bridge.as_mut().unwrap(), room, &msg)?;
     } else {
         msg.id = 0;
         msg.remote_id.clear();
-        msg.quote = None;
-        msg.quote_author = None;
-        msg.quote_id = None;
         local_send(chat, index, msg)?;
     }
     Ok(true)
 }
 
-fn raw_chain(msg: &Message) -> Option<Value> {
+fn quote_id(msg: &Message) -> Option<&str> {
+    msg.quote_id.as_deref().filter(|id| !id.trim().is_empty())
+}
+
+fn raw_reply_id(item: &Value) -> Option<&Value> {
+    (item["type"] == "reply").then(|| {
+        let data = item.get("data").unwrap_or(item);
+        &data["id"]
+    })
+}
+
+fn raw_items(raw: &Value) -> &[Value] {
+    raw.as_array()
+        .map_or(std::slice::from_ref(raw), Vec::as_slice)
+}
+
+fn id_text(value: &Value) -> Option<Cow<'_, str>> {
+    if let Some(text) = value.as_str().filter(|id| !id.trim().is_empty()) {
+        Some(Cow::Borrowed(text))
+    } else {
+        value
+            .as_number()
+            .map(|number| Cow::Owned(number.to_string()))
+    }
+}
+
+fn legacy_reply_id(msg: &Message) -> Option<&Value> {
+    // 有结构化引用却没显示 ID，可能已被隐藏或撤回，不能另从原始链挑一个。
+    if msg
+        .wire
+        .as_ref()
+        .is_some_and(|wire| !wire["replyMessage"].is_null())
+    {
+        return None;
+    }
+    let mut replies = raw_items(msg.raw_msg.as_ref()?)
+        .iter()
+        .filter_map(raw_reply_id);
+    let id = replies.next()?;
+    replies.next().is_none().then_some(id)
+}
+
+fn repeat_quote(msg: &Message) -> Option<Cow<'_, str>> {
+    quote_id(msg)
+        .map(Cow::Borrowed)
+        .or_else(|| legacy_reply_id(msg).and_then(id_text))
+}
+
+fn can_quote(bridge: &Bridge, room: &Room, id: &str) -> bool {
+    !bridge.redacted(room.account, room.remote_id, id)
+        && !room
+            .messages
+            .iter()
+            .any(|msg| msg.remote_id == id && (msg.system || msg.hidden || msg.visibility.deleted))
+}
+
+fn preserve_raw_reply(bridge: &Bridge, room: &Room, msg: &Message, chain: &mut Vec<Value>) {
+    // 如果原始链已经有回复，保留正确的引用及其 ID 类型；回退卡片或缺段的链则补上。
+    chain.retain(|item| item["type"] != "reply");
+    if let Some(target) = repeat_quote(msg).filter(|id| can_quote(bridge, room, id)) {
+        let wire_id = msg.raw_msg.as_ref().and_then(|raw| {
+            raw_items(raw)
+                .iter()
+                .filter_map(raw_reply_id)
+                .find(|id| id_text(id).as_deref() == Some(target.as_ref()))
+        });
+        let id = wire_id
+            .cloned()
+            .unwrap_or_else(|| Value::String(target.into_owned()));
+        chain.insert(0, json!({"type":"reply", "data":{"id":id}}));
+    }
+}
+
+fn send_repeat(bridge: &mut Bridge, room: &Room, msg: &Message) -> Result<(), &'static str> {
+    let reply = repeat_quote(msg)
+        .filter(|id| can_quote(bridge, room, id))
+        .map(|id| {
+            if let Some(original) = room
+                .messages
+                .iter()
+                .find(|row| row.remote_id == id.as_ref())
+            {
+                return (original.id, reply_payload(original));
+            }
+            // 引用对象没出现在当前页也能回复：用服务端给出的 ID 和安全的显示摘要。
+            let author = msg.quote_author.as_deref().unwrap_or_default();
+            let summary = msg.quote.as_deref().unwrap_or_default();
+            let content = summary
+                .strip_prefix(&format!("{author}："))
+                .unwrap_or(summary);
+            (
+                0,
+                ReplyMessage {
+                    msg_id: id.into_owned(),
+                    content: content.into(),
+                    sender_name: author.into(),
+                    file: None,
+                    files: vec![],
+                },
+            )
+        });
+    bridge.send_repeat(room, msg, reply)
+}
+
+fn raw_chain(msg: &Message) -> Option<Vec<Value>> {
     let raw = msg.raw_msg.as_ref()?;
     let items = match raw {
         Value::Array(items) if !items.is_empty() => items.as_slice(),
@@ -106,9 +219,9 @@ fn raw_chain(msg: &Message) -> Option<Value> {
         })
         .collect::<Option<_>>()?;
     let count = |kind| kinds.iter().filter(|&&item| item == kind).count();
-    // 有正文的图文若只保留了图片段，直发这条链会丢字。改按原图和正文整条还原。
+    // 回复段不等于正文：只剩图片和回复的图文仍需按原图与正文整条还原。
     if !msg.text.trim().is_empty()
-        && kinds.iter().all(|kind| *kind == "image")
+        && kinds.iter().all(|kind| matches!(*kind, "image" | "reply"))
         && supports_images(msg)
     {
         return None;
@@ -155,19 +268,15 @@ fn raw_chain(msg: &Message) -> Option<Value> {
                     (qq.is_number() || qq.is_string())
                         .then(|| json!({"type":"at", "data":{"qq":qq}}))
                 }
-                "reply" => {
-                    let id = &data["id"];
-                    (id.is_number() || id.is_string())
-                        .then(|| json!({"type":"reply", "data":{"id":id}}))
-                }
+                // 回复是元数据，统一在 preserve_raw_reply 重新校验并生成。
+                "reply" => Some(json!({"type":"reply"})),
                 _ => checked_nonmedia(kind, data),
             }
         })
         .collect::<Option<Vec<_>>>()
-        .map(Value::Array)
 }
 
-fn card_chain(msg: &Message) -> Option<Value> {
+fn card_chain(msg: &Message) -> Option<Vec<Value>> {
     if msg.visibility.flash
         || !msg.images.is_empty()
         || msg.file.is_some()
@@ -189,7 +298,7 @@ fn card_chain(msg: &Message) -> Option<Value> {
         }
         _ => return None,
     };
-    Some(json!([{"type": kind, "data": {"data": source}}]))
+    Some(vec![json!({"type": kind, "data": {"data": source}})])
 }
 
 fn local_send(chat: &mut Chat, index: usize, msg: Message) -> Result<(), &'static str> {
@@ -408,6 +517,9 @@ fn advance(
             text: pending.text,
             reply_files: pending.files,
             images,
+            quote_id: repeat_quote(msg).map(Cow::into_owned),
+            quote: msg.quote.clone(),
+            quote_author: msg.quote_author.clone(),
             ..Default::default()
         }));
     }
@@ -441,7 +553,7 @@ fn advance_at(chat: &mut Chat, index: usize, pending: Pending) -> Result<bool, &
             bridge.load_repeat_picture(room, request, limit)
         })?;
         if let Some(msg) = msg {
-            bridge.submit(room, &msg, true)?;
+            send_repeat(bridge, room, &msg)?;
             return Ok(true);
         }
     } else if demo {
