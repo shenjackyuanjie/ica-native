@@ -1,0 +1,14 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "dependencies": {
+    "@ohos-rs/ability": "1.0.0-beta.5",
+    "@ohos-rs/ability-plugin-app-control": "1.0.0-beta.5",
+    "@ohos-rs/ability-plugin-clipboard": "1.0.0-beta.5",
+    "@ohos-rs/ability-plugin-files": "1.0.0-beta.5",
+    "@ohos-rs/ability-plugin-permission": "1.0.0-beta.5",
+    "@ohos-rs/ability-plugin-url": "1.0.0-beta.5",
+    "@ohos-rs/ability-plugin-window": "1.0.0-beta.5",
+    "libica_native_ohos_shell.so": "file:./src/main/ets/types/libica_native_ohos_shell"
+  }
+}

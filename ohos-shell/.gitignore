@@ -1,0 +1,15 @@
+dist/
+dist-*/
+output/
+target/
+
+# DevEco/Hvigor 生成的中间文件与打包产物
+ohos/.hvigor/
+ohos/dist/
+ohos/output/
+ohos/entry/build/
+ohos/entry/oh_modules/
+ohos/oh_modules/
+
+ohos/entry/libs/
+ohos/.idea/

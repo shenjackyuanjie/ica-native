@@ -1,0 +1,24 @@
+[package]
+name = "ica-native-ohos-shell"
+version = "0.2.10-rc.17"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+cpui = { git = "https://github.com/shenjackyuanjie/cpui.git", branch = "feat/ohos-sync-v0.4.3", version = "0.4.3" }
+ica-core = { path = "../ica-core" }
+ica-native = { path = "../ica-native" }
+log = "0.4"
+ohos-hilog-binding = { version = "0.2.5", features = ["log"] }
+openharmony-ability = "=1.0.0-beta.9"
+openharmony-ability-derive = "1.0.0-beta.5"
+napi-ohos = "1.2.0"
+napi-derive-ohos = "1.2.0"
+tokio = { version = "1.55", features = ["rt-multi-thread", "sync"] }
+serde_json = "1.0"
+
+[build-dependencies]
+napi-build-ohos = "1.2.0"

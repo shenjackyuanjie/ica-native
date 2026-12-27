@@ -15,6 +15,7 @@
 
 ### Changed
 
+- **增加 OpenHarmony 原生窗口壳。** 新增独立的 `ica-native-ohos-shell` NativeAbility 工程，复用 CPUI 的 Rust 渲染入口以及桌面端完整 `Chat` 会话/群聊消息界面；桌面入口保持不变，应用元数据与图标统一使用 Icalingua++ 标识，OpenHarmony 包名为 `top.shenjack.ica_native.ohos`；壳工程声明 `ohos.permission.INTERNET`，通过构建期环境变量接入 `ica-core` Bridge 连接，不把私钥写入源码。
 - **整理模块边界与维护文档。** 图片网络任务改用显式上下文结构传递，群管理面板收拢成员权限快照，并补齐日志、国际化、聊天历史和媒体管线的模块契约说明。
 
 ## [0.2.10-rc.17] - 2026-12-27（缓存分页与 nightly 预发布）

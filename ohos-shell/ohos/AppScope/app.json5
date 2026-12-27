@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "top.shenjack.ica_native.ohos",
+    "vendor": "Icalingua++",
+    "versionCode": 1,
+    "versionName": "0.2.10-rc.17",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name"
+  }
+}

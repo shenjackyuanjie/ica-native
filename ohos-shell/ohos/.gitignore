@@ -1,0 +1,10 @@
+.hvigor/
+.idea/
+build/
+dist/
+oh_modules/
+entry/build/
+entry/libs/
+entry/oh_modules/
+entry/.cxx/
+*.log

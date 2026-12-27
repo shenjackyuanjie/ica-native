@@ -1,0 +1,5 @@
+{
+  "name": "libica_native_ohos_shell.so",
+  "version": "1.0.0",
+  "types": "./Index.d.ts"
+}
