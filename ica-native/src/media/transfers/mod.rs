@@ -8,6 +8,7 @@ pub mod storage;
 #[cfg(test)]
 mod tests;
 mod video;
+mod video_thumbnail;
 mod view;
 
 use std::collections::{HashMap, HashSet};
@@ -26,6 +27,7 @@ pub use quoted::{
 };
 pub use rules::{default_download_dir, ensure_rules_loaded, resolve_download_dir};
 pub use video::{open_path_externally, play_video, play_video_link, video_link};
+pub use video_thumbnail::VideoThumbnails;
 pub use view::{FLASH_DIALOG, choose_save_folder, open_manager, show, show_flash_downloads};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
@@ -136,6 +138,7 @@ pub struct Transfers {
     /// 每个 (账号, 目标) 一条队列，队首是已经派发、正在等回包的那一条。
     pub resolving: HashMap<(usize, ResolveTarget), Vec<PendingResolve>>,
     pub video: Option<VideoPreview>,
+    pub video_thumbnails: VideoThumbnails,
     pub rules: HashMap<(usize, i64), RoomDownloadRule>,
     pending_save_as: HashMap<Window, view::SaveAs>,
     pending_quoted_save: Option<quoted::Save>,

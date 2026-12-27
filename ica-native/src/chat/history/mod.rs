@@ -395,6 +395,8 @@ pub fn preview(
                 member_roles: None,
                 request_members: &mut preview_members,
                 menu_open: &mut false,
+                video_thumbnails: None,
+                video_waker: None,
                 pending: None,
             },
         );
@@ -474,6 +476,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
             // 话题入口只读当前会话的已加载消息，无话题时不占位。
             crate::chat::topic::entry(ui, room);
             let history = &mut chat.history;
+            let video_waker = ui.waker();
             let voice = &mut chat.voice;
             let voice_bridge = chat
                 .bridge
@@ -656,6 +659,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     member_roles: member_roles.get(&message.sender_id).copied(),
                                     request_members: &mut request_members,
                                     menu_open: &mut menu_open,
+                                    video_thumbnails: Some(&mut chat.transfers.video_thumbnails),
+                                    video_waker: Some(video_waker.clone()),
                                     pending: None,
                                 },
                             );

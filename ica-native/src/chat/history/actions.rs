@@ -152,6 +152,9 @@ pub struct Actions<'a> {
     pub request_members: &'a mut bool,
     /// 菜单与列表共享悬浮祖先，菜单打开时不能用滚轮触发背景翻页。
     pub menu_open: &'a mut bool,
+    /// 可见视频附件的封面缓存；预览页不传入，避免示例/偏好页触发网络请求。
+    pub video_thumbnails: Option<&'a mut crate::media::transfers::VideoThumbnails>,
+    pub video_waker: Option<cpui::Waker>,
     pub pending: Option<Action>,
 }
 

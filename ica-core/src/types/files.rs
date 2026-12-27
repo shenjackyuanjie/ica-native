@@ -16,6 +16,18 @@ pub struct MessageFile {
     /// 文件地址；历史文件消息在 URL 尚未解析出来时会省略该字段。
     #[serde(default, deserialize_with = "url")]
     pub url: String,
+    /// 视频或媒体附件提供的封面缩略图地址；没有时保持 None。
+    #[serde(
+        default,
+        alias = "thumb",
+        alias = "thumbUrl",
+        alias = "thumbnail",
+        alias = "thumbnailUrl",
+        alias = "cover",
+        deserialize_with = "text",
+        skip_serializing
+    )]
+    pub thumbnail: Option<String>,
     /// 文件大小（字节），缺失时为 None。
     #[serde(default, deserialize_with = "size")]
     pub size: Option<i64>,

@@ -721,6 +721,18 @@ fn attachments_card(
                 format!("{} KiB", (s as u64).div_ceil(1024))
             }
         });
+        let video_waker = actions.video_waker.clone();
+        let video_thumbnail = if is_video {
+            actions.video_thumbnails.as_deref_mut().and_then(|cache| {
+                video_waker.as_ref().and_then(|waker| {
+                    dl.thumbnail
+                        .as_deref()
+                        .and_then(|url| cache.get(url, waker))
+                })
+            })
+        } else {
+            None
+        };
 
         ui.column()
             .w_fill()
@@ -729,6 +741,23 @@ fn attachments_card(
             .rounded(8)
             .bg(theme.muted)
             .children(|ui| {
+                if let Some(bitmap) = &video_thumbnail {
+                    let (image_width, image_height) = bitmap.size();
+                    let width = ui.available_width().clamp(1.0, 360.0);
+                    let scale = (width / image_width as f32)
+                        .min(180.0 / image_height as f32)
+                        .min(1.0);
+                    let (width, height) = (image_width as f32 * scale, image_height as f32 * scale);
+                    ui.row()
+                        .w_fill()
+                        .h(height)
+                        .center()
+                        .rounded(6)
+                        .overflow_hidden()
+                        .children(|ui| {
+                            ui.image(bitmap).size(width, height).alt("视频缩略图");
+                        });
+                }
                 ui.row().items_center().gap(8).children(|ui| {
                     ui.icon(if is_video {
                         IconName::Video
