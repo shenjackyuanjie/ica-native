@@ -340,6 +340,8 @@ pub struct Room {
     pub download_path: Option<String>,
     pub at_me: bool,
     pub at_all: bool,
+    /// 最近一条触发 @我的本地消息键；点击会话列表中的 @我 会跳到这里。
+    pub mention_target: Option<u64>,
     pub group: bool,
     pub messages: Vec<Message>,
     pub draft: composer::Draft,

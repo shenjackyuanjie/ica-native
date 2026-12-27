@@ -140,7 +140,8 @@ impl Row<'_> {
                                         tr.shell_at_all
                                     })
                                     .text_sm()
-                                    .text_color(t.danger);
+                                    .text_color(t.danger)
+                                    .tooltip("打开会话后跳到最近一条 @我 消息");
                                 }
                                 // 草稿和隐藏预览不带发言人；群聊正文前置发言人名，只给名字着色。
                                 let (speaker, summary) = if hide_previews {

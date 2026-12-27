@@ -373,6 +373,7 @@ pub fn apply_sync_read(session: &Session, data: &Value, rooms: &mut [Room]) -> E
         room.unread = 0;
         room.at_me = false;
         room.at_all = false;
+        room.mention_target = None;
         room.mirror.read();
     }
     EventEffect::Continue

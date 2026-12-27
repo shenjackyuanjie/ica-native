@@ -200,6 +200,7 @@ pub fn mark_read(chat: &mut Chat, index: usize) -> Result<(), &'static str> {
     room.mirror.read();
     room.at_me = false;
     room.at_all = false;
+    room.mention_target = None;
     if online
         && let Some(last) = room
             .messages
@@ -657,11 +658,17 @@ fn execute(
     match action {
         Action::Open | Action::Search | Action::Gallery | Action::UnreadPosition => {
             if ui.window() == Window::MAIN {
+                let mention_target = room.mention_target;
                 chat.shell
                     .navigation
                     .visit(&chat.rooms[chat.selected], room);
                 chat.shell.list_open = false;
                 chat.select(index);
+                if matches!(action, Action::Open)
+                    && let Some(message) = mention_target
+                {
+                    chat.history.jump_to_message(chat.rooms[index].id, message);
+                }
                 if windows::detached(ui, chat) {
                     windows::open(ui, chat);
                 }

@@ -204,6 +204,15 @@ fn queued_groups_bind_to_confirmed_account_not_a_same_numbered_room() {
     mention["senderId"] = json!(9);
     mention["at"] = json!(true);
     f.emit(2, "addMessage", json!([{"roomId":-7,"message":mention}]));
+    let mention_target = f.chat.rooms[1]
+        .mention_target
+        .expect("@我消息应记录可跳转的本地消息键");
+    assert!(
+        f.chat.rooms[1]
+            .messages
+            .iter()
+            .any(|m| m.id == mention_target)
+    );
     assert_eq!(
         f.chat
             .groups
@@ -211,6 +220,7 @@ fn queued_groups_bind_to_confirmed_account_not_a_same_numbered_room() {
         1
     );
     f.emit(2, "syncRead", json!([-7]));
+    assert!(f.chat.rooms[1].mention_target.is_none());
     mention["_id"] = json!("普通");
     mention["at"] = json!(false);
     f.emit(2, "addMessage", json!([{"roomId":-7,"message":mention}]));

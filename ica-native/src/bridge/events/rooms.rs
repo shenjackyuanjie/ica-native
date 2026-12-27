@@ -154,6 +154,9 @@ fn update_room(room: &mut Room, wire: WireRoom, raw: &Value, user: Option<i64>) 
         room.activity_ms = wire.utime;
         room.at_me = matches!(wire.at, At::Bool(true));
         room.at_all = matches!(wire.at, At::All);
+        if !room.at_me {
+            room.mention_target = None;
+        }
         room.unread_request = None;
         // 设置增量可以在最后消息时间未变时主动标未读，不能按旧已读水位截掉。
         if room.suppress_auto_read {

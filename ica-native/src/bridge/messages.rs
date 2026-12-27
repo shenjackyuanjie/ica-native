@@ -1095,6 +1095,7 @@ pub fn push(
     *next += 1;
     let at = wire.at;
     let msg = convert(wire, mine, *next, remote, blocked);
+    let mention_target = matches!(at, At::Bool(true)).then_some(*next);
     // 当前会话也可能正停在上方读历史；只有视图贴底时才清未读。
     if !msg.mine {
         // 仅在本批未读中累积提及；上批已读后不能让低优先级普通消息再次点亮徽标。
@@ -1108,6 +1109,9 @@ pub fn push(
     room.subtitle = message_preview(&msg);
     room.activity_ms = room.activity_ms.max(msg.timestamp_ms);
     room.messages.push(msg);
+    if mention_target.is_some() {
+        room.mention_target = mention_target;
+    }
     prune_snapshot(room);
     room.lookup.invalidate();
     false
