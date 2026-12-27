@@ -3,7 +3,7 @@
 use super::{Browser, Favorite, Query};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fmt::Write as _};
 
 /// 一次跨页加载的上限；到达后用户可继续，不把部分数据标成完整。
 pub const SCAN_PAGES: usize = 50;
@@ -284,17 +284,18 @@ impl Batch {
         if self.confirmed == self.ids.len() {
             browser.note = Some(report);
         } else {
-            report.push_str(&format!(
+            let _ = write!(
+                report,
                 "；失败 {} 项，未确认 {} 项，未提交 {} 项",
                 self.refused,
                 self.unknown,
                 self.ids.len() - self.offset
-            ));
+            );
             if let Some(code) = self.first_code {
-                report.push_str(&format!("（结果码 {code}）"));
+                let _ = write!(report, "（结果码 {code}）");
             }
             if let Some(reason) = reason {
-                report.push_str(&format!("：{reason}"));
+                let _ = write!(report, "：{reason}");
             }
             if self.unknown > 0 {
                 report.push_str("。未确认的条目请刷新核对后再操作。");

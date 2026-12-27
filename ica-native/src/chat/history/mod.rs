@@ -1,4 +1,7 @@
 //! 消息按稳定键虚拟化，CPUI 负责当前列表的变高测量、前插锚定和贴底。
+//!
+//! 本模块只在当前窗口绘制可见消息，并把图片请求、菜单动作和历史分页延迟到列表
+//! 绘制结束后统一结算；这样布局过程中不会借用错误会话，也不会在同一帧重复发包。
 
 mod actions;
 pub mod auto_fetch;
@@ -413,20 +416,16 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     if opening && chat.rooms[room_index].unread > 0 && !chat.rooms[room_index].manual_unread {
         crate::chat::lookup::request_unread_target(chat, room_index);
     }
-    let member_roles = chat
-        .rooms
-        .get(room_index)
-        .map(|room| {
-            room.messages
-                .iter()
-                .filter(|message| room.group && !message.mine && message.sender_id > 1)
-                .filter_map(|message| {
-                    crate::directory::moderation_roles(chat, room_index, message.sender_id)
-                        .map(|roles| (message.sender_id, roles))
-                })
-                .collect::<HashMap<_, _>>()
-        })
-        .unwrap_or_default();
+    let member_roles = chat.rooms.get(room_index).map_or_default(|room| {
+        room.messages
+            .iter()
+            .filter(|message| room.group && !message.mine && message.sender_id > 1)
+            .filter_map(|message| {
+                crate::directory::moderation_roles(chat, room_index, message.sender_id)
+                    .map(|roles| (message.sender_id, roles))
+            })
+            .collect::<HashMap<_, _>>()
+    });
     let room = &mut chat.rooms[room_index];
     let reading = chat.preferences.reading();
     // 历史加载策略只认已保存的偏好，避免独立窗口里未保存的勾选就改变加载行为。

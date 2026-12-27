@@ -416,22 +416,21 @@ fn execute(ui: &mut Ui<'_>, chat: &mut Chat, source_index: usize, dlg: &ForwardD
             let outcome = send_individually(chat, &messages, &targets);
             notify(ui, false, outcome);
             return true;
-        } else {
-            let messages: Vec<_> = messages.into_iter().cloned().collect();
-            for &target_idx in &targets {
-                for msg in &messages {
-                    let mut cloned = msg.clone();
-                    cloned.id = 0;
-                    cloned.remote_id.clear();
-                    cloned.quote = None;
-                    cloned.quote_author = None;
-                    cloned.quote_id = None;
-                    let reply = chat.rooms[target_idx].reply.take();
-                    let submitted = chat.send_at(target_idx, cloned);
-                    chat.rooms[target_idx].reply = reply;
-                    if submitted {
-                        sent += 1;
-                    }
+        }
+        let messages: Vec<_> = messages.into_iter().cloned().collect();
+        for &target_idx in &targets {
+            for msg in &messages {
+                let mut cloned = msg.clone();
+                cloned.id = 0;
+                cloned.remote_id.clear();
+                cloned.quote = None;
+                cloned.quote_author = None;
+                cloned.quote_id = None;
+                let reply = chat.rooms[target_idx].reply.take();
+                let submitted = chat.send_at(target_idx, cloned);
+                chat.rooms[target_idx].reply = reply;
+                if submitted {
+                    sent += 1;
                 }
             }
         }

@@ -595,7 +595,7 @@ pub fn run(ui: &mut Ui<'_>, chat: &mut Chat, action: Action) -> Option<Query> {
         Action::Upload
             if state.result.is_none() && state.entries.iter().any(|e| !e.directory()) =>
         {
-            start_upload(state)
+            start_upload(state);
         }
         _ => {}
     }

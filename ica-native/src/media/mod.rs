@@ -1,5 +1,9 @@
 //! 可见的远程图片按需加载，必要时也能只响应点击。任务和缓存归属于原始消息中的
 //! 一个图片槽，不依赖当前窗口。
+//!
+//! `Loader` 只负责有界的网络/解码任务生命周期：并发许可覆盖下载、缓存读取和解码，
+//! 完成结果回到 UI 线程后再按消息代际发布。聊天、头像、相册和查看器使用不同的
+//! 加载器，避免低优先级的预览或磁盘 I/O 阻塞普通聊天图片。
 
 mod archive;
 pub mod avatars;
@@ -430,16 +434,16 @@ impl Loader {
                 let _ = decode_tx.send(());
                 decode_wake();
             });
-            let transfer = remote.load(
+            let transfer = remote.load(nt::LoadRequest {
                 handle,
                 slot,
                 quality,
                 scope,
-                remote_room,
-                message_id,
-                file_message.as_deref(),
+                room: remote_room,
+                message: message_id,
+                file_message,
                 on_decode,
-            );
+            });
             let deadline = if scope.policy.archive_limit().is_some() && scope.owner.is_some() {
                 Duration::from_secs(180)
             } else {

@@ -1,4 +1,8 @@
-//! 优先解析 QQ 专用图源；公网 HTTPS 图片不使用 QQ 图片身份和凭据。
+//! QQ 图片网络管线：解析来源、复用 HTTP 客户端、命中二级缓存并按需刷新签名。
+//!
+//! QQ 专用地址、公网 HTTPS 地址和用户显式批准的第三方外链使用相互隔离的客户端与
+//! DNS/重定向策略；任何任务都必须绑定账号、会话和图片槽位。下载只负责取得受限的
+//! 编码字节，进入解码阶段后通过回调唤醒 UI，避免网络任务和像素解码互相串行。
 
 #[cfg(test)]
 #[path = "tests/nt.rs"]
@@ -60,6 +64,21 @@ fn shared_client(public: bool, external: bool) -> Result<Client, &'static str> {
 enum Encoded {
     Inline(Vec<u8>),
     Staged(ArchiveReady),
+}
+
+/// 一次远程图片任务的不可变上下文。
+///
+/// 下载、缓存命中、原图归档和解码阶段必须共享同一份账号/会话边界；用结构体传递
+/// 可以避免在调用链中错配多个相邻的整数和回调参数。
+pub struct LoadRequest {
+    pub handle: BridgeHandle,
+    pub slot: OwnedSemaphorePermit,
+    pub quality: Quality,
+    pub scope: LoadScope,
+    pub room: i64,
+    pub message: u64,
+    pub file_message: Option<String>,
+    pub on_decode: Arc<dyn Fn() + Send + Sync>,
 }
 
 #[derive(Clone, Copy)]
@@ -641,17 +660,18 @@ impl Remote {
         }
     }
 
-    pub async fn load(
-        &self,
-        handle: BridgeHandle,
-        slot: OwnedSemaphorePermit,
-        quality: Quality,
-        scope: LoadScope,
-        room: i64,
-        message: u64,
-        file_message: Option<&str>,
-        on_decode: Arc<dyn Fn() + Send + Sync>,
-    ) -> Loaded {
+    pub async fn load(&self, request: LoadRequest) -> Loaded {
+        let LoadRequest {
+            handle,
+            slot,
+            quality,
+            scope,
+            room,
+            message,
+            file_message,
+            on_decode,
+        } = request;
+        let file_message = file_message.as_deref();
         if cfg!(test) {
             return Err("离线测试不访问图片服务".into());
         }
@@ -728,9 +748,8 @@ impl Remote {
         let host = self.host().to_owned();
         // 复用按来源类型隔离的客户端，保留连接池；每张图重新 build Client 会丢失
         // keep-alive/TLS 会话，表面上虽是并行任务，实际会被重复握手拖慢。
-        let client = shared_client(self.0.public, self.0.external).map_err(|error| {
+        let client = shared_client(self.0.public, self.0.external).inspect_err(|error| {
             tracing::error!(host = %host, %error, "图片 HTTP 客户端初始化失败");
-            error
         })?;
         let (encoded, actual) = self
             .recover_with_file(&handle, quality, file_message, |url, actual| {
@@ -1043,16 +1062,13 @@ impl Remote {
             return Err(LoadError::Unavailable);
         }
         let original = self.url(Quality::Original);
-        let expired = if quality == Quality::Preview {
-            match fetch(self.url(Quality::Preview), Quality::Preview).await {
+        let expired = quality == Quality::Preview
+            && match fetch(self.url(Quality::Preview), Quality::Preview).await {
                 Ok(Some(bytes)) => return Ok((bytes, Quality::Preview)),
                 Ok(None) => false,
                 Err(LoadError::ExpiredImageKey) => true,
                 Err(error) => return Err(error),
-            }
-        } else {
-            false
-        };
+            };
         if !expired {
             match fetch(original.clone(), Quality::Original).await {
                 Ok(Some(bytes)) => return Ok((bytes, Quality::Original)),

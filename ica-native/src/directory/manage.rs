@@ -1,4 +1,8 @@
-//! 管理操作只在确认后执行，确认时重新读取最新成员身份。
+//! 群成员管理操作：禁言、管理员、移出、全员禁言和退群/解散。
+//!
+//! 面板绘制阶段只记录 `Wanted` 动作，不直接修改会话或发送命令；确认后由 `Action`
+//! 重新按账号和协议房间读取成员快照，并再次校验操作者与目标的角色等级，避免资料页
+//! 打开期间发生权限变化时越权执行。演示模式只展示能力，不伪造在线管理回执。
 use cpui::{Ui, Window};
 
 use serde_json::json;
@@ -32,7 +36,7 @@ impl Action {
             Self::Sign => "确认在此群签到？".into(),
             Self::Poke(_) => "确认戳一戳该成员？".into(),
             Self::Ban(_, 0) => "确认解除该成员禁言？".into(),
-            Self::Ban(_, duration) => format!("确认将该成员禁言 {} 分钟？", duration / 60),
+            Self::Ban(_, duration) => format!("确认将该成员禁言 {}？", mute_duration(duration)),
             Self::Admin(_, true) => "确认设置该成员为管理员？".into(),
             Self::Admin(_, false) => "确认取消该成员的管理员资格？".into(),
             Self::WholeBan(true) => "确认开启全员禁言？开启后仅群主和管理员可发言。".into(),
@@ -168,12 +172,41 @@ fn denied(r: &Roster, target: &Member, uid: i64) -> Option<&'static str> {
     GroupMember::moderation_denial_reason(r.find(uid).map(|m| &m.raw), &target.raw, uid)
 }
 
+fn mute_duration(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    let days = minutes / 1440;
+    let hours = minutes % 1440 / 60;
+    let minutes = minutes % 60;
+    match (days, hours, minutes) {
+        (days, hours, minutes) if days > 0 => {
+            format!("{days} 天 {hours} 小时 {minutes} 分钟")
+        }
+        (0, hours, minutes) if hours > 0 => format!("{hours} 小时 {minutes} 分钟"),
+        (0, 0, minutes) => format!("{minutes} 分钟"),
+        _ => "0 分钟".to_owned(),
+    }
+}
+
 /// 弹窗里点出的操作先收集，回到外层统一执行，绘制途中不改会话。
 #[derive(Default)]
 struct Wanted {
     action: Option<Action>,
     mention: bool,
     direct: bool,
+}
+
+/// 群管理面板在一次绘制期间共享的成员与权限快照。
+///
+/// 把多个并行参数收拢到一个上下文，避免按钮布局和权限判断在调用层交叉传递，
+/// 也保证本帧的目标成员、操作者等级和待执行动作来自同一份资料。
+struct Management<'a> {
+    id: i64,
+    blocked: Option<&'static str>,
+    actor_id: i64,
+    actor_rank: u8,
+    target_rank: u8,
+    custom_minutes: &'a mut String,
+    want: &'a mut Wanted,
 }
 
 pub fn member(
@@ -224,13 +257,15 @@ pub fn member(
         let actor_rank = r.find(uid).map_or(0, |member| member.role_rank());
         management(
             ui,
-            m.id,
-            blocked,
-            uid,
-            actor_rank,
-            m.role_rank(),
-            custom_minutes,
-            &mut want,
+            Management {
+                id: m.id,
+                blocked,
+                actor_id: uid,
+                actor_rank,
+                target_rank: m.role_rank(),
+                custom_minutes,
+                want: &mut want,
+            },
         );
     });
     if want.mention {
@@ -369,16 +404,16 @@ fn copies(ui: &mut Ui<'_>, chat: &Chat, account: usize, m: &Member, demo: bool) 
 }
 
 /// 禁言和移出默认收起：打开后才出现按钮，权限不足时只说明原因。
-fn management(
-    ui: &mut Ui<'_>,
-    id: i64,
-    blocked: Option<&'static str>,
-    actor_id: i64,
-    actor_rank: u8,
-    target_rank: u8,
-    custom_minutes: &mut String,
-    want: &mut Wanted,
-) {
+fn management(ui: &mut Ui<'_>, context: Management<'_>) {
+    let Management {
+        id,
+        blocked,
+        actor_id,
+        actor_rank,
+        target_rank,
+        custom_minutes,
+        want,
+    } = context;
     if let Some(reason) = blocked {
         ui.text(reason).muted().text_sm();
         return;

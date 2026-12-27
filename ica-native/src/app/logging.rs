@@ -1,4 +1,4 @@
-//! 应用日志：写入数据目录下的按日滚动文件，可通过 `ICA_NATIVE_LOG` / `RUST_LOG` 调整级别。
+//! 应用日志：写入数据目录下的按分钟滚动文件，可通过 `ICA_NATIVE_LOG` / `RUST_LOG` 调整级别。
 
 use std::{
     io,
@@ -38,7 +38,7 @@ pub fn request_error(error: reqwest::Error) -> String {
     format!("{detail} (timeout={timeout}, connect={connect}, status={status:?})")
 }
 
-/// 初始化全局订阅器；文件日志使用按日滚动并返回 guard，guard 释放时刷新缓冲。
+/// 初始化全局订阅器；文件日志使用按分钟滚动并返回 guard，guard 释放时刷新缓冲。
 pub fn init() -> LogGuard {
     let directory = log_dir();
     match open_file_layer(&directory) {

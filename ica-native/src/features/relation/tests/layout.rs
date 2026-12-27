@@ -64,7 +64,7 @@ fn node_limits_keep_group_backbone_and_focused_focus() {
     let visible = relation_visible_ids_default(&model, "");
 
     // 自己与全部群节点是骨架，必须优先保留，否则画布会退化成没有连线的散点。
-    assert!(visible.contains(&"u:self".to_string()));
+    assert!(visible.iter().any(|id| id == "u:self"));
     for i in 0..20 {
         assert!(
             visible.contains(&format!("g:{i}")),
