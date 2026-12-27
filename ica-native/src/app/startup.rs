@@ -24,26 +24,54 @@ pub enum Startup {
     Offline(String),
 }
 
-/// OpenHarmony 文件选择器返回的本地 `file://` URI 需要先还原为文件系统路径；
-/// Windows/Linux 文件选择器仍直接返回普通路径。
-fn normalize_config_path(path: PathBuf) -> PathBuf {
+/// OpenHarmony 文件选择器返回的是文档 URI，而不是桌面端那种普通文件路径。
+///
+/// 先去掉 URI scheme 并解码，再补上系统文件管理器使用的公共目录映射。不同系统版本
+/// 对同一份用户文件可能返回 `storage/users/currentuser` 或 `storage/media/100/local/files`
+/// 形式，因此读取阶段会按顺序尝试这两种路径；Windows/Linux 仍只使用原始路径。
+fn config_path_candidates(path: PathBuf) -> Vec<PathBuf> {
     #[cfg(target_env = "ohos")]
     {
         let raw = path.to_string_lossy();
-        if let Some(uri) = raw.strip_prefix("file://") {
-            if let Ok(decoded) = urlencoding::decode(uri) {
-                return PathBuf::from(decoded.into_owned());
-            }
-        }
+        let Some(uri) = raw.strip_prefix("file://") else {
+            return vec![path];
+        };
+        let decoded = urlencoding::decode(uri)
+            .map(|value| value.into_owned())
+            .unwrap_or_else(|_| uri.to_owned());
+        let relative = decoded
+            .strip_prefix("docs/storage/Users/currentUser/")
+            .or_else(|| decoded.strip_prefix("/docs/storage/Users/currentUser/"));
+        let Some(relative) = relative else {
+            return vec![PathBuf::from(decoded)];
+        };
+        return vec![
+            PathBuf::from(format!("/storage/users/currentuser/{relative}")),
+            PathBuf::from(format!("/storage/media/100/local/files/{relative}")),
+        ];
     }
-    path
+    #[cfg(not(target_env = "ohos"))]
+    {
+        vec![path]
+    }
+}
+
+/// 读取配置时按平台 URI 规则尝试候选路径。
+fn read_config_source(path: &PathBuf) -> Option<(PathBuf, String)> {
+    config_path_candidates(path.clone())
+        .into_iter()
+        .find_map(|candidate| {
+            std::fs::read_to_string(&candidate)
+                .ok()
+                .map(|source| (candidate, source))
+        })
 }
 
 /// 默认启动与手选文件共用同一次读取；旧格式在写盘或连接前停在确认页。
 pub fn read_config(path: PathBuf) -> Result<config::Loaded, Startup> {
-    let path = normalize_config_path(path);
-    let Ok(source) = std::fs::read_to_string(&path) else {
-        return Err(Startup::Failed(path, "无法读取 Bridge 配置"));
+    let original_path = path;
+    let Some((path, source)) = read_config_source(&original_path) else {
+        return Err(Startup::Failed(original_path, "无法读取 Bridge 配置"));
     };
     match ica_config::legacy::convert(&source) {
         Ok(Some(cfg)) => match legacy::Migration::new(path.clone(), source, &cfg) {
