@@ -24,8 +24,24 @@ pub enum Startup {
     Offline(String),
 }
 
+/// OpenHarmony 文件选择器返回的本地 `file://` URI 需要先还原为文件系统路径；
+/// Windows/Linux 文件选择器仍直接返回普通路径。
+fn normalize_config_path(path: PathBuf) -> PathBuf {
+    #[cfg(target_env = "ohos")]
+    {
+        let raw = path.to_string_lossy();
+        if let Some(uri) = raw.strip_prefix("file://") {
+            if let Ok(decoded) = urlencoding::decode(uri) {
+                return PathBuf::from(decoded.into_owned());
+            }
+        }
+    }
+    path
+}
+
 /// 默认启动与手选文件共用同一次读取；旧格式在写盘或连接前停在确认页。
 pub fn read_config(path: PathBuf) -> Result<config::Loaded, Startup> {
+    let path = normalize_config_path(path);
     let Ok(source) = std::fs::read_to_string(&path) else {
         return Err(Startup::Failed(path, "无法读取 Bridge 配置"));
     };

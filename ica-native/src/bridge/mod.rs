@@ -199,6 +199,52 @@ struct Conversation {
 }
 
 impl Bridge {
+    /// OpenHarmony 壳使用的单连接入口。
+    ///
+    /// 桌面端从完整配置文件启动，多账号和 Noticer 由 `connect_loaded` 统一处理；
+    /// 壳工程只注入一条连接参数，但仍走同一套事件归并、历史拉取和消息模型。
+    #[cfg(target_env = "ohos")]
+    pub fn connect_single(
+        config: ica_core::BridgeConfig,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, &'static str> {
+        let mut bridge = Self::new(Arc::new(wake))?;
+        let endpoint = Sha256::digest(config.url.as_bytes()).into();
+        let connection = config::Connection {
+            name: "1".to_owned(),
+            key: "ohos".to_owned(),
+            label: config.name.clone(),
+            url: config.url,
+            private_key: config.private_key,
+            enable: config.enable,
+            allow_protocol_mismatch: config.allow_protocol_mismatch,
+        };
+        let (stop, _) = bridge.register(1, Some(endpoint));
+        let (handles, rotations) = mpsc::unbounded_channel();
+        let session = bridge.sessions.get_mut(&1).expect("连接刚刚注册");
+        session.label = connection.label.clone();
+        session.http_url = Some(if let Some(rest) = connection.url.strip_prefix("ws://") {
+            format!("http://{rest}")
+        } else if let Some(rest) = connection.url.strip_prefix("wss://") {
+            format!("https://{rest}")
+        } else {
+            connection.url.clone()
+        });
+        session.rotations = Some(rotations);
+        bridge.gateway.set_key(1, connection.key.clone());
+        bridge
+            .runtime
+            .as_ref()
+            .expect("Bridge runtime 已关闭")
+            .spawn(transport::supervise(
+                connection,
+                stop,
+                bridge.events.clone(),
+                handles,
+            ));
+        Ok(bridge)
+    }
+
     /// 用已经完整解析并校验的配置建立连接；配置源文本与共享存储由调用方保留。
     pub fn connect_loaded(
         loaded: &config::Loaded,
@@ -868,6 +914,9 @@ impl Bridge {
         if room.loading || (older && !room.has_older) {
             return Ok(());
         }
+        // 房间列表可能先于历史页到达：空房间即使残留了快照/暂停标记，
+        // 也必须允许一次完整首屏请求，否则 OHOS 冷启动会永远停在“还没有消息”。
+        let empty_room = room.messages.is_empty();
         let command = if retry_latest {
             if !state.latest_auto_paused {
                 return Ok(());
@@ -888,7 +937,9 @@ impl Bridge {
             }
         } else {
             // 上翻在首屏尚未取得时也可能回落到完整首屏，不能从这里绕过保护。
-            if state.latest_auto_paused || (!older && state.snapshot) {
+            if (!empty_room && state.latest_auto_paused)
+                || (!older && !empty_room && state.snapshot)
+            {
                 return Ok(());
             }
             IcaCommand::FetchMessages(remote)
