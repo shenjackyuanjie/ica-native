@@ -900,7 +900,7 @@ dependencies = [
 [[package]]
 name = "cpui"
 version = "0.4.3"
-source = "git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3#620327a16371a6b5b5a0c9b86f94a5280f2fd612"
+source = "git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3#42917cb80b5daa90fce1d87d653e58a25c3b1aa8"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -944,7 +944,7 @@ checksum = "6d51f0c7bf121307a9761bd66107007fc58ffd8332cd782adc6ea844f892b99c"
 [[package]]
 name = "cpui-icons"
 version = "0.4.3"
-source = "git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3#620327a16371a6b5b5a0c9b86f94a5280f2fd612"
+source = "git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3#42917cb80b5daa90fce1d87d653e58a25c3b1aa8"
 
 [[package]]
 name = "cpui-render"
@@ -985,7 +985,7 @@ dependencies = [
 [[package]]
 name = "cpui-render"
 version = "0.4.3"
-source = "git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3#620327a16371a6b5b5a0c9b86f94a5280f2fd612"
+source = "git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3#42917cb80b5daa90fce1d87d653e58a25c3b1aa8"
 dependencies = [
  "fontconfig",
  "harfrust",
