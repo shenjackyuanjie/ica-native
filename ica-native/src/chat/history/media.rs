@@ -274,7 +274,7 @@ impl Photo<'_> {
 }
 
 #[cfg(any(windows, target_os = "macos", test))]
-fn drag_tile(
+pub fn drag_tile(
     ui: &mut Ui<'_>,
     target: &Response,
     pic: &Picture,

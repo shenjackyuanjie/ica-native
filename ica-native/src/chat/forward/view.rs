@@ -629,6 +629,9 @@ fn picture(
                     ))
                     .clicked()
             });
+            // 合并转发详情中的图片与普通聊天共用同一份拖出实现，避免只能在普通消息里拖图。
+            #[cfg(any(windows, target_os = "macos"))]
+            history::drag_tile(ui, &tile, picture, crate::media::viewer::stage_image_file);
             if tile.hovered() {
                 ui.set_cursor(CursorIcon::ZoomIn);
             }
