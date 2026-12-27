@@ -224,6 +224,18 @@ fn group_moderation_and_dismiss_enforce_role_hierarchy_and_account_isolation() {
 }
 
 #[test]
+fn mute_confirmation_uses_readable_duration_units() {
+    assert_eq!(
+        manage::Action::Ban(33, 60).question(),
+        "确认将该成员禁言 1 分钟？"
+    );
+    assert_eq!(
+        manage::Action::Ban(33, 29 * 24 * 60 * 60 + 23 * 60 * 60 + 59 * 60).question(),
+        "确认将该成员禁言 29 天 23 小时 59 分钟？"
+    );
+}
+
+#[test]
 fn group_extras_handle_essence_honor_files_errors_and_csv_export_safety() {
     let (mut app, mut rx) = fixture();
     let index = app.chat.selected;

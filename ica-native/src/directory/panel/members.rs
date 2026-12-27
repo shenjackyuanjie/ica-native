@@ -36,7 +36,13 @@ impl Panel {
             }
             if ui.button("确认操作").primary().clicked() {
                 self.confirm = None;
-                self.error = action.run(chat, key).err().map(String::from);
+                match action.run(chat, key) {
+                    Ok(()) => {
+                        self.error = None;
+                        ui.toast("已提交群管理操作，等待群成员资料刷新").success();
+                    }
+                    Err(error) => self.error = Some(error.into()),
+                }
             }
         });
     }

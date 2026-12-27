@@ -334,17 +334,6 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: &Response) -
                 state.selected = None;
                 reset_scroll = true;
             }
-            if ui
-                .checkbox(
-                    &mut state.admins_first,
-                    crate::app::i18n::text(ui).mention_admins_first,
-                )
-                .changed()
-            {
-                state.selected = None;
-                reset_scroll = true;
-                ui.focus(&search);
-            }
             let query = MentionQuery::new(&state.query);
             let roster = directory::roster_view(chat, directory::Key::of(&chat.rooms[index]));
             let loading = roster.state == directory::RosterState::Loading;
@@ -358,6 +347,23 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: &Response) -
                 loaded && can_at_all(chat, index),
                 state.admins_first,
             );
+            let count = rows.iter().filter(|row| !row.is_all).count();
+            let mut admins_changed = false;
+            ui.row().w_fill().items_center().children(|ui| {
+                admins_changed = ui
+                    .checkbox(
+                        &mut state.admins_first,
+                        crate::app::i18n::text(ui).mention_admins_first,
+                    )
+                    .changed();
+                ui.spacer();
+                ui.text(format!("{count} 位成员")).text_sm().muted();
+            });
+            if admins_changed {
+                state.selected = None;
+                reset_scroll = true;
+                ui.focus(&search);
+            }
             let len = rows.len();
             // 与 Electron 的 nomatchQuickAt 一致：手打 @ 后搜索无结果时收起弹窗，
             // 把查询原文留在输入框里继续编辑；快捷键或按钮打开的弹窗保持显示无结果。
@@ -417,11 +423,6 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, editor: &Response) -
                 ui.focus(editor);
                 return;
             }
-            let count = rows.iter().filter(|row| !row.is_all).count();
-            ui.row().w_fill().children(|ui| {
-                ui.spacer();
-                ui.text(format!("{count} 位成员")).text_sm().muted();
-            });
             if !rows.is_empty() && (loading || failed) {
                 let message = if loading {
                     "正在获取群成员…"

@@ -419,50 +419,64 @@ fn management(ui: &mut Ui<'_>, context: Management<'_>) {
         return;
     }
     ui.collapsible("群管理").children(|ui| {
-        ui.text("禁言与移出会先确认，执行前再次校验权限。")
+        ui.text("所有操作都会先确认，并在提交前重新校验权限。")
             .text_sm()
             .muted();
-        ui.flow().gap(6).children(|ui| {
+        ui.text("禁言时长").font_medium().text_sm();
+        ui.flow().gap(8).children(|ui| {
             for (label, seconds) in [
                 (crate::app::i18n::text(ui).group_member_mute_1m, 60),
-                ("禁言 10 分钟", 600),
-                ("禁言 1 小时", 3600),
-                ("禁言 1 天", 86400),
+                (crate::app::i18n::text(ui).group_member_mute_10m, 600),
+                (crate::app::i18n::text(ui).group_member_mute_1h, 3600),
+                (crate::app::i18n::text(ui).group_member_mute_1d, 86400),
                 (
                     crate::app::i18n::text(ui).group_member_mute_max_minus_one,
                     crate::ica::GROUP_BAN_MAX_DURATION - 60,
                 ),
-                ("解除禁言", 0),
             ] {
-                if ui.button(label).small().outline().clicked() {
+                if ui.button(label).w(116).outline().clicked() {
                     want.action = Some(Action::Ban(id, seconds));
                 }
             }
         });
-        if ui
-            .button(crate::app::i18n::text(ui).group_member_custom_mute)
-            .small()
-            .outline()
-            .clicked()
-        {
-            custom_minutes.clear();
-            want.action = Some(Action::Ban(id, CUSTOM_MUTE_SENTINEL));
-        }
+        ui.flow().gap(8).children(|ui| {
+            if ui
+                .button(crate::app::i18n::text(ui).group_member_custom_mute)
+                .w(116)
+                .primary()
+                .clicked()
+            {
+                custom_minutes.clear();
+                want.action = Some(Action::Ban(id, CUSTOM_MUTE_SENTINEL));
+            }
+            if ui
+                .button(crate::app::i18n::text(ui).group_member_unmute)
+                .w(116)
+                .ghost()
+                .clicked()
+            {
+                want.action = Some(Action::Ban(id, 0));
+            }
+        });
         if actor_id != id && actor_rank >= 2 && target_rank < 2 {
+            ui.separator();
+            ui.text("管理员权限").font_medium().text_sm();
             let (label, enable) = if target_rank == 0 {
                 (crate::app::i18n::text(ui).group_member_set_admin, true)
             } else {
                 (crate::app::i18n::text(ui).group_member_remove_admin, false)
             };
-            if ui.button(label).small().outline().clicked() {
+            if ui.button(label).w(116).outline().clicked() {
                 want.action = Some(Action::Admin(id, enable));
             }
         }
-        ui.flow().gap(6).children(|ui| {
-            if ui.button("移出群聊").small().danger().clicked() {
+        ui.separator();
+        ui.text("移出群聊").font_medium().text_sm();
+        ui.flow().gap(8).children(|ui| {
+            if ui.button("移出群聊").w(116).danger().clicked() {
                 want.action = Some(Action::Kick(id, false));
             }
-            if ui.button("移出并拒加").small().danger().clicked() {
+            if ui.button("移出并拒加").w(116).danger().clicked() {
                 want.action = Some(Action::Kick(id, true));
             }
         });
