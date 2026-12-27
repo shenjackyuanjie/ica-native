@@ -21,7 +21,170 @@ mod thumbnails;
 pub mod transfers;
 pub mod viewer;
 pub mod visual;
+#[cfg(not(target_env = "ohos"))]
 pub mod voice;
+
+/// OpenHarmony 当前先复用消息/会话渲染，不启用桌面音频设备；保留相同的语音
+/// 数据接口，让聊天卡片和工具栏无需分叉，设备音频能力接入后只需替换本模块。
+#[cfg(target_env = "ohos")]
+pub mod voice {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use crate::ica::{BridgeEvent, types::files::MessageFile};
+    use crate::model::Chat;
+    use cpui::Ui;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum PlayStage {
+        Loading,
+        Playing,
+        Paused,
+        Finished,
+        Failed,
+    }
+
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    pub enum PlayTarget {
+        Preview,
+        Message(usize, i64, u64, usize),
+    }
+
+    pub struct Playback {
+        pub target: PlayTarget,
+        pub stage: PlayStage,
+        pub duration: Duration,
+        pub error: Option<String>,
+    }
+
+    pub struct Tile {
+        pub stage: Option<PlayStage>,
+        pub duration: Option<Duration>,
+        pub position: Duration,
+        pub error: Option<String>,
+    }
+
+    pub fn is_audio(file: &MessageFile) -> bool {
+        let mime = file.file_type.to_ascii_lowercase();
+        mime.starts_with("audio/") || matches!(mime.as_str(), "record" | "audio")
+    }
+
+    pub fn clock(duration: Duration, round_up: bool) -> String {
+        let seconds = duration.as_secs() + u64::from(round_up && duration.subsec_nanos() != 0);
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum RecordStage {
+        Idle,
+        Recording,
+        Stopping,
+        Ready,
+        Sending,
+    }
+
+    pub struct Recorder {
+        pub open: bool,
+        pub account: usize,
+        pub room_id: i64,
+        pub stage: RecordStage,
+        pub duration: Duration,
+        pub wav: Option<Arc<[u8]>>,
+        pub request_id: Option<u64>,
+        pub error: Option<String>,
+    }
+
+    impl Recorder {
+        pub fn holds(&self) -> bool {
+            self.wav.is_some() || self.stage != RecordStage::Idle || self.request_id.is_some()
+        }
+    }
+
+    impl Default for Recorder {
+        fn default() -> Self {
+            Self {
+                open: false,
+                account: 0,
+                room_id: 0,
+                stage: RecordStage::Idle,
+                duration: Duration::ZERO,
+                wav: None,
+                request_id: None,
+                error: None,
+            }
+        }
+    }
+
+    pub struct Voice {
+        pub volume: u8,
+        pub recorder: Recorder,
+        pub playback: Option<Playback>,
+    }
+
+    impl Default for Voice {
+        fn default() -> Self {
+            Self {
+                volume: 100,
+                recorder: Recorder::default(),
+                playback: None,
+            }
+        }
+    }
+
+    impl Voice {
+        pub fn tile(
+            &mut self,
+            _ui: &Ui<'_>,
+            target: PlayTarget,
+            _url: &str,
+            _bridge: Option<&str>,
+        ) -> Tile {
+            let playback = self.playback.as_ref().filter(|item| item.target == target);
+            Tile {
+                stage: playback.map(|item| item.stage),
+                duration: playback.map(|item| item.duration),
+                position: Duration::ZERO,
+                error: playback.and_then(|item| item.error.clone()),
+            }
+        }
+        pub fn poll_tasks(&mut self) {}
+        pub fn reset(&mut self, _account: usize, _removed: bool) {
+            self.close_recorder();
+            self.playback = None;
+        }
+        pub fn close_recorder(&mut self) {
+            self.recorder = Recorder::default();
+        }
+        pub fn stop_preview(&mut self) {
+            self.playback = None;
+        }
+        pub fn stop_playback(&mut self) {
+            self.playback = None;
+        }
+    }
+
+    pub fn open_recorder(_chat: &mut Chat, _index: usize) -> Result<(), &'static str> {
+        Err("OpenHarmony 暂不支持录音")
+    }
+    pub fn recorded_room(_chat: &Chat) -> Result<usize, &'static str> {
+        Err("OpenHarmony 暂不支持录音")
+    }
+    pub fn send_recording(_chat: &mut Chat) -> Result<(), &'static str> {
+        Err("OpenHarmony 暂不支持录音")
+    }
+    pub fn toggle_message_voice(
+        _ui: &mut Ui<'_>,
+        _chat: &mut Chat,
+        _index: usize,
+        _id: u64,
+        _slot: usize,
+        _url: &str,
+    ) {
+    }
+    pub fn on_event(_chat: &mut Chat, _uin: i64, _event: &BridgeEvent) {}
+    pub fn maintain(_chat: &mut Chat) {}
+    pub fn show_composer(_ui: &mut Ui<'_>, _chat: &mut Chat, _index: usize) {}
+}
 
 use crate::ica::BridgeHandle;
 use crate::model::{Picture, PictureLoadStage, Room};

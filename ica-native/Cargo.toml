@@ -4,11 +4,14 @@ version = "0.2.10-rc.17"
 edition = "2024"
 publish = false
 
+[lib]
+path = "src/lib.rs"
+
 [dependencies]
 ica-core = { path = "../ica-core" }
 ica-config = { path = "../ica-config" }
 
-cpui = { version = "0.4", features = ["jpeg", "png", "webp"] }
+cpui = { git = "https://github.com/shenjackyuanjie/cpui.git", branch = "feat/ohos-sync-v0.4.3", version = "0.4.3", features = ["jpeg", "png", "webp"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 anyhow = "1.0"
 linkify = "0.12"
@@ -23,7 +26,6 @@ tempfile = "3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.2"
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 tokio = { version = "1.55", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -38,9 +40,16 @@ urlencoding = "2.1"
 unicode-normalization = "0.1"
 # 本地历史库（离线只读与 Bridge 同步）使用内嵌 SQLite，不依赖系统库。
 rusqlite = { version = "0.44", features = ["bundled"] }
+jpeg-decoder = { version = "0.3", default-features = false }
+
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 cpal = "0.18"
 rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac"] }
-jpeg-decoder = { version = "0.3", default-features = false }
+
+# OpenHarmony 也复用 Bridge、头像和群资料的 HTTP 代码；音频与托盘仍只在桌面启用。
+[target.'cfg(target_env = "ohos")'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 
 # 系统托盘使用底层 Win32 绑定。
 [target.'cfg(windows)'.dependencies]

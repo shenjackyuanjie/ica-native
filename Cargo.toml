@@ -1,6 +1,10 @@
 # 默认成员是原生桌面客户端（ica-native/）。
 # 另一个 crate ica-core 提供协议核心，ica-config 提供完整配置模型、路径解析与迁移。
 [workspace]
-members = ["ica-core", "ica-config", "ica-native"]
+members = ["ica-core", "ica-config", "ica-native", "ohos-shell"]
 default-members = ["ica-native"]
 resolver = "3"
+
+[patch.crates-io]
+winit = { git = "https://github.com/richerfu/winit.git", branch = "feat-openharmony" }
+softbuffer = { git = "https://github.com/richerfu/softbuffer.git", branch = "master" }

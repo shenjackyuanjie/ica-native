@@ -230,6 +230,8 @@ pub async fn run_bridge(
     event_tx: UnboundedSender<BridgeEvent>,
     mut command_rx: UnboundedReceiver<IcaCommand>,
 ) -> anyhow::Result<()> {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     // 未启用的 bridge 直接返回，避免为一个不会连接的配置占用任务与 channel。
     if !bridge_cfg.enable {
         return Ok(());
@@ -283,8 +285,18 @@ pub async fn run_bridge(
             tokio::sync::mpsc::unbounded_channel::<ConnectionSignal>();
 
         let mut builder = ClientBuilder::new(bridge_cfg.url.clone())
-            .transport_type(TransportType::Websocket)
             .max_websocket_receive_bytes(BRIDGE_WEBSOCKET_RECEIVE_BYTES);
+        // OpenHarmony 设备上的 WebSocket 握手由系统网络栈接管，部分版本会在
+        // 明文 HTTP Bridge 上返回笼统的 EngineIO 错误；轮询仍走同一 Socket.IO
+        // 协议，先完成鉴权和事件验证。桌面端继续使用 WebSocket。
+        #[cfg(target_env = "ohos")]
+        {
+            builder = builder.transport_type(TransportType::Polling);
+        }
+        #[cfg(not(target_env = "ohos"))]
+        {
+            builder = builder.transport_type(TransportType::Websocket);
+        }
 
         {
             // 鉴权回调在注册时就和当前 bridge 的私钥绑死，避免串 key。
@@ -454,6 +466,9 @@ pub async fn run_bridge(
                         "等待 Socket.IO 命名空间确认超时".into(),
                         "namespace_timeout",
                     ),
+                    rust_socketio::Error::IncompleteResponseFromEngineIo(inner) => {
+                        (inner.to_string(), "transport_error")
+                    }
                     error => (error.to_string(), "transport_error"),
                 };
                 tracing::warn!(

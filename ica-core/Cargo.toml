@@ -19,7 +19,8 @@ rust_socketio = { git = "https://github.com/shenjackyuanjie/rust-socketio.git", 
     "async",
     "rustls-tls-native-roots",
 ] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 
 tokio = { version = "1.55", features = ["full"] }
 futures-util = "0.3"
