@@ -24,7 +24,7 @@ pub struct App {
     pub(crate) lock: app::lock::Lock,
     /// OpenHarmony 壳的单条 Bridge 配置；用于连接耗尽后的手动重建。
     #[cfg(target_env = "ohos")]
-    ohos_bridge_config: Option<ica_core::BridgeConfig>,
+    pub(crate) ohos_bridge_config: Option<ica_core::BridgeConfig>,
 }
 
 impl App {
