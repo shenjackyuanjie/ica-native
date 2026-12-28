@@ -72,6 +72,16 @@ pub fn apply_history(
         state.request = None;
     } else if data["latestFetch"] == true || data["compact"] == true {
         state.fetching_latest = None;
+    } else if matches!(kind, Event::SetMessages(_))
+        && state.fetching_latest.is_some()
+        && data["messages"]
+            .as_array()
+            .is_some_and(|messages| !messages.is_empty())
+    {
+        // 旧版 Icalingua Bridge 的 fetchHistory 回执只广播 setMessages，未携带
+        // latestFetch 标记。首屏仍在等待时，收到非空页即可确认这就是该请求的结果；
+        // 空页不在这里结算，避免旁路广播把无消息房间误判为成功。
+        state.fetching_latest = None;
     }
     room.loading = state.request.is_some() || state.fetching_latest.is_some();
     let Ok(page) = Vec::<WireMessage>::deserialize(&data["messages"]) else {

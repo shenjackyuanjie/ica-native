@@ -712,6 +712,24 @@ fn interrupted_latest_history_requires_manual_retry_without_blocking_other_rooms
 }
 
 #[test]
+fn legacy_fetch_history_set_messages_completes_nonempty_initial_page() {
+    let mut f = Fixture::new();
+    let index = f.chat.selected;
+    let _ = f.first.try_recv();
+
+    // 旧版 Bridge 的 fetchHistory 回执没有 latestFetch 标记，但会返回非空 setMessages。
+    // 这仍应结束首屏 loading，否则 OHOS/桌面都会永久停在“正在加载更早消息”。
+    f.emit(
+        1,
+        "setMessages",
+        json!([{"roomId":-7,"messages":[wire("旧版回执", 1)]}]),
+    );
+
+    assert!(!f.chat.rooms[index].loading);
+    assert_eq!(f.chat.rooms[index].messages[0].remote_id, "旧版回执");
+}
+
+#[test]
 fn one_submission_one_command_and_no_replay_on_failure_or_disconnect() {
     let mut f = Fixture::new();
     f.chat.select(1);

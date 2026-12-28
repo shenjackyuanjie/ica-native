@@ -17,6 +17,7 @@
 - **修复 OpenHarmony 输入框回车发送。** HarmonyOS 输入法提交换行时转换为 CPUI 的 Enter 按键，恢复输入框配置的回车发送快捷键。
 - **为 OpenHarmony 连接中断增加手动重试。** 自动重连耗尽后，聊天页会显示“重试连接”，点击即可重建 Bridge，不必退出并重新打开应用。
 - **修复 OpenHarmony 动画图标残影。** CPUI 在 OHOS 上不再依赖不可靠的 softbuffer 局部帧年龄，spinner 等运动图标会按完整帧刷新。
+- **兼容旧版 Bridge 的历史回执。** `fetchHistory` 返回的未标记 `setMessages` 非空页现在也会结束首屏加载，避免群聊一直停在“正在加载更早消息”。
 
 ### Changed
 
