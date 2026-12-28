@@ -136,6 +136,8 @@ pub fn launch(args: &[OsString]) -> anyhow::Result<App> {
         socket: Default::default(),
         account: Default::default(),
         lock: Lock::load(),
+        #[cfg(target_env = "ohos")]
+        ohos_bridge_config: None,
     })
 }
 
