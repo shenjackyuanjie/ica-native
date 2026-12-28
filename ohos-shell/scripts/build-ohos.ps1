@@ -29,9 +29,45 @@ function Invoke-Checked {
     }
 }
 
+function Configure-OhosToolchain {
+    # DevEco 的目标 clang 是无扩展名的 Unix 包装脚本，Windows 不能直接执行；
+    # 使用同目录的 clang.exe，并显式补上 OpenHarmony sysroot，保证从干净 target 也能编译。
+    if ($env:OS -ne "Windows_NT" -or $env:CC) {
+        return
+    }
+    $sdkCandidates = @(
+        $env:OHOS_SDK_HOME,
+        "D:\apps\ohos_sdk\26.0.0"
+    ) | Where-Object { $_ }
+    foreach ($sdk in $sdkCandidates) {
+        $clang = Join-Path $sdk "native\llvm\bin\clang.exe"
+        $clangxx = Join-Path $sdk "native\llvm\bin\clang++.exe"
+        $sysroot = Join-Path $sdk "native\sysroot"
+        if (-not (Test-Path -LiteralPath $clang) -or -not (Test-Path -LiteralPath $sysroot)) {
+            continue
+        }
+        $env:RUSTC_WRAPPER = ""
+        $env:CC = $clang
+        $env:CXX = $clangxx
+        $env:CC_aarch64_unknown_linux_ohos = $clang
+        $env:CXX_aarch64_unknown_linux_ohos = $clangxx
+        $flags = "--target=aarch64-unknown-linux-ohos --sysroot=$sysroot"
+        $env:CFLAGS_aarch64_unknown_linux_ohos = $flags
+        $env:CXXFLAGS_aarch64_unknown_linux_ohos = $flags
+        $env:CMAKE_GENERATOR = "Ninja"
+        $env:CMAKE_C_COMPILER = $clang
+        $env:CMAKE_CXX_COMPILER = $clangxx
+        $env:CMAKE_ASM_COMPILER = $clang
+        Write-Host "已配置 OpenHarmony 工具链：$sdk"
+        return
+    }
+}
+
 if (-not (Test-Path -LiteralPath $DevEcoCli)) {
     throw "找不到 DevEco CLI：$DevEcoCli"
 }
+
+Configure-OhosToolchain
 
 Push-Location $shellRoot
 try {
