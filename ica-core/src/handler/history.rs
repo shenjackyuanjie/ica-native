@@ -12,7 +12,6 @@ use super::{ack_payload_first, ack_payload_values, normalize_ack_list};
 use crate::ack;
 use crate::command::emit_ui_event;
 use crate::event::BridgeEvent;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::future::BoxFuture;
 use rust_socketio::{Payload, asynchronous::Client};
 use serde_json::{Value as JsonValue, json};
@@ -42,65 +41,19 @@ pub struct FetchMessagesBySenderRequest {
     pub snapshot_time: i64,
 }
 
-/// 构造 Icalingua++ 用于“从最新位置拉取历史”的占位消息 ID。
+/// 从最新位置拉取历史消息。
 ///
-/// bridge 的 `fetchHistory` 接口沿用了旧客户端协议：私聊 ID 是 17 字节，群聊 ID
-/// 是 21 字节，前四个字节按大端序写入 QQ 号或群号，其余字段保持为零。bridge 会
-/// 以该位置为起点向协议端请求漫游记录，完成后再广播一份新的 `setMessages`。
-fn latest_history_message_id(room_id: i64) -> Option<String> {
-    let target_id = u32::try_from(room_id.unsigned_abs()).ok()?;
-    let mut bytes = vec![0_u8; if room_id < 0 { 21 } else { 17 }];
-    bytes[..4].copy_from_slice(&target_id.to_be_bytes());
-    Some(STANDARD.encode(bytes))
-}
-
-/// 从最新位置拉取漫游历史。
-///
-/// 用占位消息 ID 告诉 Bridge 起点，`current_loaded_messages` 为当前已加载
-/// 条数；协议端完成后会广播新的 `setMessages`。
+/// 统一使用带 ACK 的 `fetchMessages`：旧版 Bridge 的 `fetchHistory` 需要一个真实消息
+/// ID，使用全零占位 ID 会直接被拒绝，且不会回传 `setMessages`，导致界面永久停在加载中。
+/// `fetchMessages` 返回的页面由下方统一标记为 `latestFetch`，并可继续通过分页加载更早记录。
 pub async fn fetch_latest_history(
     client: &Client,
     event_tx: &Option<UnboundedSender<BridgeEvent>>,
     bridge_key: &str,
     room_id: i64,
-    current_loaded_messages: usize,
+    _current_loaded_messages: usize,
 ) {
-    let Some(message_id) = latest_history_message_id(room_id) else {
-        emit_ui_event(
-            event_tx,
-            bridge_key,
-            "commandFailed",
-            json!({
-                "kind": "fetchHistory",
-                "roomId": room_id,
-                "message": "房间 ID 超出 fetchHistory 协议支持范围",
-            }),
-        );
-        return;
-    };
-
-    if let Err(e) = client
-        .emit(
-            "fetchHistory",
-            vec![
-                json!(message_id),
-                json!(room_id),
-                json!(current_loaded_messages),
-            ],
-        )
-        .await
-    {
-        emit_ui_event(
-            event_tx,
-            bridge_key,
-            "commandFailed",
-            json!({
-                "kind": "fetchHistory",
-                "roomId": room_id,
-                "message": e.to_string(),
-            }),
-        );
-    }
+    fetch_messages(client, event_tx, bridge_key, room_id).await;
 }
 
 /// 拉取会话当前片段的消息；结果以 `setMessages` 事件整体替换界面列表。
