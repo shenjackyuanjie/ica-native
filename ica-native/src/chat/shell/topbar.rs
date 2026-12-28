@@ -49,6 +49,10 @@ pub fn show(
         } else {
             ui.spacer();
         }
+        #[cfg(target_env = "ohos")]
+        if reconnect_button(ui, chat, compact) {
+            ui.request_repaint();
+        }
         if compact {
             overflow_menu(ui, chat, socket, tr);
         } else {
@@ -56,6 +60,43 @@ pub fn show(
         }
     });
     switched
+}
+
+/// Bridge 监督任务耗尽自动重试后，允许用户在不重启应用的情况下重建连接。
+///
+/// 只在 OpenHarmony 壳显示：桌面端仍由完整配置启动流程管理连接，避免在没有可复用
+/// 配置的情况下显示一个无法执行的按钮。
+#[cfg(target_env = "ohos")]
+pub(super) fn reconnect_button(ui: &mut Ui<'_>, chat: &mut Chat, compact: bool) -> bool {
+    let account = chat
+        .main_room_index()
+        .map(|index| chat.rooms[index].account)
+        .filter(|&account| account != 0)
+        .or_else(|| {
+            chat.bridge
+                .as_ref()
+                .and_then(|bridge| bridge.first_session_account())
+        })
+        .unwrap_or(1);
+    let Some(bridge) = &chat.bridge else {
+        return false;
+    };
+    if !bridge.needs_reconnect(account) {
+        return false;
+    }
+    let button = ui
+        .button("重试连接")
+        .icon(IconName::Refresh)
+        .small()
+        .tooltip("重新创建 Bridge 连接")
+        .aria_label("重试连接");
+    let button = if compact { button.icon_only() } else { button };
+    if button.clicked() {
+        chat.shell.request_reconnect();
+        true
+    } else {
+        false
+    }
 }
 
 fn bar<R>(ui: &mut Ui<'_>, compact: bool, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {

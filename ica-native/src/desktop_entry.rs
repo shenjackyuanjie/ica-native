@@ -22,6 +22,9 @@ pub struct App {
     pub(crate) socket: app::socket::SocketUi,
     pub(crate) account: app::account::Account,
     pub(crate) lock: app::lock::Lock,
+    /// OpenHarmony 壳的单条 Bridge 配置；用于连接耗尽后的手动重建。
+    #[cfg(target_env = "ohos")]
+    ohos_bridge_config: Option<ica_core::BridgeConfig>,
 }
 
 impl App {
@@ -31,6 +34,7 @@ impl App {
         Self {
             chat: Chat::connecting(),
             connect: Some(Startup::Welcome),
+            ohos_bridge_config: None,
             ..Self::default()
         }
     }
@@ -38,11 +42,39 @@ impl App {
     /// OpenHarmony 使用与桌面端相同的 Chat、Bridge 和 CPUI 视图，只省略磁盘配置页。
     #[cfg(target_env = "ohos")]
     pub fn from_ohos_bridge(config: ica_core::BridgeConfig) -> Result<Self, &'static str> {
-        let bridge = Bridge::connect_single(config, || {})?;
+        let bridge = Bridge::connect_single(config.clone(), || {})?;
         Ok(Self {
             chat: Chat::new(Some(bridge)),
+            ohos_bridge_config: Some(config),
             ..Self::default()
         })
+    }
+
+    /// 在绘制线程之外重建 OpenHarmony 的单条 Bridge，避免旧监督任务耗尽后页面无从恢复。
+    #[cfg(target_env = "ohos")]
+    fn reconnect_ohos_bridge(&mut self, app: &mut AppControl<'_>) {
+        let Some(config) = self.ohos_bridge_config.clone() else {
+            self.chat.status = "缺少 Bridge 配置，无法重试连接".into();
+            return;
+        };
+        let wake = app.waker();
+        match Bridge::connect_single(config, move || wake.wake()) {
+            Ok(bridge) => {
+                if let Some(old) = self.chat.bridge.as_mut() {
+                    old.shutdown();
+                }
+                let preferences = std::mem::take(&mut self.chat.preferences);
+                self.chat = Chat::new(Some(bridge));
+                self.chat.preferences = preferences;
+                self.chat.status = "正在重新连接…".into();
+                tracing::info!("用户请求重新创建 OpenHarmony Bridge 连接");
+            }
+            Err(error) => {
+                self.chat.status = format!("重试连接失败：{error}");
+                tracing::error!(error, "重新创建 OpenHarmony Bridge 连接失败");
+            }
+        }
+        app.waker().wake();
     }
 
     /// 保存当前窗口相关的易失状态。
@@ -85,6 +117,10 @@ impl cpui::App for App {
             tracing::info!("主窗口已关闭，应用退出");
             app.quit();
             return;
+        }
+        #[cfg(target_env = "ohos")]
+        if self.chat.shell.take_reconnect_requested() {
+            self.reconnect_ohos_bridge(app);
         }
         let chat = &mut self.chat;
         let mode = chat.mode();

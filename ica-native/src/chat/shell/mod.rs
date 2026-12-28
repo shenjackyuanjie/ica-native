@@ -56,9 +56,21 @@ pub struct Shell {
     layout_dirty: bool,
     /// 窗口在响应式断点附近调整大小时，保留当前模式，避免 719/720 像素来回切换整套布局。
     narrow_layout: Option<bool>,
+    /// 请求宿主重新创建 Bridge；由界面线程设置，下一帧统一执行，避免在绘制期间替换连接。
+    reconnect_requested: bool,
 }
 
 impl Shell {
+    /// 标记一次手动重连请求，由宿主在下一次更新周期消费。
+    pub fn request_reconnect(&mut self) {
+        self.reconnect_requested = true;
+    }
+
+    /// 取出手动重连请求，确保一次点击只重建一条连接。
+    pub fn take_reconnect_requested(&mut self) -> bool {
+        std::mem::take(&mut self.reconnect_requested)
+    }
+
     pub fn reset_account(&mut self, account: usize) {
         self.navigation.reset_account(account);
     }
@@ -260,7 +272,7 @@ fn conversation(ui: &mut Ui<'_>, chat: &mut Chat, narrow: bool) {
     });
 }
 
-fn empty_status(ui: &mut Ui<'_>, chat: &Chat) {
+fn empty_status(ui: &mut Ui<'_>, chat: &mut Chat) {
     let tr = crate::app::i18n::text(ui);
     let account = chat
         .rooms
@@ -289,37 +301,47 @@ fn empty_status(ui: &mut Ui<'_>, chat: &Chat) {
             ))
             .text_sm()
             .muted();
-            if let Some(bridge) = &chat.bridge {
-                ui.text(bridge.connection(account)).text_sm().muted();
-                if let Some((info, version)) = bridge.system_info(account) {
-                    if let Some(version) = version {
-                        ui.text(format_args!("Bridge {version}")).text_sm().muted();
-                    }
-                    if let Some(platform) = &info.platform {
-                        ui.text(format_args!("服务端 {platform}")).text_sm().muted();
-                    }
-                    ui.row().gap(8).children(|ui| {
-                        if let Some(rss) = &info.rss {
-                            ui.text(format_args!("RSS {rss}")).text_sm().muted();
-                        }
-                        if let Some(heap) = &info.heap {
-                            ui.text(format_args!("Heap {heap}")).text_sm().muted();
-                        }
-                    });
-                    ui.row().gap(8).children(|ui| {
-                        if let Some(load) = &info.load {
-                            ui.text(format_args!("Load {load}")).text_sm().muted();
-                        }
-                        if let Some(node) = &info.server_node {
-                            ui.text(format_args!("Node {node}")).text_sm().muted();
-                        }
-                        if let Some(clients) = info.clients {
-                            ui.text(format_args!("客户端 {clients}")).text_sm().muted();
-                        }
-                    });
+            if chat.bridge.is_some() {
+                let connection = chat
+                    .bridge
+                    .as_ref()
+                    .map_or("未连接", |bridge| bridge.connection(account));
+                ui.text(connection).text_sm().muted();
+                #[cfg(target_env = "ohos")]
+                if topbar::reconnect_button(ui, chat, false) {
+                    ui.request_repaint();
                 }
-                if let Some(protocol) = bridge.protocol_version(account) {
-                    ui.text(format_args!("协议 {protocol}")).text_sm().muted();
+                if let Some(bridge) = &chat.bridge {
+                    if let Some((info, version)) = bridge.system_info(account) {
+                        if let Some(version) = version {
+                            ui.text(format_args!("Bridge {version}")).text_sm().muted();
+                        }
+                        if let Some(platform) = &info.platform {
+                            ui.text(format_args!("服务端 {platform}")).text_sm().muted();
+                        }
+                        ui.row().gap(8).children(|ui| {
+                            if let Some(rss) = &info.rss {
+                                ui.text(format_args!("RSS {rss}")).text_sm().muted();
+                            }
+                            if let Some(heap) = &info.heap {
+                                ui.text(format_args!("Heap {heap}")).text_sm().muted();
+                            }
+                        });
+                        ui.row().gap(8).children(|ui| {
+                            if let Some(load) = &info.load {
+                                ui.text(format_args!("Load {load}")).text_sm().muted();
+                            }
+                            if let Some(node) = &info.server_node {
+                                ui.text(format_args!("Node {node}")).text_sm().muted();
+                            }
+                            if let Some(clients) = info.clients {
+                                ui.text(format_args!("客户端 {clients}")).text_sm().muted();
+                            }
+                        });
+                    }
+                    if let Some(protocol) = bridge.protocol_version(account) {
+                        ui.text(format_args!("协议 {protocol}")).text_sm().muted();
+                    }
                 }
             } else {
                 let mode = if chat.is_demo() {

@@ -456,6 +456,20 @@ impl Bridge {
             .map_or("未连接", |s| s.connection)
     }
 
+    /// 判断当前连接是否已经进入需要用户介入的失败状态。
+    ///
+    /// 短暂断网仍会由监督任务自动重试；达到重试上限或运行任务结束后，必须允许用户
+    /// 通过界面重新创建一代 Bridge，不能让聊天页停在没有后续操作的状态。
+    pub fn needs_reconnect(&self, account: usize) -> bool {
+        matches!(
+            self.connection(account),
+            "连接中断，等待重新连接"
+                | "重连已达上限，请检查服务并重新启动"
+                | "连接不可用，请检查服务及配置"
+                | "认证失败，请检查 Bridge 配置"
+        )
+    }
+
     pub fn for_each_change(
         &mut self,
         mut f: impl FnMut(usize, i64, &mut crate::app::storage::Changes),

@@ -15,6 +15,7 @@
 - **修复 OpenHarmony 配置选择器的 TOML 过滤。** 传给系统文件选择器的扩展名改用 `toml` 后缀，而不是 Windows 风格的 `*.toml` 通配符，配置文件现在可以正常显示。
 - **修复 OpenHarmony 选择配置后的文档 URI 读取。** 系统文件选择器返回的 `file://docs/storage/...` URI 现在会按设备的公共存储映射读取，不再把文档 URI 当作相对路径，因此选中的 `ica_native.toml` 可以继续连接。
 - **修复 OpenHarmony 输入框回车发送。** HarmonyOS 输入法提交换行时转换为 CPUI 的 Enter 按键，恢复输入框配置的回车发送快捷键。
+- **为 OpenHarmony 连接中断增加手动重试。** 自动重连耗尽后，聊天页会显示“重试连接”，点击即可重建 Bridge，不必退出并重新打开应用。
 
 ### Changed
 

@@ -518,6 +518,13 @@ fn same_room_and_message_ids_stay_separate_across_accounts_and_page_overlap() {
     let bridge = f.chat.bridge.as_ref().unwrap();
     assert_eq!(bridge.connection(1), "在线");
     assert!(bridge.connection(2).contains("中断"));
+    assert!(bridge.needs_reconnect(2));
+    f.emit(2, "socketReconnectExhausted", Value::Null);
+    assert_eq!(
+        f.chat.bridge.as_ref().unwrap().connection(2),
+        "重连已达上限，请检查服务并重新启动"
+    );
+    assert!(f.chat.bridge.as_ref().unwrap().needs_reconnect(2));
     f.emit(2, "authSucceed", Value::Null);
     let late = json!([{"roomId":-7, "message":wire("迟到", 5)}]);
     f.emit(2, "addMessage", late.clone());
