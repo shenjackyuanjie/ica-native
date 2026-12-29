@@ -19,3 +19,4 @@ pub use ica_core::StopGetter;
 pub mod desktop_entry;
 
 pub use desktop_entry::App;
+pub use desktop_entry::{options_with, startup_options};

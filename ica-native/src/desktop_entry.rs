@@ -470,7 +470,7 @@ impl cpui::App for App {
     }
 }
 
-fn options_with(geometry: bridge::config::WindowGeometry) -> Options {
+pub fn options_with(geometry: bridge::config::WindowGeometry) -> Options {
     let mut options = app::windows::options("Icalingua++")
         .size(geometry.width, geometry.height)
         .min_size(380, 480)
@@ -485,7 +485,7 @@ fn options_with(geometry: bridge::config::WindowGeometry) -> Options {
 }
 
 /// 启动首帧就按已保存的外观注册主题：高对比度不必等第一次 sync 才生效。
-fn startup_options(app: &App) -> Options {
+pub fn startup_options(app: &App) -> Options {
     let (light, dark) = app.chat.preferences.display.themes();
     let geometry = match &app.connect {
         Some(Startup::Pending(path) | Startup::Selected(path) | Startup::Failed(path, _)) => {

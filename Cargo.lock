@@ -867,45 +867,12 @@ dependencies = [
 [[package]]
 name = "cpui"
 version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b3466031864764c2d591821e232f716909dae43a9414613b539726e42946acc"
-dependencies = [
- "accesskit",
- "accesskit_winit",
- "cpui-icons 0.4.3 (registry+https://github.com/rust-lang/crates.io-index)",
- "cpui-render 0.4.3 (registry+https://github.com/rust-lang/crates.io-index)",
- "encoding_rs",
- "icu_segmenter",
- "jni",
- "js-sys",
- "libc",
- "objc2 0.6.5",
- "sys-locale",
- "unicode-bidi",
- "unicode-segmentation",
- "wasm-bindgen",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
- "web-sys",
- "web-time",
- "windows 0.62.2",
- "windows-core 0.62.2",
- "windows-sys 0.59.0",
- "winit",
- "x11rb",
- "zed-xim",
-]
-
-[[package]]
-name = "cpui"
-version = "0.4.3"
 source = "git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3#088f802a8380444939f91ad5d6238e47ffe7d0b5"
 dependencies = [
  "accesskit",
  "accesskit_winit",
- "cpui-icons 0.4.3 (git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3)",
- "cpui-render 0.4.3 (git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3)",
+ "cpui-icons",
+ "cpui-render",
  "encoding_rs",
  "futures-lite",
  "icu_segmenter",
@@ -938,49 +905,7 @@ dependencies = [
 [[package]]
 name = "cpui-icons"
 version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d51f0c7bf121307a9761bd66107007fc58ffd8332cd782adc6ea844f892b99c"
-
-[[package]]
-name = "cpui-icons"
-version = "0.4.3"
 source = "git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3#088f802a8380444939f91ad5d6238e47ffe7d0b5"
-
-[[package]]
-name = "cpui-render"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "522fc3fc1aad4958923f488980df9aeb12c99b725cd1add91ab55faf0629104d"
-dependencies = [
- "fontconfig",
- "harfrust",
- "libc",
- "memmap2",
- "miniz_oxide 0.9.1",
- "ndk",
- "objc2 0.6.5",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-core-text",
- "objc2-io-surface",
- "objc2-quartz-core 0.3.2",
- "skrifa",
- "softbuffer",
- "sys-locale",
- "unicode-bidi",
- "unicode-properties",
- "unicode-segmentation",
- "wasm-bindgen",
- "wayland-backend",
- "wayland-client",
- "web-sys",
- "web-time",
- "windows-sys 0.59.0",
- "winit",
- "x11rb",
- "yeslogic-fontconfig-sys",
- "zeno",
-]
 
 [[package]]
 name = "cpui-render"
@@ -1020,11 +945,10 @@ dependencies = [
 [[package]]
 name = "cpui-test"
 version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca60bb157952e1cbd8d5ded2316cf0b29e495f03a2bf13cc1f379cd4eb5e32be"
+source = "git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3#088f802a8380444939f91ad5d6238e47ffe7d0b5"
 dependencies = [
- "cpui 0.4.3 (registry+https://github.com/rust-lang/crates.io-index)",
- "cpui-render 0.4.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "cpui",
+ "cpui-render",
 ]
 
 [[package]]
@@ -1810,7 +1734,7 @@ dependencies = [
  "base64",
  "chrono",
  "cpal",
- "cpui 0.4.3 (git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3)",
+ "cpui",
  "cpui-test",
  "futures-util",
  "hex",
@@ -1847,7 +1771,7 @@ dependencies = [
 name = "ica-native-ohos-shell"
 version = "0.2.10-rc.17"
 dependencies = [
- "cpui 0.4.3 (git+https://github.com/shenjackyuanjie/cpui.git?branch=feat%2Fohos-sync-v0.4.3)",
+ "cpui",
  "ica-core",
  "ica-native",
  "log",
