@@ -75,7 +75,7 @@ windows = { version = "0.101", features = [
 libc = "0.2"
 
 [dev-dependencies]
-cpui-test = "0.4"
+cpui-test = { git = "https://github.com/shenjackyuanjie/cpui.git", branch = "feat/ohos-sync-v0.4.3", version = "0.4.3" }
 tokio = { version = "1.55", features = ["test-util"] }
 
 [lints.clippy]
