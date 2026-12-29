@@ -496,7 +496,9 @@ fn bubble(
                     });
                 }
                 if let Some(forward) = &msg.forward
-                    && forward.show(ui, actions.body_interactive())
+                    && forward.show(ui, actions.body_interactive(), |ui, target| {
+                        actions.context(ui, target, None);
+                    })
                 {
                     actions.pending = Some(Action::OpenForward);
                 }

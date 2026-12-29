@@ -259,7 +259,9 @@ fn body(
                     .muted();
             }
             if let Some(forward) = &msg.forward
-                && forward.show_plain(ui, media_width, actions.body_interactive())
+                && forward.show_plain(ui, media_width, actions.body_interactive(), |ui, target| {
+                    actions.context(ui, target, None);
+                })
             {
                 actions.pending = Some(Action::OpenForward);
             }

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use cpui::{CursorIcon, IconName, Key, Options, Shortcut, Ui};
+use cpui::{CursorIcon, IconName, Key, Options, Response, Shortcut, Ui};
 
 use super::{
     Card, ImageSource, Page, Prompt, State, View, details, manual_card, open_details, open_manual,
@@ -18,12 +18,18 @@ const TITLE: &str = "查看转发的消息记录";
 const MAX_DEPTH: usize = 16;
 
 impl Card {
-    pub fn show_plain(&self, ui: &mut Ui<'_>, width: f32, interactive: bool) -> bool {
+    pub fn show_plain(
+        &self,
+        ui: &mut Ui<'_>,
+        width: f32,
+        interactive: bool,
+        context: impl FnMut(&mut Ui<'_>, &Response),
+    ) -> bool {
         let label = crate::app::i18n::text(ui).plain_forward;
         let title = self.0.title.as_deref().unwrap_or(label);
         let ink = ui.theme().accent;
         let width = width.min(360.0);
-        let (activated, block) = ui
+        let (button, block) = ui
             .column()
             .max_w(width)
             .gap(1)
@@ -54,19 +60,20 @@ impl Card {
                         format!("{label}：{title}")
                     })
                     .response()
-                    .clicked()
             });
-        if interactive && block.hovered() {
-            ui.set_cursor(CursorIcon::Pointer);
-        }
-        interactive && (activated || block.clicked())
+        card_interaction(ui, interactive, &button, &block, context)
     }
 
-    pub fn show(&self, ui: &mut Ui<'_>, interactive: bool) -> bool {
+    pub fn show(
+        &self,
+        ui: &mut Ui<'_>,
+        interactive: bool,
+        context: impl FnMut(&mut Ui<'_>, &Response),
+    ) -> bool {
         let theme = ui.theme();
         let title = self.0.title.as_deref().unwrap_or("聊天记录");
         let footer = self.0.footer.as_deref().unwrap_or("聊天记录");
-        let (activated, card) = ui
+        let (button, card) = ui
             .column()
             .w_fill()
             .max_w(360)
@@ -95,13 +102,28 @@ impl Card {
                     .inset(0)
                     .aria_label(format_args!("查看聊天记录：{title}"))
                     .response()
-                    .clicked()
             });
-        if interactive && card.hovered() {
-            ui.set_cursor(CursorIcon::Pointer);
-        }
-        interactive && (activated || card.clicked())
+        card_interaction(ui, interactive, &button, &card, context)
     }
+}
+
+fn card_interaction(
+    ui: &mut Ui<'_>,
+    interactive: bool,
+    button: &Response,
+    card: &Response,
+    mut context: impl FnMut(&mut Ui<'_>, &Response),
+) -> bool {
+    if !interactive {
+        return false;
+    }
+    // 右键只命中最内层控件；覆盖按钮与卡片留白都要绑定原消息菜单。
+    context(ui, button);
+    context(ui, card);
+    if card.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    button.clicked() || card.clicked()
 }
 
 #[derive(Default)]
@@ -447,7 +469,7 @@ impl Page {
                                     });
                                 }
                                 if let Some(card) = &msg.forward
-                                    && card.show(ui, true)
+                                    && card.show(ui, true, |_, _| {})
                                 {
                                     *action = Action::Enter(card.clone());
                                 }

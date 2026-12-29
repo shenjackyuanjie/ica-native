@@ -25,7 +25,18 @@ fn forward_card_opens_from_title_preview_footer_and_padding() {
         ("左侧留白", (title.x - 7.0, preview.y + preview.h / 2.0)),
     ] {
         assert_eq!(h.click_at(at).open_windows.len(), 1, "点击{name}应打开详情");
+        assert!(h.find(Role::MenuItem, "回复").is_none());
     }
+}
+
+#[test]
+fn forward_card_context_menu_targets_the_source_message() {
+    let mut h = demo();
+    h.secondary_click(Role::Label, "查看 2 条转发消息");
+    assert!(h.app.chat.forward.views.is_empty());
+    h.click(Role::MenuItem, "回复");
+    let reply = h.app.chat.room().reply.as_ref().unwrap();
+    assert_eq!(reply.remote_id, "demo-forward-layout");
 }
 
 #[test]
@@ -128,6 +139,10 @@ fn plain_history_opens_forward_from_its_bounded_text_preview() {
     h.get(Role::Label, "摘要第 4 行");
     assert!(h.find(Role::Label, "摘要第 5 行").is_none());
     h.get(Role::Button, "合并转发：示例记录");
+    h.secondary_click(Role::Label, "摘要第 4 行");
+    h.click(Role::MenuItem, "回复");
+    assert_eq!(h.app.chat.room().reply.as_ref().unwrap().id, 1001);
+    h.settle();
     let row = h.get(Role::Label, "合成发言人：随附正文").rect();
     for label in ["可见第二行", "可见第三行", "可见第四行"] {
         h.get(Role::Label, label);
@@ -259,7 +274,7 @@ fn nested_history_returns_to_original_and_closes_on_redaction() {
     h.settle();
     h.click(Role::Button, "白描开发组");
     h.settle();
-    h.secondary_click(Role::Label, "来源撤回对照");
+    h.secondary_click(Role::Button, root_card);
     h.click(Role::MenuItem, "撤回消息");
     h.click(Role::Button, "确认撤回");
     assert!(h.find(Role::Button, root_card).is_none());
