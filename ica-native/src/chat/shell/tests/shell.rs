@@ -353,6 +353,41 @@ fn short_group_preview_keeps_speaker_and_summary_separate() {
 }
 
 #[test]
+fn room_preview_keeps_newest_speaker_when_history_arrives_out_of_order() {
+    let mut app = App::default();
+    app.chat.rooms = vec![Room {
+        id: 1,
+        name: "交错历史".into(),
+        remote_id: -1,
+        group: true,
+        priority: 3,
+        // 历史页可能在实时消息之后回填；列表仍应显示时间更新的发言人。
+        messages: vec![
+            Message {
+                id: 20,
+                author: "新发言人".into(),
+                sender_id: 20,
+                text: "较新的消息".into(),
+                timestamp_ms: 2_000,
+                ..Default::default()
+            },
+            Message {
+                id: 10,
+                author: "旧发言人".into(),
+                sender_id: 10,
+                text: "较旧的历史".into(),
+                timestamp_ms: 1_000,
+                ..Default::default()
+            },
+        ],
+        ..Room::default()
+    }];
+    let h = Harness::with(Setup::new().size(930, 680).theme(cpui::Theme::dark()), app);
+    h.get(Role::Label, "新发言人：较新的消息");
+    assert!(h.find(Role::Label, "旧发言人：较旧的历史").is_none());
+}
+
+#[test]
 fn own_room_preview_keeps_the_same_label_when_summary_becomes_history() {
     let mut app = App::default();
     let utime = 1_760_000_000_000;

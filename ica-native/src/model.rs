@@ -353,16 +353,17 @@ pub struct Room {
 }
 
 impl Room {
-    /// 会话列表要展示的最新一条：已校验消息优先，列表摘要只在它更新时补位，
-    /// 避免旧历史页或重放的列表快照盖住新推送。
+    /// 会话列表要展示的最新一条：已校验消息优先，列表摘要只在它更新时补位。
+    ///
+    /// 历史分页、首屏 ACK 和实时推送可能交错到达，`messages.last()` 不一定是时间上
+    /// 最新的一条。按时间和稳定行 ID 取最大值，避免左侧会话列表在旧页回填时来回切换
+    /// 发言人；同一时间戳下优先使用已校验的消息（它的本地 ID 大于摘要的默认零值）。
     pub fn latest(&self) -> Option<&Message> {
-        match (self.snapshot.as_deref(), self.messages.last()) {
-            (Some(snapshot), Some(last)) if last.timestamp_ms >= snapshot.timestamp_ms => {
-                Some(last)
-            }
-            (Some(snapshot), _) => Some(snapshot),
-            (None, last) => last,
-        }
+        self.snapshot
+            .as_deref()
+            .into_iter()
+            .chain(self.messages.iter())
+            .max_by_key(|message| (message.timestamp_ms, message.id))
     }
 }
 
