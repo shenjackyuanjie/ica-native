@@ -284,7 +284,6 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                         let mut checked = dlg.targets.contains(&room.id);
                         let tag = if room.group { "群" } else { "QQ" };
                         ui.key(("forward-target", room.id), |ui| {
-                            let mut changed = false;
                             let accent = ui.theme().accent;
                             let row = ui.row().w_fill().p(6).gap(8).items_center().rounded(8);
                             let row = if checked {
@@ -292,20 +291,47 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
                             } else {
                                 row.hover(|style| style.bg(accent.alpha(0.08)))
                             };
-                            row.children(|ui| {
-                                changed = ui
-                                    .checkbox(&mut checked, "")
-                                    .aria_label(format!("选择转发目标：{name}（{tag} {number}）"))
-                                    .changed();
-                                crate::chat::shell::room_avatar(ui, chat, room, 34.0);
-                                ui.column().w_fill().gap(2).children(|ui| {
-                                    ui.text(&name).font_medium().truncate().w_fill();
-                                    ui.text(format!("{tag} · {number}"))
-                                        .text_sm()
-                                        .muted()
-                                        .truncate();
+                            let ((checkbox_changed, overlay), row_response) = row
+                                .children_with_response(|ui| {
+                                    let checkbox_changed = ui
+                                        .checkbox(&mut checked, "")
+                                        .aria_label(format!(
+                                            "选择转发目标：{name}（{tag} {number}）"
+                                        ))
+                                        .changed();
+                                    crate::chat::shell::room_avatar(ui, chat, room, 34.0);
+                                    ui.column().w_fill().gap(2).children(|ui| {
+                                        ui.text(&name).font_medium().truncate().w_fill();
+                                        ui.text(format!("{tag} · {number}"))
+                                            .text_sm()
+                                            .muted()
+                                            .truncate();
+                                    });
+                                    let overlay = ui
+                                        .button("")
+                                        .link()
+                                        .absolute()
+                                        .inset(0)
+                                        .aria_label(format!(
+                                            "选择转发目标：{name}（{tag} {number}）"
+                                        ))
+                                        .response();
+                                    (checkbox_changed, overlay)
                                 });
-                            });
+                            // 复选框只是状态指示；透明按钮覆盖整张卡片，让头像、名称和空白区域
+                            // 都能完成同一项选择。若底层复选框先消费了事件，就不再重复切换。
+                            let clicked = overlay.clicked() || row_response.clicked();
+                            let changed = if checkbox_changed {
+                                true
+                            } else if clicked {
+                                checked = !checked;
+                                true
+                            } else {
+                                false
+                            };
+                            if row_response.hovered() {
+                                ui.set_cursor(cpui::CursorIcon::Pointer);
+                            }
                             if changed {
                                 if checked {
                                     dlg.targets.insert(room.id);
