@@ -159,6 +159,8 @@ pub struct Actions<'a> {
 }
 
 impl Actions<'_> {
+    pub const MORE_WIDTH: f32 = 40.0;
+
     pub fn body_interactive(&self) -> bool {
         !self.selection.active()
     }
@@ -175,6 +177,7 @@ impl Actions<'_> {
         let more = ui
             .button("")
             .small()
+            .w(Self::MORE_WIDTH)
             .ghost()
             .icon(IconName::More)
             .aria_label("消息操作")

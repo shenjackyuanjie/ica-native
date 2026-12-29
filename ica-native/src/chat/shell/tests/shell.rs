@@ -1903,6 +1903,53 @@ fn inline_group_tools_requires_sufficient_chat_header_width() {
 }
 
 #[test]
+fn long_messages_stay_inside_the_resized_chat_pane() {
+    let mut app = App::default();
+    app.chat.shell.layout_loaded = true;
+    app.chat.shell.list_width = Some(466.0);
+    let text = "宽窗口中的连续长消息应当随聊天区宽度换行。".repeat(9);
+    app.chat.room_mut().messages = (1..=2)
+        .map(|id| Message {
+            id,
+            sender_id: 7,
+            author: "小明".into(),
+            timestamp_ms: 1_700_000_000_000,
+            text: if id == 1 {
+                "开头".into()
+            } else {
+                text.clone()
+            },
+            ..Default::default()
+        })
+        .collect();
+    let mut h = Harness::with(Setup::new().size(1700, 1320), app);
+    h.resize(1446, 1320);
+    for _ in 0..3 {
+        h.frame();
+        let body = h.get(Role::Label, &text).rect();
+        assert!(
+            body.w > 640.0 && body.x + body.w <= 1446.0,
+            "宽屏正文：{body:?}"
+        );
+        let more = h
+            .all(Role::Button)
+            .into_iter()
+            .filter(|button| button.name() == Some("消息操作"))
+            .nth(1)
+            .expect("连发消息应保留操作按钮")
+            .rect();
+        assert!(
+            more.x >= body.x + body.w && more.x + more.w <= 1446.0,
+            "连发操作：{more:?}"
+        );
+        for label in ["会话选项", "发送消息"] {
+            let rect = h.get(Role::Button, label).rect();
+            assert!(rect.x + rect.w <= 1446.0, "{label} 越过窗口右侧：{rect:?}");
+        }
+    }
+}
+
+#[test]
 fn main_header_uses_chat_column_width_for_group_tools() {
     // 固定显式会话栏宽度，避免首帧 load_layout 在测试中把它重置为自适应宽度。
     let mut app = crate::App::default();

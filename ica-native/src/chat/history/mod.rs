@@ -458,7 +458,8 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
     // 自动补图会发出不可撤销的远程请求：只看已保存的偏好，草稿不生效。
     let auto_images = !committed.manual_images;
     ui.key(("messages", room.id), |ui| {
-        ui.column().fill().children(|ui| {
+        // 历史区铺满宿主已分配的视口，不让长消息按上一帧宽度反向撑大分栏。
+        ui.column().absolute().inset(0).children(|ui| {
             if let Some(bridge) = latest_paused {
                 ui.row().w_fill().h(38).center().gap(8).children(|ui| {
                     ui.text(tr.history_auto_paused).text_sm().muted();

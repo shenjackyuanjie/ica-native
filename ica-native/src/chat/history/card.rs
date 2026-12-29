@@ -98,12 +98,19 @@ pub fn show(
     } else {
         36.0
     };
+    let gap = if plain { 7.0 } else { 10.0 };
     let avatar_space = if reading.show_avatar() {
-        size + if plain { 7.0 } else { 10.0 }
+        size + gap
     } else {
         0.0
     };
-    let available_cap = (width - 2.0 * inset - avatar_space).max(80.0);
+    // 连发气泡的操作按钮与正文并排，首条消息的按钮则在作者行内。
+    let more_space = if joined && !plain && !actions.preview {
+        Actions::MORE_WIDTH + gap
+    } else {
+        0.0
+    };
+    let available_cap = (width - 2.0 * inset - avatar_space - more_space).max(80.0);
     // 窄窗继续保留原来的收缩比例，避免气泡挤满手机屏幕；宽窗不再套 78% 和 640px
     // 的固定上限，让长消息随着聊天区域变宽，尽量在同一行展示完整内容。
     let cap = if narrow {
@@ -132,7 +139,7 @@ pub fn show(
             padding * 2 - padding.min(3) + extra
         })
         .pb(padding.min(3))
-        .gap(if plain { 7 } else { 10 })
+        .gap(gap)
         .items_start()
         .when(right, |row| row.justify_end())
         .children_with_response(|ui| {
