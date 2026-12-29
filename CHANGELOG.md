@@ -2,6 +2,10 @@
 
 本文件记录 ica-native 的变更，遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格。
 
+## [0.2.10-rc.18] - 2026-12-29（OpenHarmony 与聊天体验修复）
+
+本次接续 `0.2.10-rc.17`，修复转发目标整卡点击、群资料成员列表与 @ 搜索缓存，稳定左侧会话发言人预览，放宽宽窗口消息气泡，并修复 Linux nightly 构建与 release 测试链路。
+
 ## [Unreleased]
 
 ### Fixed
