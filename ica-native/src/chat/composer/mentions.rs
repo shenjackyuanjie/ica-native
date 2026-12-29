@@ -246,7 +246,14 @@ fn candidates(
             continue;
         }
         let id_text = member.id.to_string();
-        if query.matches(member.name(), &id_text) {
+        // 群名片、昵称和备注经常不是同一个称呼；搜索时同时检查 Bridge 提供的
+        // 全部身份字段，显示名称仍沿用群名片优先的规则。
+        if query.matches(member.name(), &id_text)
+            || query.matches(&member.nickname, &id_text)
+            || query.matches(&member.card, &id_text)
+            || query.matches(&member.remark, &id_text)
+            || query.matches(&member.title, &id_text)
+        {
             rows.push(Row {
                 id: member.id,
                 id_text,

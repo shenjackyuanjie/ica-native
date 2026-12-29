@@ -415,6 +415,11 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         .positions
         .get(&room_id)
         .is_some_and(|position| position.opened);
+    if opening && chat.is_live() && chat.rooms.get(room_index).is_some_and(|room| room.group) {
+        // 成员目录在进入群聊时后台预取一次；@ 选择器和资料页随后复用同一份缓存，
+        // 不再等用户第一次打开 @ 面板才发起请求。
+        let _ = crate::directory::load_members(chat, room_index, false);
+    }
     if opening && chat.rooms[room_index].unread > 0 && !chat.rooms[room_index].manual_unread {
         crate::chat::lookup::request_unread_target(chat, room_index);
     }
@@ -712,7 +717,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         && crate::directory::roster_view(chat, crate::directory::Key::of(room)).state
             == crate::directory::RosterState::Missing
     {
-        // 消息菜单真正展开时才请求群成员角色，避免仅打开会话就额外拉取成员列表。
+        // 消息菜单展开时补一次缺失的成员目录；正常进入群聊时已在上方预取。
         let _ = crate::directory::load_members(chat, room_index, false);
     }
     if mark_read && let Err(error) = crate::chat::shell::mark_read(chat, room_index) {

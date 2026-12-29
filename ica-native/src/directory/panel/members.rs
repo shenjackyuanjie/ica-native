@@ -256,7 +256,9 @@ impl Panel {
                 ui.text("没有匹配的群成员").muted();
             }
             ui.key(("members", key, self.page, &query), |ui| {
-                ui.list(range.len()).fill().row_height(38.).show(|ui, i| {
+                // 资料卡上方还有群工具和分页控件；显式给成员列表留出视口，
+                // 否则 `fill()` 在自适应卡片里会得到零高，表现为只有计数没有成员行。
+                ui.list(range.len()).h(190.).row_height(38.).show(|ui, i| {
                     let m = found[range.start + i];
                     let title = format!(
                         "{}{} · {}",
