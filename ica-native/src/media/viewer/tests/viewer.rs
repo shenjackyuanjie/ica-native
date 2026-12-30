@@ -58,7 +58,10 @@ impl App for Multi {
                         settings.reading.allow_multiple_image_windows = false;
                     });
                 }
-                history::show(ui, &mut self.0);
+                // 与聊天窗一致，历史列表只铺满自己的视口，不覆盖上方的偏好按钮。
+                ui.column()
+                    .fill()
+                    .children(|ui| history::show(ui, &mut self.0));
             });
         } else {
             self.0.viewer.observe_window(ui);
