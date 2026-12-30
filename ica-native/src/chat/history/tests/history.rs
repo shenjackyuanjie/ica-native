@@ -1360,20 +1360,84 @@ fn inside(inner: (u32, u32, u32, u32), outer: (u32, u32, u32, u32)) -> bool {
 }
 
 #[test]
+fn bot_markdown_renders_labels_and_only_prepares_commands_in_an_empty_draft() {
+    let mut chat = Chat::connecting();
+    let raw = [
+        "[](%7B%22version%22%3A2%7D)",
+        "[@小明](mqqapi://markdown/mention?at_type=1&at_tinyid=7)",
+        "![图片 #120px #120px](https://example.invalid/p.png)",
+        "##### 【[领取](mqqapi://aio/inlinecmd?command=%2Ftest%20&enter=true&reply=true)】",
+        "",
+        "> **今日任务**",
+        "> [活动说明](https://example.invalid/details)",
+    ]
+    .join("\n");
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![Message {
+            markdown: true,
+            images: vec![quote_picture([255, 120, 40])],
+            reply_files: vec![MessageFile {
+                order: Some(6),
+                ..Default::default()
+            }],
+            text: raw.clone(),
+            button_rows: vec![vec![(
+                "另一条指令".into(),
+                "mqqapi://aio/inlinecmd?command=%2Fother".into(),
+            )]],
+            ..message(7)
+        }],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(650, 820), Timeline(chat));
+    h.get(Role::Image, "消息图片");
+    h.get(Role::Label, "@小明");
+    h.get(Role::Label, "今日任务");
+    h.click(Role::Link, "活动说明");
+    h.get(Role::Button, "浏览器打开");
+    h.click(Role::Button, "取消");
+    h.settle();
+    for label in h.all(Role::Label) {
+        let text = label.name().unwrap_or_default();
+        assert!(
+            !text.contains("%7B")
+                && !text.contains("mqqapi:")
+                && !text.contains("#120px")
+                && !text.contains("#####"),
+            "{text}"
+        );
+    }
+    h.click(Role::Link, "领取");
+    let room = h.app.0.room();
+    assert_eq!(room.draft.text, "/test ");
+    assert_eq!(room.reply.as_ref().unwrap().id, 7);
+    assert_eq!(room.messages.len(), 1);
+    h.click(Role::Button, "另一条指令");
+    assert_eq!(h.app.0.room().draft.text, "/test ");
+    h.secondary_click(Role::Label, "今日任务");
+    let copied = h.click(Role::MenuItem, "复制文本");
+    assert_eq!(copied.clipboard.as_deref(), Some(raw.as_str()));
+    h.app.0.preferences.reading.density = Density::Plain;
+    h.settle();
+    h.get(Role::Label, "@小明");
+    h.get(Role::Link, "领取");
+}
+
+#[test]
 fn bot_markdown_wraps_inside_the_bubble_when_resized() {
     use crate::preferences::DisplayUi as _;
 
-    let command = format!(
-        "[示例](mqqapi://aio/inlinecmd?command={})",
-        "%E6%B5%8B".repeat(20)
-    );
-    let quote = format!("> {}", "这段不带空格的引用也需要换行。".repeat(9));
+    let command = "超长指令文字".repeat(27);
+    let quote = "这段不带空格的引用也需要换行。".repeat(9);
     let code = "W".repeat(100);
     let mut chat = Chat::connecting();
     chat.rooms.push(Room {
         id: 1,
         messages: vec![Message {
-            text: format!("{command}\n{quote}\n```\n{code}\n```"),
+            text: format!(
+                "[{command}](mqqapi://aio/inlinecmd?command=%2Ftest)\n> {quote}\n```\n{code}\n```"
+            ),
             markdown: true,
             button_rows: vec![vec![("菜单".into(), String::new())]],
             ..message(1)

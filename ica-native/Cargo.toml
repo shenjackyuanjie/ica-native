@@ -15,6 +15,7 @@ cpui = { git = "https://github.com/shenjackyuanjie/cpui.git", branch = "feat/oho
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 anyhow = "1.0"
 linkify = "0.12"
+pulldown-cmark = { version = "0.13", default-features = false }
 roxmltree = "0.21"
 base64 = "0.23"
 hex = "0.4"

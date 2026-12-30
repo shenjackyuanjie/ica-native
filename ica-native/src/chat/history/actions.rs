@@ -95,6 +95,7 @@ impl RecallPermission {
 }
 
 pub enum Action {
+    BotCommand(String, bool),
     Reply,
     LocateQuote,
     OpenForward,
@@ -577,6 +578,26 @@ impl Actions<'_> {
 pub fn handle(ui: &mut Ui<'_>, chat: &mut Chat, index: usize, row: usize, action: Action) {
     let msg = chat.rooms[index].messages[row].clone();
     match action {
+        Action::BotCommand(command, reply) => {
+            if chat.is_read_only() {
+                return;
+            }
+            let room = &mut chat.rooms[index];
+            if !room.draft.is_empty() || room.reply.is_some() {
+                ui.toast("编辑区已有草稿，请先发送或清空后再插入指令")
+                    .warning();
+                return;
+            }
+            // 不执行消息里的 enter 参数，发送前由用户检查草稿。
+            if let Err(error) = room.draft.copy_from(command, &[], None, false) {
+                ui.toast(error).warning();
+                return;
+            }
+            if reply {
+                room.reply = Some(msg.as_reference());
+            }
+            *windows::focus(chat, ui.window()) = true;
+        }
         Action::Reply => {
             if chat.rooms[index].draft.edit_in_flight() {
                 return;

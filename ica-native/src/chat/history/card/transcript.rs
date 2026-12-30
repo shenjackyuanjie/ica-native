@@ -68,7 +68,7 @@ pub fn show(
     } else {
         let has_media = !actions.hide_images
             && (!msg.images.is_empty() || photo.as_ref().is_some_and(|p| p.quote_source.is_some()));
-        let needs_width = has_media || msg.forward.is_some();
+        let needs_width = has_media || msg.forward.is_some() || msg.markdown;
         let (media_width, stacked_width) = if needs_width {
             let theme = ui.theme();
             let time_width = ui
@@ -279,7 +279,12 @@ fn body(
                         .when(actions.body_interactive(), |text| text.selectable());
                 }
             } else if !mixed {
-                message_text(ui, actions, reading, f32::INFINITY);
+                let width = if msg.markdown {
+                    media_width
+                } else {
+                    f32::INFINITY
+                };
+                message_text(ui, actions, reading, width);
             }
         });
     actions.context(ui, &row, None);

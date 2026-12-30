@@ -1,5 +1,7 @@
 //! 普通正文保留原生选择和复制。富文本处理链接及 @，图片表情用同一行的可换行容器。
 
+mod markdown;
+
 use crate::chat::history::content::{self, Part};
 use crate::chat::superface::{self, SuperFace};
 use crate::features::resources::flash_share;
@@ -7,6 +9,7 @@ use crate::{chat::composer::faces, model::Message, preferences::Reading};
 use cpui::{Font, Response, Sizing, Ui};
 
 pub enum BodyAction {
+    Command(String, bool),
     Mention(i64, String),
     OpenFlash(String),
 }
@@ -57,8 +60,8 @@ pub fn show(
     let pangu_spacing = reading.pangu_spacing;
     let size: u32 = if compact { 14 } else { 15 };
     let height = line_height(compact);
-    if message.markdown && !plain {
-        return show_markdown(ui, message, range, reading, enabled, max_width, &mut menu);
+    if message.markdown {
+        return markdown::show(ui, message, range, reading, enabled, max_width, &mut menu);
     }
     let mut parts = content::parse_with(text, &message.mentions, !reading.disable_links);
     if plain {
@@ -201,117 +204,6 @@ fn paragraph_width<'a>(
         }
     }
     Sizing::Fit
-}
-
-fn show_markdown(
-    ui: &mut Ui<'_>,
-    message: &Message,
-    range: std::ops::Range<usize>,
-    reading: Reading,
-    enabled: bool,
-    max_width: f32,
-    menu: &mut impl FnMut(&mut Ui<'_>, &Response),
-) -> Option<BodyAction> {
-    let compact = reading.density.compact();
-    let size: u32 = if compact { 14 } else { 15 };
-    let height = line_height(compact);
-    let pangu_spacing = reading.pangu_spacing;
-    let mut in_code = false;
-    let t = ui.theme();
-    let mut opened_url: Option<String> = None;
-    // 限制整段的内宽，文字沿列的横轴填充，避免无空格的 Bot 指令撑开文本行。
-    ui.column().max_w(max_width).gap(4).children(|ui| {
-        for raw_line in message.text[range.clone()].lines() {
-            let trimmed = raw_line.trim_start();
-            if trimmed.starts_with("```") {
-                in_code = !in_code;
-                continue;
-            }
-            let text_line = if pangu_spacing && !in_code {
-                content::pangu(raw_line)
-            } else {
-                std::borrow::Cow::Borrowed(raw_line)
-            };
-            if in_code {
-                let r = ui
-                    .column()
-                    .w_fill()
-                    .px(8)
-                    .py(3)
-                    .rounded(4)
-                    .bg(t.muted)
-                    .children(|ui| {
-                        ui.text(text_line.as_ref())
-                            .w_fill()
-                            .text_sm()
-                            .when(enabled, |text| text.selectable())
-                            .response()
-                    });
-                menu(ui, &r);
-                continue;
-            }
-            let (line_size, bold, display) = if let Some(rest) = trimmed.strip_prefix("### ") {
-                (size + 1, true, rest.to_owned())
-            } else if let Some(rest) = trimmed.strip_prefix("## ") {
-                (size + 2, true, rest.to_owned())
-            } else if let Some(rest) = trimmed.strip_prefix("# ") {
-                (size + 4, true, rest.to_owned())
-            } else if let Some(rest) = trimmed
-                .strip_prefix("- ")
-                .or_else(|| trimmed.strip_prefix("* "))
-            {
-                (size, false, format!("• {rest}"))
-            } else {
-                (size, false, text_line.into_owned())
-            };
-            let r = ui
-                .text(&display)
-                .w_fill()
-                .text_size(line_size)
-                .line_height(height)
-                .when(bold, |text| text.font_semibold())
-                .when(enabled, |text| text.selectable())
-                .response();
-            menu(ui, &r);
-        }
-        if range.end == message.text.len() && !message.button_rows.is_empty() {
-            for (r_idx, row) in message.button_rows.iter().enumerate() {
-                ui.flow().gap(6).children(|ui| {
-                    for (b_idx, (label, url)) in row.iter().enumerate() {
-                        ui.key(("md-btn", message.id, r_idx, b_idx), |ui| {
-                            if ui
-                                .button(label)
-                                .outline()
-                                .small()
-                                .disabled(!enabled)
-                                .clicked()
-                            {
-                                if url.is_empty() {
-                                    ui.toast(format!("已触发按钮：{label}"));
-                                } else {
-                                    opened_url = Some(url.clone());
-                                }
-                            }
-                        });
-                    }
-                });
-            }
-        }
-    });
-    if let Some(url) = opened_url {
-        if let Some(parsed) = content::target(&url) {
-            if let Some(share) = flash_share(&parsed) {
-                if !reading.disable_links {
-                    return Some(BodyAction::OpenFlash(share));
-                }
-            } else {
-                let _ = launch(&parsed);
-            }
-        } else {
-            ui.toast("按钮链接格式不受支持").warning();
-        }
-    }
-    None
 }
 
 fn emoji_only(text: &str) -> bool {

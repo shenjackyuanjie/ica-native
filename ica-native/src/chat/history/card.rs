@@ -275,6 +275,7 @@ fn text_part(
         },
     ) {
         actions.pending = Some(match action {
+            body::BodyAction::Command(command, reply) => Action::BotCommand(command, reply),
             body::BodyAction::Mention(id, name) => Action::MentionUser(id, name),
             body::BodyAction::OpenFlash(share) => Action::OpenFlash(share),
         });
@@ -646,7 +647,8 @@ pub fn show_images(
     mut photo: Photo<'_>,
 ) -> bool {
     let msg = actions.message;
-    let Some(slots) = image_positions(msg) else {
+    // 与转发详情一致：Markdown 整段解析，不能在链接中间按附件偏移切开。
+    let Some(slots) = (!msg.markdown).then(|| image_positions(msg)).flatten() else {
         photo.show(ui, msg, width, None, |ui, target, slot| {
             actions.context(ui, target, Some(slot));
         });
