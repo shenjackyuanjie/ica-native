@@ -58,7 +58,7 @@ pub fn show(
     let size: u32 = if compact { 14 } else { 15 };
     let height = line_height(compact);
     if message.markdown && !plain {
-        return show_markdown(ui, message, range, reading, enabled, &mut menu);
+        return show_markdown(ui, message, range, reading, enabled, max_width, &mut menu);
     }
     let mut parts = content::parse_with(text, &message.mentions, !reading.disable_links);
     if plain {
@@ -209,6 +209,7 @@ fn show_markdown(
     range: std::ops::Range<usize>,
     reading: Reading,
     enabled: bool,
+    max_width: f32,
     menu: &mut impl FnMut(&mut Ui<'_>, &Response),
 ) -> Option<BodyAction> {
     let compact = reading.density.compact();
@@ -218,8 +219,9 @@ fn show_markdown(
     let mut in_code = false;
     let t = ui.theme();
     let mut opened_url: Option<String> = None;
-    ui.column().gap(4).children(|ui| {
-        for (line_idx, raw_line) in message.text[range.clone()].lines().enumerate() {
+    // 限制整段的内宽，文字沿列的横轴填充，避免无空格的 Bot 指令撑开文本行。
+    ui.column().max_w(max_width).gap(4).children(|ui| {
+        for raw_line in message.text[range.clone()].lines() {
             let trimmed = raw_line.trim_start();
             if trimmed.starts_with("```") {
                 in_code = !in_code;
@@ -231,15 +233,16 @@ fn show_markdown(
                 std::borrow::Cow::Borrowed(raw_line)
             };
             if in_code {
-                let (_, r) = ui
-                    .row()
+                let r = ui
+                    .column()
                     .w_fill()
                     .px(8)
                     .py(3)
                     .rounded(4)
                     .bg(t.muted)
-                    .children_with_response(|ui| {
+                    .children(|ui| {
                         ui.text(text_line.as_ref())
+                            .w_fill()
                             .text_sm()
                             .when(enabled, |text| text.selectable())
                             .response()
@@ -261,18 +264,14 @@ fn show_markdown(
             } else {
                 (size, false, text_line.into_owned())
             };
-            let (_, r) = ui.row().children_with_response(|ui| {
-                let mut el = ui
-                    .text(&display)
-                    .text_size(line_size)
-                    .line_height(height)
-                    .when(enabled, |text| text.selectable());
-                if bold {
-                    el = el.font_semibold();
-                }
-                el.response()
-            });
-            let _ = line_idx;
+            let r = ui
+                .text(&display)
+                .w_fill()
+                .text_size(line_size)
+                .line_height(height)
+                .when(bold, |text| text.font_semibold())
+                .when(enabled, |text| text.selectable())
+                .response();
             menu(ui, &r);
         }
         if range.end == message.text.len() && !message.button_rows.is_empty() {

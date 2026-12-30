@@ -1360,6 +1360,47 @@ fn inside(inner: (u32, u32, u32, u32), outer: (u32, u32, u32, u32)) -> bool {
 }
 
 #[test]
+fn bot_markdown_wraps_inside_the_bubble_when_resized() {
+    use crate::preferences::DisplayUi as _;
+
+    let command = format!(
+        "[示例](mqqapi://aio/inlinecmd?command={})",
+        "%E6%B5%8B".repeat(20)
+    );
+    let quote = format!("> {}", "这段不带空格的引用也需要换行。".repeat(9));
+    let code = "W".repeat(100);
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![Message {
+            text: format!("{command}\n{quote}\n```\n{code}\n```"),
+            markdown: true,
+            button_rows: vec![vec![("菜单".into(), String::new())]],
+            ..message(1)
+        }],
+        ..Default::default()
+    });
+    set_ica_reply_display(&mut chat, false);
+    let theme = chat.preferences.display.theme(false);
+    let mut h = Harness::with(Setup::new().size(955, 900).theme(theme), Timeline(chat));
+    for width in [955, 400] {
+        h.resize(width, 900);
+        h.settle();
+        let (left, _, right, _) = solid_extent(h.snapshot(), 0xffffff, 32).unwrap();
+        for line in [&command, &quote, &code] {
+            let rect = h.get(Role::Label, line).rect();
+            assert!(
+                rect.x >= left as f32 && rect.x + rect.w <= (right + 1) as f32 && rect.h > 24.0,
+                "正文应在气泡 {left}..={right} 内换行：{rect:?}"
+            );
+        }
+        let ratio = (right - left + 1) as f32 / width as f32;
+        assert!((0.75..=0.81).contains(&ratio), "气泡占比：{ratio}");
+        h.get(Role::Button, "菜单");
+    }
+}
+
+#[test]
 fn invite_deep_link_wraps_inside_bubble_without_changing_copy() {
     let raw = format!(
         "[JSON][链接] mqqapi://group/invite_join?sample={}",

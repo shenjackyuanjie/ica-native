@@ -111,12 +111,11 @@ pub fn show(
         0.0
     };
     let available_cap = (width - 2.0 * inset - avatar_space - more_space).max(80.0);
-    // 窄窗继续保留原来的收缩比例，避免气泡挤满手机屏幕；宽窗不再套 78% 和 640px
-    // 的固定上限，让长消息随着聊天区域变宽，尽量在同一行展示完整内容。
+    // 宽窗按聊天区而非整窗限宽；短消息仍按内容收缩。
     let cap = if narrow {
         available_cap.min(width * 0.78).clamp(80.0, 640.0)
     } else {
-        available_cap
+        available_cap.min(width * 0.8)
     };
     let padding = match reading.density {
         Density::Comfortable => 8,
