@@ -1,6 +1,6 @@
 [package]
 name = "ica-native-ohos-shell"
-version = "0.2.10-rc.19"
+version = "0.2.10-rc.20"
 edition = "2024"
 publish = false
 
