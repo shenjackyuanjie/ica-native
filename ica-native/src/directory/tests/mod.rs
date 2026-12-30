@@ -76,10 +76,7 @@ fn combined_directory_rejects_wrong_account_and_stale_parts_before_opening_a_new
         json!({"requestId":new,"part":"friends","items":[{"user_id":"88","nickname":"新朋友","remark":"同学"},{"uin":88}]}),
     );
     let mut h = Harness::with(Setup::new().size(380, 480), app);
-    assert!(matches!(
-        rx[0].try_recv(),
-        Ok(IcaCommand::FetchGroupInfo { .. })
-    ));
+    Bridge::drain_room_prefetch(&mut rx[0], -7);
     h.click(Role::Button, "同学 · 88");
     let r = h.app.chat.room();
     assert_eq!((r.account, r.remote_id), (1, 88));

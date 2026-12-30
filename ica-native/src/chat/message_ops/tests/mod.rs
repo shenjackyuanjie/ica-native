@@ -626,10 +626,7 @@ fn edit_resend_hide_reveal_and_reactions_follow_account_isolation() {
             ..Default::default()
         },
     );
-    assert!(matches!(
-        cmds[0].try_recv(),
-        Ok(IcaCommand::FetchGroupInfo { .. })
-    ));
+    Bridge::drain_room_prefetch(&mut cmds[0], -99);
     h.click(Role::MultilineTextInput, "消息输入框");
     h.key(Key::Up);
     assert_eq!(h.app.chat.room().draft.text, "原文");

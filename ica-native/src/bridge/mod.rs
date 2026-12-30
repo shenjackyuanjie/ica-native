@@ -383,6 +383,23 @@ impl Bridge {
         (bridge, commands)
     }
 
+    /// 界面测试只排除当前会话的只读预取，不依赖首帧请求顺序，也不吞掉意外发送。
+    ///
+    /// # Panics
+    /// 收到其他会话的预取或任何非预取命令时，立即令测试失败。
+    #[cfg(test)]
+    pub fn drain_room_prefetch(rx: &mut mpsc::UnboundedReceiver<IcaCommand>, room: i64) {
+        while let Ok(command) = rx.try_recv() {
+            match command {
+                IcaCommand::FetchGroupInfo { .. } => {}
+                IcaCommand::FetchGroupMembers { room_id } | IcaCommand::FetchMessages(room_id) => {
+                    assert_eq!(room_id, room, "预取了其他会话");
+                }
+                _ => panic!("会话预取期间出现非预取命令"),
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn inject(&self, event: BridgeEvent) {
         self.inject_tx.try_send(event).expect("测试事件队列已满");

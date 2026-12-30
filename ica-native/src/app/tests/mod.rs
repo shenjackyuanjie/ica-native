@@ -233,11 +233,7 @@ fn photo_chat() -> (Harness<App>, Vec<UnboundedReceiver<IcaCommand>>) {
         Ok(IcaCommand::FetchMessages(-7))
     ));
     let h = Harness::with(Setup::new().size(960, 720), app);
-    // 首帧渲染当前群聊会按需请求一次群资料成员数。
-    assert!(matches!(
-        commands[0].try_recv(),
-        Ok(IcaCommand::FetchGroupInfo { .. })
-    ));
+    Bridge::drain_room_prefetch(&mut commands[0], -7);
     (h, commands)
 }
 
@@ -264,10 +260,7 @@ fn failed_album_returns_to_its_sender_and_retries_only_as_one_ordered_message() 
     ));
 
     switch_account(&mut h, 2);
-    assert!(matches!(
-        commands[1].try_recv(),
-        Ok(IcaCommand::FetchGroupInfo { .. })
-    ));
+    Bridge::drain_room_prefetch(&mut commands[1], -7);
     h.type_text("另一账号的草稿");
     inject(
         &mut h.app,

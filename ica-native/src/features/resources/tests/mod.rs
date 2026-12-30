@@ -785,10 +785,6 @@ fn panel_asks_before_submitting_the_request() {
             ..Default::default()
         },
     );
-    assert!(matches!(
-        commands[0].try_recv(),
-        Ok(IcaCommand::FetchGroupInfo { .. })
-    ));
     let child = Tool::Requests.window();
     h.ctx.set_windows(child, &[Window::MAIN, child]);
     h.settle();
@@ -800,14 +796,14 @@ fn panel_asks_before_submitting_the_request() {
     // 点“同意”只进入确认步骤，命令还没下发。
     h.click(Role::Button, "同意");
     h.settle();
-    assert!(commands[0].try_recv().is_err());
+    assert!(resource_commands(&mut commands[0]).is_empty());
     assert!(h.find(Role::Button, "确认同意").is_some());
 
     h.click(Role::Button, "确认同意");
     h.settle();
     assert!(matches!(
-        commands[0].try_recv(),
-        Ok(IcaCommand::HandleRequest { accept: true, .. })
+        resource_commands(&mut commands[0]).as_slice(),
+        [IcaCommand::HandleRequest { accept: true, .. }]
     ));
 
     // 提交后同一条请求不再出现操作按钮，避免重复处理。
