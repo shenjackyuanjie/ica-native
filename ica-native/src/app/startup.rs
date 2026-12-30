@@ -2,7 +2,11 @@
 
 mod legacy;
 
-use std::{ffi::OsString, path::PathBuf, sync::OnceLock};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
 use cpui::{Bitmap, FileDialog, FileDialogOutcome, IconName, Shortcut, Ui};
 
@@ -57,8 +61,8 @@ fn config_path_candidates(path: PathBuf) -> Vec<PathBuf> {
 }
 
 /// 读取配置时按平台 URI 规则尝试候选路径。
-fn read_config_source(path: &PathBuf) -> Option<(PathBuf, String)> {
-    config_path_candidates(path.clone())
+fn read_config_source(path: &Path) -> Option<(PathBuf, String)> {
+    config_path_candidates(path.to_path_buf())
         .into_iter()
         .find_map(|candidate| {
             std::fs::read_to_string(&candidate)
