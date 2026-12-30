@@ -311,6 +311,18 @@ fn forwarded_body_renders_markdown_and_keeps_images_at_their_text_offset() {
     h.get(Role::Label, "排版检查");
     h.get(Role::Label, "• 检查换行");
     h.get(Role::Label, "Shift + Enter");
+    h.click(Role::Button, "查看原文");
+    h.settle();
+    let copy = h.click(Role::Button, "复制原文");
+    assert!(
+        copy.clipboard
+            .as_deref()
+            .unwrap()
+            .starts_with("# 排版检查\n")
+    );
+    h.click(Role::Button, "恢复排版");
+    h.settle();
+    h.get(Role::Label, "排版检查");
     let before = h.get(Role::Label, "桥图前😀").rect();
     let image = h.get(Role::Image, "转发图片").rect();
     let after = h.get(Role::Label, "桥图后").rect();

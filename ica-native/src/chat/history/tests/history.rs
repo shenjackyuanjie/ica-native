@@ -1360,6 +1360,51 @@ fn inside(inner: (u32, u32, u32, u32), outer: (u32, u32, u32, u32)) -> bool {
 }
 
 #[test]
+fn markdown_original_is_selectable_inert_and_local_to_one_message() {
+    let mut chat = Chat::connecting();
+    let raw = format!(
+        "**原始标题**\n[操作](mqqapi://aio/inlinecmd?command={})",
+        "%E6%B5%8B".repeat(20)
+    );
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![
+            Message {
+                markdown: true,
+                text: raw.clone(),
+                button_rows: vec![vec![("指令按钮".into(), String::new())]],
+                ..message(1)
+            },
+            Message {
+                markdown: true,
+                text: "**另一条**".into(),
+                ..message(2)
+            },
+        ],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(400, 800), Timeline(chat));
+    h.secondary_click(Role::Label, "原始标题");
+    h.click(Role::MenuItem, "查看原文");
+    h.settle();
+    let rect = h.get(Role::Label, &raw).rect();
+    assert!(
+        rect.x + rect.w <= 400.0 && rect.h > 50.0,
+        "原文应折行：{rect:?}"
+    );
+    h.get(Role::Label, "另一条");
+    assert!(h.find(Role::Link, "操作").is_none());
+    assert!(h.find(Role::Button, "指令按钮").is_none());
+    let copy = h.click(Role::Button, "复制原文");
+    assert_eq!(copy.clipboard.as_deref(), Some(raw.as_str()));
+    h.click(Role::Button, "恢复排版");
+    h.settle();
+    h.get(Role::Link, "操作");
+    h.get(Role::Button, "指令按钮");
+    assert!(h.app.0.room().draft.is_empty());
+}
+
+#[test]
 fn bot_markdown_renders_labels_and_only_prepares_commands_in_an_empty_draft() {
     let mut chat = Chat::connecting();
     let raw = [

@@ -556,8 +556,26 @@ fn content(
 ) -> Option<String> {
     let reading = chat.preferences.reading();
     let mut flash = None;
+    // 独立转发窗口只读，没有主聊天消息菜单，直接在该条记录上切换。
+    let key = ("markdown-original", msg.id);
+    let original = msg.markdown && !msg.text.is_empty() && ui.local(key, || false);
+    if msg.markdown && !msg.text.is_empty() {
+        let toggle = if original {
+            history::show_original(ui, &msg.text, width, true, |_, _| {})
+        } else {
+            ui.button(crate::app::i18n::text(ui).history_show_original)
+                .small()
+                .ghost()
+                .clicked()
+        };
+        if toggle {
+            ui.local_mut(key, || false, |state| *state = !original);
+            ui.request_repaint();
+        }
+    }
     let mut body = |ui: &mut Ui<'_>, range: std::ops::Range<usize>| {
-        if !range.is_empty()
+        if !original
+            && !range.is_empty()
             && let Some(BodyAction::OpenFlash(share)) = show_body(
                 ui,
                 msg,

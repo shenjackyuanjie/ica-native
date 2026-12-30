@@ -17,7 +17,7 @@ mod tests;
 // 会话列表的单行摘要与正文共用同一套 @ 标记解析；发送端复用同一套链接与排版判定。
 pub use actions::RecallPermission;
 pub use body::launch as launch_browser;
-pub use body::{BodyAction, BodyInteraction, show as show_body};
+pub use body::{BodyAction, BodyInteraction, show as show_body, show_original};
 pub use card::{MixedPart, image_positions, mixed_parts};
 pub use content::target as web_link_target;
 pub use content::{Part, face_safe_prefix, pangu_skipping, parse_with, readable};
@@ -60,6 +60,8 @@ struct Position {
     // 离开会话后 CPUI 释放列表。只保存脱离底部时的消息键和行内偏移。
     anchor: Option<(u64, f32)>,
     page_starts: HashSet<u64>,
+    /// 仅保存用户主动切换的消息键，不保存正文或改变消息本身。
+    original_markdown: HashSet<u64>,
     jump: Option<Jump>,
     highlight: Option<(u64, Duration)>,
     // 进入会话时的未读边界。只用于显示分隔线和用户主动跳转，不参与已读上报。
@@ -386,6 +388,7 @@ pub fn preview(
                 message: &message,
                 room_messages: &[],
                 selection: &mut selection,
+                original_markdown: &mut HashSet::new(),
                 group: false,
                 hide_images: true,
                 preview: true,
@@ -657,6 +660,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                                     message,
                                     room_messages: &room.messages,
                                     selection: &mut room.selection,
+                                    original_markdown: &mut pos.original_markdown,
                                     group: room.group,
                                     hide_images: chat.preferences.hide_images,
                                     reply_author: colors.reply_author,

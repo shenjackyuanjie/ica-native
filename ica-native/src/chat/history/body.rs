@@ -19,6 +19,45 @@ pub struct BodyInteraction {
     pub enabled: bool,
 }
 
+/// 按正文原样显示，不走链接识别、指令按钮、自动加空格或 Markdown 解析。
+pub fn show_original(
+    ui: &mut Ui<'_>,
+    text: &str,
+    max_width: f32,
+    enabled: bool,
+    mut menu: impl FnMut(&mut Ui<'_>, &Response),
+) -> bool {
+    let tr = crate::app::i18n::text(ui);
+    ui.column().max_w(max_width).gap(4).children(|ui| {
+        let restore = ui.flow().gap(6).children(|ui| {
+            let restore = ui
+                .button(tr.history_render_markdown)
+                .small()
+                .ghost()
+                .disabled(!enabled)
+                .clicked();
+            if ui
+                .button(tr.history_copy_original)
+                .small()
+                .ghost()
+                .disabled(!enabled)
+                .clicked()
+            {
+                ui.copy_text(text);
+            }
+            restore
+        });
+        let body = ui
+            .text(text)
+            .w_fill()
+            .text_sm()
+            .when(enabled, |t| t.selectable())
+            .response();
+        menu(ui, &body);
+        restore
+    })
+}
+
 pub fn line_height(compact: bool) -> u32 {
     if compact { 20 } else { 23 }
 }

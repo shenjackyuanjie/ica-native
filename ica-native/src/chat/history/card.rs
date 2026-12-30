@@ -246,6 +246,21 @@ pub fn mixed_parts(
 
 fn message_text(ui: &mut Ui<'_>, actions: &mut Actions<'_>, reading: Reading, max_width: f32) {
     let msg = actions.message;
+    if msg.markdown && actions.original_markdown.contains(&msg.id) {
+        if body::show_original(
+            ui,
+            &msg.text,
+            max_width,
+            actions.body_interactive(),
+            |ui, target| {
+                actions.context(ui, target, None);
+            },
+        ) {
+            actions.original_markdown.remove(&msg.id);
+            ui.request_repaint();
+        }
+        return;
+    }
     for range in crate::chat::forward::body_ranges(&msg.text, msg.forward.as_ref()) {
         if !range.is_empty() {
             text_part(ui, actions, reading, range, max_width);

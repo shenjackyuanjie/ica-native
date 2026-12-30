@@ -141,6 +141,7 @@ pub struct Actions<'a> {
     pub message: &'a Message,
     pub room_messages: &'a [Message],
     pub selection: &'a mut message_ops::Selection,
+    pub original_markdown: &'a mut HashSet<u64>,
     pub group: bool,
     pub hide_images: bool,
     pub preview: bool,
@@ -322,6 +323,23 @@ impl Actions<'_> {
             self.pending = Some(Action::EditResend);
         }
         ui.menu_separator();
+        if msg.markdown && !msg.system && !msg.recalled() && !msg.text.is_empty() {
+            let tr = crate::app::i18n::text(ui);
+            let original = self.original_markdown.contains(&msg.id);
+            let label = if original {
+                tr.history_render_markdown
+            } else {
+                tr.history_show_original
+            };
+            if ui.menu_item(label).clicked() {
+                if original {
+                    self.original_markdown.remove(&msg.id);
+                } else {
+                    self.original_markdown.insert(msg.id);
+                }
+                ui.request_repaint();
+            }
+        }
         if !msg.system
             && !msg.text.is_empty()
             && ui.menu_item("复制文本").icon(IconName::Copy).clicked()

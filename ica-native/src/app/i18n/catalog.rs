@@ -470,6 +470,9 @@ translations! {
     waiting_for_chat: ["等待连接到会话…", "等候連線至聊天…", "Connecting to chat…", "チャットに接続中…", "채팅에 연결 중…"],
 
     // 消息时间线
+    history_show_original: ["查看原文", "檢視原文", "Show original", "原文を表示", "원문 보기"],
+    history_render_markdown: ["恢复排版", "恢復排版", "Show formatted", "書式付きで表示", "서식 보기"],
+    history_copy_original: ["复制原文", "複製原文", "Copy original", "原文をコピー", "원문 복사"],
     history_empty: ["还没有消息", "尚無訊息", "No messages yet", "メッセージはまだありません", "아직 메시지가 없습니다"],
     history_start: ["已到最早消息", "已到最早的訊息", "Start of chat", "最初のメッセージです", "첫 메시지입니다"],
     history_earlier: ["以上是更早的消息", "以上是更早的訊息", "Earlier messages above", "これより上は過去のメッセージです", "이전 메시지는 위에 있습니다"],
