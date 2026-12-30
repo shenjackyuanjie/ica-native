@@ -928,9 +928,6 @@ impl Bridge {
         if room.loading || (older && !room.has_older) {
             return Ok(());
         }
-        // 房间列表可能先于历史页到达：空房间即使残留了快照/暂停标记，
-        // 也必须允许一次完整首屏请求，否则 OHOS 冷启动会永远停在“还没有消息”。
-        let empty_room = room.messages.is_empty();
         let command = if retry_latest {
             if !state.latest_auto_paused {
                 return Ok(());
@@ -950,10 +947,8 @@ impl Bridge {
                 before_id: first.remote_id.clone(),
             }
         } else {
-            // 上翻在首屏尚未取得时也可能回落到完整首屏，不能从这里绕过保护。
-            if (!empty_room && state.latest_auto_paused)
-                || (!older && !empty_room && state.snapshot)
-            {
+            // 空房间也可能已收到空页确认，或在首屏请求途中断线。上翻不能绕过暂停保护。
+            if state.latest_auto_paused || (!older && state.snapshot) {
                 return Ok(());
             }
             IcaCommand::FetchMessages(remote)

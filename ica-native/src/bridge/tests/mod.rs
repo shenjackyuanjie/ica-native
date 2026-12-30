@@ -732,9 +732,14 @@ fn legacy_fetch_history_set_messages_completes_nonempty_initial_page() {
 #[test]
 fn one_submission_one_command_and_no_replay_on_failure_or_disconnect() {
     let mut f = Fixture::new();
+    // 未打开会话收到的空广播不是首屏回执，首次切入仍要取页。
+    f.emit(2, "setMessages", json!([{"roomId":-7,"messages":[]}]));
     f.chat.select(1);
     let _ = f.first.try_recv();
-    let _ = f.second.try_recv();
+    assert!(matches!(
+        f.second.try_recv(),
+        Ok(IcaCommand::FetchMessages(-7))
+    ));
     // 本场景断线时只有发送在途，普通首屏已结算，应走健康重连。
     f.emit(
         2,

@@ -73,7 +73,7 @@ pub fn apply_history(
     } else if data["latestFetch"] == true || data["compact"] == true {
         state.fetching_latest = None;
     } else if matches!(kind, Event::SetMessages(_))
-        && state.fetching_latest.is_some()
+        && state.fetching_latest == Some(LatestFetch::Full)
         && data["messages"]
             .as_array()
             .is_some_and(|messages| !messages.is_empty())
@@ -89,6 +89,15 @@ pub fn apply_history(
         return EventEffect::Ignore;
     };
     let page_len = page.len();
+    // 未标记的空广播也可能先于首次打开到达。它不代表首屏已加载，
+    // 也不能清空分页状态；仍将事件交给漫游和后台补拉处理。
+    if page.is_empty()
+        && matches!(kind, Event::SetMessages(_))
+        && data["latestFetch"] != true
+        && data["compact"] != true
+    {
+        return EventEffect::Continue;
+    }
     // 紧凑重试也走 setMessages：可从返回的首屏往前翻，但不能据此恢复完整首屏自动拉取。
     state.snapshot = true;
     let before = room.messages.len();
