@@ -13,6 +13,7 @@ ica-config = { path = "../ica-config" }
 
 cpui = { git = "https://github.com/shenjackyuanjie/cpui.git", branch = "feat/ohos-sync-v0.4.3", version = "0.4.3", features = ["jpeg", "png", "webp"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+gif = { version = "0.14", default-features = false, features = ["std"] }
 anyhow = "1.0"
 linkify = "0.12"
 pulldown-cmark = { version = "0.13", default-features = false }

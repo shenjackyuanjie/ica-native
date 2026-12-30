@@ -19,6 +19,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const MAX_FRAME_PIXELS: u64 = 1024 * 1024;
 const MAX_CLIP_PIXELS: u64 = 8 * 1024 * 1024;
+// 将后台解码的累计工作量与常驻帧缓存分开限制，缩放不能绕过源像素上限。
+const MAX_GIF_DECODE_PIXELS: u64 = 64 * 1024 * 1024;
 // RGBA 帧共用 64 MiB（16M 像素 × 4 字节），沿用旧客户端的动图缓存上限。
 const MAX_CACHE_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_FRAMES: usize = 120;
@@ -35,6 +37,29 @@ fn animated(bytes: &[u8]) -> bool {
     matches!(bytes.get(..6), Some(b"GIF87a" | b"GIF89a")) || bytes.starts_with(PNG_SIGNATURE)
 }
 
+/// 只扫描帧头，按完整画布计算开销。帧先合成再缩放，保留局部更新和透明处置语义。
+fn gif_cache_size(bytes: &[u8], w: u32, h: u32) -> Option<(u32, u32)> {
+    let mut options = gif::DecodeOptions::new();
+    options.skip_frame_decoding(true);
+    let mut reader = options.read_info(bytes).ok()?;
+    let mut count = 0_u64;
+    while reader.next_frame_info().ok()?.is_some() {
+        count += 1;
+        if count > MAX_FRAMES as u64 {
+            return None;
+        }
+    }
+    let work = count * u64::from(w) * u64::from(h);
+    if count < 2 || work > MAX_GIF_DECODE_PIXELS {
+        return None;
+    }
+    if work <= MAX_CLIP_PIXELS {
+        return Some((w, h));
+    }
+    let scale = (MAX_CLIP_PIXELS as f64 / work as f64).sqrt();
+    Some(((f64::from(w) * scale) as u32, (f64::from(h) * scale) as u32))
+}
+
 impl Clip {
     fn decode(bytes: &[u8]) -> Option<Self> {
         if matches!(bytes.get(..6), Some(b"GIF87a" | b"GIF89a")) {
@@ -49,7 +74,8 @@ impl Clip {
             limits.max_image_height = Some(2048);
             limits.max_alloc = Some(16 * 1024 * 1024);
             decoder.set_limits(limits).ok()?;
-            return Self::collect(decoder, w, h, pixels);
+            let cache_size = gif_cache_size(bytes, w, h)?;
+            return Self::collect(decoder, (w, h), cache_size);
         }
         // APNG 与 GIF 共用帧数、单帧与整段像素预算；静态 PNG 在这里解不出多帧，自然落回静图。
         let mut decoder = PngDecoder::new(Cursor::new(bytes)).ok()?;
@@ -64,15 +90,15 @@ impl Clip {
         limits.max_alloc = Some(16 * 1024 * 1024);
         decoder.set_limits(limits).ok()?;
         let frames = decoder.apng().ok()?;
-        Self::collect(frames, w, h, pixels)
+        Self::collect(frames, (w, h), (w, h))
     }
 
     fn collect<'a, D: AnimationDecoder<'a>>(
         decoder: D,
-        w: u32,
-        h: u32,
-        pixels: u64,
+        source: (u32, u32),
+        (w, h): (u32, u32),
     ) -> Option<Self> {
+        let pixels = u64::from(w) * u64::from(h);
         let mut frames = Vec::new();
         let mut end = 0;
         let mut total = 0;
@@ -85,9 +111,14 @@ impl Clip {
             let (num, den) = frame.delay().numer_denom_ms();
             end += u64::from((num / den.max(1)).clamp(40, 10_000));
             let image = frame.into_buffer();
-            if image.dimensions() != (w, h) {
+            if image.dimensions() != source {
                 return None;
             }
+            let image = if source == (w, h) {
+                image
+            } else {
+                image::imageops::resize(&image, w, h, image::imageops::FilterType::Nearest)
+            };
             frames.push((end, Bitmap::from_rgba(w, h, image.into_raw())?));
         }
         (frames.len() > 1).then_some(Self {

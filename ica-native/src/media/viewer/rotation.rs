@@ -11,6 +11,14 @@ pub struct Rotation {
 }
 
 impl Rotation {
+    pub fn display_size(&self, (w, h): (u32, u32)) -> (u32, u32) {
+        if self.turns.is_multiple_of(2) {
+            (w, h)
+        } else {
+            (h, w)
+        }
+    }
+
     pub fn turn(&mut self, clockwise: bool) {
         self.turns = (self.turns + if clockwise { 1 } else { 3 }) % 4;
         self.frame = None;

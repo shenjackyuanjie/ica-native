@@ -169,6 +169,9 @@ impl ImageWindow {
             }
             Some(bitmap)
         });
+        // 动画帧可能为节省缓存缩小；缩放与尺寸提示始终以原始画布为准。
+        let canvas = self.archived.bitmap().unwrap_or(&opened.bitmap);
+        let (iw, ih) = self.rotation.display_size(canvas.size());
         let original_bitmap = self
             .archived
             .bitmap()
@@ -179,7 +182,6 @@ impl ImageWindow {
         let mut turn = None;
         let mut switch = None;
         let mut swipe = 0.0;
-        let (iw, ih) = bitmap.size();
         let (w, h) = ui.window_size();
         let compact = w < 580.0;
         let button = |ui: &mut Ui<'_>, label, icon| {

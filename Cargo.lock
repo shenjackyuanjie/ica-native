@@ -1737,6 +1737,7 @@ dependencies = [
  "cpui",
  "cpui-test",
  "futures-util",
+ "gif",
  "hex",
  "ica-config",
  "ica-core",

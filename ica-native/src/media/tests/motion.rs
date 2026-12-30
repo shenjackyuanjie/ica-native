@@ -37,6 +37,57 @@ fn gif_delays_are_bounded_and_playback_wraps_on_frame_boundaries() {
 }
 
 #[test]
+fn large_gif_keeps_playing_in_the_chat_bubble() {
+    use crate::model::{Chat, Message, Picture, Room};
+    use cpui_test::{Role, Setup};
+
+    struct Timeline(Chat);
+    impl cpui::App for Timeline {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            crate::chat::history::show(ui, &mut self.0);
+        }
+    }
+
+    // 画布为 640×480，28 帧合成后刚超过旧的整段缓存上限。仅更新中央区域以缩小夹具。
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut bytes, 640, 480, &[255, 0, 0, 0, 0, 255]).unwrap();
+        for i in 0..28 {
+            let mut frame = gif::Frame::from_indexed_pixels(64, 64, vec![i % 2; 64 * 64], None);
+            frame.left = 288;
+            frame.top = 208;
+            frame.delay = 10;
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+    let mut chat = Chat::connecting();
+    chat.rooms.push(Room {
+        id: 1,
+        messages: vec![Message {
+            id: 2,
+            images: vec![Picture::local(bytes)],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut h = Harness::with(Setup::new().size(800, 600).motion(true), Timeline(chat));
+    let center = |h: &Harness<Timeline>| {
+        let rect = h.get(Role::Image, "消息图片").rect();
+        let x = (rect.x + rect.w / 2.0) as usize;
+        let y = (rect.y + rect.h / 2.0) as usize;
+        h.snapshot().pixels[y * h.snapshot().width as usize + x] & 0xffffff
+    };
+    let start = std::time::Instant::now();
+    while h.frame().wake.is_none() && start.elapsed() < Duration::from_secs(8) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(h.output().wake.is_some(), "可见动图应安排下一帧");
+    let first = center(&h);
+    h.advance(Duration::from_millis(100));
+    assert_ne!(first, center(&h), "经过一帧后不应仍然只显示首帧");
+}
+
+#[test]
 fn excessive_frame_count_keeps_only_the_static_preview() {
     let bytes = gif(MAX_FRAMES + 1);
     assert!(Clip::decode(&bytes).is_none());
