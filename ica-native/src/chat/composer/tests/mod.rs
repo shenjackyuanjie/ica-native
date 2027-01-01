@@ -439,9 +439,7 @@ fn invalid_batches_and_late_failures_cannot_replace_a_new_draft() {
     let draft = &mut h.app.chat.room_mut().draft;
     let batch = [picture.bytes.clone().unwrap(), vec![1, 2, 3].into()];
     assert!(draft.attachments.append(batch.into_iter().map(Ok)).is_err());
-    let many = vec![picture.bytes.clone().unwrap(); crate::model::MAX_IMAGES];
-    assert!(draft.attachments.append(many.into_iter().map(Ok)).is_err());
-    assert!(!draft.restore("旧消息".into(), vec![picture]));
+    assert!(!draft.restore("旧消息".into(), vec![picture.clone()]));
     assert_eq!(draft.message().images.len(), 1);
     assert!(draft.text.is_empty());
     h.click(Role::Button, "移除图片 1");
@@ -452,22 +450,19 @@ fn invalid_batches_and_late_failures_cannot_replace_a_new_draft() {
     assert!(h.app.chat.room().messages.is_empty());
     assert_eq!(h.app.chat.room().draft.text, "待核实");
 
-    // 复制到编辑区复用发送附件的上限，失败不留半份草稿。
-    let lake: &[u8] = include_bytes!("../../../app/demo/lake.png");
+    // 从消息复制十张图片时，不能再按旧版张数上限拒绝。
     let mut draft = Draft::default();
-    let many: Vec<Picture> = (0..10).map(|_| Picture::local(lake)).collect();
+    let many = vec![picture; 10];
     assert_eq!(
-        draft
-            .copy_from(String::new(), &many, None, false)
-            .unwrap_err(),
-        "一条消息最多添加 9 张图片"
+        draft.copy_from(String::new(), &many, None, false).unwrap(),
+        10
     );
-    let oversized = Picture::local(vec![0u8; crate::model::MAX_SEND_IMAGE_BYTES + 1]);
-    assert_eq!(
+    draft.clear_attachments();
+    let broken = [many[0].clone(), Picture::local(vec![1, 2, 3])];
+    assert!(
         draft
-            .copy_from(String::new(), &[oversized], None, false)
-            .unwrap_err(),
-        "单张图片不能超过 64 MiB"
+            .copy_from("未完成".into(), &broken, None, false)
+            .is_err()
     );
     assert!(draft.is_empty(), "装配失败时不能留下半份草稿");
     draft.text = "正在写的草稿".into();

@@ -8,7 +8,7 @@ use crate::chat::forward::{State, card};
 use crate::{
     bridge,
     ica::types::message::Message as Wire,
-    model::{MAX_IMAGES, MAX_TOTAL_BYTES, Message, Room},
+    model::{MAX_TOTAL_BYTES, Message, Room},
 };
 
 pub fn populate(room: &mut Room, rows: &[Value], parent: &str) -> State {
@@ -69,13 +69,11 @@ pub fn populate(room: &mut Room, rows: &[Value], parent: &str) -> State {
             for mut file in wire.files {
                 let kind = file.file_type.to_ascii_lowercase();
                 if kind == "image" || kind.starts_with("image/") {
-                    if msg.images.len() < MAX_IMAGES {
-                        msg.images
-                            .push(bridge::messages::file_picture(&file, &mut remaining));
-                        // 排版只用文件的偏移，不保留另一份内嵌图片或下载地址。
-                        file.url = String::new();
-                        msg.reply_files.push(file);
-                    }
+                    msg.images
+                        .push(bridge::messages::file_picture(&file, &mut remaining));
+                    // 排版只用文件的偏移，不保留另一份内嵌图片或下载地址。
+                    file.url = String::new();
+                    msg.reply_files.push(file);
                 } else {
                     files.push(file.name.unwrap_or_else(|| {
                         if kind.starts_with("audio") {

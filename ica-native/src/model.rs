@@ -25,11 +25,11 @@ pub const ACCENT_SELF: u32 = 0x0047_60D9;
 /// 他人发言与好友会话的默认标识色。
 pub const ACCENT_OTHER: u32 = 0x0036_8677;
 
-/// 单条消息最多携带的图片数。
-pub const MAX_IMAGES: usize = 9;
-/// 单条图文消息的发送预算（单张与合计共用）。Base64 后约 85.3 MiB，给 Bridge
-/// 的 100 MiB JSON 上限留出正文、引用及协议字段的余量。
-pub const MAX_SEND_IMAGE_BYTES: usize = 64 << 20;
+/// 非图片附件仍只展示前九项，不能拿来截断多图消息。
+pub const MAX_NON_IMAGE_FILES: usize = 9;
+/// 草稿与待核副本各自的内存保护。允许先添加较大的源图再压缩，
+/// 最终能否发送由 Bridge 的完整 JSON 预算决定。
+pub const MAX_DRAFT_IMAGE_BYTES: usize = 128 << 20;
 /// 一条聊天消息内嵌原图的文件预算，单张和合计共用。
 pub const MAX_INLINE_IMAGE_BYTES: usize = 64 << 20;
 /// 普通图片缓存、下载和贴图库的单图预算。

@@ -226,7 +226,7 @@ impl Draft {
 
     /// 复制消息到编辑区：先在一个空附件表里装配，成功后才整体替换正文、附件与编辑态。
     /// 失败时原草稿原样保留，不会出现"改了正文却留下旧附件"的中间状态。
-    /// 图片与文件沿用选择文件的上限（图片最多 9 张、合计 64 MiB）。
+    /// 图片沿用草稿内存预算；实际发送大小在压缩、组装图文后检查。
     pub fn copy_from(
         &mut self,
         text: String,
@@ -572,6 +572,9 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         } else {
             let message = spacing::outgoing(room.draft.message(), pangu_send);
             let accepted = chat.send_at(index, message);
+            if !accepted {
+                ui.toast(chat.status.clone()).warning();
+            }
             let draft = &mut chat.rooms[index].draft;
             draft.retry = !accepted;
             if accepted {

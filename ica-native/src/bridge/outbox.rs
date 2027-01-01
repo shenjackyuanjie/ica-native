@@ -17,7 +17,7 @@ use cpui::Ui;
 const MAX_TEXT_COPIES: usize = 64;
 const MAX_IMAGE_COPIES: usize = 64;
 /// 带图副本的合计上限，图片 Arc 与发送命令共享同一份数据。
-const MAX_IMAGE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = crate::model::MAX_DRAFT_IMAGE_BYTES;
 
 #[derive(Default)]
 pub struct Outbox {

@@ -245,6 +245,54 @@ fn switch_account(h: &mut Harness<App>, account: usize) {
 }
 
 #[test]
+fn oversized_album_keeps_the_draft_and_sends_once_after_removing_one_image() {
+    let (mut h, mut commands) = photo_chat();
+    // 12 张的 Base64 本身略低于 100 MiB，加上真实媒体字段后才超过；
+    // 删掉一张后仍超过旧版 9 张和 64 MiB 两个限制。用同一份合成图片避免大额分配。
+    let mut source = PHOTOS[0].to_vec();
+    source.resize((75 << 20) / 12 - 6, 0);
+    let mut picture = Picture::local(source);
+    picture.sticker = true; // 保留原始字节，不依赖并发测试中的 JPEG 质量偏好。
+    let draft = &mut h.app.chat.room_mut().draft;
+    assert!(draft.restore("测试图组".into(), vec![picture; 12]));
+    h.frame();
+    h.click(Role::Button, "发送消息");
+    assert!(commands[0].try_recv().is_err(), "超限不应入队或拆发");
+    assert!(h.app.chat.status.contains("100 MiB"));
+    assert_eq!(h.app.chat.room().draft.text, "测试图组");
+    assert_eq!(h.app.chat.room().draft.message_parts().images.len(), 12);
+    h.click(Role::Button, "移除图片 1");
+    h.click(Role::Button, "发送消息");
+    let IcaCommand::SendMultiImageMessage {
+        images, content, ..
+    } = commands[0].try_recv().unwrap()
+    else {
+        panic!("应提交一条完整图文");
+    };
+    assert_eq!(images.len(), 11);
+    assert_eq!(content, "测试图组");
+    assert!(commands[0].try_recv().is_err());
+    assert!(h.app.chat.room().draft.is_empty());
+
+    // 回显走真实协议解析，不能只展示前九张或把其余图片误标为普通文件。
+    let files: Vec<_> = (0..images.len()).map(|i| json!({
+        "type":"image/png", "url":format!("data:image/png;base64,{}", STANDARD.encode([i as u8]))
+    })).collect();
+    inject(
+        &mut h.app,
+        1,
+        "addMessage",
+        json!([{"roomId":-7,"message":{
+            "_id":"echo", "senderId":1, "username":"自己", "content":content, "files":files
+        }}]),
+    );
+    let echo = h.app.chat.room().messages.last().unwrap();
+    assert_eq!(echo.images.len(), images.len());
+    assert_eq!(echo.reply_files.len(), images.len());
+    assert!(echo.file.is_none());
+}
+
+#[test]
 fn failed_album_returns_to_its_sender_and_retries_only_as_one_ordered_message() {
     let (mut h, mut commands) = photo_chat();
     let images = PHOTOS.map(Picture::local).into();

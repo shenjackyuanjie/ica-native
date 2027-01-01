@@ -33,9 +33,9 @@ fn demo_image_menu_keeps_the_existing_draft_and_sends_only_the_remaining_images(
     add_images(&mut h);
     add_images(&mut h);
     h.get(Role::Label, "8 张");
-    // 再来一批会超限，原文、引用和图片顺序应当完全保留。
+    // 跨过原来的九张边界，原文、引用和图片顺序应当完全保留。
     add_images(&mut h);
-    h.get(Role::Label, "8 张");
+    h.get(Role::Label, "11 张");
     let room = h.app.chat.room();
     assert_eq!(room.messages.len(), history_len);
     assert_eq!(room.reply.as_ref().unwrap().id, reply_id);
@@ -51,7 +51,7 @@ fn demo_image_menu_keeps_the_existing_draft_and_sends_only_the_remaining_images(
     assert_eq!(sent.mentions[0].text, "@许帆");
     assert!(sent.quote.is_some());
     let bytes = |picture: &crate::model::Picture| picture.bytes.clone().unwrap();
-    let expected: Vec<_> = [0, 2, 0, 1, 2, 0, 1, 2]
+    let expected: Vec<_> = [0, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2]
         .into_iter()
         .map(|i| bytes(&first_batch[i]))
         .collect();

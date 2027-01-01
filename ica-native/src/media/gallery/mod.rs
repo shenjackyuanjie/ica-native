@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ica::{BridgeEvent, IcaCommand, types::message::Message as WireMessage};
-use crate::model::{Chat, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture, Room};
+use crate::model::{Chat, MAX_TOTAL_BYTES, Message, Picture, Room};
 
 pub use crate::media::gallery::view::show;
 
@@ -201,7 +201,6 @@ fn gallery_images(
     let images = files
         .iter()
         .filter(|file| file.is_image())
-        .take(MAX_IMAGES)
         .map(|file| crate::bridge::messages::file_picture(file, &mut remaining))
         .collect();
     *used = MAX_TOTAL_BYTES - remaining;

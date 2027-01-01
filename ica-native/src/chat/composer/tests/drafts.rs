@@ -80,7 +80,7 @@ fn restart_restores_text_reply_mentions_and_attachments_under_the_same_identity(
     assert!(draft.restore_with_mentions(text.into(), vec![], vec![mention.clone()]));
     draft
         .attachments
-        .append(std::iter::once(Ok(city.clone())))
+        .append((0..10).map(|_| Ok(city.clone())))
         .unwrap();
     draft
         .attachments
@@ -127,11 +127,11 @@ fn restart_restores_text_reply_mentions_and_attachments_under_the_same_identity(
     assert!(!restored.draft.retry, "恢复的草稿可以直接按回车发送");
     let parts = restored.draft.message_parts();
     assert_eq!(parts.mentions, vec![mention]);
-    assert_eq!(parts.images.len(), 2);
+    assert_eq!(parts.images.len(), 11);
     assert!(!parts.images[0].sticker);
-    assert!(parts.images[1].sticker, "贴图库图片恢复后仍走表情通道");
+    assert!(parts.images[10].sticker, "贴图库图片恢复后仍走表情通道");
     assert_eq!(parts.images[0].bytes.as_deref(), Some(&city[..]));
-    assert_eq!(parts.images[1].bytes.as_deref(), Some(&summit[..]));
+    assert_eq!(parts.images[10].bytes.as_deref(), Some(&summit[..]));
     let reply = restored.reply.as_ref().expect("引用随草稿恢复");
     assert_eq!(reply.id, 55, "引用应重新指到重启后的原消息");
     assert_eq!(reply.remote_id, "remote-1");

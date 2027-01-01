@@ -59,19 +59,15 @@ pub fn attachments(msg: &Message, original: Option<&Message>) -> Vec<Attachment>
         if original.remote_id != id || !available(original) || original.id == msg.id {
             return Vec::new();
         }
+        // 图片不再限张数，按顺序消耗描述，避免为每个槽位从头扫描。
+        let mut descriptions = original.reply_files.iter().filter(|file| file.is_image());
         return original
             .downloads
             .iter()
             .cloned()
             .map(Into::into)
             .chain(original.images.iter().enumerate().map(|(slot, pic)| {
-                let mut file = original
-                    .reply_files
-                    .iter()
-                    .filter(|file| file.is_image())
-                    .nth(slot)
-                    .cloned()
-                    .unwrap_or_default();
+                let mut file = descriptions.next().cloned().unwrap_or_default();
                 let original = pic.bytes.clone();
                 file.size = original
                     .as_ref()
@@ -115,9 +111,16 @@ pub fn attachments(msg: &Message, original: Option<&Message>) -> Vec<Attachment>
     } else {
         reply.files
     };
+    let mut other = 0;
     files
         .into_iter()
-        .take(crate::model::MAX_IMAGES)
+        .filter(|file| {
+            if file.is_image() {
+                return true;
+            }
+            other += 1;
+            other <= crate::model::MAX_NON_IMAGE_FILES
+        })
         .map(Into::into)
         .collect()
 }

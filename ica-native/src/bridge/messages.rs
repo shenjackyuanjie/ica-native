@@ -7,13 +7,13 @@ mod tests;
 use crate::ica::IcaCommand;
 use crate::ica::types::files::MessageFile;
 use crate::ica::types::message::{
-    At, LastMessage, Message as WireMessage, RecallInfo, ReplyMessage, SendMessage,
+    At, LastMessage, MAX_IMAGE_PAYLOAD_BYTES, Message as WireMessage, RecallInfo, ReplyMessage,
+    SEND_BODY_TOO_LARGE, SendMessage,
 };
 use crate::media::Remote;
 use crate::model::{
-    ACCENT_OTHER, ACCENT_SELF, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_INLINE_IMAGE_BYTES,
-    MAX_SEND_IMAGE_BYTES, Message, Picture, QUOTE_ATTACHMENT_PLACEHOLDER, Reaction, Redaction,
-    Room, Visibility,
+    ACCENT_OTHER, ACCENT_SELF, MAX_IMAGE_BYTES, MAX_INLINE_IMAGE_BYTES, MAX_NON_IMAGE_FILES,
+    Message, Picture, QUOTE_ATTACHMENT_PLACEHOLDER, Reaction, Redaction, Room, Visibility,
 };
 use crate::preferences::{self, ImageQuality};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -531,9 +531,7 @@ pub fn command_with_reply(
         outgoing.set_mentions(&mentions);
         return Ok(IcaCommand::SendMessage(outgoing));
     }
-    if message.images.len() > MAX_IMAGES {
-        return Err("一次最多发送 9 张图片");
-    }
+
     // 表情通道只对单图有效：贴图库发出的那张图带着 sticker 标记，多图永远按普通图片发。
     let as_sticker = message.images.len() == 1 && message.images[0].sticker;
     // 全部校验通过才构造一个发送命令；绝不把失败的图文退化成纯文本或拆单。
@@ -567,9 +565,9 @@ pub fn command_with_reply(
             let (image_type, encoded) = send_copy(bytes, format, quality)?;
             (image_type, std::sync::Arc::from(encoded))
         };
-        // 压缩后再统一判上限：压不进限制就报错，不把超限数据硬发出去。
-        if total + data.len() > MAX_SEND_IMAGE_BYTES {
-            return Err("图片超出单张或合计大小限制");
+        // 避免继续压缩、积攒已经不可能装进请求体的副本。
+        if data.len() > MAX_IMAGE_PAYLOAD_BYTES - total {
+            return Err(SEND_BODY_TOO_LARGE);
         }
         total += data.len();
         images.push((image_type, data));
@@ -584,6 +582,14 @@ pub fn command_with_reply(
     } else {
         None
     };
+    // 只有入队成功才会清稿。在这里用实际发送副本校验，不在界面线程生成 Base64。
+    let mut envelope = SendMessage::new(content, remote, reply_to);
+    envelope.set_mentions(&mentions);
+    envelope.sticker = as_sticker;
+    envelope.check_image_body(&images, orders.as_deref())?;
+    let SendMessage {
+        content, reply_to, ..
+    } = envelope;
     if images.len() == 1 {
         let (image_type, image_data) = images.remove(0);
         Ok(IcaCommand::SendImageMessage {
@@ -645,7 +651,7 @@ pub fn send_copy(
         image
             .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
             .map_err(|_| "图片压缩失败")?;
-        if out.len() <= MAX_SEND_IMAGE_BYTES {
+        if out.len() <= MAX_IMAGE_PAYLOAD_BYTES {
             return Ok(("image/png".to_owned(), out));
         }
         out.clear();
@@ -905,16 +911,12 @@ pub fn apply_files(msg: &mut Message, attachments: Vec<MessageFile>) {
     let mut omitted = 0;
     for mut file in attachments {
         if file.is_image() {
-            if msg.images.len() >= MAX_IMAGES {
-                omitted += 1;
-                continue;
-            }
             msg.images.push(attachment_picture(
                 &file,
                 &mut remaining,
                 MAX_INLINE_IMAGE_BYTES,
             ));
-        } else if files.len() < MAX_IMAGES {
+        } else if files.len() < MAX_NON_IMAGE_FILES {
             msg.downloads.push(file.clone());
             files.push(file.name.clone().unwrap_or_else(|| "附件".into()));
         } else {

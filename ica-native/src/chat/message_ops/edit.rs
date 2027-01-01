@@ -12,7 +12,7 @@ use crate::ica::{
     types::message::{ReplyMessage, SendMessage},
 };
 use crate::media::{self, Quality, Request};
-use crate::model::{Chat, MAX_IMAGES, MAX_SEND_IMAGE_BYTES, Message, Picture, Room};
+use crate::model::{Chat, Message, Picture, Room};
 
 pub fn begin_edit(chat: &mut Chat, index: usize, message_id: u64) -> Result<(), &'static str> {
     let room = chat.rooms.get(index).ok_or("会话已失效")?;
@@ -221,6 +221,10 @@ pub fn submit_edit(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) {
     let mut outgoing = SendMessage::new(content.clone(), remote_room, reply);
     outgoing.sticker = as_sticker;
     outgoing.set_mentions(&parts.mentions);
+    if let Err(error) = outgoing.check_image_body(&images, None) {
+        ui.toast(error).warning();
+        return;
+    }
     let cmd = IcaCommand::EditAndResendMessage {
         message: outgoing,
         images,
@@ -260,12 +264,9 @@ fn prepare_images(
     download_limit: u64,
 ) -> Result<PreparedImages, &'static str> {
     let count = originals.len() + appended.len();
-    if count > MAX_IMAGES {
-        return Err("原图与追加图片合计不能超过 9 张");
-    }
     let mut images = Vec::with_capacity(count);
     let mut missing = Vec::new();
-    let mut total = 0;
+
     for (index, pic) in originals.iter().chain(appended).enumerate() {
         if pic.external.is_some() {
             return Err("外链图片无法安全编辑重发");
@@ -287,12 +288,9 @@ fn prepare_images(
             }
             continue;
         };
-        if total + bytes.len() > MAX_SEND_IMAGE_BYTES
-            || (pic.remote.is_some() && bytes.len() as u64 > download_limit)
-        {
-            return Err("原图或追加图片超出大小限制，未提交编辑重发");
+        if pic.remote.is_some() && bytes.len() as u64 > download_limit {
+            return Err("原图超出加载限制，未提交编辑重发");
         }
-        total += bytes.len();
         let format = image::guess_format(bytes).map_err(|_| "无法识别图片格式")?;
         images.push((format.to_mime_type().to_owned(), bytes.clone()));
     }

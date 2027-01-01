@@ -15,7 +15,7 @@ use crate::media::{
     large_preview,
     viewer::{self, DecodeFailure},
 };
-use crate::model::{MAX_IMAGES, MAX_SEND_IMAGE_BYTES, Picture};
+use crate::model::{MAX_DRAFT_IMAGE_BYTES, Picture};
 use cpui::{Bitmap, FileDialog, FileDialogOutcome, Ui};
 
 const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
@@ -50,6 +50,7 @@ pub struct Pending {
 }
 
 const INVALID_IMAGE: &str = "图片损坏或格式不受支持";
+const DRAFT_FULL: &str = "草稿原图和缩略图超过 128 MiB 内存预算，请减少图片或先压缩";
 
 /// 只有预览预算不足可以降级。仍校验文件头和非零尺寸，不能把普通解码错误当成大图。
 pub fn preview(bytes: &[u8], side: u16) -> Result<(u32, u32, Option<Bitmap>), &'static str> {
@@ -93,6 +94,14 @@ pub fn preview(bytes: &[u8], side: u16) -> Result<(u32, u32, Option<Bitmap>), &'
 }
 
 impl Pending {
+    fn memory_bytes(&self) -> usize {
+        let preview = self.thumbnail.as_ref().map_or(0, |thumb| {
+            let (width, height) = thumb.size();
+            width as usize * height as usize * 4
+        });
+        self.bytes.len() + preview + std::mem::size_of::<Self>() + self.label.len()
+    }
+
     /// 配额由批次追加路径统一检查，本函数默认创建普通图片，由调用方按来源设置表情标记。
     pub fn new(bytes: Arc<[u8]>) -> Result<Self, &'static str> {
         let (width, height, thumbnail) = preview(&bytes, 96)?;
@@ -109,7 +118,7 @@ impl Pending {
     }
 }
 
-/// 单个草稿的未发送附件：图片与普通文件互斥，普通文件最多一个，图片受数量、单张和总量上限约束。
+/// 单个草稿的未发送附件：图片与普通文件互斥，普通文件最多一个，图片共用草稿内存预算。
 /// 图片保存在内存中供预览与重发；普通文件只记录路径、名称、大小和类型等元数据，实际读取与上传发生在发送阶段。
 #[derive(Default)]
 pub struct Attachments {
@@ -122,7 +131,7 @@ impl Attachments {
         self.file.is_none() && self.images.is_empty()
     }
 
-    /// 原子追加一批普通图片：已有普通文件、超出 9 张或合计 64 MiB，或任一图片校验失败时，
+    /// 原子追加一批普通图片：已有普通文件、超出草稿内存预算或任一图片校验失败时，
     /// 整个批次不生效且原有附件保持不变；全部校验通过后才一起加入。
     pub fn append(
         &mut self,
@@ -136,7 +145,7 @@ impl Attachments {
         self.append(DEMO_IMAGES.into_iter().map(|bytes| Ok(Arc::from(bytes))))
     }
 
-    /// 贴图库的图：与普通图片共用同一套数量与容量限制，只是发送时走表情通道。
+    /// 贴图库的图与普通图片共用草稿内存预算，单张发送时走表情通道。
     pub fn append_stickers(
         &mut self,
         batch: impl ExactSizeIterator<Item = Arc<[u8]>>,
@@ -159,21 +168,19 @@ impl Attachments {
         if self.file.is_some() {
             return Err("请先移除普通文件");
         }
-        if batch.len() + self.images.len() > MAX_IMAGES {
-            return Err("一条消息最多添加 9 张图片");
-        }
-        let mut size = self.images.iter().map(|p| p.bytes.len()).sum::<usize>();
-        let mut pending = Vec::with_capacity(batch.len());
+        let mut size = self.images.iter().map(Pending::memory_bytes).sum::<usize>();
+        let mut pending = Vec::new();
         for item in batch {
             let (bytes, as_sticker) = item?;
-            if bytes.len() > MAX_SEND_IMAGE_BYTES {
-                return Err("单张图片不能超过 64 MiB");
-            }
-            size += bytes.len();
-            if size > MAX_SEND_IMAGE_BYTES {
-                return Err("图片合计不能超过 64 MiB");
+            if bytes.len() > MAX_DRAFT_IMAGE_BYTES.saturating_sub(size) {
+                return Err(DRAFT_FULL);
             }
             let mut picture = Pending::new(bytes)?;
+            // 大量小文件的缩略图可能比原文件大得多，同样计入草稿内存。
+            size = size.saturating_add(picture.memory_bytes());
+            if size > MAX_DRAFT_IMAGE_BYTES {
+                return Err(DRAFT_FULL);
+            }
             picture.as_sticker = as_sticker;
             pending.push(picture);
         }
@@ -338,13 +345,21 @@ fn read_image(path: &Path) -> Result<Arc<[u8]>, &'static str> {
     if !path.is_file() {
         return Err("请选择可用的图片文件");
     }
+    let file = File::open(path).map_err(|_| "图片无法读取")?;
+    // 先拒绝明显放不进草稿的大文件，再防止读取期间文件增长。
+    if file
+        .metadata()
+        .is_ok_and(|m| m.len() > MAX_DRAFT_IMAGE_BYTES as u64)
+    {
+        return Err(DRAFT_FULL);
+    }
     let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|file| {
-            file.take(MAX_SEND_IMAGE_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-        })
+    file.take(MAX_DRAFT_IMAGE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|_| "图片无法读取")?;
+    if bytes.len() > MAX_DRAFT_IMAGE_BYTES {
+        return Err(DRAFT_FULL);
+    }
     Ok(bytes.into())
 }
 
