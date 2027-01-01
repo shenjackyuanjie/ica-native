@@ -32,6 +32,15 @@ pub fn decode(path: &Path, extension: &str) -> Option<Arc<[u8]>> {
 
 /// 在 JPEG 解码时缩小，磁盘大图和发送草稿均不必为缩略图分配原尺寸像素。
 pub fn jpeg(input: impl Read, side: u16) -> Option<DynamicImage> {
+    jpeg_with_limit(input, side, 100_000_000)
+}
+
+/// 只有顺序 JPEG 可以放宽原始像素限制；渐进系数和缩放后输出仍受原预算约束。
+pub fn jpeg_with_limit(
+    input: impl Read,
+    side: u16,
+    sequential_pixels: u64,
+) -> Option<DynamicImage> {
     let mut decoder = Decoder::new(input);
     decoder.set_max_decoding_buffer_size(12 << 20);
     decoder.read_info().ok()?;
@@ -40,7 +49,7 @@ pub fn jpeg(input: impl Read, side: u16) -> Option<DynamicImage> {
     let pixels = u64::from(info.width) * u64::from(info.height);
     // 渐进 JPEG 即使缩小输出仍要保留原分辨率系数，另设更低的像素预算。
     let limit = match info.coding_process {
-        CodingProcess::DctSequential => 100_000_000,
+        CodingProcess::DctSequential => sequential_pixels,
         CodingProcess::DctProgressive => 8_000_000,
         CodingProcess::Lossless => return None,
     };

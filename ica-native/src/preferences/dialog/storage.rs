@@ -77,7 +77,7 @@ impl Editor {
             Some(tr.chat_archive_large_hint),
         );
         if ui.button(tr.cache_overview_open).clicked() {
-            self.page = super::Page::Cache;
+            crate::preferences::cache_overview::open(ui);
         }
         ui.row().w_fill().h(1).bg(border);
         // 下载上限仍在存储页，和目录、缓存一起构成下载与落盘设置。

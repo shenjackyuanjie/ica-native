@@ -1,7 +1,6 @@
 //! 偏好设置的模态与独立窗口：页面切换、草稿提交和实时外观预览。
 
 mod about;
-mod cache_overview;
 mod chat;
 mod display;
 mod font_rendering;
@@ -32,7 +31,6 @@ enum Page {
     Notifications,
     Media,
     Storage,
-    Cache,
     Noticer,
     About,
 }
@@ -172,7 +170,6 @@ pub struct Editor {
     preview_page: PreviewPage,
     font_comparison: font_rendering::Comparison,
     editing_custom_image_filename: bool,
-    cache_overview: cache_overview::Panel,
     noticer: Option<noticer::Panel>,
     pub draft: Settings,
     pub connected: bool,
@@ -669,12 +666,6 @@ impl Editor {
                     Page::Notifications => self.notifications(ui),
                     Page::Media => self.media(ui),
                     Page::Storage => self.storage(ui),
-                    Page::Cache => {
-                        self.cache_overview.open(ui);
-                        if !self.cache_overview.show(ui) {
-                            self.page = Page::Storage;
-                        }
-                    }
                     Page::Noticer => {
                         if let (Some(panel), Some(bridge)) = (&mut self.noticer, context.bridge) {
                             action = panel.show(ui, bridge, context.rooms);
@@ -685,13 +676,6 @@ impl Editor {
             });
             if action != Choice::Keep {
                 return action;
-            }
-            if self.cache_overview.take_popout() {
-                self.popped = true;
-                ui.open_window(window(), options(ui));
-            }
-            if self.page == Page::Cache {
-                return Choice::Keep;
             }
             ui.row().w_fill().gap(6).items_center().children(|ui| {
                 if self.page != Page::Noticer

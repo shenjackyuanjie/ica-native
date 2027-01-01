@@ -3,6 +3,7 @@
 //! 纯偏好数据类型与 serde 兼容规则位于 `ica_config::cpui`；这里通过扩展 trait
 //! 提供依赖 Chat / CPUI 控件的运行逻辑，并 re-export 保持原有调用路径兼容。
 
+pub mod cache_overview;
 pub mod config_editor;
 mod dialog;
 mod image_filename;
@@ -56,6 +57,7 @@ pub struct Preferences {
     pending: usize,
     store: storage::Store,
     editor: Option<dialog::Editor>,
+    pub cache_overview: cache_overview::Panel,
     pub updater: crate::app::updater::Panel,
     apply_display: bool,
     /// 配置顶层 `lang`，演示模式没有 Bridge 时也沿用 follow-config 语言来源。
@@ -85,6 +87,7 @@ impl Default for Preferences {
             pending: 0,
             store: storage::Store::default(),
             editor: None,
+            cache_overview: cache_overview::Panel::default(),
             updater: crate::app::updater::Panel::default(),
             apply_display: false,
             config_lang: None,

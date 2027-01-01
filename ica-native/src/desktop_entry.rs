@@ -283,6 +283,10 @@ impl cpui::App for App {
     fn close_requested(&mut self, window: Window) -> bool {
         // 系统标题栏关闭不会经过查看器自己的按钮：先保存最后一帧记住的正常尺寸/最大化。
         self.chat.viewer.close(window, &mut self.chat.preferences);
+        if window == preferences::cache_overview::window() {
+            self.chat.preferences.cache_overview = Default::default();
+            return true;
+        }
         if window == preferences::window() {
             self.chat.preferences.discard();
             return true;
@@ -364,6 +368,10 @@ impl cpui::App for App {
             return;
         }
         preferences::sync(ui, &mut self.chat);
+        if ui.window() == preferences::cache_overview::window() {
+            self.chat.preferences.cache_overview.show(ui);
+            return;
+        }
         let update_check = self.chat.preferences.update_check;
         self.chat
             .preferences

@@ -1747,6 +1747,7 @@ dependencies = [
  "libc",
  "linkify",
  "md-5",
+ "png 0.18.1",
  "pulldown-cmark",
  "rand 0.10.5",
  "reqwest",

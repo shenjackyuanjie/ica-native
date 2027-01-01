@@ -8,7 +8,7 @@ use cpui_test::{Harness, Role, Setup};
 use super::{app_with_config, open_popped};
 
 #[test]
-fn cache_overview_opens_in_narrow_preferences_without_applying_draft() {
+fn cache_window_is_independent_and_distinguishes_an_unreadable_store() {
     let temp = tempfile::tempdir().unwrap();
     let config = temp.path().join("ica_native.toml");
     fs::write(&config, "lang = 'zh-CN'").unwrap();
@@ -21,7 +21,7 @@ fn cache_overview_opens_in_narrow_preferences_without_applying_draft() {
     fs::write(archive.join(format!("{key}.webp")), [0; 2048]).unwrap();
 
     let mut h = Harness::with(Setup::new().size(920, 680), app_with_config(temp.path()));
-    open_popped(&mut h);
+    let prefs = open_popped(&mut h);
     h.resize(380, 620);
     h.settle();
     h.click(Role::RadioButton, "存储");
@@ -30,43 +30,29 @@ fn cache_overview_opens_in_narrow_preferences_without_applying_draft() {
     let cache_setting = h.get(Role::SpinButton, "聊天图片缓存天数");
     assert!(cache_setting.rect().y < entry.rect().y && entry.rect().y < 620.0);
     let committed = h.app.chat.preferences.committed_reading();
-    assert!(!committed.archive_large_chat_images);
     let editor = h.app.chat.preferences.editor.as_mut().unwrap();
     editor.draft.reading.chat_image_cache_days = 15;
-    editor.cache_overview.test_root = Some(temp.path().to_path_buf());
-    h.click(Role::Button, "查看聊天图片磁盘缓存");
-
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let unavailable = "无法读取此缓存，条数和用量未知。";
-    while h.find(Role::Label, unavailable).is_none() {
-        assert!(
-            Instant::now() < deadline,
-            "后台读取尚未返回或未区分数据库损坏"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-        h.settle();
-    }
-    assert!(h.find(Role::Label, "此缓存为空。").is_none());
-    assert!(h.find(Role::Button, "应用").is_none());
-    h.click(Role::RadioButton, "大图原图");
+    h.app.chat.preferences.cache_overview.test_root = Some(temp.path().to_path_buf());
+    let window = h.click(Role::Button, "查看聊天图片磁盘缓存").open_windows[0].0;
+    assert_eq!(window, crate::preferences::cache_overview::window());
+    h.ctx
+        .set_windows(window, &[cpui::Window::MAIN, prefs, window]);
+    h.resize(900, 620);
     h.settle();
-    let parts = [
-        h.get(Role::Label, "总条数: 1  ·  大小: 2.0 KiB"),
-        h.get(Role::Label, "文件修改（本地时间）"),
-        h.get(Role::Label, "WebP"),
-        h.get(Role::Label, "2.0 KiB"),
-    ];
-    for part in parts {
-        let rect = part.rect();
-        assert!(rect.x >= 0.0 && rect.x + rect.w <= 380.0 && rect.y + rect.h <= 620.0);
-    }
-    assert!(
-        h.all(Role::Label)
-            .iter()
-            .all(|label| !label.name().is_some_and(|name| name.contains(&key)))
-    );
-
-    h.click(Role::Button, "返回存储设置");
+    let wait = |h: &mut Harness<crate::App>, label: &str| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while h.find(Role::Label, label).is_none() {
+            assert!(Instant::now() < deadline, "缓存窗口未显示 {label}");
+            std::thread::sleep(Duration::from_millis(5));
+            h.settle();
+        }
+    };
+    wait(&mut h, "无法读取此缓存，条数和用量未知。");
+    assert!(h.find(Role::Button, "应用").is_none());
+    assert!(h.find(Role::RadioButton, "存储").is_none());
+    h.click(Role::RadioButton, "大图原图");
+    wait(&mut h, "WebP");
+    h.ctx.set_windows(prefs, &[cpui::Window::MAIN, prefs]);
     h.settle();
     assert_eq!(
         h.get(Role::SpinButton, "聊天图片缓存天数").node.value(),
