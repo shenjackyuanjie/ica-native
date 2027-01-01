@@ -28,7 +28,8 @@ fn main() -> io::Result<()> {
 
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo 提供 OUT_DIR"));
     let mut source = BufWriter::new(fs::File::create(out.join("face_assets.rs"))?);
-    writeln!(source, "const FACE_ASSETS: &[(u16, &[u8])] = &[")?;
+    // 保持唯一静态存储，避免 const 在不同代码生成单元各自嵌入整套图像。
+    writeln!(source, "static FACE_ASSETS: &[(u16, &[u8])] = &[")?;
     for id in ids {
         writeln!(
             source,
