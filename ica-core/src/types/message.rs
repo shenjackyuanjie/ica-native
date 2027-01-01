@@ -569,7 +569,7 @@ pub struct ImageAttachment {
     /// base64 数据（`data:` URL 形式）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub b64: Option<String>,
-    /// 或图片 URL。
+    /// 图片地址。与 b64 同时存在时用作自发回显地址，上传仍使用 b64。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// MIME 类型。
@@ -649,24 +649,24 @@ impl SendMessage {
     /// 普通文件附件和正文不在修改范围内；追加而不清空请用 [`SendMessage::add_img`]。
     pub fn set_img(&mut self, file: &[u8], file_type: &str, as_sticker: bool) {
         self.sticker = as_sticker;
-        use base64::{Engine as _, engine::general_purpose};
-        let base64_data = general_purpose::STANDARD.encode(file);
         self.media.clear();
-        self.add_img_data(format!("data:{file_type};base64,{base64_data}"), file_type);
+        self.add_img(file, file_type);
     }
 
-    /// 追加一张 base64 图片（不清理已有 media）。
+    /// 与 Electron 一致：上传仍用实际图片字节，另给旧 Bridge 私聊回显提供短地址。
+    /// 否则旧版会把 `img.url || img.b64` 的整个 data URI 当作历史图片地址保存。
     pub fn add_img(&mut self, file: &[u8], file_type: &str) {
         use base64::{Engine as _, engine::general_purpose};
-        let base64_data = general_purpose::STANDARD.encode(file);
-        self.add_img_data(format!("data:{file_type};base64,{base64_data}"), file_type);
-    }
-
-    /// 追加一条图片附件记录。
-    fn add_img_data(&mut self, b64: String, file_type: &str) {
+        use md5::{Digest, Md5};
+        let mut b64 = format!("data:{file_type};base64,");
+        general_purpose::STANDARD.encode_string(file, &mut b64);
+        let url = file_type.starts_with("image/").then(|| {
+            let hash = hex::encode_upper(Md5::digest(file));
+            format!("https://gchat.qpic.cn/gchatpic_new/0/0-0-{hash}/0")
+        });
         self.media.push(ImageAttachment {
             b64: Some(b64),
-            url: None,
+            url,
             file_type: Some(file_type.to_string()),
             fid: None,
             order: None,

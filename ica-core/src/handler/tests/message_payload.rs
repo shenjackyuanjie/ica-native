@@ -26,6 +26,16 @@ fn multi_image_payload_uses_media_array_and_preserves_mentions() {
     assert_eq!(value["media"][0]["order"], 2);
     assert_eq!(value["media"][1]["b64"], "data:image/jpeg;base64,BAUG");
     assert_eq!(value["media"][1]["order"], 0);
+    // 旧 Bridge 回显取 img.url || img.b64；每张图要按自身上传字节生成独立短地址。
+    assert_eq!(
+        value["media"][0]["url"],
+        "https://gchat.qpic.cn/gchatpic_new/0/0-0-5289DF737DF57326FCDD22597AFB1FAC/0"
+    );
+    assert_eq!(
+        value["media"][1]["url"],
+        "https://gchat.qpic.cn/gchatpic_new/0/0-0-B4A3BA90641372B4E4EAA841A5A400EC/0"
+    );
+    assert!(payload.has_base64_media());
 }
 
 fn recording_wav() -> Vec<u8> {

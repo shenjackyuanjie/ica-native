@@ -1713,6 +1713,7 @@ dependencies = [
  "ed25519-dalek",
  "futures-util",
  "hex",
+ "md-5",
  "reqwest",
  "rust_socketio",
  "rustls",
