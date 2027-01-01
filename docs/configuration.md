@@ -18,6 +18,11 @@
 
 Bridge 条目、主窗几何及有明确对应的偏好会保留；已废弃的渲染器、缓存设置、全局 Noticer 令牌和房间只留在备份中。旧 `[custom_chat]` 以及 `[ui_setting]` 中可对应的偏好会迁入 `[cpui.bridge]`，不会覆盖已经有的新版偏好。旧 CPUI TOML 中已知的历史加载、贴图排序和缩放别名也可经此入口转换。备份含原有私钥，请勿分享。要回退旧客户端，可先保留新配置，再把 `.bak` 恢复为原文件名。
 
+升级前用过以下集成的用户，请额外检查：
+
+- **Noticer**：旧全局令牌、直发权限和房间白名单不会自动归属某个账号。按[账号级配置示例](noticer.md#配置与校验)为各个启用的 Bridge 设置 `[bridges.noticer]`，再核对 `[noticer].enabled`。迁移检测到旧授权但找不到已启用且配置了新令牌的 Bridge 时，会关闭全局开关。
+- **Agent 聊天上下文**：CPUI 版已移除旧 `[agent_context]` 服务、授权界面和 HTTP API。保留旧配置段不会重新启用该接口。
+
 Noticer 配置独立校验：Noticer 出错只阻止 Noticer 启动，并在状态行/日志提示，不影响 Bridge 连接与聊天。
 
 **账号连接配置除偏好保存、手动编辑、确认迁移和注销外不会被改写；聊天不是只读的。** 真实模式下发送会提交给真实 Bridge；结果不明时请先核对聊天记录，避免重复发送。若提示「登录账号已变更，该连接已停止，请重新启动连接」，请确认 Bridge 当前登录账号，退出后用 `--config` 或 `--bridge` 重新启动。
@@ -75,11 +80,13 @@ max_labels = 350
 
 常用 `[cpui.<mode>]` 字段如下；完整定义和默认值见 [`Settings`](../ica-config/src/cpui/mod.rs)。建议优先用应用内偏好设置修改。
 
-- 顶层：`lang`（默认 `Config`；可选 `zh-CN`、`zh-TW`、`en-US`、`ja-JP`、`ko-KR`）、`display`、`send_key`（`Enter` 默认、`CtrlEnter`、`ShiftEnter`）、`reading`、`hide_previews=false`、`hide_images=false`、`hide_avatars=false`、`hide_rail=false`、`hide_badges=false`、`count_messages=false`、`alerts`（`Off` 默认、`Direct`、`All`）、`quiet_nights=false`、`download_dir=""`、`image_filename`、`relation_network`。
+- 顶层：`lang`（默认 `Config`；可选 `zh-CN`、`zh-TW`、`en-US`、`ja-JP`、`ko-KR`）、`display`、`send_key`（`Enter` 默认、`CtrlEnter`、`ShiftEnter`）、`reading`、`hide_previews=false`、`hide_images=false`、`hide_avatars=false`、`hide_rail=false`、`hide_badges=false`、`count_messages=false`、`alerts`（`Off` 默认、`Direct`、`All`）、`quiet_nights=false`、`update_check=false`（启动时检查更新）、`disable_quit_shortcut=false`（禁用完全退出快捷键）、`download_dir=""`、`image_filename`、`relation_network`。
 - `display`：`dark`（省略即跟随系统，或 `true`/`false`）、`light_palette`（默认 `"default"`，或 `"ica"`、`"winc-day"`、`"winc-paper"`）、`dark_palette`（默认 `"default"`，或 `"ica"`、`"winc-night"`、`"winc-slate"`）、`zoom`（默认 `"100"`，取值 `"80"`、`"90"`、`"100"`、`"110"`、`"125"`、`"150"`、`"175"`、`"200"`）、`font`（默认 `"System"`，也接受 `"Normal"`、`"Large"` 或子表 `[cpui.<mode>.display.font]` 下的 `Pixels = 15`）、`reduce_motion=false`、`high_contrast=false`。旧配置中的 `ica_black`、`ica_white` 会在读取时自动迁移为对应的命名配色并写回。
   - 字体渲染：`font_antialias`（默认 `system`，另有 `grayscale`、`rgb`、`bgr`、`vertical_rgb`、`vertical_bgr`）、`room_title_weight`（`regular`、`semibold`、默认 `bold`）、`room_time_size`（省略默认 11，生效范围 10–14）。
 - `reading`：`density`（`Comfortable` 默认、`Compact`、`Plain`、`Qq2008`）、`avatar_shape`（`Circle` 默认、`Rounded`）、`merge=true`、`compact_avatars=false`、`extra_gap=0`、`disable_links=false`、`pangu_spacing=false`、`quit_on_close=false`、`carry_draft=true`、`left_align_self=false`、`hide_speaker_avatar=false`、`manual_images=false`、`original_images=false`、`single_image=false`、`disable_gestures=false`、`notify_level=3`（1–5）、`mute_all=false`、`sort_priority=false`、`clean_group_names=false`、`pangu_send=false`、`sticker_sort`（`default` 默认、`newest`、`oldest`）、`sticker_panel`（`dialog` 默认、`bottom`）、`optimize_method`（`scroll` 默认、`none`，只有这两档）、`show_unread_badge=false`、`disable_type_detection=false`、`hide_videos=false`、`select_marks_read=false`、`image_quality`（`Original` 默认、`High`、`Standard`）、`disable_super_face=false`、`fetch_history_on_open=true`、`fetch_history_on_start=false`、`silent_fetch_history=false`、`system_image_viewer=false`、`system_video_player=false`。
   - 另有 `room_list_density`（`Comfortable` / `Compact`，未设置时沿用消息密度对应的列表观感）、`mention_admins_first=true`、`chat_image_limit_mib=32`（8–1024 MiB）、`chat_image_cache_days=7`（1–30 天）、`archive_large_chat_images=false`、`allow_multiple_image_windows=true`、`loop_images=false`。
+  - `chat_image_concurrency=5`（图片加载并发数，1–20）、`chat_file_upload_limit_mib=4096`（普通聊天文件上传，64–4096 MiB）。`chat_image_limit_mib` 限制图片下载，不控制原图发送或预览解码。
+  - `auto_sticker_sync=false`（按账号自动双向同步贴图）、`local_database_mirror=false`（将收到的事件写入[本地历史库](usage.md#保存和查看本地历史)）。
 - `image_filename`：`timestamp=true`、`format="%Y%m%d-%H%M%S"`。适用于聊天图片存图的时间戳，不更改下载目录。
 - `relation_network`：`max_visible_nodes=2500`、`max_visible_nodes_focused=6000`、`max_drawn_links=2500`、`max_drawn_links_focused=6000`、`max_labels=350`、`auto_hide_labels_node_threshold=2000`、`auto_hide_acquaintance_node_threshold=10000`、`auto_hide_stranger_node_threshold=50000`、`force_repulsion_strength=0.32`、`force_friend_link_length=1.05`、`force_group_link_length=2.40`、`force_group_member_link_length=0.28`。
 

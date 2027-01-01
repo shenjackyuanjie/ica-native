@@ -119,7 +119,7 @@ pub struct Settings {
     /// 启动后后台检查 GitHub 发布并在有新版本时提示；默认关闭，避免离线启动等待网络。
     #[serde(default)]
     pub update_check: bool,
-    /// 是否响应 Ctrl+Q / Cmd+Q 完全退出快捷键；关闭后仍可从托盘或窗口菜单退出。
+    /// 设为 `true` 时禁用 Ctrl+Q / Cmd+Q；仍可从托盘或窗口菜单完全退出。
     #[serde(default)]
     pub disable_quit_shortcut: bool,
 }
@@ -321,8 +321,10 @@ pub struct Reading {
     pub extra_gap: u8,
     pub disable_links: bool,
     pub pangu_spacing: bool,
+    /// Windows 偏好页显示的是反向选项「关闭主窗口后驻留系统托盘」。
+    /// 设为 `false` 只允许驻留；连接页、离线演示或托盘不可用时仍会退出。
     pub quit_on_close: bool,
-    /// 切会话时把当前输入区草稿带到新会话（原版全局草稿行为），默认开启。
+    /// 同账号切换会话时携带普通草稿；关闭后按会话独立保存，仍会落盘。
     pub carry_draft: bool,
     pub left_align_self: bool,
     pub hide_speaker_avatar: bool,
@@ -392,7 +394,8 @@ pub struct Reading {
     /// 普通聊天图片自动与手动加载共用的并发上限（1–20，默认 5）。
     #[serde(skip_serializing_if = "is_default_chat_image_concurrency")]
     pub chat_image_concurrency: i64,
-    /// 普通聊天附件的分片上传上限（64–4096 MiB，默认 4096）。
+    /// 普通聊天文件的分片上传上限（64–4096 MiB，默认 4096）。
+    /// 不适用于以图片形式发送的附件、群文件管理或闪传。
     #[serde(skip_serializing_if = "is_default_chat_file_upload_limit")]
     pub chat_file_upload_limit_mib: i64,
     /// 是否把当前 Bridge 账号的已确认事件镜像到本地 SQLite 历史库。

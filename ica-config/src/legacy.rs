@@ -20,7 +20,10 @@ const OLD_TOP: &[&str] = &[
     "ui_setting",
 ];
 
-/// 只对有已知旧字段的配置提供转换。普通 TOML 语法错误交给现有配置错误流程。
+/// 在内存里生成迁移候选，不写配置或备份，也不发起连接。
+///
+/// `Ok(None)` 表示不走迁移流程：可能没有旧字段，也可能连 TOML 都无法解析，
+/// 调用方仍需走常规加载与报错。只有识别到旧结构却无法转换时才返回迁移错误。
 pub fn convert(source: &str) -> Result<Option<IcaCfg>, &'static str> {
     let Ok(mut root) = toml::from_str::<Table>(source) else {
         return Ok(None);
@@ -59,6 +62,8 @@ pub fn convert(source: &str) -> Result<Option<IcaCfg>, &'static str> {
         // 不把旧全局令牌、房间或直发权限分配给任何账号。
         cfg.noticer.enabled = false;
     }
+    // 以整个连接偏好段为界：新版段中省略的字段应使用新版默认值，
+    // 不能再从旧界面设置逐项补回；演示模式也不继承这些账号偏好。
     if cfg.cpui.bridge.is_none() {
         cfg.cpui.bridge = old_preferences;
     }
