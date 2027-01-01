@@ -1,3 +1,5 @@
+mod runtime;
+
 use super::*;
 use crate::bridge::config::Connection;
 use crate::bridge::gateway::{Gateway, InboundMessage, InboundReply};
@@ -8,6 +10,7 @@ use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
+use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
 struct Spec {
@@ -85,6 +88,7 @@ impl TestServer {
                 allow_protocol_mismatch: false,
                 noticer: NoticerBridgeConfig {
                     token: item.token.to_string(),
+                    allow_direct: true,
                     rooms,
                 },
             });
@@ -1051,6 +1055,7 @@ fn config_or_port_failure_only_updates_status_and_never_blocks_startup() {
             allow_protocol_mismatch: false,
             noticer: NoticerBridgeConfig {
                 token: "duplicate".to_string(),
+                allow_direct: true,
                 rooms: BTreeMap::new(),
             },
         });
@@ -1081,7 +1086,7 @@ fn config_or_port_failure_only_updates_status_and_never_blocks_startup() {
     cfg.bridges[0].noticer.token = "valid-token".to_string();
     cfg.noticer.port = port;
     let connections = &connections[..1];
-    let bind_failed = start(&runtime, &cfg, connections, Arc::clone(&gateway));
+    let mut bind_failed = start(&runtime, &cfg, connections, Arc::clone(&gateway));
     let mut status = bind_failed.status();
     for _ in 0..200 {
         if matches!(status, NoticerStatus::Failed(_)) {
@@ -1091,8 +1096,11 @@ fn config_or_port_failure_only_updates_status_and_never_blocks_startup() {
         status = bind_failed.status();
     }
     assert!(matches!(status, NoticerStatus::Failed(message) if message.contains("无法监听")));
-    drop(bind_failed);
     drop(occupied);
+    gateway.register(1, "one".into());
+    bind_failed.reload(Some(&runtime), &cfg, Arc::clone(&gateway));
+    assert_eq!(wait_port(&bind_failed), port);
+    bind_failed.stop();
 
     // 未启用时完全静默，不创建任务。
     cfg.noticer.enabled = false;

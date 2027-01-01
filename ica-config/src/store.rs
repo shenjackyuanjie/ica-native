@@ -246,9 +246,15 @@ fn write_config(path: &Path, config: &IcaCfg) -> Result<()> {
     // 临时文件名必须唯一：同进程并发保存时靠 nonce 区分，多进程时靠 PID 区分。
     let nonce = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
     let temporary = path.with_extension(format!("tmp-{}-{nonce}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    // 原子替换会继承临时文件权限，不能把 Bridge 私钥和 Noticer 令牌暴露给其他用户。
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
         .open(&temporary)
         .with_context(|| format!("创建临时配置失败: {}", temporary.display()))?;
     if let Err(error) = file

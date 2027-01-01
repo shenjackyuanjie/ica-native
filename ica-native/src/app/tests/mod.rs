@@ -408,6 +408,7 @@ fn tray_hidden_update_driver_can_still_send_through_in_process_noticer() {
         allow_protocol_mismatch: false,
         noticer: NoticerBridgeConfig {
             token: "tray-token".into(),
+            allow_direct: true,
             rooms: BTreeMap::from([(
                 "notice".to_string(),
                 NoticerRoom {

@@ -129,6 +129,14 @@ fn random_id() -> String {
 }
 
 impl AskStore {
+    pub fn pending_count(&self, account: usize) -> usize {
+        self.lock()
+            .pending_rooms
+            .iter()
+            .filter(|(owner, _)| *owner == account)
+            .count()
+    }
+
     /// 创建一条待答提问；同账号同房间已有未决提问返回冲突，容量满返回 Full。
     pub fn create(
         &self,

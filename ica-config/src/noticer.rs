@@ -302,10 +302,21 @@ pub struct NoticerBridgeConfig {
     /// 该账号专属 Bearer 令牌；为空表示该账号不参与 Noticer。
     #[serde(default)]
     pub token: String,
+    /// 兼容既有账号，缺省允许按会话编号直发。关闭后只允许已配置的房间别名。
+    #[serde(default = "direct_default", skip_serializing_if = "direct_is_default")]
+    pub allow_direct: bool,
     /// 房间名到房间的定义；房间名即 `/v1/send` 与 `/v1/ask` 的 `room` 字段，
     /// 只在该令牌对应账号内查找。
     #[serde(default)]
     pub rooms: BTreeMap<String, NoticerRoom>,
+}
+
+fn direct_default() -> bool {
+    true
+}
+
+fn direct_is_default(value: &bool) -> bool {
+    *value
 }
 
 /// `Default` 实现：无令牌、无房间，即默认不参与 Noticer。
@@ -313,6 +324,7 @@ impl Default for NoticerBridgeConfig {
     fn default() -> Self {
         Self {
             token: String::new(),
+            allow_direct: direct_default(),
             rooms: BTreeMap::new(),
         }
     }
@@ -339,6 +351,7 @@ impl fmt::Debug for NoticerBridgeConfig {
                     "<redacted>"
                 },
             )
+            .field("allow_direct", &self.allow_direct)
             .field("rooms", &self.rooms)
             .finish()
     }

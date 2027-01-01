@@ -145,6 +145,17 @@ impl Gateway {
         }
     }
 
+    /// 只按启动时注册的稳定标识查找；未注册或标识不唯一时不能绑定 Noticer 权限。
+    pub fn account_for_key(&self, key: &str) -> Option<usize> {
+        let inner = self.lock();
+        let mut accounts = inner
+            .accounts
+            .iter()
+            .filter(|(_, state)| state.bridge_key == key);
+        let (&account, _) = accounts.next()?;
+        accounts.next().is_none().then_some(account)
+    }
+
     /// 账号被注销或停止时清掉状态与句柄。
     pub fn remove_account(&self, account: usize) {
         self.lock().accounts.remove(&account);

@@ -12,6 +12,7 @@ mod tests;
 mod transport;
 
 use self::gateway::Gateway;
+use self::noticer::{NoticerHandle, NoticerStats};
 use crate::chat::groups::Groups;
 use crate::ica::{BridgeEvent, BridgeHandle, IcaCommand};
 use crate::media::{Loader, Request};
@@ -81,7 +82,7 @@ pub struct Bridge {
     /// 跨任务共享的账号状态、房间目录与当前代际发送句柄。
     pub gateway: Arc<Gateway>,
     /// 进程内 Noticer 服务句柄；未启用或配置错误时为 Disabled/InvalidConfig。
-    pub noticer: crate::bridge::noticer::NoticerHandle,
+    pub noticer: NoticerHandle,
     runtime: Option<Runtime>,
 }
 
@@ -283,13 +284,7 @@ impl Bridge {
                 ));
         }
         // Noticer 在账号 runtime 建立后尝试启动；错误只记录状态与日志，不影响连接。
-        let noticer = crate::bridge::noticer::start(
-            bridge.runtime.as_ref().expect("Bridge runtime已关闭"),
-            &loaded.cfg,
-            &loaded.bridges,
-            Arc::clone(&bridge.gateway),
-        );
-        bridge.noticer = noticer;
+        bridge.reload_noticer(&loaded.cfg);
         Ok(bridge)
     }
 
@@ -333,7 +328,7 @@ impl Bridge {
             refresh_windows: false,
             event_log: RefCell::new(VecDeque::new()),
             gateway: Gateway::new(),
-            noticer: crate::bridge::noticer::NoticerHandle::default(),
+            noticer: NoticerHandle::default(),
             runtime: Some(runtime),
         })
     }
@@ -611,6 +606,26 @@ impl Bridge {
         self.noticer.status()
     }
 
+    /// 使用当前 Bridge 的运行时与账号映射，在后台应用新的 Noticer 配置。
+    pub fn reload_noticer(&mut self, cfg: &ica_config::IcaCfg) {
+        self.noticer
+            .reload(self.runtime.as_ref(), cfg, Arc::clone(&self.gateway));
+    }
+
+    pub fn noticer_stats(&self, account: usize) -> NoticerStats {
+        self.noticer.stats(account)
+    }
+
+    /// 仅按生效的命名房间入队一条固定通知；成功不代表已发送。
+    pub fn test_noticer(
+        &self,
+        account: usize,
+        alias: &str,
+        room_id: i64,
+    ) -> Result<(), &'static str> {
+        self.noticer.test_send(account, alias, room_id)
+    }
+
     /// 用户主动切换或整理会话后，启动阶段不再用首选账号覆盖当前选择。
     pub fn end_startup_selection(&mut self) {
         self.startup_selection = None;
@@ -633,12 +648,12 @@ impl Bridge {
         cfg: &ica_config::IcaCfg,
         connections: &[config::Connection],
     ) {
-        self.noticer = crate::bridge::noticer::start(
-            self.runtime.as_ref().expect("Bridge runtime已关闭"),
-            cfg,
-            connections,
-            Arc::clone(&self.gateway),
-        );
+        for connection in connections {
+            if let Ok(account) = connection.name.parse() {
+                self.gateway.set_key(account, connection.key.clone());
+            }
+        }
+        self.reload_noticer(cfg);
     }
 
     /// 记录一条收发事件；摘要脱敏后只保留最近 MAX_EVENT_LOG 条。

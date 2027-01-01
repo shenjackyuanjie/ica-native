@@ -10,6 +10,7 @@ fn bridge(name: &str, token: &str) -> IcaBridge {
         allow_protocol_mismatch: false,
         noticer: NoticerBridgeConfig {
             token: token.to_string(),
+            allow_direct: true,
             rooms: BTreeMap::new(),
         },
     }

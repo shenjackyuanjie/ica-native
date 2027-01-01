@@ -11,12 +11,13 @@
 //! - 配置校验失败、端口绑定失败或任务异常只记录日志与状态，不影响聊天主功能。
 
 pub mod ask;
+mod lifecycle;
+mod listener;
 mod send;
 
 #[cfg(test)]
 mod tests;
 
-use crate::bridge::config::Connection;
 use crate::bridge::gateway::{Gateway, SubmitError};
 use crate::ica::NoticerSendPayload;
 use ask::{AskCreateError, AskLookupError, AskSnapshot, AskStore, sse_stream};
@@ -27,8 +28,10 @@ use axum::http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, WWW_AUTHENTICATE,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use futures_util::StreamExt;
 use ica_config::noticer::{
     HARD_MAX_BODY_SIZE, HARD_MAX_IDEMPOTENCY_ENTRIES, HARD_MAX_IDEMPOTENCY_TTL_SECONDS,
     HARD_MAX_IMAGE_COUNT, HARD_MAX_IMAGE_SIZE, HARD_MAX_QUEUE_CAPACITY,
@@ -36,7 +39,9 @@ use ica_config::noticer::{
     HARD_MAX_SEND_TIMEOUT_SECONDS, HARD_MAX_TOKEN_LENGTH, HARD_MAX_TOTAL_IMAGE_SIZE, NoticerConfig,
     NoticerRoom,
 };
-use ica_config::{IcaBridge, IcaCfg};
+use lifecycle::{AccountConfig, ServiceView, set_status};
+pub use lifecycle::{NoticerHandle, NoticerStats, NoticerStatus, start};
+use listener::{RevocableListener, stopped};
 use send::{
     IDEMPOTENCY_KEY_MAX_LENGTH, ParsedSend, SUPPORTED_IMAGE_TYPES, SendMode, Target, build_send,
     constant_time_eq, json_with_headers, next_request_id, send_fingerprint,
@@ -44,10 +49,9 @@ use send::{
 };
 use serde_json::{Map, Value as JsonValue, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::runtime::Runtime;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinSet;
 
 /// 对外声明的 API 版本，出现在 `/status` 与 `/config` 的 `server` 字段。
@@ -73,146 +77,13 @@ POST /v1/asks/{id}/cancel
 配置的房间与本账号目录内的 room_id。成功表示消息已提交给 Bridge，不代表 QQ 服务端最终送达。
 ";
 
-/// Noticer 服务的运行状态；配置/端口/任务错误只体现在这里与日志中，不阻断主程序。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum NoticerStatus {
-    /// 配置未启用。
-    #[default]
-    Disabled,
-    /// 配置独立校验失败，附带不含令牌的原因。
-    InvalidConfig(String),
-    /// 已启动任务，正在绑定端口。
-    Starting,
-    /// 已监听并提供服务；`port` 为实际绑定的端口（支持配置 0 临时端口）。
-    Running { host: String, port: u16 },
-    /// 绑定端口失败或服务任务异常退出。
-    Failed(String),
-}
-
-/// 服务句柄：持有后台任务的中止句柄与共享状态；随 Bridge 一起释放。
-pub struct NoticerHandle {
-    status: Arc<RwLock<NoticerStatus>>,
-    task: Option<tokio::task::AbortHandle>,
-}
-
-impl Default for NoticerHandle {
-    fn default() -> Self {
-        Self {
-            status: Arc::new(RwLock::new(NoticerStatus::Disabled)),
-            task: None,
-        }
-    }
-}
-
-impl Drop for NoticerHandle {
-    /// Bridge 退出、账号注销重建或重连替换时中止服务任务；JoinSet 随之中止所有
-    /// 账号 worker、入站循环与到期扫描任务，端口由监听器析构释放。
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-impl NoticerHandle {
-    /// 当前运行状态快照，供启动日志、界面状态行与测试观察。
-    pub fn status(&self) -> NoticerStatus {
-        self.status
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    /// 外部主动中止（通常由 Drop 触发）。
-    pub fn stop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
-    }
-}
-
-fn set_status(status: &RwLock<NoticerStatus>, next: NoticerStatus) {
-    if let Ok(mut guard) = status.write() {
-        *guard = next;
-    }
-}
-
-/// 从完整配置与启用连接列表构建每个参与账号的运行时视图。
-///
-/// 只有配置了非空令牌的启用账号参与；内部账号序号来自 CPUI 沿启用顺序生成的稳定
-/// 数字标识。配置校验已经保证令牌唯一、带房间的账号必须有令牌。
-fn account_configs(
-    cfg: &IcaCfg,
-    connections: &[Connection],
-) -> HashMap<usize, (String, BTreeMap<String, NoticerRoom>)> {
-    let enabled = cfg
-        .bridges
-        .iter()
-        .filter(|bridge| bridge.enable)
-        .collect::<Vec<&IcaBridge>>();
-    let mut accounts = HashMap::new();
-    for connection in connections {
-        let Some(bridge) = enabled
-            .iter()
-            .find(|bridge| bridge.key() == connection.key)
-            .copied()
-            .or_else(|| {
-                // 兜底按启用顺序对齐：Connection 由同一份 enabled 列表按序生成。
-                connection
-                    .name
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|index| enabled.get(index.saturating_sub(1)).copied())
-            })
-        else {
-            continue;
-        };
-        let Some(token) = bridge.noticer.effective_token() else {
-            continue;
-        };
-        let Ok(account) = connection.name.parse::<usize>() else {
-            continue;
-        };
-        accounts.insert(account, (token.to_string(), bridge.noticer.rooms.clone()));
-    }
-    accounts
-}
-
-/// 在 Bridge 运行时上尝试启动 Noticer 服务。
-///
-/// 任何配置错误或启动异常都只更新返回句柄的状态并记录脱敏日志；调用方不需要
-/// 处理错误，也不会影响账号连接和聊天主功能。
-pub fn start(
-    runtime: &Runtime,
-    cfg: &IcaCfg,
-    connections: &[Connection],
-    gateway: Arc<Gateway>,
-) -> NoticerHandle {
-    let status = Arc::new(RwLock::new(NoticerStatus::Disabled));
-    if !cfg.noticer.enabled {
-        return NoticerHandle { status, task: None };
-    }
-    if let Err(error) = cfg.noticer.validate(&cfg.bridges) {
-        let message = error.to_string();
-        tracing::warn!(error = %message, "Noticer 配置校验失败，服务未启动");
-        set_status(&status, NoticerStatus::InvalidConfig(message));
-        return NoticerHandle { status, task: None };
-    }
-    set_status(&status, NoticerStatus::Starting);
-    let state_status = Arc::clone(&status);
-    let config = cfg.noticer.clone();
-    let accounts = account_configs(cfg, connections);
-    let handle = runtime.spawn(run_service(config, accounts, gateway, state_status));
-    NoticerHandle {
-        status,
-        task: Some(handle.abort_handle()),
-    }
-}
-
 /// 单个账号的运行时：令牌、可见房间、独立队列与幂等表。
 struct AccountRuntime {
     account: usize,
     /// 去除首尾空白后的 Bearer 令牌；只用于常量时间比较，绝不写入日志/响应。
     token: String,
     rooms: BTreeMap<String, NoticerRoom>,
+    allow_direct: bool,
     dispatcher: Arc<Dispatcher>,
     idempotency: Mutex<HashMap<String, IdempotencyEntry>>,
 }
@@ -226,11 +97,22 @@ impl AccountRuntime {
 
 /// 服务实例在 HTTP 处理器、账号 worker 之间共享的只读状态。
 #[derive(Clone)]
-struct ServiceState {
+pub struct ServiceState {
     config: Arc<NoticerConfig>,
     accounts: Arc<HashMap<usize, Arc<AccountRuntime>>>,
     gateway: Arc<Gateway>,
     asks: Arc<AskStore>,
+    stopped: watch::Receiver<bool>,
+}
+
+impl ServiceState {
+    fn enqueue(&self, runtime: &AccountRuntime, job: Arc<SendJob>) -> Result<(), &'static str> {
+        let stopped = self.stopped.borrow();
+        if *stopped {
+            return Err("send queue is unavailable");
+        }
+        runtime.dispatcher.enqueue(job)
+    }
 }
 
 /// 一条发送请求的最终结果：HTTP 状态码、稳定错误码与可读说明。
@@ -304,6 +186,9 @@ impl SendJob {
 #[derive(Debug, Default)]
 struct QueueMetrics {
     queued_image_bytes: usize,
+    sent: usize,
+    failed: usize,
+    last_error: Option<&'static str>,
 }
 
 /// 单账号有界发送队列：同时限制任务个数与该账号的图片字节总量。
@@ -349,6 +234,34 @@ impl Dispatcher {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         metrics.queued_image_bytes = metrics.queued_image_bytes.saturating_sub(image_bytes);
+    }
+
+    fn record(&self, error: Option<&'static str>) {
+        let mut metrics = self
+            .metrics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(error) = error {
+            metrics.failed = metrics.failed.saturating_add(1);
+            metrics.last_error = Some(error);
+        } else {
+            metrics.sent = metrics.sent.saturating_add(1);
+        }
+    }
+
+    fn stats(&self) -> NoticerStats {
+        let metrics = self
+            .metrics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        NoticerStats {
+            ready: !self.tx.is_closed(),
+            queued: self.capacity.saturating_sub(self.tx.capacity()),
+            sent: metrics.sent,
+            failed: metrics.failed,
+            last_error: metrics.last_error.map(str::to_owned),
+            ..NoticerStats::default()
+        }
     }
 
     /// 返回 `(队列是否可用, 当前深度, 待发送图片字节数)`。
@@ -452,7 +365,9 @@ fn authorize(
     headers: &HeaderMap,
     request_id: &str,
 ) -> Result<Arc<AccountRuntime>, ApiError> {
-    let supplied = bearer_token(headers);
+    let supplied = (!*state.stopped.borrow())
+        .then(|| bearer_token(headers))
+        .flatten();
     if let Some(supplied) = supplied {
         // 逐个账号常量时间比较，不因匹配位置泄露时序。
         for runtime in state.accounts.values() {
@@ -468,6 +383,24 @@ fn authorize(
     )
     .request(request_id)
     .header(WWW_AUTHENTICATE, "Bearer"))
+}
+
+fn authorize_send(
+    state: &ServiceState,
+    headers: &HeaderMap,
+    request_id: &str,
+    mode: SendMode,
+) -> Result<Arc<AccountRuntime>, ApiError> {
+    let runtime = authorize(state, headers, request_id)?;
+    if mode == SendMode::Direct && !runtime.allow_direct {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "direct_disabled",
+            "direct delivery is disabled for this account",
+        )
+        .request(request_id));
+    }
+    Ok(runtime)
 }
 
 /// 检查账号就绪与目标房间是否在完整目录中；不满足时返回对应的 503/404。
@@ -710,9 +643,8 @@ fn submit_send_job(
             parsed,
             None,
         ));
-        runtime
-            .dispatcher
-            .enqueue(Arc::clone(&job))
+        state
+            .enqueue(runtime, Arc::clone(&job))
             .map_err(|detail| queue_error(detail, request_id))?;
         entries.insert(
             key,
@@ -730,9 +662,8 @@ fn submit_send_job(
         parsed,
         None,
     ));
-    runtime
-        .dispatcher
-        .enqueue(Arc::clone(&job))
+    state
+        .enqueue(runtime, Arc::clone(&job))
         .map_err(|detail| queue_error(detail, request_id))?;
     Ok(job)
 }
@@ -741,7 +672,11 @@ fn submit_send_job(
 ///
 /// 超时发生在排队阶段会把任务标记为 `Cancelled`（消息不会发出）；
 /// 发生在发送阶段则返回「结果未知」，由调用方决定是否重试（这里不重发）。
-async fn wait_for_job(job: &Arc<SendJob>, timeout: Duration) -> JobOutcome {
+async fn wait_for_job(
+    job: &Arc<SendJob>,
+    dispatcher: &Dispatcher,
+    timeout: Duration,
+) -> JobOutcome {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         let notified = job.notify.notified();
@@ -769,6 +704,7 @@ async fn wait_for_job(job: &Arc<SendJob>, timeout: Duration) -> JobOutcome {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             return match &*phase {
                 JobPhase::Queued => {
+                    dispatcher.record(Some("queue_timeout"));
                     *phase = JobPhase::Cancelled;
                     JobOutcome::failed(
                         StatusCode::GATEWAY_TIMEOUT,
@@ -829,6 +765,7 @@ async fn run_account_worker(
                 "send_failed",
                 "send payload is unavailable",
             );
+            runtime.dispatcher.record(Some(outcome.code));
             *job.phase
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = JobPhase::Completed(outcome);
@@ -847,6 +784,9 @@ async fn run_account_worker(
                 .asks
                 .forget_outbound(job.account, job.target.room_id, job.ask_id.as_deref());
         }
+        runtime
+            .dispatcher
+            .record((outcome.status != StatusCode::OK).then_some(outcome.code));
         *job.phase
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = JobPhase::Completed(outcome);
@@ -891,7 +831,20 @@ async fn dispatch_with_retry(
                 ),
             );
         }
-        let result_rx = match state.gateway.submit(job.account, payload.clone()) {
+        let payload = payload.clone();
+        let submitted = {
+            // 撤销与提交共用这把短锁；已交给 Bridge 的发送无法撤回，旧任务不能再次提交。
+            let stopped = state.stopped.borrow();
+            if *stopped {
+                return JobOutcome::failed(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "service_stopped",
+                    "service stopped",
+                );
+            }
+            state.gateway.submit(job.account, payload)
+        };
+        let result_rx = match submitted {
             Ok(rx) => rx,
             Err(SubmitError::NotReady) => {
                 return JobOutcome::failed(
@@ -971,7 +924,23 @@ fn router(state: ServiceState) -> Router {
         .route("/v1/asks/{id}/cancel", post(ask_cancel))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
+        .layer(middleware::from_fn_with_state(
+            state.stopped.clone(),
+            cancel_request,
+        ))
         .with_state(state)
+}
+
+async fn cancel_request(
+    State(signal): State<watch::Receiver<bool>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    tokio::select! {
+        biased;
+        () = stopped(signal) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        response = next.run(request) => response,
+    }
 }
 
 /// 后台入站循环：接收网关旁路的 addMessage 并驱动提问匹配。
@@ -1000,14 +969,44 @@ async fn run_expiry_sweep(state: ServiceState) {
 /// 组装并运行一次服务实例：账号队列、worker、入站与到期任务、HTTP server 同生命周期。
 async fn run_service(
     config: NoticerConfig,
-    account_configs: HashMap<usize, (String, BTreeMap<String, NoticerRoom>)>,
+    account_configs: AccountConfig,
     gateway: Arc<Gateway>,
-    status: Arc<RwLock<NoticerStatus>>,
+    view: Arc<ServiceView>,
+    stop: watch::Sender<bool>,
 ) {
-    let asks = Arc::new(AskStore::default());
+    let stopped_rx = stop.subscribe();
+    let listener = tokio::select! {
+        biased;
+        () = stopped(stopped_rx.clone()) => return,
+        listener = tokio::net::TcpListener::bind((config.host.as_str(), config.port)) => listener,
+    };
+    let listener = match listener {
+        Ok(listener) => listener,
+        Err(error) => {
+            tracing::error!(port = config.port, error_kind = ?error.kind(), "Noticer HTTP 服务启动失败");
+            set_status(
+                &view.status,
+                NoticerStatus::Failed(
+                    match error.kind() {
+                        std::io::ErrorKind::AddrInUse => {
+                            "无法监听：端口已占用，请更换端口或释放后重启服务"
+                        }
+                        std::io::ErrorKind::PermissionDenied => "无法监听：没有使用该端口的权限",
+                        _ => "Noticer 无法监听配置端口，请检查地址和端口",
+                    }
+                    .into(),
+                ),
+            );
+            return;
+        }
+    };
+    let actual_port = listener
+        .local_addr()
+        .map_or(config.port, |address| address.port());
+    let host = config.host.clone();
     let mut accounts = HashMap::new();
     let mut receivers = Vec::new();
-    for (account, (token, rooms)) in account_configs {
+    for (account, config_entry) in account_configs {
         let (tx, rx) = mpsc::channel(config.queue_capacity);
         let dispatcher = Arc::new(Dispatcher::new(
             tx,
@@ -1018,62 +1017,73 @@ async fn run_service(
             account,
             Arc::new(AccountRuntime {
                 account,
-                token,
-                rooms,
+                token: config_entry.token,
+                rooms: config_entry.rooms,
+                allow_direct: config_entry.allow_direct,
                 dispatcher,
                 idempotency: Mutex::new(HashMap::new()),
             }),
         );
         receivers.push((account, rx));
     }
-    let accounts = Arc::new(accounts);
     let state = ServiceState {
-        config: Arc::new(config.clone()),
-        accounts: Arc::clone(&accounts),
-        gateway: Arc::clone(&gateway),
-        asks: Arc::clone(&asks),
+        config: Arc::new(config),
+        accounts: Arc::new(accounts),
+        gateway,
+        asks: Arc::default(),
+        stopped: stopped_rx.clone(),
     };
-
-    let listener = match tokio::net::TcpListener::bind((config.host.as_str(), config.port)).await {
-        Ok(listener) => listener,
-        Err(error) => {
-            let message = format!("Noticer 无法监听 {}:{}: {error}", config.host, config.port);
-            tracing::error!(port = config.port, error_kind = ?error.kind(), "Noticer HTTP 服务启动失败");
-            set_status(&status, NoticerStatus::Failed(message));
-            return;
-        }
-    };
-    let actual_port = listener
-        .local_addr()
-        .map_or(config.port, |address| address.port());
+    let mut workers = JoinSet::new();
+    // 监听成功后才接入入站旁路；旧代的任务结束后才允许下一代接入。
+    let inbound_rx = state.gateway.attach_inbound();
+    for (account, rx) in receivers {
+        workers.spawn(run_account_worker(
+            rx,
+            state.clone(),
+            Arc::clone(&state.accounts[&account]),
+        ));
+    }
+    workers.spawn(run_inbound_loop(inbound_rx, state.clone()));
+    workers.spawn(run_expiry_sweep(state.clone()));
+    let _ = view.state.set(state.clone());
     set_status(
-        &status,
+        &view.status,
         NoticerStatus::Running {
-            host: config.host.clone(),
+            host,
             port: actual_port,
         },
     );
     tracing::info!(port = actual_port, "Noticer HTTP 服务已启动");
 
-    // 端口绑定成功后才接入入站旁路，避免绑定失败时堆积无人消费的消息。
-    let inbound_rx = gateway.attach_inbound();
-    let mut workers = JoinSet::new();
-    for (account, rx) in receivers {
-        if let Some(runtime) = accounts.get(&account) {
-            workers.spawn(run_account_worker(rx, state.clone(), Arc::clone(runtime)));
+    let serve = async {
+        let result = axum::serve(
+            RevocableListener(listener, stopped_rx.clone()),
+            router(state),
+        )
+        .with_graceful_shutdown(stopped(stopped_rx.clone()))
+        .await;
+        if let Err(error) = result {
+            tracing::error!(error_kind = ?error.kind(), "Noticer HTTP 服务异常停止");
+            set_status(
+                &view.status,
+                NoticerStatus::Failed("Noticer HTTP 服务异常停止".into()),
+            );
+            stop.send_replace(true);
         }
-    }
-    workers.spawn(run_inbound_loop(inbound_rx, state.clone()));
-    workers.spawn(run_expiry_sweep(state.clone()));
-
-    let result = axum::serve(listener, router(state)).await;
-    if let Err(error) = result {
-        let message = format!("Noticer HTTP 服务异常停止: {error}");
-        tracing::error!(error_kind = ?error.kind(), "Noticer HTTP 服务异常停止");
-        set_status(&status, NoticerStatus::Failed(message));
-    }
-    // server 提前结束时中止所有后台任务，避免遗留 worker 持有队列或 SSE 状态。
-    workers.abort_all();
+    };
+    let supervise_workers = async {
+        tokio::select! {
+            biased;
+            () = stopped(stopped_rx.clone()) => {}
+            _ = workers.join_next() => {
+                tracing::error!("Noticer 后台任务异常停止");
+                set_status(&view.status, NoticerStatus::Failed("Noticer 后台任务异常停止".into()));
+                stop.send_replace(true);
+            }
+        }
+        workers.shutdown().await;
+    };
+    tokio::join!(serve, supervise_workers);
 }
 
 /// `GET /`：返回纯文本端点说明（无需鉴权）。
@@ -1245,6 +1255,7 @@ async fn effective_config(State(state): State<ServiceState>, request: Request) -
             "security": {
                 "auth_enabled": true,
                 "tokens_exposed": false,
+                "allow_direct": runtime.allow_direct,
             },
             "delivery": {
                 "queue_capacity": state.config.queue_capacity,
@@ -1299,7 +1310,7 @@ async fn send_handler(state: ServiceState, request: Request, mode: SendMode) -> 
     let started_at = Instant::now();
     let request_id = next_request_id();
     let path = request.uri().path().to_string();
-    let runtime = match authorize(&state, request.headers(), &request_id) {
+    let runtime = match authorize_send(&state, request.headers(), &request_id, mode) {
         Ok(runtime) => runtime,
         Err(error) => return error.response(),
     };
@@ -1336,6 +1347,7 @@ async fn send_handler(state: ServiceState, request: Request, mode: SendMode) -> 
     let effective_request_id = job.request_id.clone();
     let outcome = wait_for_job(
         &job,
+        &runtime.dispatcher,
         Duration::from_secs_f64(state.config.send_timeout_seconds),
     )
     .await;
@@ -1372,7 +1384,7 @@ async fn ask_handler(state: ServiceState, request: Request, mode: SendMode) -> R
     let started_at = Instant::now();
     let request_id = next_request_id();
     let path = request.uri().path().to_string();
-    let runtime = match authorize(&state, request.headers(), &request_id) {
+    let runtime = match authorize_send(&state, request.headers(), &request_id, mode) {
         Ok(runtime) => runtime,
         Err(error) => return error.response(),
     };
@@ -1420,13 +1432,14 @@ async fn ask_handler(state: ServiceState, request: Request, mode: SendMode) -> R
         parsed,
         Some(ask_id.clone()),
     ));
-    if let Err(detail) = runtime.dispatcher.enqueue(Arc::clone(&job)) {
+    if let Err(detail) = state.enqueue(&runtime, Arc::clone(&job)) {
         state.asks.discard_pending(&ask_id);
         return queue_error(detail, &request_id).response();
     }
     let effective_request_id = job.request_id.clone();
     let outcome = wait_for_job(
         &job,
+        &runtime.dispatcher,
         Duration::from_secs_f64(state.config.send_timeout_seconds),
     )
     .await;
@@ -1501,8 +1514,9 @@ async fn ask_events(
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/event-stream")
         .header(CACHE_CONTROL, "no-cache")
-        .body(Body::from_stream(sse_stream(receiver)))
-    {
+        .body(Body::from_stream(
+            sse_stream(receiver).take_until(stopped(state.stopped.clone())),
+        )) {
         Ok(response) => response,
         Err(_) => ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
