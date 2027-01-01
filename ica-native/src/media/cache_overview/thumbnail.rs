@@ -7,7 +7,6 @@ use std::{
 
 use cpui::Bitmap;
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
-use rusqlite::{OptionalExtension, params};
 
 use super::{archive, cache, is_link, open_readonly, open_regular};
 
@@ -110,14 +109,13 @@ fn read_original(dir: &Path, key: &str, format: &str) -> Option<Vec<u8>> {
 fn read_database(path: &Path, key: &str) -> Option<Vec<u8>> {
     let mut decoded_key: cache::Key = [0; 32];
     hex::decode_to_slice(key, &mut decoded_key).ok()?;
-    open_readonly(path)?
-        .query_row(
-            "SELECT bytes FROM image WHERE key = ?1 AND length(bytes) BETWEEN 1 AND ?2",
-            params![decoded_key.as_slice(), MAX_ENCODED as i64],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()?
+    cache::shared::read(
+        &open_readonly(path)?,
+        &decoded_key,
+        MAX_ENCODED as i64,
+        i64::MIN,
+    )
+    .ok()?
 }
 
 /// 大尺寸静态 PNG 只保留当前扫描行，按输出像素中心取样。交错和动画帧不能按行直取。

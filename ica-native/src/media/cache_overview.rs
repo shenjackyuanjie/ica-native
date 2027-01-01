@@ -12,6 +12,7 @@ use rusqlite::{Connection, OpenFlags, config::DbConfig, params};
 
 use super::{archive, cache};
 
+pub mod duplicates;
 mod thumbnail;
 pub use thumbnail::thumbnail;
 
@@ -145,23 +146,24 @@ pub fn refresh_metadata(root: Option<&Path>) -> usize {
     );
     let _ = db.execute("ALTER TABLE image_info ADD COLUMN format TEXT", []);
     let Ok(mut statement) = db.prepare(
-        "SELECT i.key, i.bytes FROM image i
-         LEFT JOIN image_info info ON info.key = i.key
+        "SELECT i.key FROM image i LEFT JOIN image_info info ON info.key=i.key
          WHERE info.width IS NULL OR info.height IS NULL OR info.format IS NULL",
     ) else {
         return 0;
     };
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
-        })
-        .ok()
-        .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>().ok());
-    let Some(rows) = rows else {
+    let Ok(mut rows) = statement.query([]) else {
         return 0;
     };
     let mut updates = Vec::new();
-    for (key, bytes) in rows {
+    while let Ok(Some(row)) = rows.next() {
+        let Ok(key) = row.get::<_, cache::Key>(0) else {
+            continue;
+        };
+        let Ok(Some(bytes)) =
+            cache::shared::read(&db, &key, crate::model::MAX_IMAGE_BYTES as i64, i64::MIN)
+        else {
+            continue;
+        };
         let Ok(reader) =
             image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()
         else {
@@ -175,6 +177,7 @@ pub fn refresh_metadata(root: Option<&Path>) -> usize {
             updates.push((key, dimensions, format));
         }
     }
+    drop(rows);
     drop(statement);
     let Ok(tx) = db.transaction() else {
         return 0;
@@ -235,7 +238,15 @@ fn query_db(mut db: Connection, path: &Path, query: &Query) -> rusqlite::Result<
     // image 是 WITHOUT ROWID 表，touched 排在大 BLOB 后。按其它字段排序或跳末页时，
     // 逐键回表会遍历图片溢出页。分开扫描长度与时间，让 SQLite 从覆盖索引取时间，
     // 只关联两份轻量元数据。旧库没有时间索引时也能执行。
-    let sizes = "sizes AS MATERIALIZED (SELECT key, length(bytes) AS byte_count FROM image)";
+    // 每行显示完整文件大小，但汇总只计算一次共享内容。先提取长度再关联，避免读取整张图片。
+    let sizes = if cache::shared::enabled(&db)? {
+        "direct AS MATERIALIZED (SELECT key,length(bytes) AS n FROM image),
+         payload AS MATERIALIZED (SELECT digest,length(bytes) AS n FROM image_shared),
+         sizes AS MATERIALIZED (SELECT d.key,coalesce(p.n,d.n) AS byte_count,p.digest FROM direct d
+            LEFT JOIN image_ref r ON d.n=0 AND d.key=r.key LEFT JOIN payload p ON r.digest=p.digest)"
+    } else {
+        "sizes AS MATERIALIZED (SELECT key,length(bytes) AS byte_count,NULL AS digest FROM image)"
+    };
     let where_clause = format!(
         "WHERE (?1 IS NULL OR i.byte_count >= ?1)
          AND (?2 IS NULL OR i.byte_count <= ?2)
@@ -264,17 +275,14 @@ fn query_db(mut db: Connection, path: &Path, query: &Query) -> rusqlite::Result<
         query.max_height.map(i64::from),
         source_filter,
     ];
-    let total: (i64, i64) = db.query_row(
-        "SELECT count(*), coalesce(sum(length(bytes)), 0) FROM image",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let matched: (i64, i64) = db.query_row(
-        &format!(
-            "WITH {sizes} SELECT count(*), coalesce(sum(i.byte_count), 0) FROM sizes i {join} {where_clause}"
-        ),
+    let counts = |row: &rusqlite::Row<'_>| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?));
+    let aggregate = "SELECT coalesce(sum(keys),0),coalesce(sum(byte_count),0) FROM (SELECT count(*) AS keys, max(i.byte_count) AS byte_count FROM sizes i";
+    let group = "GROUP BY i.digest, CASE WHEN i.digest IS NULL THEN i.key END)";
+    let total = db.query_row(&format!("WITH {sizes} {aggregate} {group}"), [], counts)?;
+    let matched = db.query_row(
+        &format!("WITH {sizes} {aggregate} {join} {where_clause} {group}"),
         filter_params,
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        counts,
     )?;
     let sort = match query.sort {
         SortField::Recent => "usage.touched",

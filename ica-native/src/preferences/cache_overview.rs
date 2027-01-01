@@ -1,5 +1,6 @@
 //! 独立的磁盘缓存浏览器。窗口与偏好草稿分开持有，关闭任一方不影响另一方。
 
+mod duplicates;
 mod table;
 mod worker;
 
@@ -38,6 +39,7 @@ enum Store {
 pub struct Panel {
     store: Store,
     page: Page,
+    duplicates: duplicates::Check,
     generation: u64,
     query: Query,
     source_input: String,
@@ -54,13 +56,18 @@ pub struct Panel {
 }
 
 impl Panel {
-    fn load(&mut self, ui: &mut Ui<'_>, repair: bool) {
+    fn root(&self) -> Option<std::path::PathBuf> {
         #[cfg(test)]
         let root = self.test_root.clone();
         #[cfg(not(test))]
         let root = ica_config::paths::DataPaths::current()
             .root()
             .map(std::path::Path::to_path_buf);
+        root
+    }
+
+    fn load(&mut self, ui: &mut Ui<'_>, repair: bool) {
+        let root = self.root();
         self.generation += 1;
         self.page.load(
             ui,
@@ -123,10 +130,22 @@ impl Panel {
                     .disabled(self.page.loading)
                     .clicked();
                 if self.store == Store::Ordinary {
+                    if ui
+                        .button(tr.cache_dedup_check)
+                        .ghost()
+                        .tooltip(tr.cache_dedup_scope)
+                        .disabled(self.duplicates.busy() || self.page.loading)
+                        .clicked()
+                    {
+                        self.duplicates.start(ui, self.root(), None);
+                    }
                     repair = ui
                         .button(tr.cache_overview_refresh)
                         .ghost()
-                        .disabled(self.page.loading)
+                        .disabled(
+                            self.page.loading
+                                || !matches!(self.duplicates, duplicates::Check::Idle),
+                        )
                         .clicked();
                 }
             });
@@ -141,6 +160,7 @@ impl Panel {
             }
             let originals = self.store == Store::Originals;
             if !originals {
+                reload |= self.duplicates.show(ui, tr, self.root());
                 reload |= self.filters(ui, tr);
             }
             if reload || repair {

@@ -1,4 +1,6 @@
-//! 聊天图片的二级缓存。只保存通过图片校验的编码字节，不保存 URL 或账号明文。
+//! 聊天图片的二级缓存。图片内容和按键记录的来源元数据分开保存。
+
+pub mod shared;
 
 #[cfg(test)]
 #[path = "tests/cache.rs"]
@@ -58,8 +60,6 @@ struct Cache {
     db: Connection,
     max_bytes: i64,
     max_entries: i64,
-    total_bytes: i64,
-    entry_count: i64,
 }
 
 impl Cache {
@@ -90,49 +90,24 @@ impl Cache {
         // 旧缓存的 image_info 只有来源和尺寸；增量迁移不重写图片 BLOB。
         let _ = db.execute("ALTER TABLE image_info ADD COLUMN format TEXT", []);
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
-        let meta: Option<(i64, i64)> = db
-            .query_row(
-                "SELECT total_bytes, entry_count FROM image_meta WHERE id = 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let (total_bytes, entry_count) = if let Some(meta) = meta {
-            meta
-        } else {
-            let totals = db.query_row(
-                "SELECT coalesce(sum(length(bytes)), 0), count(*) FROM image",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            db.execute(
-                "INSERT INTO image_meta(id, total_bytes, entry_count) VALUES (1, ?1, ?2)",
-                params![totals.0, totals.1],
-            )?;
-            totals
-        };
+        shared::init(&db)?;
+        db.execute("INSERT OR IGNORE INTO image_meta(id,total_bytes,entry_count) SELECT 1,
+            coalesce(sum(length(bytes)),0)+(SELECT coalesce(sum(length(bytes)),0) FROM image_shared),count(*)
+            FROM image WHERE NOT EXISTS (SELECT 1 FROM image_meta WHERE id=1)", [])?;
         Ok(Self {
             db,
             max_bytes,
             max_entries,
-            total_bytes,
-            entry_count,
         })
     }
 
     fn get(&self, key: Key, limit: usize, cutoff: i64) -> rusqlite::Result<Option<Vec<u8>>> {
-        let bytes = self
-            .db
-            .query_row(
-                "SELECT bytes FROM image WHERE key = ?1 AND length(bytes) BETWEEN 1 AND ?2 AND touched >= ?3",
-                params![
-                    key.as_slice(),
-                    i64::try_from(limit.min(MAX_IMAGE_BYTES)).unwrap(),
-                    cutoff,
-                ],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let bytes = shared::read(
+            &self.db,
+            &key,
+            i64::try_from(limit.min(MAX_IMAGE_BYTES)).unwrap(),
+            cutoff,
+        )?;
         if bytes.is_some() {
             let _ = self.db.execute(
                 "UPDATE image SET touched = ?2 WHERE key = ?1",
@@ -142,40 +117,49 @@ impl Cache {
         Ok(bytes)
     }
 
-    fn remove(&mut self, key: Key) {
-        let Ok(length) = self.db.query_row(
-            "SELECT length(bytes) FROM image WHERE key = ?1",
-            [key.as_slice()],
-            |row| row.get::<_, i64>(0),
-        ) else {
-            return;
-        };
-        if self
-            .db
-            .execute("DELETE FROM image WHERE key = ?1", [key.as_slice()])
-            .is_ok()
-        {
-            let _ = self
-                .db
-                .execute("DELETE FROM image_info WHERE key = ?1", [key.as_slice()]);
-            self.total_bytes -= length;
-            self.entry_count -= 1;
-            let _ = self.db.execute(
-                "UPDATE image_meta SET total_bytes = ?1, entry_count = ?2 WHERE id = 1",
-                params![self.total_bytes, self.entry_count],
-            );
+    fn delete(db: &Connection, key: &Key) -> rusqlite::Result<()> {
+        let length: Option<i64> = db
+            .query_row(
+                "DELETE FROM image WHERE key=?1 RETURNING length(bytes)",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(length) = length {
+            let released = length + shared::unlink(db, key)?;
+            db.execute("DELETE FROM image_info WHERE key=?1", [key])?;
+            db.execute("UPDATE image_meta SET total_bytes=total_bytes-?1, entry_count=entry_count-1 WHERE id=1", [released])?;
         }
+        Ok(())
     }
 
-    fn promote(&self, old: Key, stable: Key) {
-        let _ = self.db.execute(
-            "UPDATE OR IGNORE image SET key = ?2 WHERE key = ?1",
-            params![old.as_slice(), stable.as_slice()],
-        );
-        let _ = self.db.execute(
-            "UPDATE OR IGNORE image_info SET key = ?2 WHERE key = ?1",
-            params![old.as_slice(), stable.as_slice()],
-        );
+    fn expire(db: &Connection, cutoff: i64) -> rusqlite::Result<()> {
+        let keys = db
+            .prepare("SELECT key FROM image WHERE touched < ?1")?
+            .query_map([cutoff], |r| r.get::<_, Key>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for key in keys {
+            Self::delete(db, &key)?;
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, key: Key) -> rusqlite::Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::delete(&tx, &key)?;
+        tx.commit()
+    }
+
+    fn promote(&self, old: Key, stable: Key) -> rusqlite::Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        let keys = params![old, stable];
+        if tx.execute("UPDATE OR IGNORE image SET key=?2 WHERE key=?1", keys)? != 0 {
+            tx.execute("UPDATE image_ref SET key=?2 WHERE key=?1", keys)?;
+            tx.execute("UPDATE image_info SET key=?2 WHERE key=?1", keys)?;
+        }
+        tx.commit()
     }
 
     fn put(&mut self, key: Key, bytes: &[u8], cutoff: i64, meta: &Meta) -> rusqlite::Result<()> {
@@ -185,62 +169,16 @@ impl Cache {
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let expired = tx
-            .prepare(
-                "SELECT key, length(bytes) FROM image WHERE touched < ?1 ORDER BY touched, key",
-            )?
-            .query_map([cutoff], |row| {
-                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut total_bytes = self.total_bytes;
-        let mut entry_count = self.entry_count;
-        for (expired_key, length) in expired {
-            tx.execute("DELETE FROM image WHERE key = ?1", [expired_key.as_slice()])?;
-            tx.execute(
-                "DELETE FROM image_info WHERE key = ?1",
-                [expired_key.as_slice()],
-            )?;
-            total_bytes -= length;
-            entry_count -= 1;
-        }
-        let previous_length: Option<i64> = tx
-            .query_row(
-                "SELECT length(bytes) FROM image WHERE key = ?1",
-                [key.as_slice()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        // 按实际编码字节和条数增量记账，避免每次写入扫描整张图片表。
+        Self::expire(&tx, cutoff)?;
+        // 手动合并使用独立连接，所有增减都在同一个写事务内以数据库计数为准。
+        Self::delete(&tx, &key)?;
         tx.execute(
-            "INSERT OR REPLACE INTO image VALUES (?1, ?2, ?3)",
-            params![key.as_slice(), bytes, now()],
+            "INSERT INTO image VALUES (?1,?2,?3)",
+            params![key, bytes, now()],
         )?;
-        if let Some(previous_length) = previous_length {
-            total_bytes += i64::try_from(bytes.len()).unwrap() - previous_length;
-        } else {
-            total_bytes += i64::try_from(bytes.len()).unwrap();
-            entry_count += 1;
-        }
-        while total_bytes > self.max_bytes || entry_count > self.max_entries {
-            let Some((victim, length)) = tx
-                .query_row(
-                    "SELECT key, length(bytes) FROM image ORDER BY touched, key LIMIT 1",
-                    [],
-                    |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)),
-                )
-                .optional()?
-            else {
-                break;
-            };
-            tx.execute("DELETE FROM image WHERE key = ?1", [victim.as_slice()])?;
-            tx.execute("DELETE FROM image_info WHERE key = ?1", [victim.as_slice()])?;
-            total_bytes -= length;
-            entry_count -= 1;
-        }
         tx.execute(
-            "UPDATE image_meta SET total_bytes = ?1, entry_count = ?2 WHERE id = 1",
-            params![total_bytes, entry_count],
+            "UPDATE image_meta SET total_bytes=total_bytes+?1, entry_count=entry_count+1 WHERE id=1",
+            [bytes.len() as i64],
         )?;
         let format = image::guess_format(bytes)
             .ok()
@@ -259,10 +197,19 @@ impl Cache {
                 format.as_deref(),
             ],
         )?;
-        tx.commit()?;
-        self.total_bytes = total_bytes;
-        self.entry_count = entry_count;
-        Ok(())
+        while tx.query_row(
+            "SELECT total_bytes>?1 OR entry_count>?2 FROM image_meta WHERE id=1",
+            params![self.max_bytes, self.max_entries],
+            |r| r.get::<_, bool>(0),
+        )? {
+            let victim = tx.query_row(
+                "SELECT key FROM image ORDER BY touched,key LIMIT 1",
+                [],
+                |r| r.get::<_, Key>(0),
+            )?;
+            Self::delete(&tx, &victim)?;
+        }
+        tx.commit()
     }
 }
 
@@ -280,25 +227,22 @@ fn with<T>(f: impl FnOnce(&mut Cache) -> T) -> Option<T> {
             let dir = data.root()?.join("cache");
             std::fs::create_dir_all(&dir).ok()?;
             let mut cache = Cache::open(&dir.join(DB_FILE), DISK_BYTES, DISK_ENTRIES).ok()?;
-            if let Ok(tx) = cache.db.transaction() {
-                let _ = tx.execute(
-                    "DELETE FROM image_info WHERE key IN (SELECT key FROM image WHERE touched < ?1)",
-                    [cutoff()],
-                );
-                let _ = tx.execute("DELETE FROM image WHERE touched < ?1", [cutoff()]);
-                let _ = tx.execute(
-                    "UPDATE image_meta SET total_bytes = coalesce((SELECT sum(length(bytes)) FROM image), 0), entry_count = (SELECT count(*) FROM image) WHERE id = 1",
-                    [],
-                );
+            // 同时处理旧库计数和已共享内容；失败时回滚整个过期清理。
+            if let Ok(tx) = cache
+                .db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                && Cache::expire(&tx, cutoff()).is_ok()
+                && tx
+                    .execute(
+                        "UPDATE image_meta SET
+                        total_bytes=coalesce((SELECT sum(length(bytes)) FROM image),0)
+                            +coalesce((SELECT sum(length(bytes)) FROM image_shared),0),
+                        entry_count=(SELECT count(*) FROM image) WHERE id=1",
+                        [],
+                    )
+                    .is_ok()
+            {
                 let _ = tx.commit();
-            }
-            if let Ok((total_bytes, entry_count)) = cache.db.query_row(
-                "SELECT total_bytes, entry_count FROM image_meta WHERE id = 1",
-                [],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            ) {
-                cache.total_bytes = total_bytes;
-                cache.entry_count = entry_count;
             }
             Some(Mutex::new(cache))
         })
@@ -311,11 +255,11 @@ pub fn get(key: Key, limit: usize) -> Option<Vec<u8>> {
 }
 
 pub fn remove(key: Key) {
-    with(|cache| cache.remove(key));
+    let _ = with(|cache| cache.remove(key));
 }
 
 pub fn promote(old: Key, stable: Key) {
-    with(|cache| cache.promote(old, stable));
+    let _ = with(|cache| cache.promote(old, stable));
 }
 
 /// 把可丢弃的预览缓存写入移到独立线程，不能占用 Tokio 的图片解码 blocking 池。

@@ -124,7 +124,7 @@ fn idle_entries_expire_but_a_hit_keeps_a_promoted_image_on_disk() {
         cache.get(old, 16, 90).unwrap().as_deref(),
         Some(&b"seen again"[..])
     );
-    cache.promote(old, stable);
+    cache.promote(old, stable).unwrap();
     drop(cache);
 
     let mut cache = Cache::open(&file, 1024, 8).unwrap();
@@ -157,4 +157,50 @@ fn offline_samples_reopen_only_their_own_disk_cache() {
     assert_eq!(get(17).as_deref(), Some(sample.as_slice()));
     assert_eq!(get(18), None);
     assert!(!dir.path().join("chat-images.sqlite3").exists());
+}
+
+#[test]
+fn manual_merge_preserves_keys_and_releases_only_the_last_reference() {
+    use crate::media::cache_overview::{
+        Query,
+        duplicates::{merge, scan},
+        read_page,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("cache");
+    std::fs::create_dir(&dir).unwrap();
+    let mut cache = Cache::open(&dir.join(super::DB_FILE), 8, 6).unwrap();
+    let meta = super::Meta::default();
+    for key in [[1; 32], [2; 32]] {
+        cache.put(key, b"same", i64::MIN, &meta).unwrap();
+    }
+    let scan = || scan(root.path()).unwrap();
+    let plan = scan();
+    assert_eq!((plan.summary.copies, plan.summary.bytes), (1, 4));
+    // 扫描后第二个键被同长度的新内容覆盖，整组都不能提交。
+    cache.put([2; 32], b"diff", i64::MIN, &meta).unwrap();
+    assert_eq!(merge(root.path(), plan).unwrap().copies, 0);
+    assert_eq!(cache.get([2; 32], 4, i64::MIN).unwrap().unwrap(), b"diff");
+    cache.put([2; 32], b"same", i64::MIN, &meta).unwrap();
+    merge(root.path(), scan()).unwrap();
+    cache.promote([1; 32], [3; 32]).unwrap();
+    cache.put([4; 32], b"same", i64::MIN, &meta).unwrap();
+    let page = read_page(Some(root.path()), false, &Query::page(10)).unwrap();
+    assert_eq!((page.count, page.bytes), (3, 8), "新副本必须等手动合并");
+    assert_eq!(merge(root.path(), scan()).unwrap().bytes, 4);
+    cache.remove([2; 32]).unwrap();
+    cache.put([4; 32], b"else", i64::MIN, &meta).unwrap();
+    assert!(cache.get([3; 32], 3, i64::MIN).unwrap().is_none());
+    assert_eq!(cache.get([3; 32], 4, i64::MIN).unwrap().unwrap(), b"same");
+    cache.remove([3; 32]).unwrap();
+    let page = read_page(Some(root.path()), false, &Query::page(10)).unwrap();
+    assert_eq!((page.count, page.bytes), (1, 4));
+    assert_eq!(
+        cache
+            .db
+            .query_row("SELECT count(*) FROM image_shared", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
 }
