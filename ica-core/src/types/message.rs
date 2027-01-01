@@ -608,6 +608,13 @@ pub struct SendMessage {
     pub sticker: bool,
 }
 
+/// Bridge 的 `sendMessage` 入口限制整个 JSON 请求体，而不是解码前的原图。
+pub const MAX_SEND_BODY_BYTES: usize = 100 << 20;
+/// 仅用于提前停止构造不可能装下的图片；最终仍要计入每张图的填充和其余 JSON。
+pub const MAX_IMAGE_PAYLOAD_BYTES: usize = MAX_SEND_BODY_BYTES / 4 * 3;
+pub const SEND_BODY_TOO_LARGE: &str =
+    "图文消息编码后超过 Bridge 的 100 MiB 上限，请减少图片、压缩或缩短正文后重试";
+
 impl SendMessage {
     /// 构造一条纯文本待发送消息。
     pub fn new(content: String, room_id: RoomId, reply_to: Option<ReplyMessage>) -> Self {
@@ -620,6 +627,34 @@ impl SendMessage {
             file: None,
             sticker: false,
         }
+    }
+
+    /// 入队前精确计算 HTTP JSON 长度，避免在界面线程编码、复制整批图片。
+    ///
+    /// 复用真实附件构造器生成空图，保留 MIME、data 前缀、固定长度的 CDN 地址和位置。
+    /// 标准 Base64 字符不会被 JSON 转义，只需逐张补回含填充的编码长度。正文、引用、
+    /// 提及和已有媒体仍按实际发送格式序列化，不能按字符数或原图总量估算。
+    pub fn check_image_body(
+        &self,
+        images: &[(String, std::sync::Arc<[u8]>)],
+        orders: Option<&[u32]>,
+    ) -> Result<(), &'static str> {
+        let mut envelope = self.clone();
+        let mut remaining = MAX_SEND_BODY_BYTES;
+        let orders = orders.filter(|orders| orders.len() == images.len());
+        for (index, (mime, bytes)) in images.iter().enumerate() {
+            let encoded = base64::encoded_len(bytes.len(), true).ok_or(SEND_BODY_TOO_LARGE)?;
+            remaining = remaining.checked_sub(encoded).ok_or(SEND_BODY_TOO_LARGE)?;
+            envelope.add_img(&[], mime);
+            if let Some(orders) = orders {
+                envelope.media[self.media.len() + index].order = Some(orders[index] as usize);
+            }
+        }
+        let json = serde_json::to_vec(&envelope).map_err(|_| "图文消息编码失败")?;
+        if json.len() > remaining {
+            return Err(SEND_BODY_TOO_LARGE);
+        }
+        Ok(())
     }
 
     /// 序列化成 Bridge 接受的 JSON 值。

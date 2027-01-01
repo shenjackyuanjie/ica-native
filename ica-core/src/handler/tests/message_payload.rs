@@ -38,6 +38,47 @@ fn multi_image_payload_uses_media_array_and_preserves_mentions() {
     assert!(payload.has_base64_media());
 }
 
+#[test]
+fn image_budget_counts_escaped_json_per_image_padding_and_order_at_the_exact_boundary() {
+    use crate::types::message::{MAX_SEND_BODY_BYTES, SEND_BODY_TOO_LARGE};
+
+    let reply = ReplyMessage {
+        msg_id: "source".into(),
+        content: "原文\n带\"引号\"".into(),
+        sender_name: "成员".into(),
+        file: None,
+        files: vec![],
+    };
+    let mentions = [Mention {
+        user_id: 12,
+        text: "@成员".into(),
+    }];
+    let orders = [2, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    let text = "😀 @成员 \n\\ 文字与图片交错排列";
+    // 先序列化小样本，再给每张图增加相同数量的三字节整组。复用同一块内存，
+    // 无需在测试里构造 100 MiB 的字符串，也能覆盖逐图补齐及恰好等于上限的情形。
+    let mut images = vec![("image/png".to_owned(), Arc::<[u8]>::from([1])); orders.len()];
+    let small =
+        build_multi_image_message(-7, text, Some(&reply), &mentions, &images, Some(&orders));
+    let room = MAX_SEND_BODY_BYTES - serde_json::to_vec(&small).unwrap().len();
+    let groups = room / (4 * images.len());
+    let shared: Arc<[u8]> = vec![0; groups * 3 + 1].into();
+    for (_, bytes) in &mut images {
+        *bytes = shared.clone();
+    }
+    let mut message = SendMessage::new(text.into(), -7, Some(reply));
+    message.set_mentions(&mentions);
+    message
+        .content
+        .push_str(&"x".repeat(room % (4 * images.len())));
+    assert_eq!(message.check_image_body(&images, Some(&orders)), Ok(()));
+    message.content.push('x');
+    assert_eq!(
+        message.check_image_body(&images, Some(&orders)),
+        Err(SEND_BODY_TOO_LARGE)
+    );
+}
+
 fn recording_wav() -> Vec<u8> {
     let data_length = 9600_u32;
     let mut wav = Vec::new();

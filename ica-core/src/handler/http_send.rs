@@ -11,9 +11,9 @@
 #[path = "tests/http_send.rs"]
 mod tests;
 
-use crate::types::message::SendMessage;
+use crate::types::message::{MAX_SEND_BODY_BYTES, SEND_BODY_TOO_LARGE, SendMessage};
 use rust_socketio::asynchronous::Client;
-use serde_json::Value as JsonValue;
+use serde::Serialize;
 use std::time::Duration;
 
 /// 换取一次性的消息发送 token。
@@ -34,19 +34,24 @@ pub async fn http_send_message(
     token: &str,
     message: &SendMessage,
 ) -> Result<(), String> {
-    http_send_value(http, api_base_url, token, &message.as_value()).await
+    http_send_value(http, api_base_url, token, message).await
 }
 
 /// 发送任意协议 JSON 到 Bridge 的 `sendMessage` 接口。
 ///
 /// 返回 `Ok(())` 仅表示 Bridge 已接收（HTTP 202），不等于 QQ 侧已送达。
 /// 403 视为 token 失效、413 视为附件过大，其余状态码原样回报便于排查。
-pub async fn http_send_value(
+pub async fn http_send_value<T: Serialize + ?Sized>(
     http: &reqwest::Client,
     api_base_url: &str,
     token: &str,
-    value: &JsonValue,
+    value: &T,
 ) -> Result<(), String> {
+    // 只序列化一次，检查后原样发送，避免先转 Value 再复制整份 Base64。
+    let body = serde_json::to_vec(value).map_err(|_| "消息编码失败".to_owned())?;
+    if body.len() > MAX_SEND_BODY_BYTES {
+        return Err(SEND_BODY_TOO_LARGE.to_owned());
+    }
     let url = format!(
         "{}/api/{}/sendMessage",
         // 基地址可能带尾斜杠，去掉以免出现双斜杠路径。
@@ -55,7 +60,8 @@ pub async fn http_send_value(
     );
     let response = http
         .post(url)
-        .json(value)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
         .send()
         .await
         .map_err(|error| format!("HTTP POST 失败: {}", error.without_url()))?;

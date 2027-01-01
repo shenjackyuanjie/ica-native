@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **上传前校验完整图文请求。** 按即将提交给 Bridge 的 JSON 字节数检查 100 MiB 上限，避免超限请求上传后才被拒绝。
+
 ### 从 0.1.x 的 egui 版升级到 0.2.10
 
 - **桌面界面从 egui / eframe 换成了 CPUI。** 新版用 CPU 绘制界面，不再需要选择 Glow 或 WGPU。仍通过 Icalingua Bridge 收发消息，独立聊天窗、语音录制与播放、编辑重发、合并转发、群管理和 QQ 关系网都保留了。
