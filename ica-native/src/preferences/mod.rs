@@ -1,4 +1,4 @@
-//! 账号配置只读。全局偏好按演示 / 连接模式独立保存；只有外观支持临时预览。
+//! 连接凭据只读。全局偏好按演示 / 连接模式独立保存；Noticer 授权只在连接模式下编辑。
 //!
 //! 纯偏好数据类型与 serde 兼容规则位于 `ica_config::cpui`；这里通过扩展 trait
 //! 提供依赖 Chat / CPUI 控件的运行逻辑，并 re-export 保持原有调用路径兼容。
@@ -21,7 +21,7 @@ use crate::{
     chat::shell,
     model::{Chat, Room},
 };
-pub use dialog::{open, open_about, show, show_window, window};
+pub use dialog::{open, open_about, open_noticer, show, show_window, window};
 pub use ica_config::RelationNetworkSetting;
 use ica_config::cpui::ImageFilename;
 pub use ica_config::cpui::{

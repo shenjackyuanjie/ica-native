@@ -731,6 +731,7 @@ pub struct MenuOutcome {
     restore: Option<(usize, i64)>,
     sync: bool,
     preferences: bool,
+    noticer: bool,
     about: bool,
     resource: Option<Tool>,
 }
@@ -777,6 +778,14 @@ fn menu_content(
             .clicked()
         {
             outcome.preferences = true;
+        }
+        if chat.bridge.is_some()
+            && ui
+                .menu_item("Noticer 设置")
+                .icon(IconName::Settings)
+                .clicked()
+        {
+            outcome.noticer = true;
         }
         if ui
             .menu_item(crate::app::i18n::text(ui).preferences_page_about)
@@ -1004,6 +1013,9 @@ pub fn apply_outcome(ui: &mut Ui<'_>, chat: &mut Chat, outcome: MenuOutcome) {
     let account = chat.rooms.get(chat.selected).map_or(0, |room| room.account);
     if outcome.preferences {
         crate::preferences::open(ui);
+    }
+    if outcome.noticer {
+        crate::preferences::open_noticer(ui, chat, None);
     }
     if outcome.about {
         crate::preferences::open_about(ui, chat);

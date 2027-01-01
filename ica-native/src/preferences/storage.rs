@@ -182,7 +182,120 @@ fn commit_config(
     Ok(text)
 }
 
+/// 不把 Bridge 地址和私钥复制进界面。账号数组下标只按启用顺序计算。
+#[derive(Clone, PartialEq)]
+pub struct NotificationSettings {
+    pub global: ica_config::NoticerConfig,
+    pub accounts: Vec<ica_config::NoticerBridgeConfig>,
+}
+
+fn valid_host(host: &str) -> bool {
+    host.parse::<std::net::IpAddr>().is_ok()
+        || (!host.is_empty()
+            && host.len() <= 253
+            && host.split('.').all(|part| {
+                !part.is_empty()
+                    && part.len() <= 63
+                    && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            }))
+}
+
+fn apply_settings(
+    cfg: &mut IcaCfg,
+    connected: bool,
+    settings: &Settings,
+) -> Result<(), &'static str> {
+    let encoded = toml::to_string_pretty(settings).map_err(|_| SAVE_FAILED)?;
+    if encoded.len() > MAX_BYTES {
+        return Err("下载目录路径过长，偏好未能保存");
+    }
+    cfg.keep_chat_list_search_on_open = settings.keep_chat_list_search_on_open;
+    cfg.cpui.set(connected, settings.clone());
+    Ok(())
+}
+
 impl Store {
+    /// 只在真实连接中取出通知配置，离线演示和只读历史不持有令牌或启动服务。
+    pub fn notification_settings(&self) -> Option<NotificationSettings> {
+        if !self.connected {
+            return None;
+        }
+        let cfg = self.config.as_ref()?.snapshot();
+        let accounts = cfg
+            .bridges
+            .into_iter()
+            .filter(|b| b.enable)
+            .map(|b| {
+                let mut entry = b.noticer;
+                // 已授权账号沿用原策略；首次通过界面授权默认只允许房间别名。
+                if entry.token.is_empty() && entry.rooms.is_empty() {
+                    entry.allow_direct = false;
+                }
+                entry
+            })
+            .collect::<Vec<_>>();
+        (!accounts.is_empty()).then_some(NotificationSettings {
+            global: cfg.noticer,
+            accounts,
+        })
+    }
+
+    /// 通知设置和同一份偏好草稿只落盘一次。校验或替换失败，旧服务与内存快照都不动。
+    pub fn save_notifications(
+        &mut self,
+        draft: &NotificationSettings,
+        settings: &Settings,
+    ) -> Result<IcaCfg, String> {
+        let config = self
+            .config
+            .as_ref()
+            .filter(|_| self.connected)
+            .ok_or("当前没有可用的连接配置")?;
+        let mut updated = config.snapshot();
+        let active = updated.bridges.iter().filter(|b| b.enable);
+        if active.count() != draft.accounts.len() {
+            return Err("账号列表已变化，请重新打开偏好设置".into());
+        }
+        for (bridge, account) in updated
+            .bridges
+            .iter_mut()
+            .filter(|b| b.enable)
+            .zip(&draft.accounts)
+        {
+            bridge.noticer = account.clone();
+        }
+        updated.noticer = draft.global.clone();
+        if updated.noticer.enabled && !valid_host(&updated.noticer.host) {
+            return Err("请填写监听 IP 或主机名，不要包含协议、端口或路径".into());
+        }
+        updated
+            .noticer
+            .validate(&updated.bridges)
+            .map_err(|e| e.to_string())?;
+        if settings != &self.observed {
+            apply_settings(&mut updated, self.connected, settings)?;
+        }
+        let expected = self.source.as_deref().ok_or(READ_FAILED)?;
+        let written = commit_config(config, Some(expected), updated.clone()).map_err(|error| {
+            if error == SAVE_FAILED {
+                "设置未保存，请检查文件权限；Noticer 未变更"
+            } else {
+                error
+            }
+        })?;
+        self.source = Some(written);
+        self.previous = updated.cpui.get(self.connected).cloned();
+        self.observed = settings.clone();
+        Ok(updated)
+    }
+
+    pub fn saved_config(&self) -> Option<IcaCfg> {
+        self.config
+            .as_ref()
+            .filter(|_| self.connected)
+            .map(ConfigStore::snapshot)
+    }
+
     pub fn sync(&mut self, ui: &mut Ui<'_>, current: Settings) {
         if self.config.is_some() && self.observed != current {
             self.save(ui, current);
@@ -244,13 +357,8 @@ impl Store {
     }
 
     fn persist(&mut self, config: &ConfigStore, settings: &Settings) -> Result<(), &'static str> {
-        let encoded = toml::to_string_pretty(settings).map_err(|_| SAVE_FAILED)?;
-        if encoded.len() > MAX_BYTES {
-            return Err("下载目录路径过长，偏好未能保存");
-        }
         let mut updated = config.snapshot();
-        updated.keep_chat_list_search_on_open = settings.keep_chat_list_search_on_open;
-        updated.cpui.set(self.connected, settings.clone());
+        apply_settings(&mut updated, self.connected, settings)?;
         let source = commit_config(config, self.source.as_deref(), updated)?;
         self.source = Some(source);
         Ok(())

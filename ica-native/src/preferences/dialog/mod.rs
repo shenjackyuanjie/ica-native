@@ -8,6 +8,7 @@ mod font_rendering;
 mod general;
 mod image_filename;
 mod media;
+mod noticer;
 mod notifications;
 mod storage;
 #[cfg(test)]
@@ -32,6 +33,7 @@ enum Page {
     Media,
     Storage,
     Cache,
+    Noticer,
     About,
 }
 
@@ -115,15 +117,53 @@ pub fn open(ui: &mut Ui<'_>) {
 pub fn open_about(ui: &mut Ui<'_>, chat: &mut Chat) {
     open(ui);
     if chat.preferences.editor.is_none() {
-        chat.preferences.editor = Some(Editor {
-            draft: Settings::current(chat),
-            connected: chat.bridge.is_some(),
-            ..Editor::default()
-        });
+        chat.preferences.editor = Some(create(chat));
     }
     if let Some(editor) = &mut chat.preferences.editor {
         editor.page = Page::About;
     }
+}
+
+/// 账号配置只在连接模式下用于通知草稿；弹出窗口和主窗共享这一份编辑状态。
+fn create(chat: &Chat) -> Editor {
+    let selected = chat.rooms.get(chat.selected).map_or(1, |r| r.account);
+    Editor {
+        draft: Settings::current(chat),
+        connected: chat.bridge.is_some(),
+        noticer: chat
+            .bridge
+            .as_ref()
+            .and_then(|_| chat.preferences.store.notification_settings())
+            .map(|settings| noticer::Panel::new(settings, selected)),
+        ..Editor::default()
+    }
+}
+
+pub fn open_noticer(ui: &mut Ui<'_>, chat: &mut Chat, room: Option<usize>) {
+    if chat.bridge.is_none() {
+        return;
+    }
+    if chat.preferences.editor.is_none() {
+        chat.preferences.editor = Some(create(chat));
+    }
+    let Some(editor) = chat.preferences.editor.as_mut() else {
+        return;
+    };
+    let Some(panel) = editor.noticer.as_mut() else {
+        ui.toast("未加载可写的 Bridge 配置").warning();
+        return;
+    };
+    if let Some(index) = room {
+        let Some(r) = chat.rooms.get(index) else {
+            return;
+        };
+        if let Err(error) = panel.add_room(r.account, r.remote_id, &r.name) {
+            ui.toast(error).warning();
+        }
+    }
+    editor.page = Page::Noticer;
+    open(ui);
+    ui.waker().wake();
 }
 
 #[derive(Default)]
@@ -133,6 +173,7 @@ pub struct Editor {
     font_comparison: font_rendering::Comparison,
     editing_custom_image_filename: bool,
     cache_overview: cache_overview::Panel,
+    noticer: Option<noticer::Panel>,
     pub draft: Settings,
     pub connected: bool,
     /// 已请求独立窗口；窗口出现后由它接管草稿。
@@ -143,20 +184,23 @@ pub struct Editor {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Keep,
+    Restart,
     Apply,
     Done,
     Cancel,
 }
 
 /// 把草稿应用到运行态并写入当前模式的配置，不结束编辑。
-fn apply(ui: &mut Ui<'_>, chat: &mut Chat, settings: Settings) {
+fn apply(ui: &mut Ui<'_>, chat: &mut Chat, settings: Settings, saved: bool) {
     let old_carry = chat.preferences.committed_reading().carry_draft;
     settings.apply(chat);
     if old_carry != settings.reading.carry_draft {
         crate::chat::composer::drafts::mode_changed(chat, old_carry, settings.reading.carry_draft);
     }
     settings.display.apply(ui);
-    chat.preferences.store.save(ui, settings);
+    if !saved {
+        chat.preferences.store.save(ui, settings);
+    }
 }
 
 /// 放弃草稿：恢复已保存的外观，不再保留任何编辑。
@@ -183,7 +227,42 @@ fn settle(ui: &mut Ui<'_>, chat: &mut Chat, choice: Choice) -> bool {
                         .warning();
                     return false;
                 }
-                apply(ui, chat, settings);
+                let mut saved = false;
+                if let Some(editor) = &mut chat.preferences.editor
+                    && let Some(panel) = &mut editor.noticer
+                    && panel.dirty()
+                {
+                    if panel.unfinished() {
+                        editor.page = Page::Noticer;
+                        ui.toast("请先确认或取消房间或令牌编辑").warning();
+                        return false;
+                    }
+                    let Some(bridge) = &mut chat.bridge else {
+                        return false;
+                    };
+                    match chat
+                        .preferences
+                        .store
+                        .save_notifications(&panel.draft, &settings)
+                    {
+                        Ok(cfg) => {
+                            panel.committed();
+                            bridge.reload_noticer(&cfg);
+                            saved = true;
+                            ui.toast(if cfg.noticer.enabled {
+                                "配置已保存，正在启动 Noticer"
+                            } else {
+                                "配置已保存，Noticer 已停用"
+                            });
+                        }
+                        Err(error) => {
+                            editor.page = Page::Noticer;
+                            ui.toast(error).warning();
+                            return false;
+                        }
+                    }
+                }
+                apply(ui, chat, settings, saved);
             }
             let done = choice == Choice::Done;
             if done {
@@ -194,6 +273,15 @@ fn settle(ui: &mut Ui<'_>, chat: &mut Chat, choice: Choice) -> bool {
         Choice::Cancel => {
             rollback(ui, chat);
             true
+        }
+        Choice::Restart => {
+            if let (Some(bridge), Some(cfg)) =
+                (chat.bridge.as_mut(), chat.preferences.store.saved_config())
+            {
+                bridge.reload_noticer(&cfg);
+                ui.request_repaint();
+            }
+            false
         }
         Choice::Keep => false,
     }
@@ -206,11 +294,7 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
         open(ui);
     }
     if ui.is_dialog_open(DIALOG) && chat.preferences.editor.is_none() {
-        chat.preferences.editor = Some(Editor {
-            draft: Settings::current(chat),
-            connected: chat.bridge.is_some(),
-            ..Editor::default()
-        });
+        chat.preferences.editor = Some(create(chat));
     }
     // 已请求独立窗口：窗口出现后由它接管并收起模态；还没建成或被系统销毁时
     // 保留（必要时重开）模态，草稿不会卡在只有窗口才能显示的状态。
@@ -241,18 +325,21 @@ pub fn show(ui: &mut Ui<'_>, chat: &mut Chat) {
                 height,
                 false,
                 saved_display,
-                &mut chat.preferences.updater,
+                PanelContext {
+                    bridge: chat.bridge.as_ref(),
+                    rooms: &chat.rooms,
+                    updater: &mut chat.preferences.updater,
+                },
             )
         })
         .unwrap_or(Choice::Keep);
         (before, choice)
     };
     if ui.dialog_dismissed(DIALOG)
-        && chat
-            .preferences
-            .editor
-            .as_ref()
-            .is_some_and(|editor| editor.draft != Settings::current(chat))
+        && chat.preferences.editor.as_ref().is_some_and(|editor| {
+            editor.draft != Settings::current(chat)
+                || editor.noticer.as_ref().is_some_and(noticer::Panel::dirty)
+        })
     {
         // 遮罩点击和 Esc 由 CPUI 消费；重开原面板以保留页签、草稿与实时预览。
         ui.open_dialog(DIALOG);
@@ -390,7 +477,11 @@ pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat) {
                 height,
                 true,
                 saved_display,
-                &mut chat.preferences.updater,
+                PanelContext {
+                    bridge: chat.bridge.as_ref(),
+                    rooms: &chat.rooms,
+                    updater: &mut chat.preferences.updater,
+                },
             )
         });
     if settle(ui, chat, choice) {
@@ -404,6 +495,12 @@ pub fn show_window(ui: &mut Ui<'_>, chat: &mut Chat) {
     if before != Some(chat.preferences.display_preview()) {
         ui.waker().wake();
     }
+}
+
+struct PanelContext<'a> {
+    bridge: Option<&'a crate::bridge::Bridge>,
+    rooms: &'a [crate::model::Room],
+    updater: &'a mut crate::app::updater::Panel,
 }
 
 impl Editor {
@@ -429,11 +526,11 @@ impl Editor {
         height: f32,
         popped: bool,
         saved_display: Display,
-        updater: &mut crate::app::updater::Panel,
+        context: PanelContext<'_>,
     ) -> Choice {
         let tr = crate::app::i18n::text(ui);
         ui.column().w_fill().h(height).gap(12).children(|ui| {
-            let pages = [
+            let mut pages = vec![
                 (
                     Page::General,
                     tr.preferences_page_general,
@@ -475,8 +572,14 @@ impl Editor {
                     tr.preferences_page_about_tip,
                 ),
             ];
+            if self.noticer.is_some() {
+                pages.insert(
+                    pages.len() - 1,
+                    (Page::Noticer, "Noticer", "通知服务、账号授权与房间白名单"),
+                );
+            }
             let theme = ui.theme();
-            // 等宽分段按最长标签估算最小宽度；窄窗换成上下两条，不压缩文字或点击区。
+            // 等宽分段按最长标签估算最小宽度；窄窗换成多条，不压缩文字或点击区。
             let label_width = pages
                 .iter()
                 .map(|(_, label, _)| {
@@ -497,7 +600,7 @@ impl Editor {
                 .fold(0.0, f32::max);
             let popout_width = if popped { 0.0 } else { 40.0 };
             let navigation_width = ui.available_width() - popout_width;
-            let per_row = [8, 4, 3, 2]
+            let per_row = [pages.len(), pages.len().div_ceil(2), 3, 2]
                 .into_iter()
                 .find(|&count| navigation_width >= count as f32 * (label_width + 12.0))
                 .unwrap_or(2);
@@ -551,6 +654,7 @@ impl Editor {
                 };
                 self.preview(ui, Some(preview_height), large);
             }
+            let mut action = Choice::Keep;
             ui.key(("preferences-page", self.page as u8), |ui| {
                 ui.scroll().fill().gap(9).children(|ui| match self.page {
                     Page::General => self.general(ui),
@@ -571,9 +675,17 @@ impl Editor {
                             self.page = Page::Storage;
                         }
                     }
-                    Page::About => self.about(ui, updater),
+                    Page::Noticer => {
+                        if let (Some(panel), Some(bridge)) = (&mut self.noticer, context.bridge) {
+                            action = panel.show(ui, bridge, context.rooms);
+                        }
+                    }
+                    Page::About => self.about(ui, context.updater),
                 });
             });
+            if action != Choice::Keep {
+                return action;
+            }
             if self.cache_overview.take_popout() {
                 self.popped = true;
                 ui.open_window(window(), options(ui));
@@ -582,11 +694,12 @@ impl Editor {
                 return Choice::Keep;
             }
             ui.row().w_fill().gap(6).items_center().children(|ui| {
-                if ui
-                    .button(tr.preferences_reset)
-                    .ghost()
-                    .tooltip(tr.preferences_reset_tip)
-                    .clicked()
+                if self.page != Page::Noticer
+                    && ui
+                        .button(tr.preferences_reset)
+                        .ghost()
+                        .tooltip(tr.preferences_reset_tip)
+                        .clicked()
                 {
                     self.draft = Settings::default();
                     self.editing_custom_image_filename = false;

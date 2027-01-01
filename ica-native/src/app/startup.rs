@@ -328,14 +328,20 @@ pub fn waiting(ui: &mut Ui<'_>, app: &mut App) -> bool {
     {
         return false;
     }
+    let mut manage = false;
     let back = ui.column().fill().center().gap(16).px(24).children(|ui| {
         ui.icon(IconName::MessageCircle).size(36);
         ui.text(&chat.status).font_medium();
+        manage = ui.button("Noticer 设置").outline().clicked();
         ui.button("停止连接并返回")
             .icon(IconName::ArrowLeft)
             .outline()
             .clicked()
     });
+    if manage {
+        crate::preferences::open_noticer(ui, &mut app.chat, None);
+    }
+    crate::preferences::show(ui, &mut app.chat);
     if back {
         app.chat = Chat::connecting();
         app.connect = Some(Startup::Welcome);

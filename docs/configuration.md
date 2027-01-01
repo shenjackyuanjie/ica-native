@@ -20,7 +20,7 @@ Bridge 条目、主窗几何及有明确对应的偏好会保留；已废弃的�
 
 升级前用过以下集成的用户，请额外检查：
 
-- **Noticer**：旧全局令牌、直发权限和房间白名单不会自动归属某个账号。按[账号级配置示例](noticer.md#配置与校验)为各个启用的 Bridge 设置 `[bridges.noticer]`，再核对 `[noticer].enabled`。迁移检测到旧授权但找不到已启用且配置了新令牌的 Bridge 时，会关闭全局开关。
+- **Noticer**：旧全局令牌、直发权限和房间白名单不会自动归属某个账号。连接后可打开[Noticer 设置](usage.md#在界面中管理-noticer)，也可按[账号级配置示例](noticer.md#配置与校验)为各个启用的 Bridge 设置 `[bridges.noticer]`，再核对 `[noticer].enabled`。迁移检测到旧授权但找不到已启用且配置了新令牌的 Bridge 时，会关闭全局开关。
 - **Agent 聊天上下文**：CPUI 版已移除旧 `[agent_context]` 服务、授权界面和 HTTP API。保留旧配置段不会重新启用该接口。
 
 Noticer 配置独立校验：Noticer 出错只阻止 Noticer 启动，并在状态行/日志提示，不影响 Bridge 连接与聊天。

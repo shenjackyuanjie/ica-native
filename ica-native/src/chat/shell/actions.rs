@@ -381,6 +381,7 @@ pub enum Action {
     Remove,
     CopyName,
     CopyId,
+    Noticer,
     Quick,
 }
 
@@ -609,6 +610,14 @@ fn menu_inner(
             IconName::Bookmark,
             Action::Quick,
         );
+        if room.account != 0 && room.remote_id != 0 {
+            item(
+                ui,
+                "添加到 Noticer 白名单",
+                IconName::Settings,
+                Action::Noticer,
+            );
+        }
     }
     if ui.window() == Window::MAIN
         && ui
@@ -682,6 +691,7 @@ fn execute(
         Action::Tools => lookup::open_tools(ui, chat, index, lookup::Tab::Room),
         Action::ForwardById => crate::chat::forward::open_manual(ui, chat),
         Action::Transfers => transfers::open_manager(ui),
+        Action::Noticer => crate::preferences::open_noticer(ui, chat, Some(index)),
         Action::Quick => {
             let key = crate::chat::shell::manage::room_key(&chat.groups, chat, room.account);
             chat.shell

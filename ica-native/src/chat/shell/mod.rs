@@ -149,6 +149,9 @@ pub fn show(
             ui.column().fill().center().gap(10).muted().children(|ui| {
                 ui.icon(IconName::MessageCircle).size(36);
                 ui.text(&chat.status);
+                if chat.bridge.is_some() && ui.button("Noticer 设置").outline().clicked() {
+                    preferences::open_noticer(ui, chat, None);
+                }
                 if !chat.accounts().is_empty()
                     && ui.button(tr.shell_contacts).icon(IconName::Users).clicked()
                 {
@@ -156,6 +159,9 @@ pub fn show(
                 }
             });
         });
+        if chat.bridge.is_some() {
+            preferences::show(ui, chat);
+        }
         return;
     }
     manage::reconcile(chat);
