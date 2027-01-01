@@ -11,7 +11,7 @@ use std::{
     time::Instant,
 };
 
-use crate::media::viewer::decode;
+use crate::media::viewer::display_image;
 
 // 单图气泡最大宽度 320 逻辑像素，保留 1.5 倍像素密度。
 const SIDE: u32 = 480;
@@ -37,7 +37,7 @@ impl Thumbnails {
             return bitmap;
         }
         let started = Instant::now();
-        let image = decode(bytes).and_then(|source| {
+        let image = display_image(bytes, SIDE as u16).and_then(|source| {
             let pixels = if source.width().max(source.height()) > SIDE {
                 source.thumbnail(SIDE, SIDE)
             } else {

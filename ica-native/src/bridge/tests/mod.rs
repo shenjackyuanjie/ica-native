@@ -966,6 +966,27 @@ fn room_dispatch_never_borrows_another_connection_and_delivery_is_bounded() {
 }
 
 #[test]
+fn embedded_photo_over_cache_limit_keeps_original_and_renders_in_chat() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    // 有效图片尾部追加填充，复现大于旧内嵌上限而无需分配大幅面像素。
+    let mut bytes = include_bytes!("../../app/demo/city.png").to_vec();
+    bytes.resize((16 << 20) + 1, 0);
+    let file = crate::ica::types::files::MessageFile {
+        file_type: "image/png".into(),
+        url: format!("data:image/png;base64,{}", STANDARD.encode(&bytes)),
+        ..Default::default()
+    };
+    let mut message = Message::default();
+    messages::apply_files(&mut message, vec![file]);
+    let photo = message.images[0]
+        .bytes
+        .as_ref()
+        .expect("聊天内嵌图不应被缓存上限拦截");
+    assert!(photo.as_ref() == bytes);
+    assert!(crate::media::Thumbnails::default().get(photo).is_some());
+}
+
+#[test]
 fn sticker_metadata_and_send_channel_follow_the_sticker_flag() {
     let mut f = Fixture::new();
     f.chat.select(1);

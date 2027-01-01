@@ -60,8 +60,8 @@ const NAMESPACE_TIMEOUT: Duration = Duration::from_secs(15);
 const BRIDGE_AUTH_TIMEOUT: Duration = Duration::from_secs(30);
 // 握手后立即断开不是稳定恢复，不能每次把重连退避清回 1 秒。
 pub const BRIDGE_STABLE_AFTER: Duration = Duration::from_secs(10);
-// 保留协议库默认的整条消息上限；允许未分片的历史 ACK 达到同一上限。
-const BRIDGE_WEBSOCKET_RECEIVE_BYTES: usize = 64 * 1024 * 1024;
+// 历史 ACK 可能同时携带 file 和 files 两份内嵌图片，单帧和整条消息仍须有界。
+const BRIDGE_WEBSOCKET_RECEIVE_BYTES: usize = 128 << 20;
 
 struct MainConnection {
     client: Arc<Client>,

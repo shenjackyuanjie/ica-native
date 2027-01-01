@@ -10,7 +10,7 @@ use cpui::{Bitmap, IconName, Key, Ui};
 use sha2::{Digest, Sha256};
 
 use crate::media::viewer::original::Preview;
-use crate::media::viewer::{BAR, Origin, decode, room_pictures};
+use crate::media::viewer::{BAR, Origin, display_image, room_pictures};
 use crate::model::{Message, Picture, Room};
 
 pub struct Opened {
@@ -33,7 +33,7 @@ impl Opened {
         }
         let pic = message.images.get(slot)?;
         let bytes = pic.display_bytes()?;
-        let pixels = decode(bytes)?.into_rgba8();
+        let pixels = display_image(bytes, 1440)?.into_rgba8();
         let bitmap = Bitmap::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())?;
         Some(Self {
             origin,

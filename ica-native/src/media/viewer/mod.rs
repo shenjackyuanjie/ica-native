@@ -61,6 +61,34 @@ const IMAGE_DECODE_PIXELS: u64 = IMAGE_DECODE_BYTES / 4;
 /// 图片临时副本的唯一序号，避免同进程并发写同名临时文件。
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// 已在内存中的聊天图片：像素预算不变，超出时只尝试 JPEG 降采样。
+/// 不提高下载、磁盘缓存、动图或其他解码入口的字节上限。
+#[must_use]
+pub fn display_image(bytes: &[u8], side: u16) -> Option<DynamicImage> {
+    if bytes.len() > crate::model::MAX_INLINE_IMAGE_BYTES {
+        return None;
+    }
+    let jpeg = bytes.starts_with(&[0xff, 0xd8]);
+    // 大文件生成气泡时优先缩小解码，避免为了小图分配整幅像素。
+    let scaled_first = jpeg && side <= 480 && bytes.len() > crate::model::MAX_IMAGE_BYTES;
+    if scaled_first && let Some(image) = super::large_preview::jpeg(bytes, side) {
+        return Some(image);
+    }
+    match decode_within(
+        bytes,
+        16_384,
+        IMAGE_DECODE_PIXELS,
+        IMAGE_DECODE_BYTES,
+        false,
+    ) {
+        Ok(image) => Some(image),
+        Err(DecodeFailure::Budget) if jpeg && !scaled_first => {
+            super::large_preview::jpeg(bytes, side)
+        }
+        Err(_) => None,
+    }
+}
+
 /// 普通预览在分配像素前同时检查边长和总量。
 pub fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     decode_checked(bytes).ok()

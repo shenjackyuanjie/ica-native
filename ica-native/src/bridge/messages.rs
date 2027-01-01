@@ -11,8 +11,9 @@ use crate::ica::types::message::{
 };
 use crate::media::Remote;
 use crate::model::{
-    ACCENT_OTHER, ACCENT_SELF, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SEND_IMAGE_BYTES, MAX_TOTAL_BYTES,
-    Message, Picture, QUOTE_ATTACHMENT_PLACEHOLDER, Reaction, Redaction, Room, Visibility,
+    ACCENT_OTHER, ACCENT_SELF, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_INLINE_IMAGE_BYTES,
+    MAX_SEND_IMAGE_BYTES, Message, Picture, QUOTE_ATTACHMENT_PLACEHOLDER, Reaction, Redaction,
+    Room, Visibility,
 };
 use crate::preferences::{self, ImageQuality};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -676,7 +677,7 @@ fn encode_jpeg(rgb: &image::RgbImage, quality: u8, out: &mut Vec<u8>) -> Result<
         .map_err(|_| "图片压缩失败")
 }
 
-pub fn picture(url: &str, remaining: &mut usize) -> Picture {
+fn picture(url: &str, remaining: &mut usize, limit: usize) -> Picture {
     let failed = |reason| Picture {
         error: Some(reason),
         ..Default::default()
@@ -685,7 +686,7 @@ pub fn picture(url: &str, remaining: &mut usize) -> Picture {
         let Some((_, encoded)) = data.split_once(";base64,") else {
             return failed("图片编码无效");
         };
-        let limit = MAX_IMAGE_BYTES.min(*remaining);
+        let limit = limit.min(*remaining);
         if encoded.len() > limit.div_ceil(3) * 4 {
             return failed("图片过大");
         }
@@ -793,11 +794,16 @@ pub fn apply_extras(message: &mut Message, fields: &serde_json::Map<String, Valu
 }
 
 pub fn file_picture(file: &MessageFile, remaining: &mut usize) -> Picture {
-    let mut pic = picture(&file.url, remaining);
-    pic.original_size = file
-        .size
-        .and_then(|n| u64::try_from(n).ok())
-        .filter(|&n| n > 0);
+    attachment_picture(file, remaining, MAX_IMAGE_BYTES)
+}
+
+fn attachment_picture(file: &MessageFile, remaining: &mut usize, limit: usize) -> Picture {
+    let mut pic = picture(&file.url, remaining, limit);
+    pic.original_size = pic.bytes.as_ref().map(|b| b.len() as u64).or_else(|| {
+        file.size
+            .and_then(|n| u64::try_from(n).ok())
+            .filter(|&n| n > 0)
+    });
     pic.sticker = crate::media::visual::sticker(file);
     pic.gif = file.file_type.eq_ignore_ascii_case("image/gif")
         || file
@@ -894,7 +900,7 @@ pub fn apply_files(msg: &mut Message, attachments: Vec<MessageFile>) {
     msg.reply_files.clear();
     msg.downloads.clear();
     msg.file = None;
-    let mut remaining = MAX_TOTAL_BYTES;
+    let mut remaining = MAX_INLINE_IMAGE_BYTES;
     let mut files = Vec::new();
     let mut omitted = 0;
     for mut file in attachments {
@@ -903,7 +909,11 @@ pub fn apply_files(msg: &mut Message, attachments: Vec<MessageFile>) {
                 omitted += 1;
                 continue;
             }
-            msg.images.push(file_picture(&file, &mut remaining));
+            msg.images.push(attachment_picture(
+                &file,
+                &mut remaining,
+                MAX_INLINE_IMAGE_BYTES,
+            ));
         } else if files.len() < MAX_IMAGES {
             msg.downloads.push(file.clone());
             files.push(file.name.clone().unwrap_or_else(|| "附件".into()));
