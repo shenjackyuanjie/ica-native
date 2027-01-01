@@ -82,19 +82,14 @@ pub async fn fetch_messages(
                 let bridge_id = bridge_id.clone();
                 Box::pin(async move {
                     ack_received.store(true, Ordering::SeqCst);
-                    let messages = normalize_ack_list(ack_payload_values(&payload));
-
                     emit_ui_event(
                         &tx,
                         &bridge_id,
                         "setMessages",
-                        json!([
-                            {
-                                "roomId": room_id,
-                                "messages": messages,
-                                "latestFetch": true,
-                            }
-                        ]),
+                        page_event(
+                            json!({"roomId": room_id, "latestFetch": true}),
+                            history_page(payload),
+                        ),
                     );
                 })
             },
@@ -186,39 +181,27 @@ pub async fn fetch_recent_compact(
             .await?
             .receive()
             .await?;
-            let raw = ack_payload_values(&response);
-            let valid = match raw.as_slice() {
-                [JsonValue::Array(messages)] => match messages.as_slice() {
-                    [message] => match &message["_id"] {
-                        JsonValue::String(returned) => *returned == id,
-                        JsonValue::Number(returned) if returned.is_i64() || returned.is_u64() => {
-                            returned.to_string() == id
-                        }
-                        _ => false,
-                    },
-                    _ => false,
-                },
-                _ => false,
-            };
-            if !valid {
+            let page = history_page(response);
+            if !page
+                .as_array()
+                .is_some_and(|rows| rows.len() == 1 && matches_anchor(&rows[0], &id))
+            {
                 return Err(ack::AckError::invalid(
                     "fetchMessagesAround",
                     "近期消息回包无效",
                 ));
             }
-            Ok(normalize_ack_list(raw))
+            Ok(page)
         };
         match read.await {
             Ok(messages) => emit_ui_event(
                 &tx,
                 &bridge,
                 "setMessages",
-                json!([{
-                    "roomId": room_id,
-                    "messages": messages,
-                    "compact": true,
-                    "compactRequest": request_id,
-                }]),
+                page_event(
+                    json!({"roomId":room_id,"compact":true,"compactRequest":request_id}),
+                    messages,
+                ),
             ),
             Err(error) => {
                 tracing::warn!(bridge = %bridge, stage = "fetchRecentCompact", %error, "读取最近一条消息失败");
@@ -234,6 +217,101 @@ pub async fn fetch_recent_compact(
                     }),
                 );
             }
+        }
+    });
+}
+
+// 消费 ACK 而非克隆整页。兼容两层参数包装，只丢弃完全相同的旧版内嵌附件。
+fn history_page(payload: Payload) -> JsonValue {
+    let Payload::Text(mut values) = payload else {
+        return JsonValue::Null;
+    };
+    for _ in 0..2 {
+        if values.len() != 1 || !values[0].is_array() {
+            break;
+        }
+        let Some(JsonValue::Array(inner)) = values.pop() else {
+            unreachable!()
+        };
+        values = inner;
+    }
+    for row in &mut values {
+        if let Some(fields) = row.as_object_mut()
+            && let Some(file) = fields.get("file")
+            && file["url"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("data:image/"))
+            && fields
+                .get("files")
+                .and_then(JsonValue::as_array)
+                .is_some_and(|files| files.contains(file))
+        {
+            fields.remove("file");
+        }
+    }
+    JsonValue::Array(values)
+}
+
+// json! 对表达式按引用序列化，会额外复制整页 Base64。这里只移动消息数组。
+fn page_event(mut meta: JsonValue, messages: JsonValue) -> JsonValue {
+    meta["messages"] = messages;
+    JsonValue::Array(vec![meta])
+}
+
+fn matches_anchor(message: &JsonValue, id: &str) -> bool {
+    match &message["_id"] {
+        JsonValue::String(value) => value == id,
+        JsonValue::Number(value) if value.is_i64() || value.is_u64() => value.to_string() == id,
+        _ => false,
+    }
+}
+
+/// 用已显示的最早消息作锚点，取紧邻它的较小一页；锚点本身不重复插入。
+pub async fn fetch_older_compact(
+    ctx: super::context::CommandContext<'_>,
+    room_id: i64,
+    before_id: String,
+    count: u8,
+    request_id: u64,
+) {
+    let count = count.clamp(1, 10);
+    let pending = ack::start(
+        ctx.client,
+        "fetchMessagesAround",
+        vec![json!(room_id), json!(&before_id), json!(count), json!(0)],
+        Duration::from_secs(10),
+    )
+    .await;
+    let tx = ctx.event_tx.clone();
+    let bridge = ctx.bridge_key.to_owned();
+    tokio::spawn(async move {
+        let read = async {
+            let mut page = history_page(pending?.receive().await?);
+            if let Some(rows) = page.as_array_mut()
+                && rows.len() <= usize::from(count) + 1
+                && rows.last().is_some_and(|m| matches_anchor(m, &before_id))
+            {
+                rows.pop();
+                return Ok(page);
+            }
+            Err(ack::AckError::invalid(
+                "fetchMessagesAround",
+                "历史分页锚点无效",
+            ))
+        };
+        match read.await {
+            Ok(page) => emit_ui_event(
+                &tx,
+                &bridge,
+                "appendOlderMessages",
+                page_event(json!({"roomId":room_id, "request":request_id}), page),
+            ),
+            Err(_) => emit_ui_event(
+                &tx,
+                &bridge,
+                "commandFailed",
+                json!({"kind":"fetchOlderMessages", "roomId":room_id, "request":request_id, "message":"加载更早消息失败"}),
+            ),
         }
     });
 }
@@ -266,18 +344,11 @@ pub async fn fetch_older_messages(
                 let tx = tx.clone();
                 let bridge_id = bridge_id.clone();
                 Box::pin(async move {
-                    let messages = normalize_ack_list(ack_payload_values(&payload));
-
                     emit_ui_event(
                         &tx,
                         &bridge_id,
                         "appendOlderMessages",
-                        json!([
-                            {
-                                "roomId": room_id,
-                                "messages": messages,
-                            }
-                        ]),
+                        page_event(json!({"roomId":room_id}), history_page(payload)),
                     );
                 })
             },

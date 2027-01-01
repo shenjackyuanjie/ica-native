@@ -167,6 +167,14 @@ pub async fn handle_command(
             room_id,
             current_loaded_messages,
         } => history_commands::fetch_latest_history(ctx, room_id, current_loaded_messages).await,
+        IcaCommand::FetchOlderCompact {
+            room_id,
+            before_id,
+            count,
+            request_id,
+        } => {
+            history::fetch_older_compact(ctx, room_id, before_id, count, request_id).await;
+        }
         IcaCommand::FetchOlderMessages {
             room_id,
             before_time,

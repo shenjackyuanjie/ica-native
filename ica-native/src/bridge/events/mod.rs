@@ -99,10 +99,18 @@ impl Session {
         // 同步清空共享网关的就绪状态与当前代际句柄；新连接会重新安装句柄。
         gateway.reset_connection(account, true);
         for state in self.rooms.values_mut() {
-            // 只消费本代际的在途首屏。连续的断线、连接中事件不能清除已生效的保护。
-            state.latest_auto_paused |= state.fetching_latest.take().is_some();
+            // 一次断线只消费一次在途请求。重连不重放整页；手动恢复后按更小步长上翻。
+            let latest = state.fetching_latest.take().is_some();
+            let older = state.request.take().is_some();
+            if latest || older {
+                state.latest_auto_paused = true;
+                state.older_limit = Some(match (older, state.older_limit) {
+                    (true, Some(10)) => 5,
+                    (true, Some(_)) => 1,
+                    (_, limit) => limit.unwrap_or(10),
+                });
+            }
             state.snapshot = false;
-            state.request = None;
             state.pending.disconnect();
         }
         for room in rooms.iter_mut().filter(|r| r.account == account) {

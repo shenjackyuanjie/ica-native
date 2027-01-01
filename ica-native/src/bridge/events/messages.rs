@@ -65,7 +65,10 @@ pub fn apply_history(
     let Some((state, room)) = session.find(data, rooms) else {
         return EventEffect::Ignore;
     };
-    if matches!(kind, Event::AppendOlderMessages(_)) && state.request.is_none() {
+    if matches!(kind, Event::AppendOlderMessages(_))
+        && (state.request.is_none()
+            || (data.get("request").is_some() && state.request != data["request"].as_u64()))
+    {
         return EventEffect::Ignore;
     }
     if matches!(kind, Event::AppendOlderMessages(_)) {
@@ -89,6 +92,18 @@ pub fn apply_history(
         return EventEffect::Ignore;
     };
     let page_len = page.len();
+    // 已知含大块内嵌图片的历史，下一页提前缩小，不等再次断线才降级。
+    if state.older_limit.is_none()
+        && page
+            .iter()
+            .flat_map(|m| &m.files)
+            .filter(|f| f.url.starts_with("data:image/"))
+            .map(|f| f.url.len())
+            .sum::<usize>()
+            >= 16 << 20
+    {
+        state.older_limit = Some(10);
+    }
     // 未标记的空广播也可能先于首次打开到达。它不代表首屏已加载，
     // 也不能清空分页状态；仍将事件交给漫游和后台补拉处理。
     if page.is_empty()
@@ -420,10 +435,12 @@ pub fn apply_command_failed(
             notice("加载失败，请重试");
         }
         Some(kind @ ("fetchOlderMessages" | "olderTimeout")) if state.request.is_some() => {
+            if (kind == "olderTimeout" || data.get("request").is_some())
+                && state.request != data["request"].as_u64()
+            {
+                return EventEffect::Ignore;
+            }
             if kind == "olderTimeout" {
-                if state.request != data["request"].as_u64() {
-                    return EventEffect::Ignore;
-                }
                 tracing::warn!(
                     bridge = room.account,
                     stage = "fetchOlderMessages",

@@ -674,7 +674,7 @@ fn interrupted_latest_history_requires_manual_retry_without_blocking_other_rooms
     f.chat.load_older_at(index);
     assert!(matches!(
         f.first.try_recv(),
-        Ok(IcaCommand::FetchOlderMessages { room_id: -7, before_id, .. }) if before_id == "较早已加载"
+        Ok(IcaCommand::FetchOlderCompact { room_id: -7, before_id, count: 10, .. }) if before_id == "较早已加载"
     ));
     f.emit(1, "socketDisconnected", Value::Null);
     f.connect_with(1, sample_rooms());
@@ -683,6 +683,36 @@ fn interrupted_latest_history_requires_manual_retry_without_blocking_other_rooms
         f.chat.rooms[index].messages.last().unwrap().remote_id,
         "恢复"
     );
+
+    // 上翻途中断线后，仍从同一游标缩小到 5 条；迟到的小页不能结束本次请求。
+    f.chat.retry_latest_history(index);
+    let Ok(IcaCommand::FetchRecentCompact { request_id, .. }) = f.first.try_recv() else {
+        panic!("应能手动恢复")
+    };
+    f.emit(1, "setMessages", json!([{"roomId":-7,"messages":[wire("恢复",3)],"compact":true,"compactRequest":request_id}]));
+    f.chat.load_older_at(index);
+    let Ok(IcaCommand::FetchOlderCompact {
+        count: 5,
+        before_id,
+        request_id,
+        ..
+    }) = f.first.try_recv()
+    else {
+        panic!("上翻断线后应继续缩小分页")
+    };
+    assert_eq!(before_id, "较早已加载");
+    f.emit(
+        1,
+        "appendOlderMessages",
+        json!([{"roomId":-7,"request":request_id-1,"messages":[]}]),
+    );
+    assert!(f.chat.rooms[index].loading);
+    f.emit(
+        1,
+        "appendOlderMessages",
+        json!([{"roomId":-7,"request":request_id,"messages":[wire("更早",0)]}]),
+    );
+    assert_eq!(f.chat.rooms[index].messages[0].remote_id, "更早");
 
     // 同号房间的普通首屏正常完成后，稳定重连仍会自动取首屏。
     f.emit(

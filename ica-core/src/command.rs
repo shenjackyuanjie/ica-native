@@ -115,6 +115,13 @@ pub enum IcaCommand {
     FetchMessages(RoomId),
     /// 普通历史首屏中断后，用户主动选择小批量只读重试。
     FetchRecentCompact { room_id: RoomId, request_id: u64 },
+    /// 大页读取中断后，按最早消息 ID 向前取一小段。
+    FetchOlderCompact {
+        room_id: RoomId,
+        before_id: String,
+        count: u8,
+        request_id: u64,
+    },
     /// 从 QQ/协议端拉取指定会话的最新漫游历史，而不只是读取 bridge 本地数据库。
     FetchLatestHistory {
         /// 目标会话。

@@ -195,6 +195,8 @@ struct Conversation {
     // 仅跟踪当前连接代际内已派发的首屏，断开时转为该会话的自动拉取保护。
     fetching_latest: Option<LatestFetch>,
     latest_auto_paused: bool,
+    // 固定 20 条的整页可能撑断 Socket，按会话记住下一次上翻的安全步长。
+    older_limit: Option<u8>,
     pending: outbox::Outbox,
 }
 
@@ -958,10 +960,20 @@ impl Bridge {
             && state.snapshot
             && let Some(first) = room.messages.first()
         {
-            IcaCommand::FetchOlderMessages {
-                room_id: remote,
-                before_time: first.timestamp_ms,
-                before_id: first.remote_id.clone(),
+            self.next_request += 1;
+            if let Some(count) = state.older_limit {
+                IcaCommand::FetchOlderCompact {
+                    room_id: remote,
+                    before_id: first.remote_id.clone(),
+                    count,
+                    request_id: self.next_request,
+                }
+            } else {
+                IcaCommand::FetchOlderMessages {
+                    room_id: remote,
+                    before_time: first.timestamp_ms,
+                    before_id: first.remote_id.clone(),
+                }
             }
         } else {
             // 空房间也可能已收到空页确认，或在首屏请求途中断线。上翻不能绕过暂停保护。
@@ -970,7 +982,10 @@ impl Bridge {
             }
             IcaCommand::FetchMessages(remote)
         };
-        let paginating = matches!(command, IcaCommand::FetchOlderMessages { .. });
+        let paginating = matches!(
+            command,
+            IcaCommand::FetchOlderMessages { .. } | IcaCommand::FetchOlderCompact { .. }
+        );
         let runtime = self.runtime.as_ref().ok_or("Bridge runtime已关闭")?;
         handle
             .send(command)
@@ -980,12 +995,12 @@ impl Bridge {
             room = room.remote_id,
             older,
             retry_latest,
+            older_limit = ?state.older_limit,
             elapsed_ms = started.elapsed().as_millis() as u64,
             "历史消息请求已发送"
         );
         // 只为已进入命令通道的分页登记超时；旧超时不能清空新请求。
         if paginating {
-            self.next_request += 1;
             let request = self.next_request;
             let key = handle.bridge_key().to_owned();
             let events = self.events.clone();

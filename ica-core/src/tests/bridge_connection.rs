@@ -211,6 +211,24 @@ async fn compact_history_reads_a_small_page_without_replaying_the_full_fetch() {
             assert_eq!(failed.payload()["kind"], "fetchRecentCompact");
             assert_eq!(failed.payload()["request"], request_id);
         }
+        commands
+            .send(IcaCommand::FetchOlderCompact {
+                room_id: 88,
+                before_id: "synthetic-anchor".into(),
+                count: 5,
+                request_id: 18,
+            })
+            .unwrap();
+        ack_event(
+            &mut peer,
+            json!(["fetchMessagesAround", 88, "synthetic-anchor", 5, 0]),
+            json!([[{"_id":"previous"}, {"_id":"synthetic-anchor"}]]),
+        )
+        .await;
+        let older = incoming.recv().await.unwrap();
+        assert_eq!(older.name(), "appendOlderMessages");
+        assert_eq!(older.payload()[0]["request"], 18);
+        assert_eq!(older.payload()[0]["messages"], json!([{"_id":"previous"}]));
         stop.send(()).unwrap();
     };
     let (done, ()) = timeout(Duration::from_secs(5), async {
