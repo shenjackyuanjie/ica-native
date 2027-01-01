@@ -140,6 +140,7 @@ translations! {
     cache_overview_room: ["会话", "聊天", "Chat", "チャット", "채팅"],
     cache_overview_message: ["消息号", "訊息編號", "Message ID", "メッセージ ID", "메시지 ID"],
     cache_overview_no_match: ["没有符合筛选条件的图片。", "沒有符合篩選條件的圖片。", "No images match these filters.", "条件に一致する画像はありません。", "조건에 맞는 이미지가 없습니다."],
+    cache_overview_menu: ["图片缓存", "圖片快取", "Image cache", "画像キャッシュ", "이미지 캐시"],
     cache_overview_refresh: ["重新获取元数据", "重新取得中繼資料", "Refresh metadata", "メタデータを再取得", "메타데이터 새로 고침"],
     cache_dedup_check: ["检查重复图片", "檢查重複圖片", "Check duplicates", "重複画像を確認", "중복 이미지 확인"],
     cache_dedup_scope: ["检查全部普通图片，不受当前筛选限制。只合并字节完全相同的副本，保留每个缓存键和来源。", "檢查全部一般圖片，不受篩選限制。只合併內容完全相同的副本，保留快取鍵與來源。", "Checks all ordinary images, ignoring filters. Only byte-identical copies are merged. All keys and sources are kept.", "絞り込みに関係なく通常画像全体を確認します。完全一致したデータのみを共有し、キーと出典を保持します。", "필터와 관계없이 모든 일반 이미지를 검사합니다. 바이트가 같은 데이터만 병합하고 키와 출처는 유지합니다."],

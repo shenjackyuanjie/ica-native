@@ -732,6 +732,7 @@ pub struct MenuOutcome {
     sync: bool,
     preferences: bool,
     noticer: bool,
+    image_cache: bool,
     about: bool,
     resource: Option<Tool>,
 }
@@ -786,6 +787,13 @@ fn menu_content(
                 .clicked()
         {
             outcome.noticer = true;
+        }
+        if ui
+            .menu_item(crate::app::i18n::text(ui).cache_overview_menu)
+            .icon(IconName::Image)
+            .clicked()
+        {
+            outcome.image_cache = true;
         }
         if ui
             .menu_item(crate::app::i18n::text(ui).preferences_page_about)
@@ -1016,6 +1024,9 @@ pub fn apply_outcome(ui: &mut Ui<'_>, chat: &mut Chat, outcome: MenuOutcome) {
     }
     if outcome.noticer {
         crate::preferences::open_noticer(ui, chat, None);
+    }
+    if outcome.image_cache {
+        crate::preferences::cache_overview::open(ui);
     }
     if outcome.about {
         crate::preferences::open_about(ui, chat);
