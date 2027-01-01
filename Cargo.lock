@@ -1728,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "ica-native"
-version = "0.2.10-rc.22"
+version = "0.2.10-rc.23"
 dependencies = [
  "anyhow",
  "axum",
@@ -1772,7 +1772,7 @@ dependencies = [
 
 [[package]]
 name = "ica-native-ohos-shell"
-version = "0.2.10-rc.22"
+version = "0.2.10-rc.23"
 dependencies = [
  "cpui",
  "ica-core",
