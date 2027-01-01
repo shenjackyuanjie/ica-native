@@ -61,13 +61,27 @@ fn panel_sends_real_qlottie_text_and_rolls_results_only_for_listed_faces() {
         Some("[QLottie: 33,358]")
     );
     assert_eq!(
-        content_with(502, Some(1)).as_deref(),
-        Some("[QLottie: 104,502,1]")
+        content_with(534, Some(6)).as_deref(),
+        Some("[QLottie: 98,534,6]")
     );
+    let picked = parse(&content(534).expect("面板能选取 534")).expect("生成的是完整标记");
+    assert_eq!(picked.lottie_id, 98);
+    assert!(picked.result_id.is_some_and(|id| (1..=6).contains(&id)));
     assert_eq!(
         content_with(311, Some(2)).as_deref(),
         Some("[QLottie: 1,311]")
     );
     assert_eq!(content_with(9999, None), None);
     assert_eq!(lottie_id(114), Some("13"));
+}
+
+#[test]
+fn retired_super_face_keeps_its_historical_result_and_rendering() {
+    assert!(content(502).is_none(), "旧编号不再生成新的超级表情");
+    let face = parse("[QLottie: 104,502,1]").expect("旧历史仍能解析");
+    assert_eq!(
+        (face.lottie_id, face.face_id, face.result_id),
+        (104, 502, Some(1))
+    );
+    assert!(crate::chat::composer::faces::still(face.face_id).is_some());
 }

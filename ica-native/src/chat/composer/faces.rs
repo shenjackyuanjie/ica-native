@@ -8,9 +8,7 @@ use cpui::{Align, Bitmap, Color, CursorIcon, IconName, Response, Side, Ui, Windo
 use crate::chat::composer::{Draft, attachment::Pending, stickers, stickers::StickerHub};
 use crate::chat::superface;
 use crate::preferences::StickerPanelLayout;
-use crate::{
-    chat::face_data, ica::IcaCommand, model::Chat, model::MAX_IMAGE_BYTES, model::MAX_TOTAL_BYTES,
-};
+use crate::{chat::face_data, ica::IcaCommand, model::Chat, model::MAX_TOTAL_BYTES};
 
 pub const SIDEBAR_DEFAULT: f32 = 320.0;
 pub const SIDEBAR_MIN: f32 = 300.0;
@@ -38,8 +36,7 @@ pub fn name(id: u16) -> Option<&'static str> {
     face_data::get_face_name(id)
 }
 
-/// 内置 `assets/face/NNN.apng` 的原始字节：按编号懒读、只保留看过的那几张。
-/// 资源是动画 PNG 或静态 PNG；超过单张图片上限的异常文件不加载。
+/// 表情图像的原始字节：优先读磁盘，单文件发布版使用内置资源。按需缓存已用过的图像。
 pub fn asset(id: u16) -> Option<Arc<[u8]>> {
     static CACHE: OnceLock<Cache<Arc<[u8]>>> = OnceLock::new();
     if !face_data::has_face(id) {
@@ -50,14 +47,7 @@ pub fn asset(id: u16) -> Option<Arc<[u8]>> {
             .map(|id| (id, OnceLock::new()))
             .collect()
     });
-    cache
-        .get(&id)?
-        .get_or_init(|| {
-            let path = face_data::face_path(id)?;
-            let bytes = std::fs::read(path).ok()?;
-            (bytes.len() <= MAX_IMAGE_BYTES).then(|| Arc::from(bytes))
-        })
-        .clone()
+    cache.get(&id)?.get_or_init(|| face_data::load(id)).clone()
 }
 
 pub fn bitmap(id: u16) -> Option<Bitmap> {
