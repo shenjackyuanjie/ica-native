@@ -27,9 +27,12 @@ pub const ACCENT_OTHER: u32 = 0x0036_8677;
 
 /// 单条消息最多携带的图片数。
 pub const MAX_IMAGES: usize = 9;
-/// 单张聊天图片允许进入发送/缓存管线的最大字节数。
+/// 单条图文消息的发送预算（单张与合计共用）。Base64 后约 85.3 MiB，给 Bridge
+/// 的 100 MiB JSON 上限留出正文、引用及协议字段的余量。
+pub const MAX_SEND_IMAGE_BYTES: usize = 64 << 20;
+/// 普通图片缓存、内嵌图片和贴图库沿用原来的接收预算。
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
-/// 单条消息所有图片的总字节上限。
+/// 接收一条消息的内嵌图片总预算。
 pub const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 /// 引用附件无法继续显示时使用的占位正文。
 pub const QUOTE_ATTACHMENT_PLACEHOLDER: &str = "[图片或附件]";

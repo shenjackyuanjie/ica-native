@@ -8,7 +8,7 @@ use image::{DynamicImage, GrayImage, ImageFormat, RgbImage, metadata::Orientatio
 use jpeg_decoder::{CodingProcess, Decoder, PixelFormat};
 use std::{
     fs::File,
-    io::{BufReader, Cursor},
+    io::{BufReader, Cursor, Read},
     path::Path,
     sync::Arc,
 };
@@ -24,7 +24,15 @@ pub fn decode(path: &Path, extension: &str) -> Option<Arc<[u8]>> {
     if file.metadata().ok()?.len() > MAX_BYTES {
         return None;
     }
-    let mut decoder = Decoder::new(BufReader::new(file));
+    let image = jpeg(BufReader::new(file), PREVIEW_SIDE)?;
+    let mut out = Cursor::new(Vec::new());
+    image.write_to(&mut out, ImageFormat::Png).ok()?;
+    Some(out.into_inner().into())
+}
+
+/// 在 JPEG 解码时缩小，磁盘大图和发送草稿均不必为缩略图分配原尺寸像素。
+pub fn jpeg(input: impl Read, side: u16) -> Option<DynamicImage> {
+    let mut decoder = Decoder::new(input);
     decoder.set_max_decoding_buffer_size(12 << 20);
     decoder.read_info().ok()?;
     let info = decoder.info()?;
@@ -40,7 +48,7 @@ pub fn decode(path: &Path, extension: &str) -> Option<Arc<[u8]>> {
         return None;
     }
     let scaled = |dimension: u16| {
-        (u32::from(dimension) * u32::from(PREVIEW_SIDE.min(long)) / u32::from(long)).max(1) as u16
+        (u32::from(dimension) * u32::from(side.min(long)) / u32::from(long)).max(1) as u16
     };
     let (width, height) = decoder
         .scale(scaled(info.width), scaled(info.height))
@@ -58,11 +66,6 @@ pub fn decode(path: &Path, extension: &str) -> Option<Arc<[u8]>> {
     if let Some(orientation) = decoder.exif_data().and_then(Orientation::from_exif_chunk) {
         image.apply_orientation(orientation);
     }
-    let mut out = Cursor::new(Vec::new());
-    let side = u32::from(PREVIEW_SIDE);
-    image
-        .thumbnail(side, side)
-        .write_to(&mut out, ImageFormat::Png)
-        .ok()?;
-    Some(out.into_inner().into())
+    let side = u32::from(side);
+    Some(image.thumbnail(side, side))
 }

@@ -11,8 +11,8 @@ use crate::ica::types::message::{
 };
 use crate::media::Remote;
 use crate::model::{
-    ACCENT_OTHER, ACCENT_SELF, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture,
-    QUOTE_ATTACHMENT_PLACEHOLDER, Reaction, Redaction, Room, Visibility,
+    ACCENT_OTHER, ACCENT_SELF, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SEND_IMAGE_BYTES, MAX_TOTAL_BYTES,
+    Message, Picture, QUOTE_ATTACHMENT_PLACEHOLDER, Reaction, Redaction, Room, Visibility,
 };
 use crate::preferences::{self, ImageQuality};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -567,7 +567,7 @@ pub fn command_with_reply(
             (image_type, std::sync::Arc::from(encoded))
         };
         // 压缩后再统一判上限：压不进限制就报错，不把超限数据硬发出去。
-        if data.len() > MAX_IMAGE_BYTES || total + data.len() > MAX_TOTAL_BYTES {
+        if total + data.len() > MAX_SEND_IMAGE_BYTES {
             return Err("图片超出单张或合计大小限制");
         }
         total += data.len();
@@ -630,7 +630,10 @@ pub fn send_copy(
         (HIGH_EDGE, HIGH_JPEG)
     };
     let image =
-        image::load_from_memory_with_format(bytes, format).map_err(|_| "图片损坏，无法压缩")?;
+        crate::media::viewer::decode_for_compression(bytes).map_err(|error| match error {
+            crate::media::viewer::DecodeFailure::Budget => "图片超出压缩解码预算，请改用原图发送",
+            _ => "图片损坏，无法压缩",
+        })?;
     let image = if image.width().max(image.height()) > edge {
         image.resize(edge, edge, image::imageops::FilterType::Lanczos3)
     } else {
@@ -641,7 +644,7 @@ pub fn send_copy(
         image
             .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
             .map_err(|_| "图片压缩失败")?;
-        if out.len() <= MAX_IMAGE_BYTES {
+        if out.len() <= MAX_SEND_IMAGE_BYTES {
             return Ok(("image/png".to_owned(), out));
         }
         out.clear();

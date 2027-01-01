@@ -12,7 +12,7 @@ use crate::ica::{
     types::message::{ReplyMessage, SendMessage},
 };
 use crate::media::{self, Quality, Request};
-use crate::model::{Chat, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Message, Picture, Room};
+use crate::model::{Chat, MAX_IMAGES, MAX_SEND_IMAGE_BYTES, Message, Picture, Room};
 
 pub fn begin_edit(chat: &mut Chat, index: usize, message_id: u64) -> Result<(), &'static str> {
     let room = chat.rooms.get(index).ok_or("会话已失效")?;
@@ -287,8 +287,7 @@ fn prepare_images(
             }
             continue;
         };
-        if bytes.len() > MAX_IMAGE_BYTES
-            || total + bytes.len() > MAX_TOTAL_BYTES
+        if total + bytes.len() > MAX_SEND_IMAGE_BYTES
             || (pic.remote.is_some() && bytes.len() as u64 > download_limit)
         {
             return Err("原图或追加图片超出大小限制，未提交编辑重发");

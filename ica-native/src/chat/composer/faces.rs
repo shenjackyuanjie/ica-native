@@ -474,7 +474,8 @@ fn favorites_panel(ui: &mut Ui<'_>, items: &mut Vec<Pending>, draft: &mut Draft,
                         idx += 1;
                         let title = format!("收藏表情 {}", i + 1);
                         ui.key(("fav-sticker", i), |ui| {
-                            let hit = stickers::image_tile(ui, &item.thumbnail, side, &title);
+                            let hit =
+                                stickers::image_tile(ui, item.thumbnail.as_ref(), side, &title);
                             if hit.clicked() {
                                 clicked = Some(i);
                             }

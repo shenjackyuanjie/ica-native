@@ -452,7 +452,7 @@ fn invalid_batches_and_late_failures_cannot_replace_a_new_draft() {
     assert!(h.app.chat.room().messages.is_empty());
     assert_eq!(h.app.chat.room().draft.text, "待核实");
 
-    // 复制到编辑区复用发送附件的上限：单条 9 张、单张 16 MiB，失败不留半份草稿。
+    // 复制到编辑区复用发送附件的上限，失败不留半份草稿。
     let lake: &[u8] = include_bytes!("../../../app/demo/lake.png");
     let mut draft = Draft::default();
     let many: Vec<Picture> = (0..10).map(|_| Picture::local(lake)).collect();
@@ -462,12 +462,12 @@ fn invalid_batches_and_late_failures_cannot_replace_a_new_draft() {
             .unwrap_err(),
         "一条消息最多添加 9 张图片"
     );
-    let oversized = Picture::local(vec![0u8; crate::model::MAX_IMAGE_BYTES + 1]);
+    let oversized = Picture::local(vec![0u8; crate::model::MAX_SEND_IMAGE_BYTES + 1]);
     assert_eq!(
         draft
             .copy_from(String::new(), &[oversized], None, false)
             .unwrap_err(),
-        "单张图片不能超过 16 MiB"
+        "单张图片不能超过 64 MiB"
     );
     assert!(draft.is_empty(), "装配失败时不能留下半份草稿");
     draft.text = "正在写的草稿".into();
@@ -606,6 +606,36 @@ fn outgoing_spacing_fills_cjk_latin_gaps_and_leaves_addressing_untouched() {
         .find(|message| message.id == 9)
         .unwrap();
     assert_eq!(edited.text, "第3版");
+}
+
+#[test]
+fn large_canvas_keeps_original_when_draft_preview_exceeds_budget() {
+    // 真实的 6400×6400 逻辑画布，只写一个小帧，不在测试中分配整幅 RGBA。
+    let mut bytes = Vec::new();
+    {
+        let mut encoder =
+            gif::Encoder::new(&mut bytes, 6400, 6400, &[0, 0, 0, 255, 255, 255]).unwrap();
+        let frame = gif::Frame::from_indexed_pixels(1, 1, vec![1], None);
+        encoder.write_frame(&frame).unwrap();
+    }
+    let original: Arc<[u8]> = bytes.into();
+    let mut draft = Draft::default();
+    draft
+        .attachments
+        .append(std::iter::once(Ok(original.clone())))
+        .unwrap();
+    assert!(draft.attachments.images[0].thumbnail.is_none());
+    let command =
+        crate::bridge::messages::command(&Room::default(), -7, &draft.message_parts()).unwrap();
+    let crate::ica::IcaCommand::SendImageMessage {
+        image_data,
+        as_sticker: false,
+        ..
+    } = command
+    else {
+        panic!("预览降级不能阻止普通原图发送");
+    };
+    assert_eq!(image_data, original);
 }
 
 /// 小尺寸 GIF 只有“像表情”，是不是表情要由来源决定。

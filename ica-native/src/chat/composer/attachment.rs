@@ -11,8 +11,11 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::media::viewer::decode;
-use crate::model::{MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, Picture};
+use crate::media::{
+    large_preview,
+    viewer::{self, DecodeFailure},
+};
+use crate::model::{MAX_IMAGES, MAX_SEND_IMAGE_BYTES, Picture};
 use cpui::{Bitmap, FileDialog, FileDialogOutcome, Ui};
 
 const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
@@ -35,31 +38,68 @@ pub enum Selection {
 pub const AUTO_LABEL: &str = "自动识别类型";
 pub const FILE_LABEL: &str = "作为普通文件";
 
-/// 已通过解码校验、等待发送的一张内存图片；缩略图只用于输入区预览，发送层从原始编码字节准备副本。
+/// 始终保留原始编码字节；生成不了缩略图的大图也可按原图提交。
 /// `as_sticker` 由入口来源决定，不根据格式或尺寸猜测，恢复时也不能丢失该语义。
 pub struct Pending {
     pub bytes: Arc<[u8]>,
-    pub thumbnail: Bitmap,
+    pub thumbnail: Option<Bitmap>,
     pub label: String,
     /// 发送时是否走 QQ 的表情通道。只看来源，不看图片尺寸：文件选择器和小 GIF
     /// 都是普通图片，贴图库与复制来的表情图才按表情发送。
     pub as_sticker: bool,
 }
 
+const INVALID_IMAGE: &str = "图片损坏或格式不受支持";
+
+/// 只有预览预算不足可以降级。仍校验文件头和非零尺寸，不能把普通解码错误当成大图。
+pub fn preview(bytes: &[u8], side: u16) -> Result<(u32, u32, Option<Bitmap>), &'static str> {
+    let (width, height, image) = match viewer::decode_checked(bytes) {
+        Ok(image) => {
+            let (w, h) = (image.width(), image.height());
+            let side = u32::from(side);
+            let image = if w.max(h) > side {
+                image.thumbnail(side, side)
+            } else {
+                image
+            };
+            (w, h, Some(image))
+        }
+        Err(DecodeFailure::Budget) => {
+            let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+                .with_guessed_format()
+                .map_err(|_| INVALID_IMAGE)?;
+            let jpeg = reader.format() == Some(image::ImageFormat::Jpeg);
+            let mut limits = image::Limits::default();
+            limits.max_alloc = Some(8 << 20);
+            reader.limits(limits);
+            let (w, h) = reader.into_dimensions().map_err(|_| INVALID_IMAGE)?;
+            if w == 0 || h == 0 {
+                return Err(INVALID_IMAGE);
+            }
+            let image = if jpeg {
+                large_preview::jpeg(bytes, side)
+            } else {
+                None
+            };
+            (w, h, image)
+        }
+        Err(_) => return Err(INVALID_IMAGE),
+    };
+    let bitmap = image.and_then(|image| {
+        let rgba = image.into_rgba8();
+        Bitmap::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
+    });
+    Ok((width, height, bitmap))
+}
+
 impl Pending {
-    /// 解码图片并生成适配 96×96 容器的等比预览和尺寸标签；解码失败时不产生附件。
     /// 配额由批次追加路径统一检查，本函数默认创建普通图片，由调用方按来源设置表情标记。
     pub fn new(bytes: Arc<[u8]>) -> Result<Self, &'static str> {
-        let image = decode(&bytes).ok_or("图片损坏、尺寸过大或格式不受支持")?;
+        let (width, height, thumbnail) = preview(&bytes, 96)?;
         let label = format!(
-            "{} × {}   ·   {} KiB",
-            image.width(),
-            image.height(),
+            "{width} × {height}   ·   {} KiB",
             bytes.len().div_ceil(1024)
         );
-        let thumb = image.thumbnail(96, 96).into_rgba8();
-        let thumbnail = Bitmap::from_rgba(thumb.width(), thumb.height(), thumb.into_raw())
-            .ok_or("无法生成图片预览")?;
         Ok(Self {
             bytes,
             thumbnail,
@@ -82,7 +122,7 @@ impl Attachments {
         self.file.is_none() && self.images.is_empty()
     }
 
-    /// 原子追加一批普通图片：已有普通文件、超出 9 张、单张 16 MiB 或合计 32 MiB，或任一图片损坏时，
+    /// 原子追加一批普通图片：已有普通文件、超出 9 张或合计 64 MiB，或任一图片校验失败时，
     /// 整个批次不生效且原有附件保持不变；全部校验通过后才一起加入。
     pub fn append(
         &mut self,
@@ -126,12 +166,12 @@ impl Attachments {
         let mut pending = Vec::with_capacity(batch.len());
         for item in batch {
             let (bytes, as_sticker) = item?;
-            if bytes.len() > MAX_IMAGE_BYTES {
-                return Err("单张图片不能超过 16 MiB");
+            if bytes.len() > MAX_SEND_IMAGE_BYTES {
+                return Err("单张图片不能超过 64 MiB");
             }
             size += bytes.len();
-            if size > MAX_TOTAL_BYTES {
-                return Err("图片合计不能超过 32 MiB");
+            if size > MAX_SEND_IMAGE_BYTES {
+                return Err("图片合计不能超过 64 MiB");
             }
             let mut picture = Pending::new(bytes)?;
             picture.as_sticker = as_sticker;
@@ -301,7 +341,7 @@ fn read_image(path: &Path) -> Result<Arc<[u8]>, &'static str> {
     let mut bytes = Vec::new();
     File::open(path)
         .and_then(|file| {
-            file.take(MAX_IMAGE_BYTES as u64 + 1)
+            file.take(MAX_SEND_IMAGE_BYTES as u64 + 1)
                 .read_to_end(&mut bytes)
         })
         .map_err(|_| "图片无法读取")?;

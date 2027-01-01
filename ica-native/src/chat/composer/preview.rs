@@ -10,7 +10,6 @@ fn fitted(bitmap: &Bitmap, width: f32, height: f32) -> (f32, f32) {
 
 fn picture(ui: &mut Ui<'_>, item: &Pending, number: usize) -> bool {
     let title = format!("预览图片 {number}");
-    let (w, h) = fitted(&item.thumbnail, 42.0, 36.0);
     ui.stack()
         .size(48, 40)
         .center()
@@ -18,7 +17,12 @@ fn picture(ui: &mut Ui<'_>, item: &Pending, number: usize) -> bool {
         .overflow_hidden()
         .children(|ui| {
             // 图片在下、透明按钮在上，避免图片装饰拦截点击或悬停底色遮盖预览。
-            ui.image(&item.thumbnail).size(w, h).alt(&title);
+            if let Some(bitmap) = &item.thumbnail {
+                let (w, h) = fitted(bitmap, 42.0, 36.0);
+                ui.image(bitmap).size(w, h).alt(&title);
+            } else {
+                ui.icon(IconName::Image).size(24);
+            }
             let hit = ui
                 .button("")
                 .large()
@@ -47,14 +51,8 @@ fn dialog(
         .children(|ui| {
             // 弹层存活时复用缩放后的位图，不让每个草稿都常驻原始 RGBA。
             let bitmap = ui.local((key, item.bytes.as_ptr()), || {
-                let image = crate::media::viewer::decode(&item.bytes)?;
-                let preview = if image.width().max(image.height()) > 960 {
-                    image.thumbnail(960, 960)
-                } else {
-                    image
-                }
-                .into_rgba8();
-                Bitmap::from_rgba(preview.width(), preview.height(), preview.into_raw())
+                let (_, _, bitmap) = super::attachment::preview(&item.bytes, 960).ok()?;
+                bitmap
             });
             if let Some(bitmap) = bitmap {
                 let max_h = (ui.window_size().1 - 180.0).clamp(60.0, 420.0);
@@ -62,6 +60,8 @@ fn dialog(
                 ui.row().w_fill().justify_center().children(|ui| {
                     ui.image(&bitmap).size(w, h).alt("待发送图片预览");
                 });
+            } else {
+                ui.text("大图暂不能预览，可按原图发送").muted();
             }
             ui.text(&item.label).text_sm().muted();
             ui.row().w_fill().items_center().gap(8).children(|ui| {
@@ -158,9 +158,18 @@ pub fn show(
                         refocus |= open && !ui.is_dialog_open(key);
                     }
                 });
-            ui.text(format_args!("{} 张", attachments.images.len()))
-                .text_sm()
-                .muted();
+            let count = attachments.images.len();
+            if attachments
+                .images
+                .iter()
+                .any(|item| item.bytes.len() >= 10 << 20)
+            {
+                ui.text(format_args!("{count} 张 · 大图发送可能较慢"))
+                    .text_sm()
+                    .muted();
+            } else {
+                ui.text(format_args!("{count} 张")).text_sm().muted();
+            }
         });
     if let Some(index) = remove {
         attachments.images.remove(index);

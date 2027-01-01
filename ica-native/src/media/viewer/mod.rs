@@ -61,7 +61,7 @@ const IMAGE_DECODE_PIXELS: u64 = IMAGE_DECODE_BYTES / 4;
 /// 图片临时副本的唯一序号，避免同进程并发写同名临时文件。
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-/// 缩略图、待发送预览与大图共用同一套限制，在分配像素前同时检查边长和总量。
+/// 普通预览在分配像素前同时检查边长和总量。
 pub fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     decode_checked(bytes).ok()
 }
@@ -97,6 +97,15 @@ pub fn decode_checked(bytes: &[u8]) -> Result<DynamicImage, DecodeFailure> {
         IMAGE_DECODE_BYTES,
         false,
     )
+}
+
+/// 压缩需要全幅像素，不能因放宽附件字节数而无限分配。原图发送不走这里。
+///
+/// # Errors
+/// 超出边长、像素数或内存限制时返回 [`DecodeFailure::Budget`]；格式不支持或数据损坏时返回对应解码错误。
+pub fn decode_for_compression(bytes: &[u8]) -> Result<DynamicImage, DecodeFailure> {
+    const BUDGET: u64 = 128 << 20;
+    decode_within(bytes, 16_384, BUDGET / 4, BUDGET, false)
 }
 
 pub fn bounded_decode(bytes: &[u8], side: u32, pixels_limit: u64) -> Option<DynamicImage> {

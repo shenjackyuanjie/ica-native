@@ -65,7 +65,10 @@ pub fn grid_metrics(available_width: f32, bottom: bool) -> (usize, f32) {
     (cols, side)
 }
 
-pub fn image_tile(ui: &mut Ui<'_>, bitmap: &Bitmap, side: f32, label: &str) -> Response {
+pub fn image_tile(ui: &mut Ui<'_>, bitmap: Option<&Bitmap>, side: f32, label: &str) -> Response {
+    let Some(bitmap) = bitmap else {
+        return fallback_tile(ui, side, label);
+    };
     let t = ui.theme();
     let pad = 4.0;
     let inner = (side - pad * 2.0).max(16.0);
@@ -277,11 +280,7 @@ pub fn show_local_stickers(
                     ui.row().w_fill().gap(4).children(|ui| {
                         for item in row {
                             ui.key(("local-sticker", &item.rel_path), |ui| {
-                                let hit = if let Some(bitmap) = &item.thumb {
-                                    image_tile(ui, bitmap, side, &item.name)
-                                } else {
-                                    fallback_tile(ui, side, &item.name)
-                                };
+                                let hit = image_tile(ui, item.thumb.as_ref(), side, &item.name);
                                 if hit.clicked() {
                                     *picked = Some(item.full_path.clone());
                                 }
@@ -946,7 +945,7 @@ fn render_remote_row(
         for (i, item) in (first..).zip(items) {
             ui.key(("remote-sticker", i), |ui| {
                 let hit = if let Some(bitmap) = &item.thumb {
-                    image_tile(ui, bitmap, side, &format!("表情 #{}", i + 1))
+                    image_tile(ui, Some(bitmap), side, &format!("表情 #{}", i + 1))
                 } else {
                     remote_placeholder_tile(ui, item, side, i)
                 };

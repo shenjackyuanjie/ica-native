@@ -23,8 +23,8 @@ use crate::{
 
 /// 连续输入时先攒一小段时间再写盘，避免每敲一个字就重写整份带图草稿。
 const SAVE_DELAY: Duration = Duration::from_millis(400);
-/// 单份草稿上限：正文与引用之外，图片最多 32 MiB，Base64 后约 43 MiB。
-const MAX_BYTES: usize = 48 * 1024 * 1024;
+/// 附件以 Base64 持久化，再给正文、引用和其他字段留出空间。
+const MAX_BYTES: usize = crate::model::MAX_SEND_IMAGE_BYTES.div_ceil(3) * 4 + (8 << 20);
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 

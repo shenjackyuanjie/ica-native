@@ -490,7 +490,7 @@ fn advance(
             if pic.remote.is_some() && bytes.len() as u64 > download_limit {
                 return Err(media::REPEAT_DOWNLOAD_LIMIT);
             }
-            if bytes.len() > crate::model::MAX_IMAGE_BYTES {
+            if bytes.len() > crate::model::MAX_SEND_IMAGE_BYTES {
                 return Err(media::REPEAT_SEND_LIMIT);
             }
             images.push(Picture {
