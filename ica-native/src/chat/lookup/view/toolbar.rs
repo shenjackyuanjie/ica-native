@@ -1,15 +1,30 @@
 //! 检索窗口工具条：关键词、检索模式、日期与发言人筛选。
 
-use crate::chat::lookup::archive::{self, SenderScope};
+use crate::chat::lookup::archive::{self, RoomFilter, SenderScope};
 use crate::chat::lookup::view::Action;
 use crate::chat::lookup::{Lookup, Tab};
 use cpui::{IconName, Ui};
+
+fn room_filter(ui: &mut Ui<'_>, filter: &mut RoomFilter) -> bool {
+    ui.row().w_fill().items_center().gap(10).children(|ui| {
+        ui.text("会话类型").text_sm().muted();
+        ui.segmented(filter)
+            .aria_label("会话类型")
+            .small()
+            .w_fill()
+            .children(|g| {
+                g.item(RoomFilter::All, "全部");
+                g.item(RoomFilter::Private, "仅私聊");
+                g.item(RoomFilter::Group, "仅群聊");
+            })
+    })
+}
 
 pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
     let mut submit = false;
     let mut stop = false;
     let tab = state.tab;
-    let running = match tab {
+    let mut running = match tab {
         Tab::Room => state.archive.running(),
         Tab::Global => state.global.running(),
         Tab::Sender => state.sender.running(),
@@ -34,7 +49,7 @@ pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
                             ),
                             Tab::Global => (
                                 &mut state.global.form.keyword,
-                                "搜索当前账号的所有会话",
+                                "搜索当前账号的聊天记录",
                                 "全局检索关键词",
                             ),
                             Tab::Sender => (
@@ -67,7 +82,7 @@ pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
                                 && state.global.form.start.is_empty()
                                 && state.global.form.end.is_empty()
                             {
-                                state.global = archive::Archive::default();
+                                state.global.reset_results();
                                 state.reset_results = true;
                             }
                         }
@@ -113,6 +128,28 @@ pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
             });
             if tab != state.tab || tab == Tab::Roam {
                 return;
+            }
+            let cross_room = match tab {
+                Tab::Global => Some(&mut state.global),
+                Tab::Sender if state.sender_filter.scope == SenderScope::AllRooms => {
+                    Some(&mut state.sender)
+                }
+                _ => None,
+            };
+            if let Some(search) = cross_room
+                && room_filter(ui, &mut search.form.room_filter)
+            {
+                search.reset_results();
+                state.reset_results = true;
+                submit = if tab == Tab::Global {
+                    let form = &search.form;
+                    !form.keyword.trim().is_empty()
+                        || !form.start.is_empty()
+                        || !form.end.is_empty()
+                } else {
+                    !state.sender_filter.query.trim().is_empty()
+                };
+                running = false;
             }
             let (start, end) = match tab {
                 Tab::Room => (&mut state.archive.form.start, &mut state.archive.form.end),
@@ -187,6 +224,7 @@ pub fn toolbar(ui: &mut Ui<'_>, state: &mut Lookup) -> Option<Action> {
                                 g.item(SenderScope::AllRooms, "全部会话");
                             })
                         {
+                            state.sender.reset_results();
                             state.picking_sender = true;
                             submit = !s.query.trim().is_empty();
                         }

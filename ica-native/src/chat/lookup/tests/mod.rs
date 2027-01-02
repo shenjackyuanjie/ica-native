@@ -327,6 +327,113 @@ fn search_response(
     )
 }
 
+struct SearchWindow(Chat);
+
+impl cpui::App for SearchWindow {
+    fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+        super::show_window(ui, &mut self.0, (0, 1));
+    }
+}
+
+#[test]
+fn global_search_switches_room_types_without_losing_the_query() {
+    let mut chat = Chat::connecting();
+    for (id, name, author, text) in [
+        (-10, "周末摄影社", "小林", "周六的返图放在相册里了。"),
+        (20, "小夏", "小夏", "返图收到了，谢谢！"),
+    ] {
+        chat.rooms.push(Room {
+            id: chat.rooms.len() as i64 + 1,
+            remote_id: id,
+            name: name.into(),
+            group: id < 0,
+            messages: vec![Message {
+                id: 1,
+                remote_id: "m1".into(),
+                author: author.into(),
+                text: text.into(),
+                timestamp_ms: 1_799_000_000_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+    chat.rooms[0].lookup.tab = Tab::Global;
+    let mut h = Harness::with(
+        Setup::new().size(640, 440).theme(cpui::Theme::dark()),
+        SearchWindow(chat),
+    );
+    h.click(Role::TextInput, "全局检索关键词");
+    h.type_text("返图");
+    h.click(Role::Button, "搜索");
+    h.settle();
+    h.get(Role::Label, "找到 2 条记录");
+    h.click(Role::RadioButton, "仅群聊");
+    h.settle();
+    super::on_revealed(&mut h.app.0, 0, Some(20), "m1");
+    let hits = &h.app.0.rooms[0].lookup.global.results;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].remote_room_id, -10);
+    h.click(Role::Button, "日期");
+    h.resize(420, 440);
+    h.click(Role::RadioButton, "仅私聊");
+    h.settle();
+    let hits = &h.app.0.rooms[0].lookup.global.results;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].remote_room_id, 20);
+    h.click(Role::RadioButton, "全部");
+    h.settle();
+    h.get(Role::Label, "找到 2 条记录");
+    h.click(Role::RadioButton, "发言人");
+    h.settle();
+    assert!(h.find(Role::RadioButton, "仅私聊").is_none());
+    h.click(Role::RadioButton, "全部会话");
+    h.settle();
+    h.click(Role::RadioButton, "仅私聊");
+    h.settle();
+    h.click(Role::TextInput, "发言人");
+    h.type_text("小夏");
+    h.key(Key::Enter);
+    h.settle();
+    h.get(Role::Label, "找到 1 条发言");
+}
+
+#[test]
+fn private_search_skips_group_pages_and_ignores_superseded_requests() {
+    let (mut chat, mut commands) = live_search(true);
+    let mut next = || {
+        let IcaCommand::SearchMessages(request) = commands.try_recv().unwrap() else {
+            panic!()
+        };
+        request
+    };
+    chat.rooms[0].lookup.global.form.keyword = "消息".into();
+    archive::request(&mut chat, 0, Tab::Global, false);
+    let old = next();
+    chat.rooms[0].lookup.global.form.room_filter = archive::RoomFilter::Private;
+    archive::request(&mut chat, 0, Tab::Global, false);
+    let first = next();
+    archive::on_event(&mut chat, 1001, &search_response(&old, json!([])));
+    let rows: Vec<_> = (1..=20).map(|id| {
+        json!({"roomId": -10, "_id": id, "content": "群消息", "time": 1_700_000_000_000_i64})
+    }).collect();
+    archive::on_event(&mut chat, 1001, &search_response(&first, json!(rows)));
+    let second = next();
+    assert_eq!(second.offset, 20);
+    assert_eq!(second.cursor.as_ref().unwrap().room_id, -10);
+    let answer = search_response(
+        &second,
+        json!([
+            {"roomId": -10, "_id": "group", "username": "甲", "content": "群消息"},
+            {"roomId": 88, "_id": "direct", "username": "乙", "content": "私聊消息"},
+        ]),
+    );
+    archive::on_event(&mut chat, 1001, &answer);
+    let hits = &chat.rooms[0].lookup.global.results;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].remote_room_id, 88);
+}
+
 #[test]
 fn overlapping_local_page_still_advances_legacy_offset_and_repeated_page_stops() {
     let (mut chat, mut commands) = live_search(false);

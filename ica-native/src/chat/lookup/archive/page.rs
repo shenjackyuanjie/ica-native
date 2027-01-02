@@ -7,12 +7,14 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::hit::{Hit, summary};
-use super::query::Archive;
+use super::query::{Archive, RoomFilter};
 use crate::chat::lookup::{next_request_id, seek::Target};
 use crate::ica::{IcaCommand, SearchCursor, SearchRequest, types::message::Message as WireMessage};
 use crate::model::{Chat, Visibility};
 
 const PAGE_SIZE: usize = 20;
+// Bridge 只返回混合页。每次操作最多自动多查 9 页，避免稀少的会话类型触发无界扫描。
+const MAX_AUTO_SKIPS: usize = 9;
 const TIMEOUT: Duration = Duration::from_secs(21);
 
 pub struct Pending {
@@ -24,6 +26,7 @@ pub struct Pending {
 #[derive(Default)]
 pub struct Page {
     offset: usize,
+    auto_skips: usize,
     cursor: Option<SearchCursor>,
     // 即使旧桥忽略 offset 并重复整页，也不会无限请求。
     ends: HashSet<SearchCursor>,
@@ -130,7 +133,7 @@ impl Archive {
         }
     }
 
-    pub fn apply_response(&mut self, chat: &Chat, data: &Value, failed: bool) {
+    pub fn apply_response(&mut self, chat: &Chat, index: usize, data: &Value, failed: bool) {
         let (Some(query), Some(req)) = (&mut self.query, &self.waiting) else {
             return;
         };
@@ -167,6 +170,7 @@ impl Archive {
         };
         self.waiting = None;
         self.more = query.page.advance(query.room, rows);
+        let mut has_matching_room = false;
         for row in rows {
             let remote = room_id(row);
             if remote.is_some() && query.room.is_some() && remote != query.room {
@@ -176,6 +180,10 @@ impl Archive {
             let Some(remote) = query.room.or(remote) else {
                 continue;
             };
+            if !query.room_filter.accepts(remote < 0) {
+                continue;
+            }
+            has_matching_room = true;
             let Ok(msg) = WireMessage::deserialize(row) else {
                 continue;
             };
@@ -239,6 +247,16 @@ impl Archive {
                 ),
             });
         }
+        if self.more
+            && query.room_filter != RoomFilter::All
+            && !has_matching_room
+            && query.page.auto_skips < MAX_AUTO_SKIPS
+        {
+            query.page.auto_skips += 1;
+            self.dispatch(chat, index);
+            return;
+        }
+        query.page.auto_skips = 0;
         self.sort();
     }
 }

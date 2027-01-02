@@ -9,12 +9,31 @@ use crate::bridge::messages::Redactions;
 use crate::chat::lookup::{Lookup, Tab};
 use crate::model::{Chat, Message, Room};
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RoomFilter {
+    #[default]
+    All,
+    Private,
+    Group,
+}
+
+impl RoomFilter {
+    pub fn accepts(self, group: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Private => !group,
+            Self::Group => group,
+        }
+    }
+}
+
 /// 检索标签页上可编辑的原始输入；它们只是下一次查询的草稿，不修改已经冻结的 [`Query`]。
 #[derive(Default)]
 pub struct Form {
     pub keyword: String,
     pub start: String,
     pub end: String,
+    pub room_filter: RoomFilter,
 }
 
 /// 一个检索标签（当前会话、全局或发送者）的界面状态：表单、已展示结果与最多一个在途请求。
@@ -43,6 +62,7 @@ pub struct Query {
     pub account: usize,
     pub generation: u64,
     pub room: Option<i64>,
+    pub room_filter: RoomFilter,
     pub keyword: String,
     pub needle: String,
     pub dates: DateRange,
@@ -79,6 +99,11 @@ impl Query {
             account,
             generation: chat.bridge.as_ref().map_or(0, |b| b.generation(account)),
             room: (!all).then_some(host.remote_id),
+            room_filter: if all {
+                form.room_filter
+            } else {
+                RoomFilter::All
+            },
             needle: keyword.to_lowercase(),
             keyword,
             dates,
@@ -132,6 +157,14 @@ impl Query {
 }
 
 impl Archive {
+    /// 改变范围时丢弃旧结果和在途请求，保留关键词、日期和会话类型。
+    pub fn reset_results(&mut self) {
+        *self = Self {
+            form: std::mem::take(&mut self.form),
+            ..Self::default()
+        };
+    }
+
     pub fn running(&self) -> bool {
         self.waiting.is_some()
     }
@@ -171,7 +204,9 @@ impl Archive {
             &chat.rooms
         };
         for room in rooms {
-            if room.account != query.account && !chat.is_demo() {
+            if (room.account != query.account && !chat.is_demo())
+                || !query.room_filter.accepts(room.group)
+            {
                 continue;
             }
             let older = if chat.is_demo() {

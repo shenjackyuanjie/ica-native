@@ -15,7 +15,7 @@ use crate::model::{Chat, Redaction, Visibility};
 pub use hit::{Hit, format_time};
 use hit::{matches_keyword, summary};
 use query::state;
-pub use query::{Archive, request};
+pub use query::{Archive, RoomFilter, request};
 pub use sender::{SenderFilter, SenderScope, known_senders};
 
 const TABS: [Tab; 3] = [Tab::Room, Tab::Global, Tab::Sender];
@@ -92,7 +92,7 @@ pub fn on_event(chat: &mut Chat, uin: i64, event: &BridgeEvent) {
                 .is_some_and(|w| w.id == id && w.legacy_sender == legacy_sender)
             {
                 let mut search = std::mem::take(current);
-                search.apply_response(chat, data, failed);
+                search.apply_response(chat, index, data, failed);
                 *state(&mut chat.rooms[index].lookup, tab) = search;
                 return;
             }
@@ -172,6 +172,7 @@ pub fn on_revealed(chat: &mut Chat, account: usize, remote_room: Option<i64>, id
                 for &(ri, mi) in &restored {
                     let room = &chat.rooms[ri];
                     if query.room.is_none_or(|remote| remote == room.remote_id)
+                        && query.room_filter.accepts(room.group)
                         && let Some(hit) = query.local_hit(chat, room, &room.messages[mi])
                     {
                         let search = state(&mut chat.rooms[index].lookup, tab);

@@ -39,7 +39,7 @@ pub fn results(ui: &mut Ui<'_>, chat: &mut Chat, index: usize) -> Option<Action>
                     if g.stopped { " · 已停止" } else { "" }
                 )
             } else {
-                "在当前账号的所有会话中搜索".into()
+                "在当前账号的聊天记录中搜索".into()
             };
             (&g.results, g.running(), g.more, &g.error, label)
         }
