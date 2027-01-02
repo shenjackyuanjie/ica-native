@@ -4,6 +4,7 @@ use crate::features::resources::{self, Tool};
 use std::time::{Duration, Instant};
 
 use crate::chat::groups::Groups;
+use crate::chat::lookup;
 use crate::chat::shell::{Action, actions, demo_guide};
 use crate::ica::IcaCommand;
 use crate::model::{Chat, Room};
@@ -837,6 +838,15 @@ fn menu_content(
         }
     }
     ui.menu_label("当前账号");
+    if ui
+        .menu_item(crate::app::i18n::text(ui).shell_global_search)
+        .icon(IconName::Search)
+        .shortcut(Shortcut::command('f').shift())
+        .disabled(chat.selected >= chat.rooms.len())
+        .clicked()
+    {
+        lookup::open_tools(ui, chat, chat.selected, lookup::Tab::Global);
+    }
     if ui.menu_item("全群自动签到").icon(IconName::Timer).clicked() {
         crate::features::auto_sign::view::open(ui, chat);
     }

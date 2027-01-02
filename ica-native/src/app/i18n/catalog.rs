@@ -412,6 +412,7 @@ translations! {
     shell_theme_dark: ["切换到深色", "切換到深色", "Switch to dark", "ダークに切り替え", "다크로 전환"],
     shell_search: ["搜索会话", "搜尋聊天", "Search chats", "チャットを検索", "채팅 검색"],
     shell_search_tooltip: ["按名称或 ID 搜索会话 · Ctrl+K", "依名稱或 ID 搜尋聊天 · Ctrl+K", "Search chats by name or ID · Ctrl+K", "名前または ID でチャットを検索 · Ctrl+K", "이름 또는 ID로 채팅 검색 · Ctrl+K"],
+    shell_global_search: ["全局搜索聊天记录", "全域搜尋聊天記錄", "Search all chats", "全チャットの履歴を検索", "전체 채팅 기록 검색"],
     shell_unread: ["未读", "未讀", "Unread", "未読", "읽지 않음"],
     shell_unread_tooltip: ["只看未读会话", "只看未讀聊天", "Show unread chats only", "未読チャットのみ表示", "읽지 않은 채팅만 보기"],
     shell_hidden_back: ["返回会话", "返回聊天", "Back to chats", "チャットに戻る", "채팅으로 돌아가기"],

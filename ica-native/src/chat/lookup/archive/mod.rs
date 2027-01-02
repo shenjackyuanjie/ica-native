@@ -32,7 +32,7 @@ pub fn jump_to_hit(chat: &mut Chat, hit: &Hit, detached: bool) -> Option<usize> 
         chat.open_room(hit.account, hit.remote_room_id, hit.room_name.clone())
             .ok()?
     };
-    if !detached && chat.selected != target_index {
+    if !detached && chat.main_room_index() != Some(target_index) {
         chat.select(target_index);
     }
     seek::start(chat, target_index, hit.target.clone());

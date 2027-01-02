@@ -327,6 +327,17 @@ fn search_response(
     )
 }
 
+#[test]
+fn sidebar_opens_global_search_on_the_selected_account() {
+    let mut h = Harness::with(Setup::new().size(1080, 740), App::default());
+    let key = (h.app.chat.room().account, h.app.chat.room().id);
+    h.click(Role::Button, "会话管理");
+    h.settle();
+    h.click(Role::MenuItem, "全局搜索聊天记录");
+    assert_eq!(h.app.chat.room().lookup.tab, Tab::Global);
+    assert!(h.app.chat.windows.searches.values().any(|&v| v == key));
+}
+
 struct SearchWindow(Chat);
 
 impl cpui::App for SearchWindow {
